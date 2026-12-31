@@ -117,6 +117,12 @@ impl TaskRunReadPort for TaskPort<'_> {
                 // head whose required checks have not started (or a repository
                 // whose read reports none required) reads as no blocker at
                 // all, which merged a held pull request before its CI ran.
+                if authorized
+                    && refusal == Some(DeliveryRefusal::CompletionHeld)
+                    && !run.input.as_ref().is_some_and(is_claimed_run)
+                {
+                    return Ok(DeliveryCompletion::RuleHeld(run.run_id));
+                }
                 needs_passed_check = true;
                 // [`DeliveryRefusal::TaskHeld`]: the owner pass waits out the
                 // hold and then judges the pull request anew.

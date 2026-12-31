@@ -187,6 +187,14 @@ pub struct DashboardAction {
 /// One owner handoff or claim mutation sent from the dashboard.
 #[derive(Clone)]
 pub enum DashboardWrite {
+    /// Approve or withdraw one held publication on its owner.
+    OwnerDelivery {
+        task_id: String,
+        version: Value,
+        reason: Option<String>,
+        withdraw: bool,
+        request_id: String,
+    },
     /// Record completion authority for one exact candidate.
     ApproveHandoff {
         /// Handoff id to approve.

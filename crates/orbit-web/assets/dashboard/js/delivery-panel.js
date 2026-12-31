@@ -2,7 +2,7 @@
 // carries out the operator's decision and reports its outcome in one line
 // above the state.
 
-import { captureWorkspaceVisit, el } from './common.js';
+import { captureWorkspaceVisit, el, patchJson } from './common.js';
 import { approveHandoff, consoleGeneration, invalidateDistributedConsole, lastKnownConsole, loadDistributedConsole, newRequestId, peekDistributedConsole, recoverClaim, retryHandoff, revokeHandoff, taskConsole } from './distributed.js';
 import { buildDeliverySection, buildDeliveryWarning, inPlaceOf } from './delivery-section.js';
 import { sentence } from './delivery-state.js';
@@ -22,7 +22,9 @@ const REQUESTS = {
   approve: (claim, _args, requestId) => approveHandoff(claim, requestId),
   retry: (claim, { reason }, requestId) => retryHandoff(claim, reason, requestId),
   withdraw: (claim, { reason }, requestId) => revokeHandoff(claim, reason, requestId),
-  end: (claim, { reason, status }, requestId) => recoverClaim(claim, reason, status, requestId),
+  end: (claim, { reason, status }, requestId) => claim.owner
+    ? patchJson(`/api/tasks/${encodeURIComponent(claim.task_id)}`, { status, comment: reason })
+    : recoverClaim(claim, reason, status, requestId),
 };
 
 function outcomeText(key, claim, body) {
@@ -119,7 +121,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     lastConsole = console;
     container.replaceChildren();
     onConsole?.(console);
-    if (!console.claims.length) {
+    if (!console.claims.length && !console.owner?.has_card) {
       announce(false);
       return;
     }

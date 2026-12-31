@@ -6,7 +6,7 @@
 // exact version the operator was shown, and the owner decides authority,
 // currentness and merge certainty again before it changes anything.
 
-import { clockStamp, el, formatDateTime, getWorkspace, hostScope, hostWriteRefusal, openModalDialog, pinnedInfoHint, runHref } from './common.js';
+import { clockStamp, el, formatDateTime, getWorkspace, hostScope, hostWriteRefusal, isHttpUrl, openModalDialog, pinnedInfoHint, runHref } from './common.js';
 import { registeredMachineHost } from './distributed.js';
 import { SUBJECT, canEnd, claimActions, currentClaim, deliveryState, deliverySteps, heldVersion, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
 import { buildProgressStrip } from './progress-strip.js';
@@ -117,11 +117,13 @@ function whenNode(value) {
 }
 
 function deliveryOf(claim) {
+  if (claim.owner?.version) return { kind: "pull_request", number: claim.owner.version.number };
   return claim.handoff?.candidate?.delivery || {};
 }
 
 /// The pull request's page, when the task records it and the numbers agree.
 function pullRequestUrl(claim, pullRequest) {
+  if (claim.owner) return isHttpUrl(claim.owner.version?.url) ? claim.owner.version.url : null;
   const { kind, number } = deliveryOf(claim);
   if (kind !== "pull_request" || number == null || !pullRequest?.url) return null;
   return String(pullRequest.number || "") === String(number) ? pullRequest.url.replace(/\/+$/, "") : null;
@@ -278,8 +280,8 @@ function openActionDialog({ title, body, confirm, problem, targets = null, tone 
 /// The dialogs, each naming what the action does and what is lost.
 /// `run(key, args, onAnswer)` sends the decision.
 function dialogFor(key, claim, run) {
-  const version = shortCommit(claim.handoff?.candidate?.candidate?.commit);
-  const subject = claim.handoff ? subjectText(claim) : null;
+  const version = shortCommit(claim.owner?.version?.head || claim.handoff?.candidate?.candidate?.commit);
+  const subject = claim.handoff || claim.owner ? subjectText(claim) : null;
   const submit = (reason, status, onAnswer) => run(key, { reason, status }, onAnswer);
   if (key === "retry") {
     return openActionDialog({
@@ -560,8 +562,9 @@ function earlierText(claim, state) {
 
 /// The section for a task's claims. `run(key, claim, args, onAnswer, button)`
 /// sends an owner decision; approval goes at once, the rest through a dialog.
-export function buildDeliverySection(claims, { capabilities, completion, hold, pullRequest, run }) {
-  const current = currentClaim(claims);
+export function buildDeliverySection(claims, { capabilities, completion, hold, pullRequest, run, owner }) {
+  const activeOwner = owner?.has_card ? owner : null;
+  const current = activeOwner || currentClaim(claims);
   const settings = { completion, hold };
   const pressFor = (claim) => (key, button) => (key === "approve"
     ? run(key, claim, {}, () => {}, button)
@@ -573,8 +576,8 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
   const attempt = el("div", { class: "delivery-attempt" }, [
     buildStateBlock(current, state, offers, { pullRequest, press: pressFor(current), told }),
     buildProgressStrip(deliverySteps(current, state), { className: "delivery-progress", label: "Delivery progress" }),
-    factLines(current),
-    technicalDetail(current, state),
+    activeOwner ? null : factLines(current),
+    activeOwner ? null : technicalDetail(current, state),
     buildFoot(current, state, offers, pressFor(current), told),
   ]);
   attempt.dataset.claimId = current.claim_id || "";

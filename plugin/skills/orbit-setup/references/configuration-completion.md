@@ -83,10 +83,11 @@ A held claimed leaf (an owner landing under
 (`delivery_completion_held`), not `failed`. The open claim prevents task approval with
 `--approve`.
 
-For a held follower pull request, the operator can choose
-**Approve and merge** in **Delivery** or **For you**. The approval pins the
-pull request, its repository, the head commit, the source branch, the base
-branch name and the shown hold, and records the base commit it was built on.
+For a held pull request from a follower or the owner's own single-task delivery
+authorized to finish, the operator can choose **Approve and merge** in
+**Delivery** or **For you**. The approval pins the pull request, its
+repository, the head commit, the source branch, the base branch name and the
+shown hold, and records the base commit it was built on.
 
 It survives a moved base branch. Required checks, review, conflicts, open
 decisions, task holds, every other match (checked against the change since the
@@ -95,12 +96,17 @@ Orbit never updates the approved branch.
 
 Before sending, Orbit reads the task again (tags, type, complexity, open
 decisions and task holds) against the `completion.hold` rules loaded when the
-attempt started; a rule changed while an attempt waits for checks counts only
-from the next attempt. A changed head or base branch name needs a new approval.
-You can withdraw approval in **Delivery** until Orbit sends the merge request.
+attempt (or owner sweep pass) started; a rule changed while a landing attempt
+waits for checks counts only from the next attempt. A changed head or base
+branch name needs a new approval. You can withdraw approval in **Delivery**
+until Orbit sends the merge request.
 
-After a manual merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
-refuses, run:
+The owner sweep picks up approved owner deliveries across restarts, keeps the
+approval usable when a merge is provably not sent or the final base read sees a
+concurrent base move, directs you to merge on GitHub if GitHub refuses the
+merge, and waits for confirmation if a merge reply is lost.
+
+After a manual merge, run `orbit task settle-merged <id>`. For a claimed local candidate, or if settlement refuses, run:
 
 ```bash
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>

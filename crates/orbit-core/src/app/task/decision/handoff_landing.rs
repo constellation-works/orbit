@@ -191,7 +191,8 @@ impl AdmittedHandoffLanding<'_> {
             },
         )? {
             PullRequestMergeOutcome::Merged { merge_commit } => merge_commit,
-            PullRequestMergeOutcome::Refused { reason }
+            PullRequestMergeOutcome::BaseModified { reason }
+            | PullRequestMergeOutcome::Refused { reason }
             | PullRequestMergeOutcome::NotSent { reason } => {
                 return Err(handoff_answer_refused(reason));
             }

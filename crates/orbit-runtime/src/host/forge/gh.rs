@@ -353,6 +353,9 @@ impl TaskPrForge for GhTaskPrForge {
             // This text is returned to an agent's call.
             let stderr =
                 orbit_common::security::redaction::redact_all_and_home(result.stderr.trim());
+            if orbit_engine::is_base_modified_merge_refusal(&result) {
+                return Ok(PullRequestMergeOutcome::BaseModified { reason: stderr });
+            }
             if !result.timed_out
                 && let Some(reason) = forge_refusal_reason(&stderr)
             {

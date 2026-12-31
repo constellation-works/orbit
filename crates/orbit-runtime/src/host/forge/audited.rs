@@ -228,7 +228,8 @@ impl TaskPrForge for AuditedTaskPrForge {
                 Ok(PullRequestMergeOutcome::NotSent { reason }) => {
                     AuditEffectReceipt::NotMade(format!("not sent: {reason}"))
                 }
-                Ok(PullRequestMergeOutcome::Refused { reason }) => {
+                Ok(PullRequestMergeOutcome::BaseModified { reason })
+                | Ok(PullRequestMergeOutcome::Refused { reason }) => {
                     AuditEffectReceipt::NotMade(format!("refused by the forge: {reason}"))
                 }
                 Err(_) => AuditEffectReceipt::Unknown,

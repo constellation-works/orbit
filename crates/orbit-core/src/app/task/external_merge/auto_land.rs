@@ -203,16 +203,27 @@ fn auto_land_one(
         // The run had completion authority and stopped; its own hold or
         // failure carries the disposition, not a missing-authority note.
         DeliveryCompletion::Stopped => return Ok(None),
+        DeliveryCompletion::RuleHeld(run_id) => {
+            if current_completion_hold(task.status, &history).is_none_or(|h| h.run_id != run_id) {
+                return Ok(None);
+            }
+            (run_id, true, false)
+        }
         DeliveryCompletion::Authorized {
             run_id,
             needs_passed_check,
             claimed,
         } => (run_id, needs_passed_check, claimed),
     };
-    if current_completion_hold(task.status, &history).is_some()
-        || task.hold.is_some()
-        || super::waiting::manual_merge_pending(rt, &task)?
-    {
+    let approval = if current_completion_hold(task.status, &history).is_some() {
+        let Ok(Some(approval)) = super::owner_approval::pending(rt, &task, &history) else {
+            return Ok(None);
+        };
+        Some(approval)
+    } else {
+        None
+    };
+    if task.hold.is_some() || super::waiting::manual_merge_pending(rt, &task)? {
         return Ok(None);
     }
     let delivery = StoppedDelivery {
@@ -304,7 +315,11 @@ fn auto_land_one(
     // A stopped native run's publication is the revision settlement will
     // accept after the merge; a pull request that moved off it would merge
     // the wrong revision and leave the task in review.
-    let publication = TaskJob(rt).stopped_publication_identity(&candidate.task)?;
+    let publication = if approval.is_some() {
+        TaskJob(rt).stopped_publication_for_settlement(&candidate.task)?
+    } else {
+        TaskJob(rt).stopped_publication_identity(&candidate.task)?
+    };
     let successor = publication
         .as_ref()
         .filter(|proof| proof.replaced_head.is_some());
@@ -374,7 +389,8 @@ fn auto_land_one(
         )?;
         return Ok(None);
     }
-    if let Some(base) = base.as_deref()
+    if approval.is_none()
+        && let Some(base) = base.as_deref()
         && let Some(hold) = orbit_engine::candidate_completion_hold(
             rt.base().env(),
             rt.base().completion_hold_rules(),
@@ -406,14 +422,20 @@ fn auto_land_one(
         )?;
         return Ok(None);
     }
-    match merge_delivery_pull_request(
+    let mut intent = None;
+    let approved = approval.as_ref().map(|a| &a.version);
+    let outcome = merge_delivery_pull_request(
         rt,
         &id,
         number,
         DeliveryMergePin {
             head: Some(&head),
-            head_branch: publication.as_ref().map(|proof| proof.branch.as_str()),
-            url: successor.and_then(|proof| proof.url.as_deref()),
+            head_branch: approved
+                .map(|v| v.branch.as_str())
+                .or_else(|| publication.as_ref().map(|p| p.branch.as_str())),
+            url: approved
+                .map(|v| v.url.as_str())
+                .or_else(|| successor.and_then(|p| p.url.as_deref())),
             base: &expected_base,
             publication: None,
         },
@@ -424,8 +446,65 @@ fn auto_land_one(
             task_id: Some(&id),
         },
         // The checks above asked for this task; a run may have carried more.
-        |head| super::land::refuse_held_delivery(rt, &id, &expected_base, head, None),
-    )? {
+        |head| match &approval {
+            Some(a) => {
+                intent = Some(a.reserve(rt, &task, number, &expected_base, head)?);
+                Ok(())
+            }
+            None => super::land::refuse_held_delivery(rt, &id, &expected_base, head, None),
+        },
+    );
+    if let (Some(a), Some(intent)) = (&approval, intent) {
+        match &outcome {
+            Ok(DeliveryMergeOutcome::BaseModified { reason }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!(
+                        "The base branch was modified before the merge ({reason}). Orbit will try again."
+                    ),
+                )?;
+            }
+            Ok(DeliveryMergeOutcome::ForgeRefused { reason }) => {
+                a.refused(rt, intent, reason)?;
+            }
+            Ok(DeliveryMergeOutcome::NotSent { reason }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!("The merge was not sent ({reason}). Orbit will try again."),
+                )?;
+            }
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::TaskHeld,
+                ..
+            }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    "The merge was not sent because the task is held. Release the hold so Orbit can try again.",
+                )?;
+            }
+            Err(error)
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused
+                }) =>
+            {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!(
+                        "The merge was not sent because GitHub quota was exhausted ({error}). Orbit will try again."
+                    ),
+                )?;
+            }
+            // Any other error may have reached the forge: keep the intent open
+            // until the merge outcome is confirmed.
+            _ => {}
+        }
+    }
+    let outcome = outcome?;
+    match outcome {
         DeliveryMergeOutcome::Merged {
             head_sha,
             merge_commit,
@@ -499,6 +578,9 @@ fn auto_land_one(
             )?;
             Ok(None)
         }
+        // Base moved concurrently during the merge request; GitHub merged
+        // nothing, so the next pass tries again.
+        DeliveryMergeOutcome::BaseModified { .. } => Ok(None),
         // No merge request was sent: no stop or decision, so the failure
         // reaches the sweep warning and a later pass retries the same head.
         DeliveryMergeOutcome::NotSent { reason } => Err(merge_not_sent(number, reason)),

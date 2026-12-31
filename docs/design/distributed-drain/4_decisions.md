@@ -895,6 +895,8 @@ On 2026-12-30 the operator was asked, “Should ‘Approve and merge’ on a hel
 
 On an accepted follower handoff, a dashboard operator can answer the displayed completion hold. Keep the workspace authorization unchanged. Record the operator, handoff, pull request, candidate, base, stopped attempt and hold together with the reservation for its successor. Replaying the request cannot reserve another attempt. Withdrawing the workspace authorization also invalidates this approval.
 
+An owner publication has no handoff or landing attempt; the same operator decision applies. Keep the original hold and existing completion authority. Record the operator's approval in the task journal with request ID, timestamp, workspace, owner machine, run, task, repository URL, pull request number, branch, head, target branch, publication base commit and exact hold (see [An approved held pull request survives a moved base branch](#an-approved-held-pull-request-survives-a-moved-base-branch) for how base commits are checked). Only the owner sweep consumes the approval; withdrawal and write-ahead merge intent serialize under the task lock, pending approvals survive restart, proven unsent refusals (`TaskHeld`, `LocalMergeQuotaRefused`, pre-send `NotSent`, and HTTP 405 `BaseModified`) settle the intent and keep the approval usable, GitHub refusals end final with guidance to merge on GitHub, and an unconfirmed send waits for merge readback.
+
 ### Consequences
 
 An older owner that cannot read the additional record still enforces the hold. The landing checks the approved head and base, open decisions, required checks, review and other rules. It never updates the approved branch. After a verified merge, normal task settlement applies. A pull request already merged elsewhere follows external settlement.
@@ -945,6 +947,7 @@ An **Approve and merge** decision on a held pull request — for both a follower
 - [ORB-23809] — handed held delivery leaves back to the auto-fix drain pass ([Held delivery leaves are handed back to the auto-fix drain pass](#held-delivery-leaves-are-handed-back-to-the-auto-fix-drain-pass)).
 - [ORB-22808] — retired the configurable admission-affinity reach cited by the census decision.
 - [ORB-23737] — held in-review landing stops instead of marking the run failed.
+- [ORB-44474] — extended **Approve and merge** to an owner's own held single-task pull request ([Approve one held pull request version](#approve-one-held-pull-request-version)).
 - [ORB-44557] — kept an approved held pull request valid when the base branch moves on ([An approved held pull request survives a moved base branch](#an-approved-held-pull-request-survives-a-moved-base-branch)).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -1,6 +1,9 @@
 //! Regression for the owner sign-off failure handoff that required requeue,
 //! a hand merge and a forced completion (the published handoff incident).
 
+#[path = "handoff_landing/owner_approval.rs"]
+mod owner_approval;
+
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
     self, Command, DashboardAction, DashboardWrite, DecisionListProfile, DecisionListQuery,
@@ -70,7 +73,15 @@ impl Forge {
             merged_checks: None,
             merged_list_reads: 0,
             check_reads: 0,
+            identity_reads: 0,
             coverage: None,
+            lost_merge_reply: false,
+            merge_quota_refusal: false,
+            merge_base_modified: false,
+            merge_not_sent: None,
+            advance_base_on_blocker_read: None,
+            blocker_reads: 0,
+            sends: 0,
             merge_refusal: None,
             merge_commit: MERGE.into(),
             merges: 0,
@@ -110,6 +121,24 @@ impl Forge {
 }
 
 impl TaskPrForge for Forge {
+    fn pull_request_identity(
+        &self,
+        _: &Path,
+        _: u64,
+    ) -> Result<Option<orbit_core::runtime::task_pr_forge::PullRequestIdentity>, OrbitError> {
+        use orbit_core::runtime::task_pr_forge::PullRequestIdentity as Id;
+        let mut state = self.state();
+        state.identity_reads += 1;
+        Ok(state.pull.as_ref().map(|p| Id {
+            number: p.blockers.pull.number,
+            url: "https://github.com/owner/repository/pull/17".into(),
+            head_branch: p.blockers.pull.head_branch.clone(),
+            head_sha: p.blockers.head_sha.clone(),
+            base_branch: p.base_branch.clone(),
+            merged: false,
+        }))
+    }
+
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(self
             .state()
@@ -191,7 +220,20 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        Ok(self.state().pull.as_ref().map(|pull| pull.blockers.clone()))
+        let mut state = self.state();
+        state.blocker_reads += 1;
+        let reads = state.blocker_reads;
+        if let Some((at, next_sha)) = state.advance_base_on_blocker_read.clone()
+            && reads == at
+            && let Some(base) = state
+                .pull
+                .as_mut()
+                .and_then(|pull| pull.blockers.merge_base.as_mut())
+        {
+            base.base_sha = next_sha;
+            state.advance_base_on_blocker_read = None;
+        }
+        Ok(state.pull.as_ref().map(|pull| pull.blockers.clone()))
     }
 
     fn merge_pull_request(
@@ -209,6 +251,37 @@ impl TaskPrForge for Forge {
                 head, pull.blockers.head_sha,
                 "merge uses the receipt's exact candidate lease"
             );
+            drop(state);
+            let mut state = self.state();
+            if state.merge_quota_refusal {
+                return Err(OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: "pr.merge".into(),
+                        class: orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused,
+                        message: "local merge quota exhausted".into(),
+                        read_throttle: None,
+                    },
+                )));
+            }
+            if let Some(reason) = &state.merge_not_sent {
+                return Ok(PullRequestMergeOutcome::NotSent {
+                    reason: reason.clone(),
+                });
+            }
+            if state.merge_base_modified {
+                state.sends += 1;
+                return Ok(PullRequestMergeOutcome::BaseModified {
+                    reason: concat!(
+                        "gh: Base branch was modified. ",
+                        "Review and try the merge again. (HTTP 405)",
+                    )
+                    .into(),
+                });
+            }
+            state.sends += 1;
+            if state.lost_merge_reply {
+                return Err(OrbitError::Execution("lost merge reply".into()));
+            }
             if let Some(reason) = &state.merge_refusal {
                 return Ok(PullRequestMergeOutcome::Refused {
                     reason: reason.clone(),
@@ -241,7 +314,15 @@ struct ForgeState {
     merged_checks: Option<PullRequestBlockers>,
     merged_list_reads: usize,
     check_reads: usize,
+    identity_reads: usize,
     coverage: Option<(String, String)>,
+    lost_merge_reply: bool,
+    merge_quota_refusal: bool,
+    merge_base_modified: bool,
+    merge_not_sent: Option<String>,
+    advance_base_on_blocker_read: Option<(usize, String)>,
+    blocker_reads: usize,
+    sends: usize,
     merge_refusal: Option<String>,
     /// The commit the next merge reports.
     merge_commit: String,

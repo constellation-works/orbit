@@ -52,8 +52,9 @@ pub(crate) use delivery::{
 pub(crate) use delivery::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
-    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
-    merged_pull_completion_hold, paths_have_unresolved_adoption_conflicts,
+    MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
+    candidate_completion_hold, merged_pull_completion_hold,
+    paths_have_unresolved_adoption_conflicts,
 };
 pub(crate) use delivery::{
     adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
@@ -70,6 +71,7 @@ pub(super) use delivery::{
 pub use delivery::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
+pub use operations::is_base_modified_refusal as is_base_modified_merge_refusal;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };

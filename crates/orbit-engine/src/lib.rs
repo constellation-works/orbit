@@ -98,6 +98,7 @@ pub use executor::automation::vcs::candidate::claim::{
     observe_published_candidate, verify_handoff_pull_request_head,
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
+pub use executor::automation::vcs::is_base_modified_merge_refusal;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;
@@ -118,8 +119,8 @@ pub use executor::automation::vcs::{
     HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh,
 };
 pub use executor::automation::vcs::{
-    MergedPullDiff, candidate_commit_completion_hold, candidate_completion_hold,
-    merged_pull_completion_hold,
+    MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
+    candidate_completion_hold, merged_pull_completion_hold,
 };
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
 pub use executor::automation::vcs::{

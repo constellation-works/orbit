@@ -122,7 +122,8 @@ pub(crate) fn audited_forge_merge(
             json!({"reason": reason, "merge_not_sent": true}),
             Some(reason.clone()),
         ),
-        Ok(PullRequestMergeOutcome::Refused { reason }) => (
+        Ok(PullRequestMergeOutcome::BaseModified { reason })
+        | Ok(PullRequestMergeOutcome::Refused { reason }) => (
             "refused",
             AuditEventStatus::Denied,
             json!({"reason": reason}),

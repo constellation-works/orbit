@@ -304,7 +304,7 @@ fn merge_message(input: &Value, strategy: &str) -> Result<Option<MergeMessage>, 
 /// `gh: <reason> (HTTP 405)` and the response body, when present, is a JSON
 /// error naming the same reason and status. Other 405s (policy, queue,
 /// protection), other statuses, timeouts, and anything ambiguous do not match.
-fn is_base_modified_refusal(result: &orbit_exec::ExecutionResult) -> bool {
+pub fn is_base_modified_refusal(result: &orbit_exec::ExecutionResult) -> bool {
     is_exact_merge_refusal(result, BASE_MODIFIED_REASON)
 }
 

@@ -850,8 +850,15 @@ fn handoff_approval_respects_open_revision_decisions() {
                             vec![agent],
                             vec![agent, run],
                             vec![agent, run, managed],
+                            vec![agent, ("ORBIT_RESIDENT_ID", OsStr::new("reviewer"))],
                         ] {
                             let viewer = fixture.server_with_path_envs(false, bin.path(), &env);
+                            let owner = viewer.send(
+                                "POST",
+                                "/api/distributed/owner/EX-123/approval?workspace=ws_http_fixture",
+                                json!({"version":{},"request_id":"attempt","withdraw":false}),
+                            );
+                            assert_eq!(owner.status(), StatusCode::FORBIDDEN, "{env:?}");
                             let refusal = viewer.send("POST", uri, body.clone());
                             assert_eq!(refusal.status(), StatusCode::FORBIDDEN, "{env:?}");
                         }

@@ -115,6 +115,9 @@ pub(super) enum DeliveryMergeOutcome {
     ReviewNotSettled,
     /// No verified hosted pass covers an outstanding Bubblewrap criterion.
     CriteriaNotReady { reason: String },
+    /// The forge refused the merge because the base branch moved concurrently;
+    /// nothing merged and the next sweep may try again.
+    BaseModified { reason: String },
     /// The forge itself refused the merge request.
     ForgeRefused { reason: String },
     /// A pre-send read or audit failed, so no merge request reached the forge.
@@ -160,7 +163,7 @@ impl DeliveryMergeOutcome {
                 ),
             )),
             Self::CriteriaNotReady { reason } => Err(landing_refused(id, reason)),
-            Self::ForgeRefused { reason } => Err(landing_refused(
+            Self::BaseModified { reason } | Self::ForgeRefused { reason } => Err(landing_refused(
                 id,
                 format_args!("the forge refused to merge pull request #{number}: {reason}"),
             )),
@@ -682,6 +685,9 @@ pub(super) fn merge_delivery_pull_request(
                 merge_commit,
                 pre_merge,
             })
+        }
+        PullRequestMergeOutcome::BaseModified { reason } => {
+            Ok(DeliveryMergeOutcome::BaseModified { reason })
         }
         PullRequestMergeOutcome::Refused { reason } => {
             Ok(DeliveryMergeOutcome::ForgeRefused { reason })
