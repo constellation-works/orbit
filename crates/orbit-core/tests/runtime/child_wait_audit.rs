@@ -219,11 +219,8 @@ impl Fixture {
                     )
                     .expect("the wait returns the child's settlement as data")
             };
-            let output = if on_timeout.is_some() {
-                orbit_core::test_support::with_pipeline_poll_wait(prepared_poll_wait, observe)
-            } else {
-                crate::scenarios::with_prompt_pipeline_polls(observe)
-            };
+            let output =
+                orbit_core::test_support::with_pipeline_poll_wait(prepared_poll_wait, observe);
             (settler.join().unwrap(), output)
         });
         CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
@@ -631,7 +628,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                     "acquired"
                 );
             });
-            let (_, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
+            let (_, row, _) = fixture.observe(json!([]), 1, |runtime, child| {
                 orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             assert_eq!(payload(&row)["status"], "cancelled");
@@ -694,7 +691,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
     );
 
     // An operator cancel ends the parent cancelled, not failed.
-    let (child, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
+    let (child, row, _) = fixture.observe(json!([]), 1, |runtime, child| {
         orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
     });
     let recorded = payload(&row);
@@ -768,7 +765,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                     "observer completion must belong to the worker's workspace"
                 );
             }
-            let _ = fixture.observe(json!([]), 60, |runtime, child| {
+            let _ = fixture.observe(json!([]), 1, |runtime, child| {
                 orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             let root = fixture.root.path().to_path_buf();
