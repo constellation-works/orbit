@@ -5,8 +5,8 @@ to a compatible coding-agent client, so the agent can create and follow durable
 tasks, search earlier task history, and track delivery beyond chat alone. In
 Claude Code it also turns task and run IDs in assistant replies into dashboard
 links. The manifests name the author as constellation-works, the license as
-MIT, and the homepage as https://github.com/constellation-works/orbit. This
-copy is version 0.64.0 in all three manifests.
+MIT, and the homepage as https://github.com/constellation-works/orbit. The
+three manifests carry this copy's release version.
 
 Skill files are instructions, not programs. This folder starts three programs:
 the Claude Code session-start check, the Claude Code links module, and the MCP
@@ -22,9 +22,13 @@ failed or stuck runs. The `orbit-setup` skill installs and maintains Orbit on
 a machine and its repositories: first setup, providers, MCP registration, the
 scheduler, upgrades, and troubleshooting.
 
-One MCP server, named `orbit`, gives the client Orbit's tools for tasks,
-search, workspaces, runs, workflows, friction, decisions, routines, artifacts,
-and attention. The client discovers the exact tool list on connect.
+One MCP server, named `orbit`, launches the bare `orbit mcp serve` surface:
+tools for workspaces, tasks, artifacts, friction, search, and attention.
+The client discovers the exact tool list on connect. Additional toolsets —
+runs, workflows (dispatch), decisions, routines, and others — are advertised
+only when the host configures them (`machine.mcp.role` or
+`machine.mcp.toolsets`), and operator-only actions among them also require
+`--operator`, which the plugin manifests never pass.
 
 In Claude Code, a task ID or run ID in plain prose in an assistant reply
 becomes a dashboard link: `/t/<id>` for a task, `/r/<id>` for a run. See the
@@ -52,7 +56,10 @@ Orbit server starts then. See the [eval suite notes](evals/README.md).
   `orbit workspace init --name <name>` from the repository root. The plugin
   does not run those commands.
 - Network access the first time the MCP server starts with an empty cache, to
-  download the pinned package below.
+  download the pinned `@orbit-tools/cli` package below and — in its
+  postinstall, or in its shim's lazy fallback when lifecycle scripts were
+  skipped — the signed native `orbit` binary from GitHub Releases (see
+  Downloads and sends below).
 - A dashboard at the configured origin for links to open. Default
   `http://localhost:7878`; the module reads `machine.web.public_url` if set.
 
@@ -85,20 +92,32 @@ up changes.
 ### MCP server `orbit` (all three manifest surfaces)
 
 When the client connects its MCP tools, it starts `orbit` over stdio with
-this exact launch line, identical in `mcp.json`, `.mcp.json`, and
+this launch line, identical in `mcp.json`, `.mcp.json`, and
 `.codex-plugin/plugin.json`:
 
 ```text
-npx -y @orbit-tools/cli@0.64.0 mcp serve
+npx -y @orbit-tools/cli@<version> mcp serve
 ```
 
-The `-y` lets `npx` fetch without asking, and the version is pinned, not
-`latest`. Fetching that pinned `@orbit-tools/cli` package from the npm
-registry is the download this plugin causes; its postinstall installs the
-Orbit binary (the setup skill states postinstall only installs the binary).
-The launch definitions name no other download address and add neither
-`--operator` nor `--workspace`: this is the bare `orbit mcp serve` launch the
-setup references describe as plain agent authority.
+The `-y` lets `npx` fetch without asking, and `<version>` is the release
+version pinned in the manifests, not `latest`. On a cache miss `npx`
+downloads that pinned `@orbit-tools/cli` package from the npm registry. The
+package's postinstall then downloads the signed `orbit-checksums.txt`, its
+`orbit-checksums.txt.sig` signature, and the native
+`orbit-<target>.tar.gz` binary archive from
+`https://github.com/constellation-works/orbit/releases/download/v<version>/`,
+verifies the RSA-SHA256 signature on the checksums and the archive's
+SHA-256, extracts the binary, and installs it inside the `npx`/npm cache.
+If lifecycle scripts were skipped, the package's `orbit` shim performs the
+same download lazily on first run. On retryable download failures the
+installer falls back to the GitHub REST API at
+`https://api.github.com/repos/constellation-works/orbit/releases/...`,
+sending `GITHUB_TOKEN` or `GH_TOKEN` to `api.github.com` when either is set
+in the environment. The manifest launch definitions themselves name no
+download address and add neither `--operator` nor `--workspace`: this is the
+bare `orbit mcp serve` launch the setup references describe as plain agent
+authority, advertising only the default tools listed above unless the host
+configures additional toolsets.
 
 ## What it reads and writes
 
@@ -117,13 +136,24 @@ tasks.
 
 Writes are narrow. The check and module write no files and change no state.
 Starting the plugin writes only through `npx`: the downloaded package goes to
-your local `npx`/npm cache (this folder does not name that path), and
-postinstall installs the Orbit binary.
+your local `npx`/npm cache (this folder does not name that path), and the
+package's postinstall — or its shim on first run when lifecycle scripts were
+skipped — downloads the signed checksums and native binary from GitHub
+Releases, verifies the signature and SHA-256, and installs the binary in
+that cache.
 
 ## Downloads and sends
 
-Downloads: the pinned npm package on a cache miss. Task search and the hook
-programs download nothing.
+Downloads: on a cache miss, the pinned `@orbit-tools/cli` npm package,
+followed by that package's postinstall (or first-run shim fallback)
+downloading `orbit-checksums.txt`, `orbit-checksums.txt.sig`, and
+`orbit-<target>.tar.gz` from
+`https://github.com/constellation-works/orbit/releases/download/v<version>/`
+— with a fallback to
+`https://api.github.com/repos/constellation-works/orbit/releases/...` on
+retryable failures, using `GITHUB_TOKEN`/`GH_TOKEN` if set — verifying the
+RSA-SHA256 signature and the archive's SHA-256 before installing the binary
+in the `npx`/npm cache. Task search and the hook programs download nothing.
 
 Sends: the check sends nothing over a network; its only output is the local
 JSON message when no workspace exists. The links module also makes no
