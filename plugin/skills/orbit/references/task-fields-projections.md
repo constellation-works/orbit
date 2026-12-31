@@ -184,7 +184,11 @@ them. The fields in [`task-fields-relations.md`](task-fields-relations.md),
   `orbit mcp serve --operator`), or, where the owner host sets
   `machine.delivery.agent_link`, an agent session that reports its agent and
   model, which gains nothing else. Any other caller gets `capability_denied`.
-- A session's link is no review and never replaces an operator's. Its merge
+- A session's link is no review and never replaces an operator's.
+- Only a link the operator writes in their own name answers a matching `completion.hold`
+  rule; a session link written by an agent, even from an `orbit mcp serve --operator`
+  session, approves no rule and does not replace the operator's own link of the same head.
+- Its merge
   closes the task only when the link was written while the pull request was
   open (else `not_approved`), and no `completion.hold` rule, task hold, open
   decision or missing required review stands (else `approval_insufficient`).

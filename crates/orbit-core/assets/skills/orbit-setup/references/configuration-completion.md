@@ -97,6 +97,11 @@ refuses, run:
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>
 ```
 
+Once the merge is verified, a recorded completion hold or matching rule does not refuse
+`settle-merged`: it is recorded as `merged_past_hold`, with no such record when the handoff is
+operator-approved. An open operator decision does refuse it, even when the report owes nothing
+and even when the handoff is operator-approved, until the decision is answered.
+
 The claim ID is in the task's `pulled_by` history entry. A new recovery to
 `done` requires a landing already on record: a landing record in the task's
 history, a linked pull request merged into its landing branch, or a commit on
