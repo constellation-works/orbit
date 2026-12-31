@@ -14,7 +14,7 @@ use orbit_types::tool::{
 };
 use serde_json::json;
 
-use super::awaited_party::{check_stops_work, is_sign_in_check};
+use super::awaited_party::{check_stops_work, is_credential_config_check, is_sign_in_check};
 use super::source::{attention_reason_full, attention_reason_parts};
 use crate::runtime::Run;
 
@@ -68,13 +68,29 @@ fn doctor_item(
         .map(|check| json!([check.check, check.status]))
         .collect::<Vec<_>>();
     state.sort_by_key(|entry| entry.to_string());
+    let mut sign_in_checks = Vec::new();
+    let mut credential_config_checks = Vec::new();
+    let mut work_stopping_checks = Vec::new();
+    let mut sign_in_work_stopped = false;
+    for check in &failing {
+        let sign_in = is_sign_in_check(check);
+        let stops = check_stops_work(&check.check, &check.status);
+        if sign_in {
+            sign_in_checks.push(check.check.as_str());
+            if stops {
+                sign_in_work_stopped = true;
+            }
+        } else if is_credential_config_check(&check.check) {
+            credential_config_checks.push(check.check.as_str());
+        }
+        if stops {
+            work_stopping_checks.push(check.check.as_str());
+        }
+    }
     let command = format!("orbit --workspace '{}' doctor", workspace.id);
+    let next_summary = doctor_next_summary(&failing);
     let next = AttentionNext {
-        summary: first
-            .remediation
-            .as_deref()
-            .map(attention_reason_full)
-            .unwrap_or_else(|| "Run orbit doctor and fix the failing checks".into()),
+        summary: next_summary,
         tool: None,
         input: None,
         command,
@@ -106,10 +122,13 @@ fn doctor_item(
             "cause": "doctor",
             "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
             "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
-            "sign_in_needed": failing.iter().any(|check| is_sign_in_check(&check.check)),
-            "work_stopped": failing
-                .iter()
-                .any(|check| check_stops_work(&check.check, &check.status)),
+            "sign_in_needed": !sign_in_checks.is_empty(),
+            "sign_in_work_stopped": sign_in_work_stopped,
+            "credential_config_needed": !credential_config_checks.is_empty(),
+            "work_stopped": !work_stopping_checks.is_empty(),
+            "sign_in_checks": sign_in_checks,
+            "credential_config_checks": credential_config_checks,
+            "work_stopping_checks": work_stopping_checks,
         }),
         next,
         cause: None,
@@ -118,6 +137,35 @@ fn doctor_item(
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!(state));
     item
+}
+
+/// For a single check, preserve its full remediation hint as `next.summary`.
+/// For mixed reports, name the first check and list the others so one check's
+/// hint is never presented as fixing unrelated failures.
+fn doctor_next_summary(failing: &[AttentionHealthCheck]) -> String {
+    let first = &failing[0];
+    if failing.len() == 1 {
+        return first
+            .remediation
+            .as_deref()
+            .map(attention_reason_full)
+            .unwrap_or_else(|| "Run orbit doctor and fix the failing checks".into());
+    }
+    let others = failing[1..]
+        .iter()
+        .map(|check| check.check.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    match first.remediation.as_deref() {
+        Some(remediation) => attention_reason_full(&format!(
+            "{}: {remediation}; also check: {others}",
+            first.check
+        )),
+        None => attention_reason_full(&format!(
+            "Run orbit doctor and fix the failing checks: {}, {others}",
+            first.check
+        )),
+    }
 }
 
 /// `critical` needs an owner whose doctor reports an error; a warning-only

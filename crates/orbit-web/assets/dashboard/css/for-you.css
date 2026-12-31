@@ -200,6 +200,17 @@
 :is(.for-you-card, .for-you-told):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .for-you-why { margin-top: var(--space-10); max-width: 66ch; color: var(--fg-soft); overflow-wrap: anywhere; }
 .for-you-card > .for-you-why { margin-top: var(--space-10); }
+.for-you-card > .for-you-host-facts { margin-top: var(--space-10); }
+.for-you-check-groups { display: grid; gap: var(--space-12); margin-top: var(--space-12); }
+.for-you-check-group { border-top: 1px solid var(--hair); padding-top: var(--space-10); }
+.for-you-check-group-title { margin: 0 0 var(--space-6); color: var(--fg-strong); font: 600 var(--text-sm)/1.4 var(--font-sans); }
+.for-you-check-list { display: grid; gap: var(--space-10); margin: 0; padding: 0; list-style: none; }
+.for-you-check-item { display: grid; gap: var(--space-6); min-width: 0; }
+.for-you-check-item + .for-you-check-item { padding-top: var(--space-10); border-top: 1px solid var(--hair); }
+.for-you-check-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); min-width: 0; }
+.for-you-check-name { color: var(--fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+.for-you-check-message { color: var(--fg-soft); white-space: pre-line; overflow-wrap: anywhere; max-width: 66ch; }
+.for-you-check-remediation { color: var(--fg); overflow-wrap: anywhere; max-width: 66ch; }
 .for-you-card > .attention-next { margin-top: var(--space-12); }
 .for-you-pending { color: var(--fg-dim); }
 .for-you-also { margin-top: var(--space-16); padding-top: var(--space-14); border-top: 1px solid var(--border); }

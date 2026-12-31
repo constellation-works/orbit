@@ -152,7 +152,8 @@ the `operator` items alone. An item waits for the operator when:
 
 - settling it needs operator authority, or a decision for the operator is open on it;
 - a person must act outside Orbit, such as a sign-in or a host no one serves;
-- a host condition asks for a sign-in (`detail.sign_in_needed`) or leaves work standing
+- a host condition asks for a genuine sign-in (`detail.sign_in_needed`), needs credential or auth
+  configuration (`detail.credential_config_needed`), or leaves work standing
   (`detail.work_stopped`), below;
 - Orbit cannot classify it. A gap in a read that cannot be judged counts the same way.
 
@@ -160,7 +161,20 @@ Otherwise an agent or Orbit settles it, or someone holds it on purpose. The rule
 in [attention-item](./specs/attention-item.md#who-an-item-waits-for).
 
 A host warning that needs nobody stays in the attention list with `awaits: agent` and on
-**Health**; **For you** neither lists nor counts it. Work stands still when:
+**Health**; **For you** neither lists nor counts it. Doctor items classify each check separately
+and list their check names in `detail.sign_in_checks`, `detail.credential_config_checks` and
+`detail.work_stopping_checks`:
+
+- `detail.sign_in_needed` is true only for `provider-auth:<account>` rows and `github-auth` rows
+  whose diagnostic reports a missing or refused credential (never for `env-pass-dropped`,
+  `claude-worker-token`, bare `provider-auth` inspection errors, or `github-auth` warnings with
+  unverified writes, permission refusals or transient probe failures).
+- `detail.credential_config_needed` is true for those non-sign-in credential and auth configuration
+  checks, keeping them operator-visible without prompting to log in.
+- `detail.sign_in_work_stopped` is true only when a sign-in check itself stops work, so a mixed
+  report with an unrelated error never attributes blocked work to sign-in.
+
+Work stands still when:
 
 | Host condition | Work stands still |
 |---|---|

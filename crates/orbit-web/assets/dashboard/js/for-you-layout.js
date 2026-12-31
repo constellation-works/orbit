@@ -32,13 +32,27 @@ export function stepKind(step) {
   return rowKind(step.entries[0].lead);
 }
 
-function rowWords({ lead, hosts }, asOf = null) {
+function hostPlace(entry) {
+  const hosts = [...new Set(entry.items.map((item) => item.host?.name || item.host?.machine_id).filter(Boolean))].sort();
+  const workspaces = [...new Set(entry.items
+    .map((item) => item.workspace?.name || item.workspace?.id || "")
+    .filter(Boolean))].sort();
+  const hostText = hosts.join(", ");
+  if (!workspaces.length) return hostText;
+  const wsText = workspaces.length > 2
+    ? `${workspaces.slice(0, 2).join(", ")} +${workspaces.length - 2}`
+    : workspaces.join(", ");
+  return hostText ? `${hostText} · ${wsText}` : wsText;
+}
+
+function rowWords(entry, asOf = null) {
+  const { lead, hosts } = entry;
   const [kind, label] = rowKind(lead);
   const host = lead.kind === "host_unhealthy";
   const isActOpen = lead.kind === "act_open";
   const actTarget = isActOpen ? lead.detail?.target_task : null;
   const actQuestion = isActOpen ? String(lead.detail?.question || "").trim() : "";
-  const place = host ? lead.host?.name : lead.workspace?.name || lead.workspace?.id;
+  const place = host ? hostPlace(entry) : lead.workspace?.name || lead.workspace?.id;
   const task = isActOpen
     ? (actTarget?.id || null)
     : lead.kind === "act_failed" ? null : lead.refs?.task_id;
