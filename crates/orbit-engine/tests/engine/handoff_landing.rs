@@ -2524,6 +2524,198 @@ fn approval_consumes_one_match_even_when_checks_wait() {
     }
 }
 
+fn approved_held_pull_request_survives_moved_base_and_keeps_all_guards() {
+    use orbit_types::task::{
+        DECISION_REQUESTED_EVENT, DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+    };
+    use orbit_types::workflow::{CompletionHold, CompletionHoldField, current_completion_hold};
+
+    let setup = || {
+        let (sb, mut forge, head, orig_base) = passed_forge();
+        // Advance the base branch past the commit the candidate was built on.
+        commit_file(&forge.repo, "unrelated.txt", "main moved\n", "advance base");
+        let moved_base = git_rev(&forge.repo, "main");
+        assert_ne!(moved_base, orig_base);
+        forge.context.owner_distributed_completion_done = true;
+        forge.rules = serde_json::from_value(json!([{
+            "name": "sensitive",
+            "tags": ["security"],
+        }]))
+        .unwrap();
+        forge.context.approved_hold = Some(CompletionHold {
+            rule: "sensitive".into(),
+            field: CompletionHoldField::Tags,
+            pattern: "security".into(),
+            matched: "security".into(),
+            matched_task_id: None,
+            run_id: "previous".into(),
+        });
+        let mut policy = pending_policy(&head, "COMPLETED", true);
+        policy["pull_request"]["baseRef"] = json!({"target": {"oid": moved_base}});
+        forge.with_state(|s| {
+            s.policies.push_back(policy.clone());
+            s.policies.push_back(policy);
+        });
+        (sb, forge, head, moved_base)
+    };
+
+    // 1. Base moved on, head unchanged, required checks green -> merges without updating branch.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        assert_landed(land_now(&forge), "moved base merges with approved hold");
+        forge.assert_sent("pr.merge", 1, "moved base merges");
+        forge.assert_none(&["pr.update_branch"], "never updates approved branch");
+    }
+
+    // 2. Changed head after base moved -> stops as stale, no merge, no branch update.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        let other_head = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        forge.with_state(|s| {
+            s.observations.push_back(json!({"headRefOid": other_head}));
+        });
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::EvidenceStale, "changed head");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "changed head");
+    }
+
+    // 3a. Changed base branch name in pr.status after base moved -> stops as stale.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| {
+            s.observations.push_back(json!({"baseRefName": "release"}));
+        });
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::EvidenceStale, "changed base name");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "changed base name");
+    }
+
+    // 3b. Changed base branch name in pr.required_checks -> stops as stale.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| {
+            for p in &mut s.policies {
+                p["pull_request"]["baseRefName"] = json!("release");
+            }
+        });
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::EvidenceStale, "retargeted base");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "retargeted base");
+    }
+
+    // 4. Conflict after base moved -> stops as landing conflict, no merge or update.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| s.merge_states.push_back("DIRTY"));
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::LandingConflict, "conflict");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "conflict");
+    }
+
+    // 5. Pending required check after base moved -> stops without merging or updating.
+    {
+        let (_sb, forge, head, moved_base) = setup();
+        let pend = json!({
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [{
+                "name": "clippy",
+                "workflowName": "CI",
+                "status": "IN_PROGRESS",
+            }],
+        });
+        let mut pend_policy = pending_policy(&head, "IN_PROGRESS", true);
+        pend_policy["pull_request"]["baseRef"] = json!({"target": {"oid": moved_base}});
+        forge.with_state(|s| {
+            s.observations = vec![pend].into();
+            s.policies = vec![pend_policy].into();
+        });
+        let (res, _) = land_poll(&forge, 10, 5);
+        assert!(res.is_err(), "pending check must not merge");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "pending check");
+    }
+
+    // 6. Failed required check after base moved -> stops without merging or updating.
+    {
+        let (_sb, forge, head, _moved_base) = setup();
+        let candidate_fail = "Run cargo clippy\n\
+             error[E0425]: broken candidate\n\
+             --> work.txt:1:1\n\
+             ##[error]Process completed with exit code 101.";
+        forge.job(&head, failed(1, 11, candidate_fail));
+        forge.with_state(|s| s.policies.clear());
+        assert!(land_now(&forge).is_err(), "failed check must not merge");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "failed check");
+    }
+
+    // 7. Second matching rule after base moved -> holds on second rule (diff vs built base).
+    {
+        let (_sb, mut forge, _head, _moved_base) = setup();
+        forge.rules = serde_json::from_value(json!([
+            {"name": "sensitive", "tags": ["security"]},
+            {"name": "protected-work", "paths": ["*.txt"]},
+        ]))
+        .unwrap();
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::CompletionHeld, "second rule");
+        let history = forge.history.lock().unwrap();
+        let held = current_completion_hold(TaskStatus::Review, &history).unwrap();
+        assert_eq!(held.rule, "protected-work");
+        assert_eq!(held.matched, "work.txt");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "second rule");
+    }
+
+    // 8. Open decision after base moved -> stops held, no merge or update.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        let task = forge.get_task(TASK_ID).unwrap();
+        let request = DecisionRequest::new(
+            TASK_ID.to_string(),
+            DecisionGate::AgentRequest,
+            vec![
+                DecisionAnswer::plain("accept", "Accept", "Proceed"),
+                DecisionAnswer::plain("hold", "Hold", "Keep held"),
+            ],
+            DecisionBinding::for_task(&task, None),
+            "agent_request".into(),
+            chrono::Utc::now(),
+        );
+        let mut entry =
+            TaskHistoryEntry::new(chrono::Utc::now(), "system", DECISION_REQUESTED_EVENT);
+        entry.note = Some(serde_json::to_string(&request).unwrap());
+        forge.push_history(entry);
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::CompletionHeld, "open decision");
+        assert_contains(&err.to_string(), &["operator decision"], "open decision");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "open decision");
+    }
+
+    // 9. Task hold after base moved -> stops with TaskHeld, no merge or update.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| s.held = true);
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::TaskHeld, "task hold");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "task hold");
+    }
+
+    // 10. Base moves again between verdict and last base read -> confirm_merge_base stops it.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| s.base_move = Some("advance"));
+        let err = land_now(&forge).unwrap_err();
+        assert_delivery_refused(&err, DeliveryRefusal::EvidenceStale, "last base read");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "last base read");
+    }
+
+    // 11. Branch reported BEHIND after base moved -> Orbit still never updates the branch.
+    {
+        let (_sb, forge, _head, _moved_base) = setup();
+        forge.with_state(|s| s.merge_states.push_back("BEHIND"));
+        assert!(land_now(&forge).is_err(), "behind branch stops");
+        forge.assert_none(NO_MERGE_OR_UPDATE, "behind branch");
+    }
+}
+
 fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
     let obs = vec![
         blocked_aggregate(),
@@ -4300,6 +4492,7 @@ scenario_family! {
     handoff_landing_contracts_3:
         unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
         approval_consumes_one_match_even_when_checks_wait,
+        approved_held_pull_request_survives_moved_base_and_keeps_all_guards,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,

@@ -84,11 +84,16 @@ A held claimed leaf (an owner landing under
 `--approve`.
 
 For a held follower pull request, the operator can choose
-**Approve and merge** in **Delivery** or **For you**. This answers only the
-shown hold on that head and base. Required checks, review, open decisions
-and every other match still apply, even within the same rule. A changed
-version needs a new approval. You can withdraw approval in **Delivery**
-until Orbit sends the merge request.
+**Approve and merge** in **Delivery** or **For you**. The approval pins the
+pull request, its repository, the head commit, the source branch, the base
+branch name and the shown hold, and records the base commit it was built on.
+
+It survives a moved base branch. Required checks, review, conflicts, open
+decisions, task holds, every other match (checked against the change since the
+recorded base commit) and the final base read before sending still apply, and
+Orbit never updates the approved branch. A changed head or base branch name
+needs a new approval. You can withdraw approval in **Delivery** until Orbit
+sends the merge request.
 
 After a manual merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
 refuses, run:

@@ -4,7 +4,7 @@ summary: "What happens when validation fails, flakes, or hits a hold: missing to
 reader: "an operator or contributor diagnosing a validation failure or delivery hold"
 question: "what happens when validation fails, flakes, or hits a hold?"
 created_date: 2026-12-11
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Validation holds and failure handling
@@ -113,7 +113,7 @@ Completion found the pull request's branch in merge conflict and no authorized r
 
 An owner landing under `workflow.distributed_completion = "done"` matched a `[[completion.hold]]` rule against the accepted candidate's diff or task before merging or landing anything. Orbit records the `completion_held` history entry, system comment and non-repairable landing stop, leaves the pull request open and unmerged (or the local branch unlanded) and the task in `review`, and ends the landing run `held` rather than `failed`.
 
-For a follower’s held pull request, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Only the dashboard operator can approve the displayed hold. Orbit waits for required checks and verifies the review, head and base before merging. A changed version needs a new approval. Orbit checks again before sending the merge request; a change to the task or the rules in the short moment between that check and GitHub’s merge is no longer seen. An open decision or any other match, even a second path or tag under the same rule, stops delivery. Until Orbit sends the request, choose **Withdraw approval** in **Delivery** to cancel permission to land this handoff.
+For a follower’s held pull request, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Only the dashboard operator can approve the displayed hold. The approval pins the pull request, its repository, the head commit, the source branch, the base branch name and the displayed hold, and records the base commit it was built on. It stays valid if the base branch moves on, as long as the head commit and base branch name stay the same, required checks are green, there is no conflict and no other rule, open decision or task hold stops it; Orbit still checks the rules against the approved head’s change since the commit it was built on, rereads the base right before the merge request, and never updates the approved branch. A changed head or base branch name needs a new approval. Orbit checks again before sending the merge request; a change to the task or the rules in the short moment between that check and GitHub’s merge is no longer seen. An open decision or any other match, even a second path or tag under the same rule, stops delivery. Until Orbit sends the request, choose **Withdraw approval** in **Delivery** to cancel permission to land this handoff.
 
 The open claim prevents task approval with `--approve`. A retry reason cannot answer a hold. Orbit refuses the retry before reserving another attempt unless the operator has approved the exact match. The held run stays held. For a local candidate, review and land it yourself.
 

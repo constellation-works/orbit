@@ -45,12 +45,8 @@ impl MergeBaseEvidence {
         }
     }
 
-    pub(in crate::executor::automation::vcs) fn matches_base(
-        &self,
-        branch: &str,
-        commit: &str,
-    ) -> bool {
-        self.base == branch && self.tip.as_deref() == Some(commit)
+    pub(in crate::executor::automation::vcs) fn matches_base_branch(&self, branch: &str) -> bool {
+        self.base == branch
     }
 }
 
