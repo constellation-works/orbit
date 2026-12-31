@@ -10,6 +10,10 @@ use orbit_types::workflow::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::candidate::{SettlementStage, settlement_candidate};
 use super::land::{OpenDelivery, open_delivery_pull_request};
@@ -24,6 +28,20 @@ use crate::app::task::{
 use crate::runtime::Run;
 
 const EVENT: &str = "owner_delivery_approval";
+
+const CARD_CACHE_TTL: Duration = Duration::from_secs(120);
+
+const CARD_CACHE_LIMIT: usize = 128;
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct CardCacheKey {
+    repo_root: PathBuf,
+    task_id: String,
+    updated_at: DateTime<Utc>,
+    history_len: usize,
+    last_history_at: Option<DateTime<Utc>>,
+    rules_digest: String,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(super) struct Version {
@@ -89,6 +107,7 @@ impl Approval {
                 "head_sha": v.head, "approval_request": key,
             });
             rec(rt, &task.id, PR_COMPLETION_MUTATION_STARTED_EVENT, &intent)?;
+            evict_card(rt, &task.id);
             Ok(intent)
         })
     }
@@ -107,7 +126,9 @@ impl Approval {
             &self.version.task,
             OPERATOR_MERGE_REFUSED_EVENT,
             &intent,
-        )
+        )?;
+        evict_card(rt, &self.version.task);
+        Ok(())
     }
 
     pub(super) fn refused(&self, rt: &Run, mut intent: Value, msg: &str) -> Result<(), OrbitError> {
@@ -116,7 +137,9 @@ impl Approval {
         ended.not_sent = None;
         intent["owner_approval"] = json!(ended);
         let id = &self.version.task;
-        rec(rt, id, OPERATOR_MERGE_REFUSED_EVENT, &intent)
+        rec(rt, id, OPERATOR_MERGE_REFUSED_EVENT, &intent)?;
+        evict_card(rt, id);
+        Ok(())
     }
 
     fn remaining(&self, rt: &Run, task: &Task) -> Result<(), OrbitError> {
@@ -153,6 +176,14 @@ pub(super) fn pending(
 pub(crate) fn card(rt: &Run, id: &str) -> Option<Value> {
     let (task, hist) = load(rt, id).ok()?;
     let hold = current_completion_hold(task.status, &hist)?;
+    let key = cache_key(rt, &task, &hist);
+    let now = Instant::now();
+    if let Ok(guard) = card_cache().lock()
+        && let Some((at, value)) = guard.get(&key)
+        && now.saturating_duration_since(*at) < CARD_CACHE_TTL
+    {
+        return Some(value.clone());
+    }
     let read = || -> Result<Value, OrbitError> {
         let Some(a) = latest(&hist)? else {
             return Ok(json!({"version": observe(rt, &task, &hist)?}));
@@ -176,7 +207,12 @@ pub(crate) fn card(rt: &Run, id: &str) -> Option<Value> {
             }));
         }
         if merge_pending(rt, &task, &hist)? {
-            return Err(err("Waiting for confirmation of the merge request."));
+            return Ok(json!({
+                "version": a.version,
+                "uncertain": true,
+                "reason": "Waiting for confirmation of the merge request.",
+                "hold": hold,
+            }));
         }
         let reason = pending(rt, &task, &hist)
             .err()
@@ -184,7 +220,17 @@ pub(crate) fn card(rt: &Run, id: &str) -> Option<Value> {
             .or(a.not_sent);
         Ok(json!({"version": a.version, "approved": true, "reason": reason}))
     };
-    Some(read().unwrap_or_else(|e| json!({"reason": e.to_string(), "hold": hold})))
+    let value = read().unwrap_or_else(|e| json!({"reason": e.to_string(), "hold": hold}));
+    if let Ok(mut guard) = card_cache().lock() {
+        if guard.len() >= CARD_CACHE_LIMIT {
+            guard.retain(|_, (at, _)| now.saturating_duration_since(*at) < CARD_CACHE_TTL);
+            if guard.len() >= CARD_CACHE_LIMIT {
+                guard.clear();
+            }
+        }
+        guard.insert(key, (now, value.clone()));
+    }
+    Some(value)
 }
 
 pub(crate) fn decide(
@@ -239,8 +285,33 @@ pub(crate) fn decide(
             not_sent: None,
         });
         rec(rt, id, EVENT, &body)?;
+        evict_card(rt, id);
         Ok(body)
     })
+}
+
+fn card_cache() -> &'static Mutex<HashMap<CardCacheKey, (Instant, Value)>> {
+    static CACHE: OnceLock<Mutex<HashMap<CardCacheKey, (Instant, Value)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> CardCacheKey {
+    let rules_json = serde_json::to_vec(rt.base().completion_hold_rules()).unwrap_or_default();
+    CardCacheKey {
+        repo_root: rt.base().paths().repo_root.clone(),
+        task_id: task.id.clone(),
+        updated_at: task.updated_at,
+        history_len: hist.len(),
+        last_history_at: hist.last().map(|e| e.at),
+        rules_digest: blake3::hash(&rules_json).to_hex().to_string(),
+    }
+}
+
+fn evict_card(rt: &Run, task_id: &str) {
+    let root = &rt.base().paths().repo_root;
+    if let Ok(mut guard) = card_cache().lock() {
+        guard.retain(|k, _| !(k.task_id == task_id && k.repo_root == *root));
+    }
 }
 
 fn load(rt: &Run, id: &str) -> Result<(Task, Vec<TaskHistoryEntry>), OrbitError> {

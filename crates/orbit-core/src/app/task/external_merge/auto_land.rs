@@ -449,6 +449,15 @@ fn auto_land_one(
     );
     if let (Some(a), Some(intent)) = (&approval, intent) {
         match &outcome {
+            Ok(DeliveryMergeOutcome::BaseModified { reason }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!(
+                        "The base branch was modified before the merge ({reason}). Orbit will try again."
+                    ),
+                )?;
+            }
             Ok(DeliveryMergeOutcome::ForgeRefused { reason }) => {
                 a.refused(rt, intent, reason)?;
             }
@@ -562,6 +571,9 @@ fn auto_land_one(
             )?;
             Ok(None)
         }
+        // Base moved concurrently during the merge request; GitHub merged
+        // nothing, so the next pass tries again.
+        DeliveryMergeOutcome::BaseModified { .. } => Ok(None),
         // No merge request was sent: no stop or decision, so the failure
         // reaches the sweep warning and a later pass retries the same head.
         DeliveryMergeOutcome::NotSent { reason } => Err(merge_not_sent(number, reason)),

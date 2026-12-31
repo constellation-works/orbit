@@ -71,6 +71,7 @@ pub(super) use delivery::{
 pub use delivery::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
 pub use git::fetch_remote_base;
 pub(crate) use git::orbit_committer_identity;
+pub use operations::is_base_modified_refusal as is_base_modified_merge_refusal;
 pub use operations::process::{
     bind_completion_core_hold, completion_core_capacity_restored, shared_github_quota_reset,
 };

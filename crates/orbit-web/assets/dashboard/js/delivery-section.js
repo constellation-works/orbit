@@ -563,7 +563,8 @@ function earlierText(claim, state) {
 /// The section for a task's claims. `run(key, claim, args, onAnswer, button)`
 /// sends an owner decision; approval goes at once, the rest through a dialog.
 export function buildDeliverySection(claims, { capabilities, completion, hold, pullRequest, run, owner }) {
-  const current = owner || currentClaim(claims);
+  const activeOwner = owner?.has_card ? owner : null;
+  const current = activeOwner || currentClaim(claims);
   const settings = { completion, hold };
   const pressFor = (claim) => (key, button) => (key === "approve"
     ? run(key, claim, {}, () => {}, button)
@@ -575,8 +576,8 @@ export function buildDeliverySection(claims, { capabilities, completion, hold, p
   const attempt = el("div", { class: "delivery-attempt" }, [
     buildStateBlock(current, state, offers, { pullRequest, press: pressFor(current), told }),
     buildProgressStrip(deliverySteps(current, state), { className: "delivery-progress", label: "Delivery progress" }),
-    owner ? null : factLines(current),
-    owner ? null : technicalDetail(current, state),
+    activeOwner ? null : factLines(current),
+    activeOwner ? null : technicalDetail(current, state),
     buildFoot(current, state, offers, pressFor(current), told),
   ]);
   attempt.dataset.claimId = current.claim_id || "";

@@ -509,7 +509,8 @@ pub(super) fn land_waiting_delivery(
             || held
             || matches!(
                 outcome,
-                Ok(DeliveryMergeOutcome::ForgeRefused { .. }
+                Ok(DeliveryMergeOutcome::BaseModified { .. }
+                    | DeliveryMergeOutcome::ForgeRefused { .. }
                     | DeliveryMergeOutcome::NotSent { .. }
                     | DeliveryMergeOutcome::TargetBranchChanged { .. })
             )

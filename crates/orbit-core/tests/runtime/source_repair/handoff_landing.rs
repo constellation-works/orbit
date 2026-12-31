@@ -73,9 +73,11 @@ impl Forge {
             merged_checks: None,
             merged_list_reads: 0,
             check_reads: 0,
+            identity_reads: 0,
             coverage: None,
             lost_merge_reply: false,
             merge_quota_refusal: false,
+            merge_base_modified: false,
             merge_not_sent: None,
             advance_base_on_blocker_read: None,
             blocker_reads: 0,
@@ -125,7 +127,9 @@ impl TaskPrForge for Forge {
         _: u64,
     ) -> Result<Option<orbit_core::runtime::task_pr_forge::PullRequestIdentity>, OrbitError> {
         use orbit_core::runtime::task_pr_forge::PullRequestIdentity as Id;
-        Ok(self.state().pull.as_ref().map(|p| Id {
+        let mut state = self.state();
+        state.identity_reads += 1;
+        Ok(state.pull.as_ref().map(|p| Id {
             number: p.blockers.pull.number,
             url: "https://github.com/owner/repository/pull/17".into(),
             head_branch: p.blockers.pull.head_branch.clone(),
@@ -264,6 +268,16 @@ impl TaskPrForge for Forge {
                     reason: reason.clone(),
                 });
             }
+            if state.merge_base_modified {
+                state.sends += 1;
+                return Ok(PullRequestMergeOutcome::BaseModified {
+                    reason: concat!(
+                        "gh: Base branch was modified. ",
+                        "Review and try the merge again. (HTTP 405)",
+                    )
+                    .into(),
+                });
+            }
             state.sends += 1;
             if state.lost_merge_reply {
                 return Err(OrbitError::Execution("lost merge reply".into()));
@@ -300,9 +314,11 @@ struct ForgeState {
     merged_checks: Option<PullRequestBlockers>,
     merged_list_reads: usize,
     check_reads: usize,
+    identity_reads: usize,
     coverage: Option<(String, String)>,
     lost_merge_reply: bool,
     merge_quota_refusal: bool,
+    merge_base_modified: bool,
     merge_not_sent: Option<String>,
     advance_base_on_blocker_read: Option<(usize, String)>,
     blocker_reads: usize,

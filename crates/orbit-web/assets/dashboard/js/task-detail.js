@@ -36,7 +36,7 @@ export function taskRunsTabActive(task = { id: taskState.selectedTaskId }) {
 
 function needsDelivery(task, console) {
   if (!isOpenTask(task)) return false;
-  if (console.owner) return true;
+  if (console.owner?.has_card) return true;
   const claim = currentClaim(console.claims);
   if (!claim) return false;
   const { needs, kind } = deliveryState(claim, {
@@ -287,7 +287,7 @@ export function buildTaskDetail(task, context, drain = null) {
       return;
     }
     const claims = console?.claims || [];
-    holdRow.node.hidden = Boolean(console?.owner) || deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
+    holdRow.node.hidden = Boolean(console?.owner?.has_card) || deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
     const claim = currentClaim(claims);
     const openClaim = Boolean(claim && (claim.unsettled === true || (claim.phase === "handed_off" && claim.unsettled !== false)));
     holdRow.note.textContent = openClaim
@@ -481,7 +481,7 @@ export function buildTaskDetail(task, context, drain = null) {
       available: showsEditor("context_files"),
       content: showsEditor("context_files") ? el("div", { class: "field-block context-files-block" }, [editor("context_files", contextFilesEditSlot)]) : null,
     },
-    { name: "delivery", label: "Delivery", content: delivery, available: Boolean(known?.owner || known?.claims.length) },
+    { name: "delivery", label: "Delivery", content: delivery, available: Boolean(known?.owner?.has_card || known?.claims.length) },
     { name: "history", label: "History", count: history.count, content: history.node },
     { name: "runs", label: "Runs", count: taskRunCount(task), content: runs },
     {

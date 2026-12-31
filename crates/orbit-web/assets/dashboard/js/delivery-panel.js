@@ -121,7 +121,7 @@ export function buildDeliveryPanel(taskId, { onTaskChanged, onContent, onConsole
     lastConsole = console;
     container.replaceChildren();
     onConsole?.(console);
-    if (!console.claims.length && !console.owner) {
+    if (!console.claims.length && !console.owner?.has_card) {
       announce(false);
       return;
     }

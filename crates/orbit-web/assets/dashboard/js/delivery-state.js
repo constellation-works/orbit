@@ -213,6 +213,13 @@ function stoppedLanding(claim, evidence, hold) {
 /// `landing` is how the strip's landing step reads. `completion` is the owner's
 /// `distributed_completion` setting and `hold` the task's completion hold.
 export function deliveryState(claim, { completion = null, hold = null } = {}) {
+  if (claim.owner?.uncertain) {
+    return {
+      kind: "uncertain", tone: "danger", needs: "person",
+      title: ["Merge of ", SUBJECT, " not confirmed"],
+      why: [claim.owner.reason], landing: "active",
+    };
+  }
   if (claim.owner?.refused) {
     return {
       kind: "stopped", tone: "danger", needs: "person",

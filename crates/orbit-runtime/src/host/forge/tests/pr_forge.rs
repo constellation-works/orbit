@@ -213,6 +213,24 @@ fn merge_permission_refusal_stays_refused() {
         }
         other => panic!("{other:?}"),
     }
+    let base_mod = merge_with_fake_gh(
+        scratch.path(),
+        "gh: Base branch was modified. Review and try the merge again. (HTTP 405)",
+    )
+    .expect("base-modified is a typed outcome");
+    assert!(
+        matches!(base_mod, PullRequestMergeOutcome::BaseModified { .. }),
+        "{base_mod:?}"
+    );
+    let other_405 = merge_with_fake_gh(
+        scratch.path(),
+        "gh: Required status check is expected. (HTTP 405)",
+    )
+    .expect("other 405 stays refused");
+    assert!(
+        matches!(other_405, PullRequestMergeOutcome::Refused { .. }),
+        "{other_405:?}"
+    );
 }
 
 /// Run `read` on a forge whose fake `gh` answers the base ref's GraphQL query

@@ -92,9 +92,14 @@ shown hold, and records the base commit it was built on.
 It survives a moved base branch. Required checks, review, conflicts, open
 decisions, task holds, every other match (checked against the change since the
 recorded base commit) and the final base read before sending still apply, and
-Orbit never updates the approved branch. A changed head or base branch name
-needs a new approval. You can withdraw approval in **Delivery** until Orbit
-sends the merge request.
+Orbit never updates the approved branch.
+
+Before sending, Orbit reads the task again (tags, type, complexity, open
+decisions and task holds) against the `completion.hold` rules loaded when the
+attempt (or owner sweep pass) started; a rule changed while a landing attempt
+waits for checks counts only from the next attempt. A changed head or base
+branch name needs a new approval. You can withdraw approval in **Delivery**
+until Orbit sends the merge request.
 
 The owner sweep picks up approved owner deliveries across restarts, keeps the
 approval usable when a merge is provably not sent or the final base read sees a

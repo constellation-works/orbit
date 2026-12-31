@@ -385,6 +385,61 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
         land(&f);
         assert_eq!(forge.merges(), 0);
     });
+
+    // 6. GitHub 'Base branch was modified' (BaseModified) keeps the approval usable,
+    // and the next sweep merges once.
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-base-mod", false).unwrap();
+        forge.state().merge_base_modified = true;
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 1));
+        let c = card(&f);
+        assert_eq!(c["approved"], json!(true), "{c}");
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("Base branch was modified") && !msg.contains("confirmation"),
+            "{c}"
+        );
+        forge.state().merge_base_modified = false;
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (1, 2));
+        assert_status(&f, TaskStatus::Done, "merged after base modified");
+    });
+
+    // 7. card() caches forge reads for a short TTL while press and sweep always read fresh.
+    with_fixture(false, false, |f, forge, v| {
+        // with_fixture already called card(&f) once, populating the short-TTL cache.
+        let before = forge.state().identity_reads;
+        assert!(before >= 1, "initial card read must have hit the forge");
+        let first = card(&f);
+        let second = card(&f);
+        assert_eq!(first, second);
+        assert_eq!(
+            forge.state().identity_reads,
+            before,
+            "repeated card reads within TTL must not hit the forge again"
+        );
+        forge.set_head(&"b".repeat(40));
+        assert!(
+            press(&f, &v, "press-reads-fresh", false).is_err(),
+            "press must always read the forge fresh"
+        );
+        assert!(
+            forge.state().identity_reads > before,
+            "press must read the forge fresh"
+        );
+        forge.set_head(&f.head);
+        press(&f, &v, "press-valid", false).unwrap();
+        let before_land = forge.state().identity_reads;
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert!(
+            forge.state().identity_reads > before_land,
+            "sweep must always read the forge fresh"
+        );
+        assert_eq!(forge.merges(), 1);
+    });
 }
 
 fn refuses_agent_resident_managed_run_and_retry_reason() {

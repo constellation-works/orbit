@@ -98,6 +98,7 @@ pub use executor::automation::vcs::candidate::claim::{
     observe_published_candidate, verify_handoff_pull_request_head,
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
+pub use executor::automation::vcs::is_base_modified_merge_refusal;
 pub use executor::automation::vcs::is_mutating_private_vcs_operation;
 pub use executor::automation::vcs::pr;
 pub use executor::automation::vcs::review_gate;

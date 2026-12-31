@@ -46,6 +46,7 @@ pub(crate) use identifier::{
     PR_UPDATE_BRANCH, PR_VIEW, PUSH, is_mutating_operation,
 };
 pub(super) use pr::PR_LIST_OPEN_LIMIT;
+pub use pr::is_base_modified_refusal;
 pub(super) use process::{
     GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY, carry_class, is_transient,
 };

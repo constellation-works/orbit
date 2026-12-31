@@ -225,6 +225,12 @@ pub enum PullRequestMergeOutcome {
         /// The reason the request could not be sent.
         reason: String,
     },
+    /// The forge refused it because the base branch moved concurrently;
+    /// nothing merged, and a later attempt may try again.
+    BaseModified {
+        /// The forge's own reason.
+        reason: String,
+    },
     /// The forge refused it, so nothing merged: branch protection, a moved
     /// head, a method the repository forbids or a caller it does not permit.
     Refused {

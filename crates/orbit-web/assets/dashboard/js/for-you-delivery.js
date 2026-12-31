@@ -147,38 +147,48 @@ function awaitedText(read) {
 export function mergeCard(item, redraw) {
   const { pr_number: number } = item.refs;
   const url = pullRequestPage(item);
+  let ownerNote = "";
   if (item.refs.task_id) {
     const read = readDelivery(item, redraw);
     if (read.busy) return { pending: "Reading the held version…", choices: [] };
     const owner = read.value?.owner;
-    if (owner?.owner.refused || owner?.owner.withdrawn || owner?.owner.reason || owner?.hold_approved) {
+    if (owner?.has_card && (owner.owner.refused || owner.owner.withdrawn || owner.owner.uncertain || owner.owner.reason || owner.hold_approved)) {
       const openUrl = url || (isHttpUrl(owner.owner.version?.url) ? owner.owner.version.url : "");
       const prNum = number || owner.owner.version?.number;
-      const open = prNum && openUrl && (owner.owner.refused || owner.owner.withdrawn)
-        ? [{ id: "open", label: `Open #${prNum}`, href: openUrl, does: REVIEW_AND_MERGE }]
+      const open = prNum && openUrl && (owner.owner.refused || owner.owner.withdrawn || owner.owner.uncertain || owner.owner.reason)
+        ? [{
+          id: "open",
+          label: `Open #${prNum}`,
+          href: openUrl,
+          does: owner.owner.refused || owner.owner.withdrawn ? REVIEW_AND_MERGE : "Review this version.",
+        }]
         : [];
       return { why: [[owner.owner.reason || "Orbit is merging this version."]], choices: open };
     }
-    const claim = owner || currentClaim(read.value?.claims);
-    const matched = owner ? !item.refs.claim_id && (!url || owner.owner.version?.url === url) : claim?.claim_id === item.refs.claim_id;
-    if (claim && matched && number && String(claim.held_pull_request?.number) === String(number) &&
-        claim.held_pull_request.hold.run_id === item.refs.run_id) {
-      const card = approvalCard(item, redraw, claim);
-      const checked = checkedText(claim.handoff);
-      card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], ...(checked ? [[checked]] : [])];
-      if (url) card.choices.splice(1, 0, { id: "open", label: `Open #${number}`, href: url, does: "Review this version." });
-      return card;
+    if (owner && !owner.has_card) {
+      ownerNote = owner.owner.reason || "";
+    } else {
+      const claim = owner || currentClaim(read.value?.claims);
+      const matched = owner ? !item.refs.claim_id && (!url || owner.owner.version?.url === url) : claim?.claim_id === item.refs.claim_id;
+      if (claim && matched && number && String(claim.held_pull_request?.number) === String(number) &&
+          claim.held_pull_request.hold.run_id === item.refs.run_id) {
+        const card = approvalCard(item, redraw, claim);
+        const checked = checkedText(claim.handoff);
+        card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], ...(checked ? [[checked]] : [])];
+        if (url) card.choices.splice(1, 0, { id: "open", label: `Open #${number}`, href: url, does: "Review this version." });
+        return card;
+      }
+      if (claim?.claim_id === item.refs.claim_id && claim.remaining_hold) {
+        return { why: [ruleParts({ detail: claim.remaining_hold })], choices: [] };
+      }
+      if (claim?.claim_id === item.refs.claim_id && claim.hold_approved) {
+        const status = deliveryState(claim);
+        const reason = status.kind === "landing" ? "Orbit is merging this version." : status.next || "Check the landing in Delivery.";
+        const detail = status.why?.map((part) => part?.mono || part).join("");
+        return { why: [[detail || reason]], choices: [] };
+      }
+      if (item.refs.claim_id || owner || read.failure) return { why: [[read.failure || "Check the current landing in Delivery."]], choices: [] };
     }
-    if (claim?.claim_id === item.refs.claim_id && claim.remaining_hold) {
-      return { why: [ruleParts({ detail: claim.remaining_hold })], choices: [] };
-    }
-    if (claim?.claim_id === item.refs.claim_id && claim.hold_approved) {
-      const status = deliveryState(claim);
-      const reason = status.kind === "landing" ? "Orbit is merging this version." : status.next || "Check the landing in Delivery.";
-      const detail = status.why?.map((part) => part?.mono || part).join("");
-      return { why: [[detail || reason]], choices: [] };
-    }
-    if (item.refs.claim_id || owner || read.failure) return { why: [[read.failure || "Check the current landing in Delivery."]], choices: [] };
   }
   const checked = number
     ? awaitedText(readOnce(item, itemEndpoint(item, `/api/tasks/${encodeURIComponent(item.refs.task_id)}/awaited-approval`), redraw))
@@ -192,7 +202,10 @@ export function mergeCard(item, redraw) {
       undo: { state: "no", sentence: "A merge cannot be undone." },
     }
     : null;
-  return { why: [[...ruleParts(item), checked && ` ${checked}`].filter(Boolean)], choices: [open, sendBackChoice(item)].filter(Boolean) };
+  return {
+    why: [[...ruleParts(item), checked && ` ${checked}`].filter(Boolean), ...(ownerNote ? [[ownerNote]] : [])],
+    choices: [open, sendBackChoice(item)].filter(Boolean),
+  };
 }
 
 /// A merged change whose task is still open: what stands against closing it, and
