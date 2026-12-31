@@ -17,6 +17,8 @@
   color: var(--fg);
   font: var(--text-md)/1.5 var(--font-sans);
 }
+#for-you-panel:has(> #for-you-body > .for-you-triage) { overflow: clip; }
+#for-you-body:has(> .for-you-triage) { overflow: clip; }
 /* A read replaces every waiting time; washing them all would say nothing. */
 .for-you-body :is(.data-new, .data-changed) { animation: none; }
 .for-you-body p { margin: 0; }
@@ -34,6 +36,7 @@
   gap: var(--space-8);
   padding: var(--space-12);
 }
+.for-you-triage.has-detail > .attention-queue { border-right: 1px solid var(--border); }
 .for-you-step {
   min-width: 0;
   overflow: clip;
@@ -169,10 +172,10 @@
 .for-you-meta .mono, .for-you-step .attention-age { font-size: var(--text-xs); white-space: nowrap; }
 
 .for-you-detail {
-  align-self: stretch;
   min-height: 320px;
   padding: var(--space-16) var(--space-20) var(--space-20);
   background: var(--bg-elev);
+  border-left: 0;
   border-end-end-radius: var(--radius);
   border-start-end-radius: var(--radius);
   container: for-you-answer / inline-size;
@@ -234,8 +237,21 @@
 .for-you-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .for-you-pick > a { flex: none; color: var(--accent); text-decoration: none; }
 .for-you-pick > a:hover { text-decoration: underline; }
-.for-you-choices.for-you-act-choices { display: flex; flex-wrap: wrap; }
-.for-you-act-choices > .for-you-choice { flex: 1 1 8rem; }
+.for-you-choices.for-you-act-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-10);
+  padding-top: var(--space-12);
+}
+.for-you-act-choices > .for-you-choice {
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: stretch;
+  padding: 0;
+  border-bottom: 0;
+}
+.for-you-act-choices > .for-you-choice > .delivery-button { width: 100%; }
 .for-you-act-choices .for-you-choice:has(.for-you-ask) { flex-basis: 100%; }
 .for-you-picks + .for-you-choices { border-top: 0; }
 
@@ -266,7 +282,15 @@
   overflow-wrap: anywhere;
 }
 /* The way on stands beside the line, or under it where there is no room. */
-.for-you-told:has(> .for-you-link) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-16); }
+.for-you-told:has(> .for-you-link),
+.for-you-told:has(> .for-you-told-acts) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-16);
+}
+.for-you-told-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .for-you-told > .for-you-causes { flex: 1 0 100%; }
 .for-you-told b { color: var(--fg-strong); font-weight: 600; }
 .for-you-link { padding: var(--space-4) 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: none; cursor: pointer; }
@@ -311,6 +335,7 @@
 @container for-you-answer (max-width: 480px) {
   .for-you-choices { grid-template-columns: minmax(0, 1fr); }
   .for-you-choice > .delivery-button { justify-self: start; width: auto; }
+  .for-you-act-choices > .for-you-choice > .delivery-button { width: 100%; }
   .for-you-body .delivery-button { min-height: 44px; }
   .for-you-pick { min-height: 44px; }
   .for-you-link { display: inline-flex; align-items: center; min-height: 44px; }

@@ -64,7 +64,7 @@ import {
 import { answering, cardBody, forgetCards } from './for-you-cards.js';
 import { bodyCoversIncidents, restNode } from './for-you-closing.js';
 import { forgetGroup, groupBody, startingGroup, startsInAList, startStepSentence } from './for-you-group.js';
-import { drawQueue, focusQueueRow, newQueueFrame, oldQueueRow, onQueueLayoutChange, rowKind, stepKind } from './for-you-layout.js';
+import { drawQueue, focusQueueRow, isNarrowQueue, newQueueFrame, oldQueueRow, onQueueLayoutChange, rowKind, stepKind } from './for-you-layout.js';
 import { closedAnswerStatus, forYouSentence, forYouStepSentence, plural, stopsWork } from './for-you-words.js';
 
 const $ = (id) => document.getElementById(id);
@@ -126,7 +126,18 @@ function toldNode() {
     lead = linkButton(action.label, () => { void takeBack(told); });
     lead.disabled = Boolean(told.busy);
   }
-  const node = lineNode("for-you-told", { ...told, role: told.tone === "bad" ? "alert" : "status" }, lead);
+  const dismiss = told.tone === "neutral"
+    ? linkButton("Dismiss", () => {
+      told = null;
+      redraws += 1;
+      renderForYou();
+    })
+    : null;
+  const actions = [lead, dismiss].filter(Boolean);
+  const controls = actions.length > 1
+    ? el("span", { class: "for-you-told-acts" }, actions)
+    : actions[0] || null;
+  const node = lineNode("for-you-told", { ...told, role: told.tone === "bad" ? "alert" : "status" }, controls);
   node.dataset.hash = JSON.stringify([told.head, told.text, told.tone, told.busy]);
   return node;
 }
@@ -676,13 +687,18 @@ function stepTitle(step) {
 function selectedCard(step, key) {
   const entry = step.entries.find((candidate) => candidate.key === key);
   const batch = entry == null && step.batch;
+  const narrow = isNarrowQueue();
   const title = batch ? stepTitle(step) : forYouSentence(entry.lead, entry.hosts);
   const [, kindLabel] = batch ? stepKind(step) : rowKind(entry.lead);
-  const taskId = !batch && entry.lead.kind !== "act_open" && entry.lead.kind !== "act_failed"
-    ? entry.lead.refs?.task_id : null;
-  const isActCard = !batch && entry.lead.kind === "act_open";
-  const content = batch ? groupBody(step.entries.map(({ lead }) => lead), groupHooks) : [
-    ...cardBody(entry.lead, withLink(entry.lead), itemHooksFor(entry.lead)),
+  const taskId = batch ? null
+    : entry.lead.kind === "act_open" ? (entry.lead.detail?.target_task?.id || null)
+    : entry.lead.kind === "act_failed" ? null
+    : (entry.lead.refs?.task_id || null);
+  const content = batch ? [
+    el("h3", { class: "for-you-detail-title", text: title }),
+    ...groupBody(step.entries.map(({ lead }) => lead), groupHooks),
+  ] : [
+    ...cardBody(entry.lead, withLink(entry.lead), itemHooksFor(entry.lead), { heading: title }),
     ...entry.others.map((item) => el("section", { class: "for-you-also" }, [
       el("h3", { class: "for-you-sentence", text: forYouSentence(item) }),
       ...cardBody(item, withLink(item), itemHooksFor(item)),
@@ -690,16 +706,15 @@ function selectedCard(step, key) {
   ];
   const node = el("section", { class: "for-you-card", tabindex: "-1", "aria-label": title }, [
     el("header", { class: "attention-detail-head for-you-detail-head" }, [
-      el("span", { class: "for-you-kind", text: kindLabel }),
-      taskId ? el("span", { class: "attention-ref mono", text: taskId }) : null,
+      narrow ? null : el("span", { class: "for-you-kind", text: kindLabel }),
+      narrow || !taskId ? null : el("span", { class: "attention-ref mono", text: taskId }),
       escCloseButton("Close this request (Esc)", { onClick: closeSelection }),
     ]),
-    isActCard ? null : el("h3", { class: "for-you-detail-title", text: title }),
     ...content,
   ]);
   const items = batch ? step.entries.map(({ lead }) => lead) : entry.items;
   node.dataset.key = batch ? `batch-card:${step.key}` : `entry-card:${key}`;
-  node.dataset.hash = JSON.stringify([items, redraws, items.some(isNextPressActive)]);
+  node.dataset.hash = JSON.stringify([items, redraws, items.some(isNextPressActive), narrow]);
   return node;
 }
 
@@ -842,12 +857,11 @@ function emptyNode(read, gaps) {
   ]);
 }
 
-function renderForYouCount(entries, steps = 0, { partly = false, old = false } = {}) {
+function renderForYouCount(entries, _steps = 0, { partly = false, old = false } = {}) {
   const n = entries ? entries.length : 0;
   const count = $("for-you-count");
   if (count) {
-    const things = `${plural(n, "thing")} ${n === 1 ? "needs" : "need"} you`;
-    count.textContent = n && !old ? `${things}${steps < n ? `, in ${plural(steps, "step")}` : ""}${partly ? ", maybe more" : ""}` : "";
+    count.textContent = n && !old ? `${n} waiting${partly ? ", maybe more" : ""}` : "";
   }
   const rail = $("rail-count-for-you");
   if (!rail) return;

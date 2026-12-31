@@ -7,6 +7,10 @@ import { forYouSentence, spanText, stopsWork, waitedSeconds } from './for-you-wo
 
 const NARROW_LAYOUT = window.matchMedia("(max-width: 900px)");
 
+export function isNarrowQueue() {
+  return NARROW_LAYOUT.matches;
+}
+
 export function rowKind(item) {
   if (["blocked", "claim_stale", "review_delivery_stalled", "delivery_stale_base", "act_failed"].includes(item.kind) ||
       item.detail?.gate === "block_triage" || stopsWork(item)) return ["stopped", "Stops work"];
@@ -17,6 +21,9 @@ export function rowKind(item) {
   if (item.detail?.listed_start || ["proposed_approval", "pilot_admission"].includes(item.detail?.gate)) {
     return ["proposal", "Proposal"];
   }
+  if (item.kind === "notice_open") return ["decision", "Notice"];
+  if (item.kind === "pilot_hold") return ["decision", "Held"];
+  if (item.kind === "host_unhealthy") return ["decision", "Host"];
   return ["decision", "Decision"];
 }
 
@@ -28,17 +35,26 @@ export function stepKind(step) {
 function rowWords({ lead, hosts }, asOf = null) {
   const [kind, label] = rowKind(lead);
   const host = lead.kind === "host_unhealthy";
+  const isActOpen = lead.kind === "act_open";
+  const actTarget = isActOpen ? lead.detail?.target_task : null;
+  const actQuestion = isActOpen ? String(lead.detail?.question || "").trim() : "";
   const place = host ? lead.host?.name : lead.workspace?.name || lead.workspace?.id;
-  const task = lead.kind === "act_open" || lead.kind === "act_failed" ? null : lead.refs?.task_id;
-  const subject = task && lead.task?.title ? attentionSubject({ task: lead.task }) : attentionSubject(lead);
+  const task = isActOpen
+    ? (actTarget?.id || null)
+    : lead.kind === "act_failed" ? null : lead.refs?.task_id;
+  const actTitle = actTarget?.title ? attentionSubject({ task: actTarget }).title : "";
+  const subject = isActOpen
+    ? { title: actTitle || actQuestion }
+    : task && lead.task?.title ? attentionSubject({ task: lead.task }) : attentionSubject(lead);
   const title = subject.title || forYouSentence(lead, hosts);
+  const sub = isActOpen && actTitle && actQuestion ? actQuestion : "";
   const waited = waitedSeconds(lead, asOf ?? Date.now());
   const since = lead.since ? new Date(lead.since) : null;
   const age = host && since ? `since ${formatClock(since, { seconds: false, zone: false })}`
     : waited === null ? "" : spanText(waited);
   const left = lead.expires_at ? Date.parse(lead.expires_at) - Date.now() : Infinity;
   return {
-    kind, label, task, title, place, age,
+    kind, label, task, title, place: [place, sub].filter(Boolean).join(" · "), age,
     ageTitle: since ? `Since ${formatDateTime(since)}` : null,
     idle: host && lead.detail?.sign_in_needed === true && !stopsWork(lead) ? "Nothing waits for it yet" : "",
     closes: asOf === null && left < 86_400_000 ? `Closes ${relativeTime(lead.expires_at)}` : "",

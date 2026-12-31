@@ -537,7 +537,7 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     }
 
     let fixture = Fixture::new();
-    let (_holder, _target, request_id) = raised_act_request(&fixture);
+    let (_holder, target, request_id) = raised_act_request(&fixture);
 
     // Default `orbit attention` lists the open act request as `act_open` with its request id.
     let attention_bytes = fixture
@@ -560,6 +560,12 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
     assert_eq!(item["refs"]["decision_id"], request_id, "{item}");
     assert_eq!(item["detail"]["gate"], "act_request", "{item}");
     assert_eq!(item["detail"]["act_count"], 1, "{item}");
+    assert_eq!(item["detail"]["question"], "Reject this task?", "{item}");
+    assert_eq!(item["detail"]["target_task"]["id"], target, "{item}");
+    assert_eq!(
+        item["detail"]["target_task"]["title"], "Design part one",
+        "{item}"
+    );
     assert_eq!(item["severity"], "high", "{item}");
     assert_eq!(item["next"]["tool"], "orbit.decision", "{item}");
     assert_eq!(item["next"]["input"]["action"], "show", "{item}");
