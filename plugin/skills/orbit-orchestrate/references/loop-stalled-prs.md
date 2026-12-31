@@ -3,6 +3,7 @@
 ## Contents
 
 - [Reconcile stalled pull requests](#reconcile-stalled-pull-requests)
+- [Green checks held by a completion hold](#green-checks-held-by-a-completion-hold)
 - [Refresh a held or review pull request](#refresh-a-held-or-review-pull-request)
 
 ## Reconcile stalled pull requests
@@ -113,6 +114,8 @@ Report the PR number, URL and head, the task's `completion_hold` rule, the match
 - **Default:** merge the open PR, or land the local candidate, then run `orbit task update <task-id> --approve`.
 - **Held claimed leaf** (an owner landing under `workflow.distributed_completion = "done"`, run `held` with `delivery_completion_held`): `--approve` is refused while its `handed_off` claim is open. For a follower’s held pull request, choose **Approve and merge** in **Delivery** or **For you**; Orbit merges it once the required checks pass.
 - **After a merge by hand:** run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry.
+
+Retrying re-evaluates `completion.hold` and holds again until the candidate or rules change, unless the operator has approved the exact match.
 
 Approval and recovery to `done` are refused until something landed, so merge or land first. Once the merge is verified, a recorded completion hold or matching rule does not refuse `settle-merged`: it is recorded as `merged_past_hold`, with no such record when the handoff is operator-approved. An open operator decision does refuse it, even when the report owes nothing and even when the handoff is operator-approved, until the decision is answered. Agents neither merge, approve nor recover a claim.
 
