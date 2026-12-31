@@ -108,6 +108,10 @@ fn actor_backfills_stamp_the_map_and_preserve_roles_and_current_rows() {
     }
     let labels = [
         " HUMAN ",
+        "human:daniel",
+        "HUMAN:Daniel",
+        "human:",
+        "dashboard",
         "admin",
         "hook",
         "unverified",
@@ -194,6 +198,87 @@ fn actor_backfills_stamp_the_map_and_preserve_roles_and_current_rows() {
                 "already-stamped actor rows are untouched"
             );
         }
+    }
+}
+
+/// Rows stamped by alias map v4 recorded `human:<user>` and `dashboard` as
+/// agents with the label as the model. Reopening a store that owes only the
+/// v124 migration re-derives them as human with no model, and the per-actor
+/// aggregate reports them under the human kind.
+#[test]
+fn alias_v5_migration_rederives_v4_human_and_dashboard_rows() {
+    if !migration_freeze_isolated("alias_v5_migration_rederives_v4_human_and_dashboard_rows") {
+        return;
+    }
+    assert_eq!(ACTOR_ALIAS_MAP_VERSION, 5);
+    let path = std::env::current_dir()
+        .unwrap()
+        .join("actors-v5.sqlite");
+    drop(Store::open(&path).unwrap());
+    let conn = Connection::open(&path).unwrap();
+    rewind(&conn, 124);
+    for (execution_id, role) in [("v4-human", "human:daniel"), ("v4-dashboard", "dashboard")] {
+        conn.execute(
+            "INSERT INTO audit_events (execution_id, timestamp, command, role, status,
+             exit_code, duration_ms, working_directory, pid, actor_kind, actor_id,
+             actor_model, actor_alias_version)
+             VALUES (?1, '2026-01-01', 'tool', ?2, 'success', 0, 0, '.', 1,
+                     'agent', ?2, ?2, 4)",
+            rusqlite::params![execution_id, role],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    let store = Store::open(&path).unwrap();
+    let conn = Connection::open(&path).unwrap();
+    for (execution_id, role) in [("v4-human", "human:daniel"), ("v4-dashboard", "dashboard")] {
+        let actual = conn
+            .query_row(
+                "SELECT role, actor_kind, actor_id, actor_model, actor_alias_version
+                 FROM audit_events WHERE execution_id = ?1",
+                [execution_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, u32>(4)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            actual,
+            (
+                role.to_string(),
+                "human".to_string(),
+                canonical_actor_for_role_label(role).id,
+                None,
+                ACTOR_ALIAS_MAP_VERSION
+            ),
+            "v124 re-derives the v4-stamped {role} row without rewriting its role"
+        );
+    }
+    drop(conn);
+
+    let since = "2025-01-01T00:00:00Z".parse().unwrap();
+    let aggregates = store
+        .read()
+        .unwrap()
+        .audit_event()
+        .aggregates_by_actor(&since)
+        .unwrap();
+    for actor in ["human:daniel", "dashboard"] {
+        let entry = aggregates
+            .iter()
+            .find(|entry| entry.actor == actor)
+            .unwrap_or_else(|| panic!("aggregate for {actor} is present"));
+        assert_eq!(entry.kind, "human", "{actor} aggregates as human");
+        assert_eq!(entry.vendor, None);
+        assert_eq!(entry.family, None);
+        assert_eq!(entry.total, 1);
     }
 }
 

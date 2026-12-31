@@ -914,6 +914,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0123".to_string(),
                 "routine_pass_spans".to_string()
             ),
+            (
+                "migration.v0124".to_string(),
+                "audit_actor_alias_v5".to_string()
+            ),
         ]
     );
 }

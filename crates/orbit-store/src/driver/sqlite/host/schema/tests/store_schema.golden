@@ -720,3 +720,5 @@ v123 routine_pass_spans
 + ["index","idx_routine_pass_spans_last","routine_pass_spans","CREATE INDEX idx_routine_pass_spans_last\n            ON routine_pass_spans(last_at)"]
 + ["table","routine_pass_spans","routine_pass_spans","CREATE TABLE routine_pass_spans (\n                id INTEGER PRIMARY KEY AUTOINCREMENT,\n                first_at TEXT NOT NULL,\n                last_at TEXT NOT NULL,\n                off_routines TEXT NOT NULL,\n                unloaded_workspaces TEXT NOT NULL\n            )"]
 
+v124 audit_actor_alias_v5
+
