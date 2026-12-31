@@ -416,11 +416,26 @@ impl GithubQuotaStore {
             entry.roll_window(now);
             entry.refused.bump(caller);
         });
-        if let Err(error) = counted
-            && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
-        {
-            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
-                "GitHub quota record unavailable; refusal not counted");
+        if let Err(error) = counted {
+            self.note_update_failure(
+                account,
+                &error,
+                "GitHub quota record unavailable; refusal not counted",
+            );
+        }
+    }
+
+    /// Classify an `update` failure against `account`'s record: when the file
+    /// itself cannot be read or parsed as JSON, record the unreadable notice so
+    /// a later fallback read does not inherit the unwritable notice.
+    fn note_update_failure(&self, account: &str, error: &io::Error, unwritable_message: &str) {
+        if let Err(read_error) = Self::load(&self.record_path(account)) {
+            if note_record_problem(&self.directory, RECORD_UNREADABLE_NOTICE) {
+                tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %read_error,
+                    "GitHub quota record unreadable; preserving record and skipping update");
+            }
+        } else if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
+            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error, "{unwritable_message}");
         }
     }
 
@@ -465,10 +480,11 @@ impl GithubQuotaStore {
         }) {
             Ok(claim) => claim,
             Err(error) => {
-                if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
-                    tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
-                        "GitHub quota record unavailable; skipping refresh claim");
-                }
+                self.note_update_failure(
+                    account,
+                    &error,
+                    "GitHub quota record unavailable; skipping refresh claim",
+                );
                 return;
             }
         };
@@ -483,17 +499,24 @@ impl GithubQuotaStore {
             if clipped {
                 if let Err(stage_error) =
                     self.stage_clipped_release(account, claim_generation, previous_claim)
-                    && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
                 {
-                    tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %stage_error,
-                        lock_error = %error,
-                        "GitHub quota record unavailable; clipped refresh claim release not persisted");
+                    if let Err(read_error) = Self::load(&self.record_path(account)) {
+                        if note_record_problem(&self.directory, RECORD_UNREADABLE_NOTICE) {
+                            tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %read_error,
+                                "GitHub quota record unreadable; preserving record and skipping clipped refresh claim release");
+                        }
+                    } else if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
+                        tracing::warn!(target: RECORD_PROBLEM_TARGET, error = %stage_error,
+                            lock_error = %error,
+                            "GitHub quota record unavailable; clipped refresh claim release not persisted");
+                    }
                 }
             } else {
-                if note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE) {
-                    tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
-                        "GitHub quota record unavailable; refresh answer not persisted");
-                }
+                self.note_update_failure(
+                    account,
+                    &error,
+                    "GitHub quota record unavailable; refresh answer not persisted",
+                );
             }
         }
     }
@@ -562,10 +585,12 @@ impl GithubQuotaStore {
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }
-        }) && note_record_problem(&self.directory, RECORD_UNWRITABLE_NOTICE)
-        {
-            tracing::warn!(target: RECORD_PROBLEM_TARGET, %error,
-                "GitHub quota record unavailable; throttle hold not persisted");
+        }) {
+            self.note_update_failure(
+                account,
+                &error,
+                "GitHub quota record unavailable; throttle hold not persisted",
+            );
         }
     }
 

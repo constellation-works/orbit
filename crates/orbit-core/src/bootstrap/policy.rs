@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
 use orbit_store::{FileStore, PolicyDefDirs};
 use orbit_types::policy::{
-    DEFAULT_POLICY_NAME, PolicyDef, PolicyTimestamp, RuleOverlap, modify_deny_overlaps_exception,
-    normalize_policy_rule,
+    DEFAULT_POLICY_NAME, PolicyDef, PolicyTimestamp, RuleOverlap, STOCK_DOTENV_SIDECAR_ANNOTATION,
+    modify_deny_overlaps_exception, normalize_policy_rule,
 };
 use orbit_types::resource::ResourceKind;
 use std::time::SystemTime;
@@ -75,7 +75,19 @@ fn seed_in(
                 }
                 warnings.extend(policy_warnings);
                 if let Some(merged) = merged {
-                    store.put_preserving_metadata(&merged)?;
+                    // A merge rewrite strips YAML comments (and empty
+                    // `annotations: {}`), which could otherwise let a second
+                    // run mistake a non-stock policy for an exact older stock
+                    // default and turn on `orbit.stock-dotenv-sidecars`.
+                    let fallback_annotations = if shipped.skip_rustdoc_env_pages
+                        && !merged.skip_rustdoc_env_pages
+                        && !exact_older_stock
+                    {
+                        &[(STOCK_DOTENV_SIDECAR_ANNOTATION, "0")][..]
+                    } else {
+                        &[]
+                    };
+                    store.put_preserving_metadata(&merged, fallback_annotations)?;
                     refreshed += 1;
                 }
             }

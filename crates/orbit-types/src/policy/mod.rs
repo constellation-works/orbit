@@ -19,8 +19,8 @@ pub use glob::{
 };
 pub use policy_def::{
     DEFAULT_POLICY_NAME, FsCheckResult, FsOperation, FsProfile, PolicyDef, ResolvedFsProfile,
-    RuleOverlap, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope, modify_deny_overlaps_exception,
-    normalize_policy_rule,
+    RuleOverlap, STOCK_DOTENV_SIDECAR_ANNOTATION, UNRESTRICTED_FS_PROFILE, WorkspaceWriteScope,
+    modify_deny_overlaps_exception, normalize_policy_rule,
 };
 pub use role::Role;
 pub use timestamp::PolicyTimestamp;

@@ -60,8 +60,14 @@ impl<'a, 'tx> PolicyDefRepository<'a, FileTx<'tx, PolicyDefDirs>> {
 
     /// Write `def` to the primary directory while keeping `metadata.labels` and
     /// `metadata.annotations` from the existing file on disk (without
-    /// overriding annotations that `def.to_resource` itself sets).
-    pub fn put_preserving_metadata(&self, def: &PolicyDef) -> Result<(), OrbitError> {
+    /// overriding annotations that `def.to_resource` itself sets). Any entry in
+    /// `fallback_annotations` is inserted only when neither `def.to_resource`
+    /// nor the existing file sets that key.
+    pub fn put_preserving_metadata(
+        &self,
+        def: &PolicyDef,
+        fallback_annotations: &[(&str, &str)],
+    ) -> Result<(), OrbitError> {
         let dir = &self.dirs.primary;
         def.validate()?;
         let path = dir.path(&def.name)?;
@@ -74,6 +80,13 @@ impl<'a, 'tx> PolicyDefRepository<'a, FileTx<'tx, PolicyDefDirs>> {
             for (key, value) in existing.metadata.annotations {
                 resource.metadata.annotations.entry(key).or_insert(value);
             }
+        }
+        for (key, value) in fallback_annotations {
+            resource
+                .metadata
+                .annotations
+                .entry((*key).to_string())
+                .or_insert_with(|| (*value).to_string());
         }
         write_yaml_atomic_with(&path, &resource, |e| {
             OrbitError::InvalidInput(format!("failed to serialize policy {}: {e}", def.name))
