@@ -68,7 +68,7 @@ The shipped `**/*.env.*` rule skips these exact rustdoc basenames wherever the s
 
 On macOS, these fourteen names match without regard to case. A file named `struct.Env.html.bak` is still covered. A workspace-authored deny can also cover a listed basename.
 
-To opt out of this exception on a host, set `metadata.annotations."orbit.stock-dotenv-sidecars"` to `"0"` in `~/.orbit/resources/policies/default.yaml`. Startup migration enables the exception only when the on-disk default policy matches byte-for-byte what an older Orbit wrote; files with `"0"`, comments, labels or custom rules are left unchanged.
+To opt out of this exception on a host, set `metadata.annotations."orbit.stock-dotenv-sidecars"` to `"0"` in `~/.orbit/resources/policies/default.yaml`. Deleting the annotation does not opt out, because the file then matches an older Orbit's default and startup migration restores the exception on the next run; set it to `"0"` instead. Startup migration enables the exception only when the on-disk default policy matches byte-for-byte what an older Orbit wrote; files with `"0"`, comments, labels or custom rules are left unchanged.
 
 ## Use pseudo-ttys on macOS
 
