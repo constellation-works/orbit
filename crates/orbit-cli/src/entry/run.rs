@@ -159,6 +159,11 @@ fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     // renderer that consumes it. Nothing downstream re-derives these answers.
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
+    if matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson)
+        && let command::Commands::Doctor(doctor) = &mut cli.command
+    {
+        doctor.all = true;
+    }
     sink.apply_color_policy();
     let mut forward_warning = ForwardWarning::new(sink.mode());
     if let Some(warning) = &old_name_warning {

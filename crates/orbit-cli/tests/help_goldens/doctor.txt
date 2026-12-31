@@ -1,6 +1,6 @@
 Diagnose workspace health, provider CLIs, and filesystem access
 
-With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. Default database checks read the header and schema; --deep also scans every database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.
+With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. The default report prints findings; use --all for the full table and --deep for full SQLite quick_check. Subcommands check provider CLIs, filesystem access, and admission receipt storage.
 
 Usage: orbit doctor [OPTIONS]
        orbit doctor <COMMAND>
@@ -11,8 +11,8 @@ Commands:
   fs-access           Dry-run a workspace-relative path against a filesystem profile's read and modify rules
 
 Options:
-      --deep                     Also scan every database page (SQLite quick_check)
-      --problems                 Print only failures and warnings
+      --deep                     Run deferred checks and full SQLite quick_check
+      --all                      Print the full table, including checks that passed
       --check <NAME>             Print one check's full message and fix, by its exact CHECK name
       --fix-stale-locks          Clear dead lock-holder records first; lock files stay
       --fix-stale-task-locks     Release task reservations whose owner or task is clearly inactive

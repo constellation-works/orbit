@@ -49,10 +49,6 @@ const COMMAND_HELP_ALLOWLIST: &[(&str, &str)] = &[
         "Exit codes: 0 changed items (printed with the next cursor), 3 timeout with no change, 4 degraded set changed, 5 the final read failed: either every read failed, or only the last one failed after earlier reads succeeded. Exit 5 prints no envelope; the `wait` record carries the error. A timeout still lists degraded sources: it is not all-clear while any are listed.",
     ),
     (
-        "orbit doctor",
-        "With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. Default database checks read the header and schema; --deep also scans every database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
-    ),
-    (
         "orbit agent scorecard",
         "The table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.",
     ),

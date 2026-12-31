@@ -160,7 +160,7 @@ fn shortened_cli_tables_print_a_hint_only_in_terminal_table_mode() {
     for (line, width) in lists
         .map(|line| (line, "80"))
         .into_iter()
-        .chain([("doctor", "20")])
+        .chain([("doctor --all", "20")])
     {
         let (stdout, mut stderr) = terminal(&workspace, line, width);
         // At 20 columns the hint itself wraps.

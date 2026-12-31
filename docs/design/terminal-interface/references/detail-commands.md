@@ -58,7 +58,7 @@ unknown selector fails explicitly. JSON returns the selected record as an
 object and NDJSON as a single record with no summary trailer;
 unselected lists retain their existing complete arrays and plain rows.
 Workspace doctor detail includes remediation and retains the selected check's
-failure exit status. `--check` cannot combine with `--problems` or repair flags.
+failure exit status. `--check` cannot combine with `--all` or repair flags.
 The selector chooses output after diagnostics run; it does not promise to run
 only that check or tool.
 

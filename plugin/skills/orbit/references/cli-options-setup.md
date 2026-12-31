@@ -29,7 +29,12 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## `orbit doctor`
 
-- `--deep`: Scan every database page with SQLite quick_check; default checks only read the header and schema.
+The default report lists findings in one line each.
+
+- `--all`: Run all regular checks and print the full table.
+- `--check <name>`: Show one check's full message and next step.
+- `--deep`: Run deferred checks and scan every database page with SQLite quick_check.
+- `--json`: Run all regular checks and emit the complete rows for scripts.
 - `--fix-stale-locks`: Clear dead holder records under the lock, preserving lock files, before diagnosing the
   workspace.
 - `--fix-stale-task-locks`: Release only task reservations whose owner/task state is conclusively inactive.

@@ -180,7 +180,8 @@ pub(crate) const WORKSPACE_PROBES: &[DoctorProbe] = &[
     DoctorProbe::one("store-retention", |probe| {
         doctor_check_store_retention(probe.runtime.stored())
     })
-    .slow(),
+    .slow()
+    .deep_only(),
     DoctorProbe::one("worktree-reclaim", |probe| {
         doctor_check_worktree_reclaim(probe.runtime)
     })
@@ -301,6 +302,8 @@ pub struct DoctorProbe {
     /// Walks a large tree or reads every task, so `run_doctor_report` starts it
     /// before cheap probes and the `orbit attention` doctor read excludes it.
     slow: bool,
+    /// Deferred by a short human report after measuring this probe on a real host.
+    pub(super) deep_only: bool,
     /// The operator's `orbit doctor` runs it, so its check may make GitHub
     /// requests.
     operator_run: bool,
@@ -315,6 +318,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::One(check),
             slow: false,
+            deep_only: false,
             operator_run: false,
         }
     }
@@ -327,6 +331,7 @@ impl DoctorProbe {
             name,
             check: ProbeCheck::Many(check),
             slow: false,
+            deep_only: false,
             operator_run: false,
         }
     }
@@ -336,6 +341,13 @@ impl DoctorProbe {
     /// attention` excludes it from its doctor read.
     pub(crate) const fn slow(self) -> Self {
         Self { slow: true, ..self }
+    }
+
+    pub(super) const fn deep_only(self) -> Self {
+        Self {
+            deep_only: true,
+            ..self
+        }
     }
 
     /// Whether `run_doctor_report` starts this probe early and `orbit attention`
@@ -370,10 +382,21 @@ impl DoctorProbe {
             host,
             operator_run: self.operator_run,
         };
-        match self.check {
+        let rows = match self.check {
             ProbeCheck::One(check) => vec![WorkspaceDoctorResult::timed(|| check(&probe))],
             ProbeCheck::Many(check) => WorkspaceDoctorResult::timed_many(|| check(&probe)),
+        };
+        if self.operator_run
+            && let Some(row) = rows.first()
+        {
+            tracing::debug!(
+                target: "orbit.doctor.probe",
+                check = self.name,
+                duration_ms = row.duration_ms,
+                "doctor check finished"
+            );
         }
+        rows
     }
 }
 

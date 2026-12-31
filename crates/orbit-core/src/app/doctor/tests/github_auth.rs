@@ -14,6 +14,9 @@ case "$*" in
   "api user --jq .login") echo operator ;;
   "api repos/acme/orbit --jq .default_branch") echo main ;;
   *check-runs*)
+    if [ -e "$(dirname "$0")/all-reads-ok" ]; then
+      echo '{}'; exit 0
+    fi
     if [ -e "$(dirname "$0")/inconclusive" ]; then
       echo 'gh: Bad Gateway (HTTP 502)' >&2; exit 1
     fi
@@ -150,6 +153,20 @@ fn github_probes_run_only_for_the_operator_and_name_the_refused_permission() {
             "doctor sends only read requests: {call}"
         );
     }
+
+    // When every required read succeeds and only write permissions remain
+    // unconfirmed by read-only probes, the row is informational with no next step.
+    std::fs::remove_file(root.path().join("bin/inconclusive")).unwrap();
+    std::fs::write(root.path().join("bin/all-reads-ok"), "").unwrap();
+    let row = github_auth_row(&root.path().join("repo"), &env, true);
+    assert_eq!(row.status, WorkspaceDoctorStatus::Info, "{}", row.message);
+    assert!(
+        row.message
+            .contains("pull_requests=write read granted only, unverified"),
+        "{}",
+        row.message
+    );
+    assert_eq!(row.remediation, None);
 }
 
 #[test]

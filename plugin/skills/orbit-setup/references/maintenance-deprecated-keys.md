@@ -10,7 +10,7 @@
 
 These keys still load, warn on every load, and are refused by `orbit config get`
 and `set` (except `machine.worker_containment`, which stays settable; only its
-boolean form is deprecated). `orbit doctor --problems` names each with the file
+boolean form is deprecated). `orbit doctor --all` names each with the file
 that sets it; `orbit doctor --fix-retired-config-keys` acts as the tables say.
 Past its recognized date a key becomes an unknown setting, reported by the same
 `retired-config-keys` check. A row with no date means the load warning gives none.
@@ -49,11 +49,11 @@ those runtime features have no replacement.
 
 If no legacy pilot audit still needs the mapping, remove the table from the
 `config.toml` that sets it, or run `orbit doctor --fix-retired-config-keys`,
-which backs up edited files and removes deprecated keys. Review `orbit doctor
---problems` first: the repair also removes other retired, deprecated or unknown
-keys it reports.
+which backs up edited files and removes deprecated keys. Review `orbit doctor`
+first: the repair also removes other retired, deprecated or unknown keys it
+reports.
 
-Then check `orbit doctor --problems` for any remaining `workflow.agent_corpus`
+Then check `orbit doctor` for any remaining `workflow.agent_corpus`
 entry and run `orbit config show --all` to confirm the config loads without that
 key's deprecation warning.
 
@@ -76,10 +76,10 @@ Two groups outside the tables need their own step:
 
    ```bash
    orbit doctor --check retired-config-keys
-   orbit doctor --problems      # lists every retired, deprecated and unknown key
+   orbit doctor --all           # lists every retired, deprecated and unknown key
    ```
 
-   `--check` prints only the first key found; use `--problems` when several are set.
+   `--check` prints only the first key found; use `--all` when several are set.
 
 2. Remove leftover keys in one pass. The repair backs up each edited
    `config.toml`, writes each translated replacement before removing the old key,
@@ -96,7 +96,7 @@ Two groups outside the tables need their own step:
 3. Confirm the load is clean and the removed commands are gone:
 
    ```bash
-   orbit doctor --problems      # no retired-config-keys warning should appear
+   orbit doctor                 # no retired-config-keys finding should appear
    orbit config show --all      # loads with no deprecation or unknown-key warning
    orbit agent --help          # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand

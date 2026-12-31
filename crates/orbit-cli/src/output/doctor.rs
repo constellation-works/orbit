@@ -2,6 +2,9 @@
 //! `admission-receipts`, and workspace diagnostics), including severity-ordered
 //! findings shown after the terminal table.
 
+#[path = "doctor/short.rs"]
+mod short;
+
 use orbit_common::OrbitError;
 use orbit_core::app::doctor::{
     AttemptPinCleanup, OrphanTaskStoreRemoval, Outcome, Providers, Repaired,
@@ -20,13 +23,15 @@ use crate::output::common::sink::OutputMode;
 use crate::output::common::table::{Cell, Column, Table};
 use crate::output::common::wrap::{Overflow, display_width, wrap_hanging, wrap_prose_lines};
 
+pub(crate) use short::short_report;
+
 /// Which diagnostic rows `orbit doctor` renders.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DoctorReportFilter {
     /// Every diagnostic row.
     AllChecks,
-    /// Only `Error` and `Warning` rows.
-    ProblemsOnly,
+    /// Short, actionable findings.
+    Findings,
 }
 
 /// The short text-table label for one executor's tool telemetry.
@@ -136,8 +141,8 @@ pub(crate) fn report_output(
     mut results: Vec<WorkspaceDoctorResult>,
     filter: DoctorReportFilter,
     check: Option<&str>,
+    deferred: &[&str],
 ) -> Result<CommandOutput, OrbitError> {
-    let problems = filter == DoctorReportFilter::ProblemsOnly;
     if let Some(check) = check {
         let row = results
             .iter()
@@ -182,17 +187,12 @@ pub(crate) fn report_output(
     let values = results.iter().map(doctor_row_json).collect::<Vec<_>>();
     let mut records = values.clone();
     records.push(summary_record);
-    // Human modes always show the count first. JSON and NDJSON keep stderr
-    // silent unless a check failed, so a nonzero exit still names its cause.
-    let summary_block = if failures > 0 {
-        Block::notice(summary.clone())
-    } else {
-        let summary_notice = summary.clone();
-        Block::custom(move |sink| {
-            eprintln!("{}", sink.wrap_prose(&detail_text(&summary_notice)));
-        })
+    let mut blocks = match filter {
+        DoctorReportFilter::AllChecks => {
+            full_report_blocks(&mut results, summary, failures, warnings)
+        }
+        DoctorReportFilter::Findings => vec![Block::text(short_report(&results, deferred))],
     };
-    let mut blocks = vec![summary_block];
     // A quota record this process could not update (a read-only sandbox is
     // the usual cause) is stated once here in plain words; the store warns
     // about it only in the JSONL log, once per process.
@@ -202,52 +202,6 @@ pub(crate) fn report_output(
                 eprintln!("{}", sink.wrap_prose(notice));
             }
         }));
-    }
-
-    results.sort_by_key(|row| match row.status {
-        WorkspaceDoctorStatus::Error => 0,
-        WorkspaceDoctorStatus::Warning => 1,
-        WorkspaceDoctorStatus::Ok => 2,
-        WorkspaceDoctorStatus::Info => 3,
-        WorkspaceDoctorStatus::Skipped => 4,
-    });
-
-    if problems {
-        results.retain(|row| {
-            matches!(
-                row.status,
-                WorkspaceDoctorStatus::Error | WorkspaceDoctorStatus::Warning
-            )
-        });
-    }
-
-    {
-        let mut table = Table::new(vec![
-            Column::new("CHECK").fixed(),
-            Column::new("STATUS").fixed(),
-            Column::new("DETAILS"),
-        ])
-        .empty_message(if problems {
-            "no problems found"
-        } else {
-            "no workspace checks ran"
-        });
-        for row in &results {
-            table.add_row(vec![
-                Cell::new(&row.check_name),
-                color::cell(status_label(row.status), Domain::DoctorStatus),
-                Cell::new(human_detail(row).replace('\n', " | ")),
-            ]);
-        }
-        blocks.push(Block::table(table));
-        blocks.push(findings_block(results.clone()));
-
-        if failures == 0 && warnings == 0 {
-            let healthy_notice = color::text("Workspace healthy.", Role::Ok);
-            blocks.push(Block::custom(move |sink| {
-                eprintln!("{}", sink.wrap_prose(&detail_text(&healthy_notice)));
-            }));
-        }
     }
 
     // Unlike `tool doctor`, a failed check exits nonzero
@@ -260,6 +214,53 @@ pub(crate) fn report_output(
         payload = payload.with_audit_message(findings_audit_message(&results, warnings));
     }
     Ok(payload.into())
+}
+
+fn full_report_blocks(
+    results: &mut [WorkspaceDoctorResult],
+    summary: String,
+    failures: usize,
+    warnings: usize,
+) -> Vec<Block> {
+    let summary_block = if failures > 0 {
+        Block::notice(summary)
+    } else {
+        Block::custom(move |sink| {
+            eprintln!("{}", sink.wrap_prose(&detail_text(&summary)));
+        })
+    };
+    results.sort_by_key(|row| match row.status {
+        WorkspaceDoctorStatus::Error => 0,
+        WorkspaceDoctorStatus::Warning => 1,
+        WorkspaceDoctorStatus::Ok => 2,
+        WorkspaceDoctorStatus::Info => 3,
+        WorkspaceDoctorStatus::Skipped => 4,
+    });
+    let mut table = Table::new(vec![
+        Column::new("CHECK").fixed(),
+        Column::new("STATUS").fixed(),
+        Column::new("DETAILS"),
+    ])
+    .empty_message("no workspace checks ran");
+    for row in results.iter() {
+        table.add_row(vec![
+            Cell::new(&row.check_name),
+            color::cell(status_label(row.status), Domain::DoctorStatus),
+            Cell::new(human_detail(row).replace('\n', " | ")),
+        ]);
+    }
+    let mut blocks = vec![
+        summary_block,
+        Block::table(table),
+        findings_block(results.to_vec()),
+    ];
+    if failures == 0 && warnings == 0 {
+        let healthy_notice = color::text("Workspace healthy.", Role::Ok);
+        blocks.push(Block::custom(move |sink| {
+            eprintln!("{}", sink.wrap_prose(&detail_text(&healthy_notice)));
+        }));
+    }
+    blocks
 }
 
 /// Build the payload for `orbit doctor providers`.

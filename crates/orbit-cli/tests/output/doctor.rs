@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 
 use crate::git_repo::WorkCheckout;
 use crate::output::doctor;
+use crate::output::payload::{Block, CommandOutput, View};
+use crate::output::render::detail_text;
+use crate::output::wrap::display_width;
 
 macro_rules! child_guard {
     ($name:ident) => {
@@ -568,7 +571,7 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
     for (lp, tg) in &pairs {
         link(tg, lp);
     }
-    let plain = utf8(invoke("doctor --format plain").stdout);
+    let plain = utf8(invoke("doctor --all --format plain").stdout);
     let is_sk = |ln: &&str| ln.starts_with("artifacts-skills\t");
     let line = plain.lines().find(is_sk).unwrap();
     assert_eq!(line.split('\t').nth(1), Some("warning"), "{line}");
@@ -601,7 +604,7 @@ fn doctor_warns_about_selected_root_skill_links_without_changing_discovery_entri
         fs::remove_file(lp).expect("remove dangling link");
     }
     expect_status(&rows(&invoke("doctor --json")), "artifacts-skills", "ok");
-    let healthy = utf8(invoke("doctor --format plain").stdout);
+    let healthy = utf8(invoke("doctor --all --format plain").stdout);
     let ok_ln = healthy
         .lines()
         .any(|ln| ln.starts_with("artifacts-skills\tok\t"));
@@ -820,7 +823,7 @@ fn default_doctor_checks_schema_and_deep_detects_corrupt_data() {
         "audit: {audit}"
     );
     let settled = fx.rows("--deep");
-    let table = fx.run("doctor --deep --format table");
+    let table = fx.run("doctor --all --deep --format table");
     fail_code(&table);
     let tout = utf8(table.stdout);
     let (_, findings) = tout.split_once("Findings:").expect("CLI findings");
@@ -841,8 +844,8 @@ fn default_doctor_checks_schema_and_deep_detects_corrupt_data() {
             .to_string()
     };
     let (piped, plain) = (
-        db_line("doctor --deep"),
-        db_line("doctor --deep --format plain"),
+        db_line("doctor --all --deep"),
+        db_line("doctor --all --deep --format plain"),
     );
     assert_eq!(piped, plain);
 }
@@ -1670,10 +1673,10 @@ fn doctor_checks_executor_host_os_and_missing_cli() {
     }
 }
 
-/// ORB-16960: counts, severity order, `--problems` filters human rows, JSON stays full.
+/// The short human report has a compatible `--problems` spelling and full reports stay available.
 #[test]
-fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
-    child_guard!(doctor_prints_summary_count_orders_by_severity_and_filters_problems);
+fn doctor_shows_findings_by_default_and_keeps_full_reports() {
+    child_guard!(doctor_shows_findings_by_default_and_keeps_full_reports);
     let is_summary = |ln: &str| ln.contains(" failure(s), ") && ln.ends_with(" warning(s).");
     // An advisory lock warning from the stderr subscriber may precede the summary on a slow
     // runner. The summary must still lead every line that is not a tracing record.
@@ -1733,18 +1736,18 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     };
     let fx = Fx::new();
     fx.ok("workspace init --name doctor-summary-fixture --ship-mode local");
-    let stdout = check_plain(&fx.run("doctor --format plain"), "initial plain");
+    let stdout = check_plain(&fx.run("doctor --all --format plain"), "initial plain");
     assert!(stdout.lines().any(|ln| ln.contains('\t')), "empty output");
-    let base = fx.ws().join("skills");
+    let base = fx.0.home.join(".claude/skills");
     mkdir(&base);
     #[cfg(unix)]
     link(&base.join("nonexistent"), &base.join("dangling-probe"));
-    let table = fx.run("doctor --format table");
+    let table = fx.run("doctor --all --format table");
     let tstr = utf8(table.stdout.clone());
     let first = tstr.lines().next().unwrap_or("");
     assert!(first.starts_with("CHECK") && !is_summary(first), "{first}");
     check_se(&table, "table");
-    let pstr = check_plain(&fx.run("doctor --format plain"), "warning plain");
+    let pstr = check_plain(&fx.run("doctor --all --format plain"), "warning plain");
     let (mut max_rank, mut seen_warn, mut seen_ok_after) = (0, false, false);
     let ranks = ["error", "warning", "ok", "info", "skipped"];
     for line in pstr.lines().filter(|ln| ln.contains('\t')) {
@@ -1761,14 +1764,31 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     }
     #[cfg(unix)]
     assert!(seen_warn && seen_ok_after, "warn then ok: {pstr}");
-    let probs = fx.run("doctor --problems --format plain");
-    for line in utf8(probs.stdout).lines().filter(|ln| ln.contains('\t')) {
-        let parts: Vec<&str> = line.split('\t').collect();
-        if let Some(&st) = parts.get(1) {
-            let ok = matches!(st, "ERROR" | "warning" | "error");
-            assert!(ok, "--problems: {line}");
-        }
+    let short = fx.run("doctor");
+    let problems = fx.run("doctor --problems");
+    assert_eq!(short.status, problems.status);
+    assert_eq!(short.stdout, problems.stdout);
+    let short = utf8(short.stdout);
+    assert!(short.starts_with("orbit doctor: "), "{short}");
+    assert!(
+        short
+            .lines()
+            .last()
+            .expect("report footer")
+            .ends_with("1 check not run (store-retention, use --deep)"),
+        "{short}"
+    );
+    assert!(!short.contains("resource-throttle"), "{short}");
+    #[cfg(unix)]
+    {
+        has(&short, "artifacts-skills");
+        has(&short, "orbit doctor --check <name>");
     }
+    for line in short.lines().filter(|line| line.starts_with("  ")) {
+        assert!(line.chars().count() <= 100, "{line}");
+    }
+    let help = fx.ok("doctor --help");
+    assert!(!utf8(help.stdout).contains("--problems"));
     let mut normal = Vec::new();
     for cmd in ["doctor --json", "doctor --format json"] {
         let out = fx.run(cmd);
@@ -1806,6 +1826,19 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
             assert_eq!(lhs["message"], rhs["message"]);
         }
         assert_eq!(lhs["remediation"], rhs["remediation"]);
+    }
+    for warning in normal.iter().filter(|en| en["status"] == "warning") {
+        let name = warning["check"].as_str().expect("warning check name");
+        let remediation = warning["remediation"].as_str().unwrap_or("").trim();
+        assert!(
+            !remediation.is_empty(),
+            "warning {name} must carry a concrete next step: {warning}"
+        );
+        let detail = utf8(fx.ok(&format!("doctor --check {name}")).stdout);
+        assert!(
+            detail.contains("Action:") && detail.contains(remediation),
+            "doctor --check {name} must show the concrete next step: {detail}"
+        );
     }
 }
 
@@ -1868,7 +1901,7 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
             has(&utf8(nout.stderr), trailer);
         }
     }
-    let dplain = fx.run("doctor --format plain");
+    let dplain = fx.run("doctor --all --format plain");
     check_plain(&dplain, "doctor plain", "Workspace healthy.");
     has(&utf8(dplain.stderr), "0 failure(s), 0 warning(s).");
     let djson = fx.run("doctor --format json");
@@ -2079,4 +2112,300 @@ fn each_doctor_command_writes_one_invocation_row() {
         (Value::Null, "workspace".into(), "admin".into()),
     ];
     assert_eq!(got, expected, "one row per doctor command: {events}");
+}
+
+fn short_doctor_warning(
+    name: &str,
+    message: String,
+    fix: Option<&str>,
+) -> orbit_core::app::doctor::WorkspaceDoctorResult {
+    orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: name.to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
+        message,
+        remediation: fix.map(str::to_string),
+        call: None,
+        duration_ms: 0,
+    }
+}
+
+#[test]
+fn short_report_fits_each_registered_probe_and_never_hides_warnings() {
+    for probe in orbit_core::app::doctor::doctor_report_probes() {
+        let message = "long detail without a short sentence ".repeat(20);
+        for fix in [
+            None,
+            Some("Inspect the check and correct the named setting."),
+        ] {
+            let row = short_doctor_warning(probe.name, message.clone(), fix);
+            let report = doctor::short_report(std::slice::from_ref(&row), &[]);
+            assert!(
+                report.starts_with("orbit doctor: 1 finding, 0 checks fine\n"),
+                "warning must never be counted as fine ({}, fix={fix:?}): {report}",
+                probe.name
+            );
+            let mut lines = report.lines().filter(|line| line.starts_with("  "));
+            let line = lines.next().expect("finding line");
+            let rendered = detail_text(line);
+            assert!(
+                rendered.contains(probe.name) && display_width(&rendered) <= 100,
+                "{rendered}"
+            );
+            assert!(lines.next().is_none(), "{report}");
+            assert!(report.contains("orbit doctor --check <name>"), "{report}");
+            if let Some(next_step) = fix {
+                let output = doctor::report_output(
+                    vec![row],
+                    doctor::DoctorReportFilter::Findings,
+                    Some(probe.name),
+                    &[],
+                )
+                .expect("check detail output");
+                let CommandOutput::Payload(payload) = output else {
+                    panic!("--check {} returned Silent", probe.name);
+                };
+                let (doc, _, view) = payload.into_parts();
+                assert_eq!(
+                    doc["remediation"].as_str(),
+                    Some(next_step),
+                    "--check {} JSON must preserve concrete next step: {doc}",
+                    probe.name
+                );
+                let View::Blocks(blocks) = view else {
+                    panic!("--check {} returned non-block view", probe.name);
+                };
+                let Some(Block::Text(detail_prose)) = blocks.first() else {
+                    panic!("--check {} missing detail text block", probe.name);
+                };
+                assert!(
+                    detail_prose.contains(&format!("Action: {next_step}")),
+                    "--check {} human view must show concrete next step: {detail_prose}",
+                    probe.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn short_report_counts_statuses_separately_and_surfaces_actionable_skipped() {
+    let ok = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "database".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Ok,
+        message: "database healthy".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let info = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "github-auth".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Info,
+        message: "Remote write access is unconfirmed".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let quiet_skipped = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "council".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "no council configured".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let missing_pull_protocol = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "pull-protocol".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "the pull drain job is not installed in this workspace, so no pull drain has run"
+            .to_string(),
+        remediation: Some(
+            "Run `orbit init` to install the workspace's job definitions; `orbit doctor` only observes them."
+                .to_string(),
+        ),
+        call: None,
+        duration_ms: 0,
+    };
+    let missing_pull_gates = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "pull-gates".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "the pull drain job is not installed in this workspace, so no pull drain has run"
+            .to_string(),
+        remediation: Some(
+            "Run `orbit init` to install the workspace's job definitions; `orbit doctor` only observes them."
+                .to_string(),
+        ),
+        call: None,
+        duration_ms: 0,
+    };
+
+    let report = doctor::short_report(
+        &[
+            ok,
+            info,
+            quiet_skipped,
+            missing_pull_protocol,
+            missing_pull_gates,
+        ],
+        &["store-retention"],
+    );
+    assert!(
+        report.starts_with("orbit doctor: 2 findings, 1 check fine, 1 skipped, 1 info\n"),
+        "{report}"
+    );
+    assert!(report.contains("These need you"), "{report}");
+    assert!(
+        report.contains("pull-protocol           pull drain job is not installed; run orbit init"),
+        "{report}"
+    );
+    assert!(
+        report.contains("pull-gates              pull drain job is not installed; run orbit init"),
+        "{report}"
+    );
+    for line in report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn short_report_rejects_bidi_control_overflow_before_rendering() {
+    // Twelve U+202E chars measure as 0 raw display columns but expand to 96
+    // columns when detail_text escapes each as `\u{202e}`.
+    let bidi_msg = format!("short warning {}", "\u{202e}".repeat(12));
+    let row_msg = short_doctor_warning("config", bidi_msg, Some("Fix config."));
+    let bidi_name = short_doctor_warning(
+        "check\u{202e}name",
+        "plain warning".to_string(),
+        Some("Fix check."),
+    );
+    let report = doctor::short_report(&[row_msg, bidi_name], &[]);
+    for line in report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols ({}): {rendered}",
+            display_width(&rendered)
+        );
+        assert!(
+            !rendered.contains("\\u{202e}"),
+            "unsafe bidi char must not be selected into short line: {rendered}"
+        );
+    }
+    assert!(
+        report.contains("Check the workspace or host configuration"),
+        "{report}"
+    );
+    assert!(report.contains("See --all"), "{report}");
+}
+
+#[test]
+fn short_report_groups_actions_and_counts_deferred_checks() {
+    let repair = short_doctor_warning(
+        "workspace-convergence",
+        "5 of 14 registered workspace(s) have pending managed-artifact changes: a, b, c".into(),
+        Some("Run `orbit workspace sync --all` on this host."),
+    );
+    let build = short_doctor_warning(
+        "build-budget",
+        "run: Drain concurrency 17 exceeds host build slots 15. Change ORBIT_BUILD_SLOTS.".into(),
+        Some("Lower the drain concurrency."),
+    );
+    let report = doctor::short_report(&[build, repair], &["store-retention"]);
+    assert!(report.starts_with("orbit doctor: 2 findings, 0 checks fine\n"));
+    assert!(
+        report
+            .lines()
+            .last()
+            .expect("footer")
+            .ends_with("1 check not run (store-retention, use --deep)")
+    );
+    assert!(report.contains("Orbit can repair these\n  workspace-convergence"));
+    assert!(report.contains("5 workspaces still use older copies of Orbit's files"));
+    assert!(report.contains("These need you\n  build-budget"));
+    assert!(report.contains("the drain may run 17 tasks, but this host can build 15 at once"));
+
+    let extra = [
+        short_doctor_warning(
+            "artifacts-skills",
+            "10 of 10 skills need attention (9 stale, 1 dangling link) — stale: foo".into(),
+            Some("Run `orbit init`."),
+        ),
+        short_doctor_warning(
+            "provider-limits:codex",
+            "codex usage window exhausted until 2027-01-06 01:41Z: astra skipped; pressure x0"
+                .into(),
+            Some("Wait for reset."),
+        ),
+        short_doctor_warning(
+            "pull-gates",
+            "this replica's validation gates differ from the owner's: workflow.required_validation_commands"
+                .into(),
+            Some("Copy the owner's value."),
+        ),
+        short_doctor_warning(
+            "clock-unit",
+            "clock unit /tmp/a runs /tmp/b; this binary is /tmp/c. Two installs; the clock can drift"
+                .into(),
+            Some("Run `orbit clock repair`."),
+        ),
+    ];
+    let extra_report = doctor::short_report(&extra, &[]);
+    assert!(
+        extra_report.contains("10 of 10 skills need attention (9 stale, 1 dangling link)"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("codex usage window exhausted until 2027-01-06 01:41Z"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("this replica's validation gates differ from the owner's"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("clock unit runs a different orbit binary; the clock can drift"),
+        "{extra_report}"
+    );
+    for line in extra_report.lines().filter(|line| line.starts_with("  ")) {
+        assert!(display_width(line) <= 100, "line exceeds 100 cols: {line}");
+    }
+}
+
+#[test]
+fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
+    let ok = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "database".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Ok,
+        message: "database healthy".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let info = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "github-auth".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Info,
+        message: "Remote write access is unconfirmed".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let skipped = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "council".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "no council configured".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    assert_eq!(
+        doctor::short_report(std::slice::from_ref(&ok), &["store-retention"]),
+        "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
+    );
+    assert_eq!(
+        doctor::short_report(&[ok, info, skipped], &["store-retention"]),
+        "orbit doctor: 1 check fine, 1 skipped, 1 info    1 check not run (store-retention, use --deep)"
+    );
 }
