@@ -678,6 +678,7 @@ pub(in crate::app::run) fn active_review_deliveries(
         workflow::TASK_PR_PIPELINE_JOB,
         workflow::TASK_CLAIMED_PR_PIPELINE_JOB,
         workflow::TASK_LANDING_PIPELINE_JOB,
+        workflow::REVIEW_RECONCILIATION_JOB,
     ] {
         let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
             job_id: Some(job.into()),

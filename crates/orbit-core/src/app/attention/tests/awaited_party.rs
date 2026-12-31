@@ -144,6 +144,11 @@ fn each_kind_and_detail_waits_for_one_party() {
             A,
         ),
         (
+            "review_delivery_stalled",
+            json!({"blocker": "delivery_cancelled"}),
+            O,
+        ),
+        (
             "merge_settlement_refused",
             json!({"code": "unmet_criteria_held"}),
             O,

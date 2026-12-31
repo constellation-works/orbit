@@ -198,6 +198,7 @@ fn fixture(head: ReviewDeliveryHead) -> (tempfile::TempDir, Run, String, Arc<Rev
 fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
     ReviewDeliveryHead {
         head_sha: HEAD.into(),
+        is_draft: false,
         conflicting: false,
         failed_required_checks: vec!["Required check".into()],
         pending_required_checks: false,
@@ -206,6 +207,378 @@ fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
         pushed_at: Some(at - Duration::minutes(minutes_idle)),
         activity_at: Some(at - Duration::minutes(minutes_idle)),
     }
+}
+
+fn green_head(at: DateTime<Utc>) -> ReviewDeliveryHead {
+    ReviewDeliveryHead {
+        failed_required_checks: Vec::new(),
+        base_green: true,
+        ..open_head(at, 0)
+    }
+}
+
+fn finish_delivery_run(
+    runtime: &Run,
+    job_id: &str,
+    task_id: &str,
+    state: JobRunState,
+    finished_at: DateTime<Utc>,
+) -> String {
+    let jobs = runtime.stored().stores().jobs();
+    let run = jobs
+        .insert_job_run(
+            job_id,
+            1,
+            finished_at - Duration::minutes(5),
+            Some(json!({"task_id": task_id})),
+            None,
+        )
+        .unwrap();
+    jobs.mark_job_run_running(
+        &run.run_id,
+        finished_at - Duration::minutes(4),
+        std::process::id(),
+    )
+    .unwrap();
+    jobs.finalize_job_run(&run.run_id, state, finished_at, None)
+        .unwrap();
+    run.run_id
+}
+
+fn cancelled_delivery_before_review_is_listed_with_manual_next_step() {
+    let now = Utc::now();
+
+    // Too recent: must wait 30 minutes after the run ended.
+    let (_root_young, runtime_young, id_young, _forge_young) = fixture(green_head(now));
+    finish_delivery_run(
+        &runtime_young,
+        orbit_types::workflow::TASK_PR_PIPELINE_JOB,
+        &id_young,
+        JobRunState::Cancelled,
+        now - Duration::minutes(29),
+    );
+    assert_eq!(attention(&runtime_young, &id_young), json!([]));
+    assert_eq!(projection(&runtime_young, &id_young), None);
+
+    // Past the 30-minute wait: listed as delivery_cancelled awaiting operator.
+    let (_root, runtime, id, forge) = fixture(green_head(now));
+    let run_id = finish_delivery_run(
+        &runtime,
+        orbit_types::workflow::TASK_PR_PIPELINE_JOB,
+        &id,
+        JobRunState::Cancelled,
+        now - Duration::minutes(31),
+    );
+    let items = attention(&runtime, &id);
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    let item = &items[0];
+    assert_eq!(item["detail"]["blocker"], "delivery_cancelled", "{item}");
+    assert_eq!(item["detail"]["run_id"], run_id, "{item}");
+    assert_eq!(item["detail"]["run_state"], "cancelled", "{item}");
+    assert_eq!(item["refs"]["run_id"], run_id, "{item}");
+    assert_eq!(item["refs"]["pr_number"], PR.to_string(), "{item}");
+    assert_eq!(item["awaits"], "operator", "{item}");
+    assert_eq!(item["severity"], "medium", "{item}");
+    assert_eq!(
+        item["reason"], "Delivery was cancelled before its review finished",
+        "{item}"
+    );
+    let next = &item["next"];
+    assert_eq!(next["tool"], Value::Null, "{next}");
+    assert_eq!(
+        next["command"],
+        format!("gh pr view {PR} --json url,state,headRefOid,mergeStateStatus,statusCheckRollup"),
+        "{next}"
+    );
+    let summary = next["summary"].as_str().unwrap();
+    assert!(summary.contains("No Orbit step"), "{summary}");
+    assert!(summary.contains("by hand"), "{summary}");
+    assert!(!summary.contains("resume_delivery"), "{summary}");
+    let board = projection(&runtime, &id).unwrap();
+    assert_eq!(board["stalled_kind"], "delivery_cancelled", "{board}");
+    assert_eq!(board["run_id"], run_id, "{board}");
+    assert_eq!(board["run_state"], "cancelled", "{board}");
+
+    // Closed PR clears it.
+    *forge.0.lock().unwrap() = ReviewDelivery::Closed;
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+
+    // The interrupted run state is also reported with its own wording.
+    let (_root_int, runtime_int, id_int, _forge_int) = fixture(green_head(now));
+    let interrupted_id = finish_delivery_run(
+        &runtime_int,
+        orbit_types::workflow::TASK_CLAIMED_PR_PIPELINE_JOB,
+        &id_int,
+        JobRunState::Interrupted,
+        now - Duration::minutes(30) - Duration::seconds(1),
+    );
+    let items = attention(&runtime_int, &id_int);
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["detail"]["blocker"], "delivery_cancelled");
+    assert_eq!(items[0]["detail"]["run_id"], interrupted_id);
+    assert_eq!(items[0]["detail"]["run_state"], "interrupted");
+    assert_eq!(
+        items[0]["reason"],
+        "Delivery was interrupted before its review finished"
+    );
+    assert_eq!(
+        items[0]["next"]["summary"],
+        format!("Review and merge PR #{PR} by hand")
+    );
+}
+
+fn cancelled_delivery_is_suppressed_by_active_work_review_draft_or_hold() {
+    use orbit_types::workflow::automation::SourceRevision;
+    use orbit_types::workflow::{
+        COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, REVIEW_CONTRACT_VERSION,
+        REVIEW_GATE_ARTIFACT, ReviewBudget, ReviewCertificate, ReviewConsumption, ReviewVerdict,
+        ReviewerIdentity,
+    };
+
+    let now = Utc::now();
+    let head = green_head(now);
+    let (_root, runtime, id, forge) = fixture(head.clone());
+    let run_id = finish_delivery_run(
+        &runtime,
+        orbit_types::workflow::TASK_PR_PIPELINE_JOB,
+        &id,
+        JobRunState::Cancelled,
+        now - Duration::minutes(31),
+    );
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+
+    // Draft PR stays silent.
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
+        is_draft: true,
+        ..head.clone()
+    });
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(head.clone());
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+
+    // Active delivery/repair run and active review reconciliation run suppress it.
+    let jobs = runtime.stored().stores().jobs();
+    for job_id in [
+        orbit_types::workflow::TASK_PR_PIPELINE_JOB,
+        orbit_types::workflow::REVIEW_RECONCILIATION_JOB,
+    ] {
+        let active = jobs
+            .insert_job_run(
+                job_id,
+                1,
+                now - Duration::minutes(40),
+                Some(json!({"task_id": id})),
+                None,
+            )
+            .unwrap();
+        assert_eq!(attention(&runtime, &id), json!([]));
+        assert_eq!(projection(&runtime, &id), None);
+        jobs.mark_job_run_running(
+            &active.run_id,
+            now - Duration::minutes(39),
+            std::process::id(),
+        )
+        .unwrap();
+        jobs.finalize_job_run(
+            &active.run_id,
+            JobRunState::Success,
+            now - Duration::minutes(35),
+            None,
+        )
+        .unwrap();
+    }
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+
+    // Open review ledger attempt held by the cancelled run suppresses it.
+    let ws = runtime.base().workspace_id().unwrap();
+    let lineage_key = format!("lineage-{id}");
+    let candidate = SourceRevision {
+        commit: HEAD.into(),
+        tree: "0000000000000000000000000000000000000003".into(),
+    };
+    let (reservation, _) = runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            orbit_core::test_support::review_ledger::reserve(
+                tx,
+                &ws,
+                &orbit_store::contract::ReviewReserveRequest {
+                    lineage_key: &lineage_key,
+                    task_ids: std::slice::from_ref(&id),
+                    run_id: &run_id,
+                    task_meaning_digest: "digest",
+                    candidate: &candidate,
+                    budget: ReviewBudget { minutes: 10 },
+                    now,
+                },
+            )
+        })
+        .unwrap();
+    let attempt_id = match reservation {
+        orbit_types::workflow::ReviewReservation::Reserved { attempt }
+        | orbit_types::workflow::ReviewReservation::Resumed { attempt } => attempt.attempt_id,
+        other => panic!("expected reserved attempt, got {other:?}"),
+    };
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+
+    // Settling the ledger attempt without a matching certificate re-exposes it.
+    runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            orbit_core::test_support::review_ledger::settle(
+                tx,
+                &ws,
+                &orbit_store::contract::ReviewSettlement {
+                    lineage_key: &lineage_key,
+                    attempt_id: &attempt_id,
+                    verdict: ReviewVerdict::Accept,
+                    now,
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+
+    // Review certificate covering the current head suppresses it.
+    let cert = ReviewCertificate {
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id,
+        lineage_key: lineage_key.clone(),
+        task_ids: vec![id.clone()],
+        task_meaning_digest: "digest".into(),
+        repository: "example/review-fixture".into(),
+        base: SourceRevision {
+            commit: "0000000000000000000000000000000000000001".into(),
+            tree: "0000000000000000000000000000000000000002".into(),
+        },
+        reviewed_candidate: candidate.clone(),
+        final_candidate: candidate,
+        implementation_commits: Vec::new(),
+        repair_commits: Vec::new(),
+        verdict: ReviewVerdict::Accept,
+        assurance: None,
+        findings: Vec::new(),
+        validation: Vec::new(),
+        required_validation_commands: None,
+        baseline_commands: Vec::new(),
+        validation_complete: true,
+        retained_obligations: Vec::new(),
+        retired_validation: Vec::new(),
+        validation_scope: Vec::new(),
+        reviewer: ReviewerIdentity {
+            crew: "sol".into(),
+            provider: "codex".into(),
+            model: "test".into(),
+            reasoning_effort: None,
+            implementer_model: None,
+            same_model_as_implementer: false,
+        },
+        consumed: ReviewConsumption { seconds: 1 },
+        budget: ReviewBudget { minutes: 10 },
+        escalation: None,
+        selectors_widened: Vec::new(),
+        evidence_carried: None,
+        baseline_red: Vec::new(),
+        host_overrides: Vec::new(),
+        known_red: Vec::new(),
+        host_evidence: Vec::new(),
+        owed_evidence: Vec::new(),
+        owner_owed_evidence: Vec::new(),
+        host_validation: Vec::new(),
+        resumed_hold_attempt: None,
+        issued_at: now,
+    };
+    let artifact = orbit_types::task::TaskArtifact::from_text(
+        REVIEW_GATE_ARTIFACT,
+        serde_json::to_string(&cert).unwrap(),
+    );
+    runtime
+        .stored()
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            &id,
+            orbit_store::contract::TaskArtifactUpdateParams {
+                actor: "system".into(),
+                writer: Some(orbit_types::task::ArtifactWriter::System),
+                upsert_artifacts: vec![artifact],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+
+    // A certificate for an older head does not suppress it.
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
+        head_sha: "a507dfa418a79bf69ec840499e87e1f3a05b8e5d".into(),
+        ..head.clone()
+    });
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+
+    // Explicit task hold suppresses it.
+    task::force_update_task_with_identity(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            hold: Some(orbit_types::task::TaskHoldInput::Set(
+                orbit_types::task::TaskHoldText {
+                    reason: "Waiting on operator".into(),
+                    until: "Release after check".into(),
+                },
+            )),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+
+    // Release explicit hold, then verify completion hold also suppresses it.
+    task::force_update_task_with_identity(
+        &runtime,
+        &id,
+        TaskUpdateParams {
+            hold: Some(orbit_types::task::TaskHoldInput::Release),
+            ..Default::default()
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+    let hold = CompletionHold {
+        rule: "guarded".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "delivery.txt".into(),
+        matched: "delivery.txt".into(),
+        matched_task_id: None,
+        run_id: run_id.clone(),
+    };
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
+        &id,
+        TaskAutomationUpdate {
+            append_history: vec![
+                TaskHistoryEntry::new(now, "system", COMPLETION_HELD_EVENT)
+                    .with_note(Some(hold.summary()))
+                    .with_decision(Some(orbit_types::task::TaskDecision::CompletionHeld(hold))),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
 }
 
 fn attention(runtime: &Run, id: &str) -> Value {
@@ -1041,6 +1414,8 @@ crate::scenario_table!(
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
     failed_delivery_clears_on_repaired_open_head,
+    cancelled_delivery_before_review_is_listed_with_manual_next_step,
+    cancelled_delivery_is_suppressed_by_active_work_review_draft_or_hold,
     twelve_slow_pull_requests_are_read_completely_within_the_existing_budget,
     repeated_reads_reach_every_pull_request_when_more_wait_than_fit_in_one_read,
     stuck_reads_do_not_starve_healthy_pull_requests_across_repeated_reads,

@@ -97,6 +97,43 @@ fn live_read_preserves_another_stale_observation() {
     ));
 }
 
+#[test]
+fn delivery_from_answer_reads_is_draft() {
+    use serde_json::json;
+
+    let open = |is_draft: Option<bool>| {
+        let mut pull = json!({
+            "state": "OPEN",
+            "headRefOid": "c6165c18daee7bd3b401965daa2a49f445283e37",
+            "headRefName": "orbit/task",
+            "mergeable": "MERGEABLE",
+            "baseRef": {
+                "branchProtectionRule": null,
+                "target": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}
+            },
+            "commits": {
+                "nodes": [{
+                    "commit": {
+                        "oid": "c6165c18daee7bd3b401965daa2a49f445283e37",
+                        "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": []}}
+                    }
+                }]
+            }
+        });
+        if let Some(flag) = is_draft {
+            pull["isDraft"] = json!(flag);
+        }
+        let answer = json!({"pull_request": pull, "head_push": null});
+        match super::super::review_delivery::delivery_from_answer(42, &answer).unwrap() {
+            ReviewDelivery::Open(head) => head.is_draft,
+            ReviewDelivery::Closed => panic!("expected open PR"),
+        }
+    };
+    assert!(open(Some(true)));
+    assert!(!open(Some(false)));
+    assert!(!open(None));
+}
+
 /// Lane L3: a forge `gh` child runs under the cleared `gh` environment, not
 /// the host process's: provider keys and the `ORBIT_*` envelope never reach
 /// it, the operator's `GH_TOKEN` does.

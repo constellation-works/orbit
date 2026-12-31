@@ -143,6 +143,23 @@ fn read_through_broker(
 fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> AttentionItem {
     let next = if stalled.retry_landing() {
         retry_landing(subject, stalled)
+    } else if stalled.kind == "delivery_cancelled" {
+        let summary = if stalled.run_state == Some("interrupted") {
+            format!("Review and merge PR #{} by hand", stalled.number)
+        } else {
+            format!(
+                "No Orbit step fits a cancelled delivery before review; review and merge PR #{} by hand",
+                stalled.number
+            )
+        };
+        AttentionNext {
+            summary,
+            tool: None,
+            input: None,
+            command: task::inspect_pull_request_command(stalled.number),
+            needs: Vec::new(),
+            also: vec![subject.show_next()],
+        }
     } else {
         AttentionNext {
             summary: format!("Inspect and repair PR #{}", stalled.number),
@@ -153,14 +170,23 @@ fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atten
             also: vec![subject.show_next()],
         }
     };
-    let detail = json!({
+    let mut detail = json!({
         "pr_number": stalled.number.to_string(),
         "head_sha": stalled.head.head_sha,
         "blocker": stalled.kind,
         "base_green": stalled.head.base_green,
     });
+    if let Some(run_id) = &stalled.run_id {
+        detail["run_id"] = json!(run_id);
+    }
+    if let Some(run_state) = stalled.run_state {
+        detail["run_state"] = json!(run_state);
+    }
     let mut attention = subject.item(KIND, stalled.since, &stalled.reason, detail.clone(), next);
     attention.refs["pr_number"] = json!(stalled.number.to_string());
+    if let Some(run_id) = &stalled.run_id {
+        attention.refs["run_id"] = json!(run_id);
+    }
     let mut state = detail;
     state["reason"] = json!(stalled.reason);
     item::finalize_attention_item(attention, state, None, subject, false)

@@ -163,6 +163,7 @@ impl TaskPrForge for RetryableDelivery {
     ) -> Result<Option<ReviewDelivery>, OrbitError> {
         Ok(Some(ReviewDelivery::Open(ReviewDeliveryHead {
             head_sha: LAND_HEAD.into(),
+            is_draft: false,
             conflicting: false,
             failed_required_checks: Vec::new(),
             pending_required_checks: false,

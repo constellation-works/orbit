@@ -562,6 +562,12 @@ A held claimed leaf is the exception: its handed-off claim is still open and ref
 
 Retrying the same `--complete` run or owner landing re-decides the rules, so it holds again until the change or the rules change.
 
+### When a delivery ends before review
+
+If a `review` task has an open, non-draft delivery pull request and its newest delivery run ended `cancelled` or `interrupted` before a review covered that head, `orbit attention` lists it as `review_delivery_stalled` (`detail.blocker` `delivery_cancelled`, `awaits` `operator`) 30 minutes after the run finished. It stays silent while a delivery, review or repair run (or an open review ledger attempt) is active, when a review certificate covers the current head, when the pull request is a draft or closed, or when the task carries a task hold, completion hold or unmet-criteria hold.
+
+`orbit.run` `resume` refuses a cancelled run, `orbit.workflow` `land` refuses an unreviewed head when pre-landing review is required, and `resume_delivery` starts a source repair that is unnecessary here, so the suggested next step is to inspect the pull request and review and merge it by hand.
+
 ## Unmet criteria hold
 
 `--complete` also keeps a task in `review` when its implementer handed off an acceptance criterion unmet or only partly met, unless observed pipeline evidence discharges every reported partial (or an operator approval/merge exemption applies). This needs no configuration.

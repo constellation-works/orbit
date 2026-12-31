@@ -8,14 +8,15 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{
     self, CI_BASE_SUSPECT_EVENT, CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_CHECK_RERUN_EVENT,
-    CiBaseSuspectReclassification, CiBaseSuspectRecord, CiCheckRerunRecord,
+    CiBaseSuspectReclassification, CiBaseSuspectRecord, CiCheckRerunRecord, JobRunState,
     PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBaseRed,
-    PrAutoFixPush, current_completion_hold,
+    PrAutoFixPush, REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCertificate,
+    UnmetCriteriaReport, current_completion_hold,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::app::task::{STALLED_REVIEW_AFTER, TaskRow};
+use crate::app::task::{self, STALLED_REVIEW_AFTER, TaskRow};
 use crate::runtime::Stored;
 use crate::runtime::task_pr_forge::ReviewDeliveryHead;
 
@@ -24,6 +25,15 @@ struct Stop {
     at: DateTime<Utc>,
     owner_landing: bool,
 }
+
+type StalledOutcome = (
+    &'static str,
+    String,
+    DateTime<Utc>,
+    bool,
+    Option<String>,
+    Option<&'static str>,
+);
 
 #[derive(Default)]
 pub(crate) struct ReviewDeliveryRead {
@@ -42,6 +52,8 @@ pub(crate) struct StalledReviewDelivery {
     pub(crate) reason: String,
     pub(crate) kind: &'static str,
     pub(crate) owner_landing: bool,
+    pub(crate) run_id: Option<String>,
+    pub(crate) run_state: Option<&'static str>,
 }
 
 impl StalledReviewDelivery {
@@ -50,7 +62,7 @@ impl StalledReviewDelivery {
     }
 
     pub(super) fn projection(&self) -> Value {
-        json!({
+        let mut projection = json!({
             "blocker": self.reason,
             "stalled_kind": self.kind,
             "head_sha": self.head.head_sha,
@@ -58,7 +70,14 @@ impl StalledReviewDelivery {
             "pr_number": self.number.to_string(),
             "observed_at": self.since.to_rfc3339(),
             "as_of": self.head.observed_at.to_rfc3339(),
-        })
+        });
+        if let Some(run_id) = &self.run_id {
+            projection["run_id"] = json!(run_id);
+        }
+        if let Some(run_state) = self.run_state {
+            projection["run_state"] = json!(run_state);
+        }
+        projection
     }
 }
 
@@ -91,8 +110,15 @@ pub(super) fn stalled_review(
     {
         stop = None;
     }
-    let (kind, reason, since, owner_landing) = if let Some(stop) = stop {
-        ("landing_stopped", stop.reason, stop.at, stop.owner_landing)
+    let (kind, reason, since, owner_landing, run_id, run_state) = if let Some(stop) = stop {
+        (
+            "landing_stopped",
+            stop.reason,
+            stop.at,
+            stop.owner_landing,
+            None,
+            None,
+        )
     } else if head.conflicting || !head.failed_required_checks.is_empty() {
         let since = head.activity_at.ok_or_else(|| {
             OrbitError::Execution(format!(
@@ -108,6 +134,8 @@ pub(super) fn stalled_review(
                 "Pull request conflicts with its base".into(),
                 since,
                 false,
+                None,
+                None,
             )
         } else {
             (
@@ -118,8 +146,12 @@ pub(super) fn stalled_review(
                 ),
                 since,
                 false,
+                None,
+                None,
             )
         }
+    } else if let Some(cancelled) = cancelled_before_review(rt, row, &head, now)? {
+        cancelled
     } else {
         return Ok(None);
     };
@@ -130,7 +162,106 @@ pub(super) fn stalled_review(
         reason,
         kind,
         owner_landing,
+        run_id,
+        run_state,
     }))
+}
+
+fn cancelled_before_review(
+    rt: &Stored,
+    row: &TaskRow,
+    head: &ReviewDeliveryHead,
+    now: DateTime<Utc>,
+) -> Result<Option<StalledOutcome>, OrbitError> {
+    if head.is_draft
+        || row.task.hold.is_some()
+        || current_completion_hold(row.task.status, &row.history).is_some()
+        || !matches!(UnmetCriteriaReport::current_unmet(&row.history), Ok(None))
+    {
+        return Ok(None);
+    }
+    let Some(run) = super::query::newest_delivery_run(rt, &row.task.id)? else {
+        return Ok(None);
+    };
+    let (run_state, reason) = match run.state {
+        JobRunState::Cancelled => (
+            "cancelled",
+            "Delivery was cancelled before its review finished".to_owned(),
+        ),
+        JobRunState::Interrupted => (
+            "interrupted",
+            "Delivery was interrupted before its review finished".to_owned(),
+        ),
+        _ => return Ok(None),
+    };
+    let since = run.finished_at.unwrap_or_else(|| run.recency_at());
+    if now - since < STALLED_REVIEW_AFTER {
+        return Ok(None);
+    }
+    if head_has_review_or_active_attempt(rt, row, &head.head_sha, &run.run_id)? {
+        return Ok(None);
+    }
+    Ok(Some((
+        "delivery_cancelled",
+        reason,
+        since,
+        false,
+        Some(run.run_id),
+        Some(run_state),
+    )))
+}
+
+fn head_has_review_or_active_attempt(
+    rt: &Stored,
+    row: &TaskRow,
+    head_sha: &str,
+    cancelled_run_id: &str,
+) -> Result<bool, OrbitError> {
+    let workspace_id = rt.base().workspace_id()?;
+    let store = rt.sqlite_store()?;
+    let has_open_attempt = |ledger: &workflow::ReviewLedger| {
+        ledger.attempts.iter().any(|attempt| {
+            matches!(attempt.state, ReviewAttemptState::Open) || attempt.reviewer_running.is_some()
+        })
+    };
+    let has_open_holder = |run_id: &str| -> Result<bool, OrbitError> {
+        let ledgers = store
+            .read()
+            .and_then(|snapshot| snapshot.review().ledgers_held_by(&workspace_id, run_id))?;
+        Ok(ledgers.iter().any(has_open_attempt))
+    };
+    if has_open_holder(cancelled_run_id)? {
+        return Ok(true);
+    }
+    if let Some(bound_run_id) = row.task.job_run_id.as_deref()
+        && bound_run_id != cancelled_run_id
+        && has_open_holder(bound_run_id)?
+    {
+        return Ok(true);
+    }
+    if row
+        .artifacts
+        .iter()
+        .any(|file| file.path == REVIEW_GATE_ARTIFACT)
+        && let Some(artifact) = task::get_task_artifact(rt, &row.task.id, REVIEW_GATE_ARTIFACT)?
+    {
+        let certificate: ReviewCertificate =
+            serde_json::from_slice(&artifact.content).map_err(|error| {
+                OrbitError::Execution(format!("decode review certificate: {error}"))
+            })?;
+        if certificate.final_candidate.commit == head_sha {
+            return Ok(true);
+        }
+        if let Some(ledger) = store.read().and_then(|snapshot| {
+            snapshot
+                .review()
+                .ledger(&workspace_id, &certificate.lineage_key)
+        })? && has_open_attempt(&ledger)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn completion_hold_blocks_retry(rt: &Stored, row: &TaskRow) -> Result<bool, OrbitError> {
