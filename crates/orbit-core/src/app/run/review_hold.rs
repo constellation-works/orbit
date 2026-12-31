@@ -78,6 +78,8 @@ pub struct ReviewHold {
     pub next_summary: String,
     /// The hold the task still carries, when the delivery waits for it.
     pub task_held: bool,
+    /// Active execution claim restricting release to the operator CLI.
+    pub task_hold_claim_id: Option<String>,
     /// Open `handed_off` claim blocking ordinary approval of a completion hold.
     pub handed_off_claim: Option<HandedOffReviewClaim>,
     /// True when the held delivery run carries explicit operator source-repair
@@ -134,8 +136,9 @@ impl ReviewHold {
     /// holds its capability. A completion hold completes an unclaimed task in
     /// review through `orbit.task.update`, sends the operator to GitHub for a
     /// held pull request with an open claim, and uses `orbit.task.recover_claim`
-    /// for a local candidate's open claim. A delivery hold that waits for the task's hold releases
-    /// it. A resumable one uses the resume tool only for an operator reader
+    /// for a local candidate's open claim. A task hold under an execution
+    /// claim can only be released from the operator shell. Resumable delivery
+    /// holds offer the resume tool only to an operator reader
     /// (`orbit.workflow.run.resume` is operator-only); non-operator readers omit
     /// `tool` and `input`. Other delivery holds show their runs only to operator
     /// readers as well.
@@ -147,7 +150,10 @@ impl ReviewHold {
                 Some(_) => None,
                 None => Some("orbit.task.update"),
             },
-            ReviewHoldKind::DeliveryHold if self.task_held => Some("orbit.task.update"),
+            ReviewHoldKind::DeliveryHold if self.task_held => self
+                .task_hold_claim_id
+                .is_none()
+                .then_some("orbit.task.update"),
             ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 operator.then_some("orbit.workflow.run.resume")
             }
@@ -164,6 +170,7 @@ impl ReviewHold {
         task_id: &str,
         operator: bool,
     ) -> Option<serde_json::Value> {
+        self.next_tool(operator)?;
         match self.kind {
             ReviewHoldKind::CompletionHold => match &self.handed_off_claim {
                 Some(claim) if claim.local_candidate => Some(serde_json::json!({
@@ -184,7 +191,6 @@ impl ReviewHold {
                 "workspace": workspace_id,
                 "hold": {},
             })),
-            ReviewHoldKind::DeliveryHold if !operator => None,
             ReviewHoldKind::DeliveryHold => Some(serde_json::json!({
                 "id": self.run_id,
                 "workspace": workspace_id,
@@ -275,9 +281,39 @@ pub(crate) fn delivery_hold_next_step(
         DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent => {
             one_attempt
         }
-        DeliveryRefusal::TaskHeld => format!("Release the task's hold first. {one_attempt}"),
+        DeliveryRefusal::TaskHeld => format!(
+            "Restore task access if needed and clear any remaining hold first. {one_attempt}"
+        ),
         other => other.operator_next_step(&run.run_id),
     }
+}
+
+/// Attention has a current task snapshot. The refusal alone does not tell
+/// whether a hold still stands or whether the merge worker lost read access.
+fn task_hold_next_step(run: &JobRun, held: bool, claimed: bool) -> String {
+    let action = match (held, claimed) {
+        (true, true) => {
+            "When the conditions are met, ask the operator to run the release \
+                         command alone in the owner shell. MCP cannot release a claimed task."
+        }
+        (true, false) => "Release the task hold when its conditions are met.",
+        (false, _) => {
+            "No task hold remains. If the merge worker could not read the task, \
+                       restore its access."
+        }
+    };
+    let recovery = if is_source_repair_run(run) {
+        source_repair_hold_next_step(&run.run_id)
+    } else if claimed {
+        "Check handoff authority. An authorized handoff can retry on the next eligible \
+         owner sweep without backoff, subject to the base-update reservation."
+            .into()
+    } else {
+        "The owner rechecks an authorized single-task pull request on its next pass. \
+         Otherwise review and land it manually. Do not resume the held run."
+            .into()
+    };
+    format!("{action} {recovery}")
 }
 
 /// The task's open `handed_off` claim, if one is active on this owner.
@@ -364,7 +400,16 @@ pub fn current_review_hold(
             .as_ref()
             .filter(|_| refusal == DeliveryRefusal::TaskHeld);
         let source_repair = is_source_repair_run(run);
-        let next_summary = delivery_hold_next_step(run, refusal, false);
+        let (task_hold_claim_id, next_summary) = if refusal == DeliveryRefusal::TaskHeld {
+            let claim_id = task::inspect_task_execution_claims(rt, &task.id)?
+                .into_iter()
+                .find(|claim| claim.claim.phase.protects_footprint())
+                .map(|claim| claim.claim.claim_id);
+            let summary = task_hold_next_step(run, hold.is_some(), claim_id.is_some());
+            (claim_id, summary)
+        } else {
+            (None, delivery_hold_next_step(run, refusal, false))
+        };
         return Ok(Some(ReviewHold {
             kind: ReviewHoldKind::DeliveryHold,
             code: Some(code.to_string()),
@@ -386,6 +431,7 @@ pub fn current_review_hold(
             ),
             next_summary,
             task_held: hold.is_some(),
+            task_hold_claim_id,
             handed_off_claim: None,
             source_repair,
         }));
@@ -414,6 +460,7 @@ pub fn current_review_hold(
         reason: hold.summary(),
         next_summary: next_summary.to_string(),
         task_held: false,
+        task_hold_claim_id: None,
         handed_off_claim,
         source_repair: false,
     }))

@@ -60,21 +60,35 @@ fresh candidate and authority checks and provided no expired bounding persisted
 base-update reservation (or unreadable reservation history) parks the pull
 request.
 
+The forge gates are `base_checks_pending`, `candidate_rerun_pending`,
+`required_checks_pending`, `job_logs_unavailable` and
+`forge_observation_unavailable`. The sixth gate, `task_held`
+(`delivery_task_held`), waits for a fresh task read showing no hold.
+Restore access if the read failed. For a claimed task, only the operator
+can release a recorded hold from the owner shell with
+`orbit task update <task-id> --release-hold` alone.
+
 When a bounding persisted base-update reservation (such as `absent_emission`;
 `base_inherited_refresh`, `inherited` and `auto_fix_landed` keep their own retry
 rules) has passed its original absolute deadline, or when reservation history is
 unreadable, the owner sweep skips waiting-gate retries regardless of which
 `waiting_gate` the stop recorded.
 
-The one exception is a pull request whose readable forge status shows it merged
-at a head past the reserved head, which may open a readback attempt to verify
-and settle that delivery. Otherwise (unmerged, or merged at the unchanged
+With readable history, the sweep can still open a readback attempt to verify
+and settle a pull request the forge reports merged past the expired
+reservation’s head. Otherwise (unmerged, or merged at the unchanged
 reserved head) the attempt and automatic retry budget stay intact; inspect the
 pull request and reservation before explicit recovery with
 `orbit task recover-claim`.
 
-The owner clock sweep allows at most three retries (landing
-attempts 2–4), with minimum backoffs of 60, 120 and 240 seconds; explicit retries
-count toward that ceiling. Use the operator [retry landing](orchestration-retry-landing.md#retry-a-stopped-owner-landing)
-procedure for other stops and once the automatic budget is exhausted (not to
+The owner counts the landing attempt number minus earlier attempts stopped
+on `task_held`. Ordinary retries, including explicit retries, count toward
+the automatic limit of three retries after the first counted attempt.
+The sweep waits at least 60, 120 and 240 seconds after counted attempts
+1, 2 and 3. A task hold spends no retry. Once clear, it can open a new
+attempt on the next sweep without backoff, even at or beyond counted
+attempt 4. The reservation guard still applies.
+
+Use the operator [retry landing](orchestration-retry-landing.md#retry-a-stopped-owner-landing)
+procedure for other stops and exhausted forge gates (never to
 bypass an expired bounding reservation).

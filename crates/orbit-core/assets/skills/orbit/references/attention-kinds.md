@@ -22,11 +22,13 @@ A delivery hold names `detail.code`, the PR (`detail.pr_number`/`refs.pr_number`
 
 For `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent` on a run without explicit source-repair admission (`__source_repair`), an operator reader gets `next.tool` `orbit.run` `resume` with `input` `{action: "resume", id: <run>, workspace: <ws>}`.
 
-For other delivery holds, an operator reader gets `next.tool` `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`) with `input` `{action: "show", id: <run>, workspace: <ws>}`. A reader without the operator capability omits `next.tool` and `next.input` for every delivery hold; the summary asks an operator to inspect the run, and the command remains available to the operator.
+For delivery holds requiring run inspection, an operator reader gets `next.tool` `orbit.run` `show` (`orbit --workspace '<ws>' run show <run>`) with `input` `{action: "show", id: <run>, workspace: <ws>}`. For run actions, other readers get the operator command and summary without tool or input.
 
-An explicit source-repair run, which generic resume refuses, gets one-attempt recovery guidance in `next.summary` only when held on one of those two codes. Every other hold, on any run, keeps its refusal's own next step.
+An explicit source-repair run cannot resume. Follow its one-attempt guidance.
 
-For `delivery_task_held`, `reason` carries the hold and `next` releases it. That is for whoever set the hold or the operator, never a way to get a merge.
+For `delivery_task_held`, check `reason` for the current hold. Release it only when its conditions are met. An unclaimed task offers `orbit.task.update` with `hold: {}`. Under a claim, even operator MCP cannot release it. Ask the operator to run `orbit --workspace '<ws>' task update <id> --release-hold` alone on the owner.
+
+If the task read failed, restore access. With no remaining hold, inspect the run. An authorized single-task PR or handoff can proceed on the next eligible owner pass, subject to fresh checks and any reservation guard. Never resume the held run.
 
 A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
 

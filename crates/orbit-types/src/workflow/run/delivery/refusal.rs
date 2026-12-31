@@ -269,9 +269,13 @@ impl DeliveryRefusal {
             )
             .into(),
             Self::TaskHeld => concat!(
-                "Release the task's hold. A delivery of one task through a pull request, or an ",
-                "accepted handoff, then goes on by itself after a fresh read of the pull ",
-                "request, its review, its checks and its base. Any other delivery is finished ",
+                "Restore task access if the read failed. If a hold remains, release it when due. ",
+                "Under a claim only the operator can do this on the owner with ",
+                "`orbit task update <task-id> --release-hold` alone. The owner rechecks an ",
+                "authorized single-task pull request or handoff. A task hold costs no retry ",
+                "and the next eligible sweep can retry the handoff without backoff even ",
+                "after ordinary retries run out, subject to the base-update reservation. ",
+                "Any other delivery is finished ",
                 "by a person: for several tasks in one pull request, review and merge it, ",
                 "fetch the base, then run `orbit task update <task-id> --approve` for each task. For a local ",
                 "delivery, review and merge the run's branch into the base, move the task to ",

@@ -1232,8 +1232,59 @@ fn delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes() {
     }
 }
 
+fn claimed_task_hold_requires_operator_shell() {
+    let fx = Fixture::new();
+    let handoff = fx.handed_off(4974, Authority::Stopped);
+    let rt = &fx.runtime;
+    let now = Utc::now();
+    let run = seed_job_run(
+        rt,
+        "task_pr_pipeline",
+        now,
+        Some(json!({"task_ids": [handoff.task]})),
+        None,
+    );
+    record_step(
+        rt,
+        &run,
+        (1, "complete", JobRunState::Held),
+        (now, now),
+        Some(("delivery_task_held", "held".into())),
+        None,
+    );
+    rt.stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run, JobRunState::Held, now, None)
+        .unwrap();
+    crate::task_hold_fixture::set(rt, &handoff.task);
+    let answer = op_kind(rt, "review_waiting");
+    let item = one_item(&answer, "claimed hold");
+    let next = &item["next"];
+    assert!(next["tool"].is_null() && next["input"].is_null(), "{next}");
+    assert_eq!(item["refs"]["claim_id"], handoff.claim_id);
+    assert_eq!(
+        next["command"],
+        format!(
+            "orbit --workspace '{}' task update {} --release-hold",
+            rt.base().workspace_id().unwrap(),
+            handoff.task
+        )
+    );
+    crate::task_hold_fixture::release(rt, &handoff.task);
+    let answer = op_kind(rt, "review_waiting");
+    let next = &one_item(&answer, "released handoff")["next"];
+    assert_eq!(next["input"]["action"], "show", "{next}");
+    assert!(
+        !next["summary"].as_str().unwrap().contains("Release"),
+        "{next}"
+    );
+}
+
 fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
     for (code, source_repair, action, verb) in [
+        ("delivery_task_held", false, "show", "run show"),
+        ("delivery_task_held", true, "show", "run show"),
         (
             "delivery_forge_observation_unavailable",
             false,
@@ -1297,6 +1348,14 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             .map(|o| o.value)
             .unwrap_or_else(|e| panic!("pipeline wait failed: {e}"));
         let delivery_next = &waited["results"][0]["delivery_holds"][0]["next"];
+        if code == "delivery_task_held" {
+            has(&next["summary"], "restore");
+            assert!(
+                !next["summary"].as_str().unwrap().contains("Release"),
+                "{ctx}"
+            );
+            has(delivery_next, "Restore");
+        }
         if source_repair {
             for field in [&next["summary"], delivery_next] {
                 let text = field.as_str().unwrap_or_default();
@@ -1378,6 +1437,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             assert_eq!(agent_next["command"], cmd, "{code}: command stays intact");
             let hold = orbit_core::app::run::ReviewHold {
                 task_held: false,
+                task_hold_claim_id: None,
                 kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
                 code: Some(code.into()),
                 rule: None,
@@ -1414,6 +1474,7 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
             if source_repair || code == "delivery_pr_draft" {
                 let hold = orbit_core::app::run::ReviewHold {
                     task_held: false,
+                    task_hold_claim_id: None,
                     kind: orbit_core::app::run::ReviewHoldKind::DeliveryHold,
                     code: Some(code.into()),
                     rule: None,
@@ -3204,6 +3265,7 @@ crate::scenario_table!(
     blocked_attention_reports_incomplete_causes_when_dependencies_unreadable,
     pilot_warning_attention_disappears_after_reassignment_to_human_crew,
     friction_attention_does_not_recover_a_pending_task_commit,
+    claimed_task_hold_requires_operator_shell,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
     delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes,
     run_stuck_respects_declared_windows_and_progress,

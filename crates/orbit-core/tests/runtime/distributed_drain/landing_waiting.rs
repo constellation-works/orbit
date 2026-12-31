@@ -675,6 +675,31 @@ fn a_long_hold_spends_no_landing_retry_and_opens_no_attempt() {
             "one attempt per release"
         );
     }
+    // Spend the ordinary budget, then hit another hold on the last attempt.
+    for counted in 1..=3 {
+        fixture.phase("pending");
+        let stopped = fixture.stop(LandingWaitGate::RequiredChecksPending);
+        assert_eq!(stopped.counted_attempt(), counted);
+        fixture.phase("green");
+        assert_eq!(
+            fixture
+                .dispatch(stopped.updated_at + TimeDelta::minutes(5))
+                .len(),
+            1
+        );
+    }
+    crate::task_hold_fixture::set(&runtime, &fixture.task);
+    let stopped = fixture.stop(LandingWaitGate::TaskHeld);
+    assert!(stopped.automatic_retries_spent());
+    assert!(
+        !stopped
+            .evidence
+            .as_deref()
+            .unwrap()
+            .contains("retry-handoff")
+    );
+    crate::task_hold_fixture::release(&runtime, &fixture.task);
+    assert_eq!(fixture.dispatch(stopped.updated_at).len(), 1);
     assert_eq!(
         fixture.owner.land(&fixture.task).unwrap()["phase"],
         "landed"

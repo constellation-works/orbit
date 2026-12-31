@@ -173,6 +173,18 @@ function stoppedLanding(claim, evidence, hold) {
     return [...reason, ...(reason.length ? [" "] : []), "Rule ", { mono: hold.rule }, " still holds this delivery."];
   };
   if (evidence?.waitingGate) {
+    if (evidence.waitingGate === "task_held") {
+      const guidance = "Restore task access or ask the operator to release the hold when due.";
+      if (!landingRetryOffered(claim, hold)) {
+        return { ...stopped, next: guidance, why: why(firstLine(evidence.reason)) };
+      }
+      return {
+        kind: "waiting", tone: "warn", title: [SUBJECT, " waits on a task hold"],
+        next: guidance,
+        why: ["Once the task is readable and clear, the next owner sweep can retry without delay, even after ordinary retries run out. A base update reservation can still block it."],
+        landing: "active",
+      };
+    }
     const wait = WAITS[evidence.waitingGate];
     // Only the owner can promise another try; an older one does not say.
     if (landing.automatic_retries_spent === false && landingRetryOffered(claim, hold)) {

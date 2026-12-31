@@ -345,7 +345,7 @@ not failed.
 | `delivery_check_runs_absent` | The head reported no workflow run for five minutes, after one automatic re-request of checks. Confirm the forge runs workflows, then start the checks by hand or push a new head. |
 | `delivery_completion_budget_expired` | The completion deadline passed with the pull request unmerged. Check the forge: forge auto-merge that was already enabled, or another actor, may have merged it since; completion newly requests no auto-merge. |
 | `delivery_merge_in_progress` | GitHub already has a merge in flight. Check the pull request and do not send another merge. |
-| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Release the hold. A delivery of one task through a pull request, or an accepted handoff, then goes on by itself. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
+| `delivery_task_held` | A task of the delivery is held, or could not be read directly before the merge. Restore access if the read failed. Release a standing hold when its conditions are met. An authorized single-task pull request or [owner landing](#stopped-owner-landings) can then proceed after fresh checks. A person finishes any other delivery: review and merge the pull request (then run `git fetch`) or the local run's branch, move a local delivery's task to `review`, and run `orbit task update <task-id> --approve` for each task. |
 | `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge before it was sent. |
 | `delivery_check_evidence_inconclusive`, `delivery_forge_observation_unavailable` | Check or pull request status could not be read conclusively. |
 | `delivery_runner_or_network` | A failed job's log shows the runner or the network failed, not the candidate. No repair runs. The next auto-fix pass rereads the job. |
@@ -389,39 +389,38 @@ gate field existed has none, so it waits too.
 The sweep retries a stop only when all of these hold:
 
 - **The stop names a waiting gate.** Its evidence carries `waiting_gate` with
-  one of four values: `base_checks_pending`, `required_checks_pending`,
-  `job_logs_unavailable` or `forge_observation_unavailable`.
+  one of six values. The forge gates are `base_checks_pending`,
+  `candidate_rerun_pending`, `required_checks_pending`,
+  `job_logs_unavailable` and `forge_observation_unavailable`. The
+  `task_held` gate waits for a readable task with no recorded hold.
 - **The stop is not repairable or a requeue.** The owner's automatic repair
   handles a repairable stop instead.
 - **The handoff is still authorized.** A revoked or merged handoff is never
   retried, and no landing job for it may still be running.
-- **Retries remain.** The first landing attempt is attempt 1, and the sweep
-  opens attempts 2 to 4: at most three retries. Each retry waits at least 60
-  seconds after attempt 1 stops, 120 seconds after attempt 2 stops, and 240
-  seconds after attempt 3 stops.
+- **The retry is due.** For forge gates, subtract prior `task_held` stops
+  from the attempt number. The sweep waits at least 60, 120 and 240 seconds
+  after counted attempts 1, 2 and 3. Explicit retries count toward the same
+  three retries. A task hold spends no retry and skips both backoff and the
+  ceiling, even at counted attempt 4 or later.
 - **No expired bounding base-update reservation parks the pull request.** A
   persisted base-update reservation that bounds later attempts (such as
   `absent_emission`; inherited and `auto_fix_landed` / `base_inherited_refresh`
   reservations keep their own retry rules) keeps its original absolute
   deadline. Once that deadline passes, or when the reservation history cannot
   be read, the sweep skips waiting-gate retries regardless of which
-  `waiting_gate` the stop recorded. The one exception is a pull request whose
-  readable forge status shows it merged at a head past the reserved head: the
-  sweep can still open a readback attempt to verify and settle that delivery.
+  `waiting_gate` the stop recorded. With readable history, the sweep can still
+  open a readback attempt to verify and settle a pull request that the
+  forge reports merged past the expired reservation’s head.
   An unmerged pull request or a merge of the unchanged reserved head stays
   parked in `review` with its attempt and automatic retry budget intact;
   inspect the pull request and reservation before explicit recovery with
   `orbit task recover-claim`.
-- **A fresh forge read clears the gate.** The read only observes and changes
-  nothing on the forge. It checks the gate the stop recorded, so a green forge
-  alone releases no other stop. Once the gate clears, the landing job still
-  rechecks the candidate and every gate before it merges.
-
-Explicit retries count toward the same three. **Try landing again** and
-`orbit task retry-handoff` each open the next attempt, and the sweep stops once
-attempt 4 exists. An explicit retry from attempt 1 therefore leaves the sweep
-two retries. An explicit retry stays available after the sweep's retries are
-spent.
+- **A fresh read clears the gate.** For `task_held`, restore task access
+  if the read failed. If the hold still stands, an operator on the owner
+  runs `orbit task update <task-id> --release-hold` alone once its conditions
+  are met. The next eligible sweep opens a new attempt. For forge gates the
+  sweep observes the recorded condition on the forge. Every new attempt
+  rechecks the candidate and all merge requirements.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
@@ -434,7 +433,7 @@ verifies that each merge is clean and contains no source changes, it can resume
 the same accepted handoff with the original pins. The landing attempt still
 runs every check again. If the current head includes unreviewed source changes,
 repair and validate them, then create a fresh handoff. Use the same retry route
-for a waiting stop once its retries are spent, or to run it sooner. An expired
+for a forge gate once its retries are spent, or to run it sooner. An expired
 bounding reservation keeps its original deadline, so use the inspection and
 `orbit task recover-claim` recovery path above instead of expecting a retry to
 clear it.
