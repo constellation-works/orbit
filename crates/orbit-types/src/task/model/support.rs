@@ -179,7 +179,8 @@ pub struct TaskHistoryEntry {
     /// The decision this event records, for the automation that acts on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<TaskDecision>,
-    /// Surface through which a human-attributed write arrived (`cli`, `mcp`, `web`).
+    /// Surface through which the write arrived (`cli`, `mcp`, `web`), recorded
+    /// for a person's event and for one under a bare fallback label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<TaskWriteSurface>,
     /// Session or client caller identifier when the write surface has one.
@@ -539,12 +540,19 @@ impl<'de> Deserialize<'de> for ExternalRef {
 pub fn is_human_attributed_task_actor(actor: &str) -> bool {
     let actor = actor.trim();
     !actor.is_empty()
+        && !is_bare_fallback_actor(actor)
         && !crate::identity::is_automation_actor(actor)
         && !crate::identity::is_unattributed_actor(actor)
-        && !matches!(actor, "agent" | "workflow" | "human:")
         && actor != crate::task::PRECEDENT_ACTOR
         && actor != "application"
         && !actor.starts_with("application:")
+}
+
+/// Whether `actor` is one of the bare labels that name nobody: the `agent` and
+/// `workflow` fallbacks a non-person caller is written under, and `human:` with
+/// nothing after it. Surrounding whitespace is ignored.
+pub fn is_bare_fallback_actor(actor: &str) -> bool {
+    matches!(actor.trim(), "agent" | "workflow" | "human:")
 }
 
 fn default_task_artifact_media_type() -> String {
