@@ -546,6 +546,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         if let Some(held) = standing_hold_stop(host, context, "before merging")? {
             return Err(held);
         }
+        self.recheck_completion_hold()?;
         let send_merge = merger(host)?;
         record(
             host,

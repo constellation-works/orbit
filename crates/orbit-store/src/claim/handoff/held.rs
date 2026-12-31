@@ -117,6 +117,11 @@ impl TaskCoordination {
                 ..prior.clone()
             },
         };
+        // The claim mutation emits last_event into task history, including
+        // when the status stays in review. Attach the exact decision once.
+        commit.params.status_note = Some(
+            serde_json::to_string(&record.shown).map_err(|_| invalid("cannot record approval"))?,
+        );
         commit.params.rows.push(row(HELD_APPROVAL, id, &record)?);
         self.reserve_approved_landing(&prior, shown, commit)
     }

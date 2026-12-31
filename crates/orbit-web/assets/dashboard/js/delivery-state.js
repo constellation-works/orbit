@@ -58,7 +58,7 @@ const landingState = (claim) => claim.handoff?.landing?.state || null;
 // The task can still hold a new landing after a later attempt stopped for a
 // different reason. An unresolved send can be retried to find its outcome.
 function standingHoldBlocksRetry(claim, hold) {
-  return Boolean(!claim.hold_approved && (claim.held_pull_request || hold?.rule) && claim.handoff?.authority?.operator_approved !== true &&
+  return Boolean(!claim.hold_approved && (claim.held_pull_request || claim.remaining_hold || hold?.rule) && claim.handoff?.authority?.operator_approved !== true &&
     !claim.unresolved_merge_intent);
 }
 
@@ -152,6 +152,11 @@ const WAITS = {
   forge_observation_unavailable: { title: ["Waiting for GitHub to answer about ", SUBJECT], next: "Orbit looks again by itself." },
 };
 
+export function heldVersion(claim) {
+  const candidate = claim.handoff.candidate;
+  return `${candidate.candidate.commit.slice(0, 8)} → ${candidate.landing_branch}`;
+}
+
 function stoppedLanding(claim, evidence, hold) {
   const landing = claim.handoff.landing;
   if (claim.phase === "repair_pending") {
@@ -159,10 +164,13 @@ function stoppedLanding(claim, evidence, hold) {
   }
   if (claim.held_pull_request) {
     return {
-      kind: "held", tone: "warn", needs: "approve", title: [SUBJECT, " needs your approval"],
-      next: "Orbit merges this version, then closes the task.",
+      kind: "held", tone: "warn", needs: "approve", title: [SUBJECT, " needs approval"],
       why: holdReason(claim.held_pull_request.hold),
     };
+  }
+  if (claim.remaining_hold) {
+    return { kind: "held", tone: "warn", needs: "person", title: ["Landing of ", SUBJECT, " stopped"],
+      why: holdReason(claim.remaining_hold), landing: "held" };
   }
   if (!claim.hold_approved && heldForPerson(claim, hold)) {
     return {
@@ -185,7 +193,7 @@ function stoppedLanding(claim, evidence, hold) {
     if (landing.automatic_retries_spent === false && landingRetryOffered(claim, hold)) {
       return { kind: "waiting", tone: "active", title: ["Landing of ", SUBJECT, " waits"], next: "Orbit looks again by itself.", ...wait, landing: "active" };
     }
-    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: why(firstLine(evidence.reason)) };
+    return { ...stopped, next: landing.automatic_retries_spent ? "Orbit has stopped trying by itself." : null, why: why(firstLine(evidence.reason) || wait?.title?.[0]?.trim() || "The required checks have not cleared.") };
   }
   if (evidence?.check) {
     const failure = evidence.test

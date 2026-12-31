@@ -329,20 +329,33 @@ impl WaitingOwner {
 }
 
 fn dashboard_approval_waits_then_merges_the_held_version() {
+    approve_and_land(false);
+}
+
+fn path_approval_replays_before_dispatch() {
+    approve_and_land(true);
+}
+
+fn approve_and_land(path: bool) {
     use orbit_core::app::{DashboardOrigin, Session, review};
     use orbit_core::composition::{core_for_session, from_roots};
     use orbit_core::runtime::with_automation_machine_identity;
     use orbit_types::workflow::current_completion_hold;
     use orbit_types::workflow::handoff::HeldPullRequest;
 
-    let fx = WaitingOwner::with_rules(None, "[[completion.hold]]\ntags = ['security']\n");
+    let rule = if path {
+        "paths = ['src/**']"
+    } else {
+        "tags = ['security']"
+    };
+    let fx = WaitingOwner::with_rules(None, &format!("[[completion.hold]]\n{rule}\n"));
     let pair = &fx.owner.pair;
     let rt = &pair.wire.owner;
-    fx.land_refused("security tag");
+    fx.land_refused(rule);
     let first = fx.attempt();
     let history = task::get_task_history(rt.stored(), &fx.task).unwrap();
     let hold = current_completion_hold(TaskStatus::Review, &history).expect("standing hold");
-    assert_eq!(hold.pattern, "security");
+    assert_eq!(hold.pattern, if path { "src/**" } else { "security" });
     assert_eq!(first.job_run_id.as_ref(), Some(&hold.run_id));
     fx.owner
         .finish_landing_worker(&hold.run_id, JobRunState::Cancelled);
@@ -353,35 +366,69 @@ fn dashboard_approval_waits_then_merges_the_held_version() {
         calm_host(with_automation_machine_identity(owner, Some(OWNER.into()))),
         Session::new(true),
     );
-    let action = review::DashboardAction {
-        write_caller: None,
-        write: review::DashboardWrite::ApproveHandoff {
-            handoff_id: fx.handoff.clone(),
-            expected: review::ExpectedCandidate {
-                candidate_commit: candidate.candidate.commit,
-                base_commit: candidate.base.commit,
-            },
-            held_pull_request: Some(Box::new(HeldPullRequest {
-                number: 42,
-                attempt: first.attempt,
-                hold: hold.clone(),
-            })),
-            request_id: "operator-press".into(),
-        },
-    };
-    let outcome = review::exec(
-        &core,
-        review::Command::Dashboard(DashboardOrigin::default(), Box::new(action)),
-    )
-    .unwrap();
-    match outcome {
-        review::Outcome::Dashboard(review::DashboardWritten::Applied(_)) => {}
-        review::Outcome::Dashboard(review::DashboardWritten::Refused { message, .. }) => {
-            panic!("{message}")
-        }
-        review::Outcome::Dashboard(review::DashboardWritten::Failed(error)) => panic!("{error}"),
-        _ => panic!("expected approval"),
+    let job = rt
+        .base()
+        .global_root()
+        .join("resources/jobs/task_landing_pipeline.yaml");
+    let hidden = fx.forge.join("disabled-job");
+    if path {
+        std::fs::rename(&job, &hidden).unwrap();
     }
+    let press = || {
+        let action = review::DashboardAction {
+            write_caller: None,
+            write: review::DashboardWrite::ApproveHandoff {
+                handoff_id: fx.handoff.clone(),
+                expected: review::ExpectedCandidate {
+                    candidate_commit: candidate.candidate.commit.clone(),
+                    base_commit: candidate.base.commit.clone(),
+                },
+                held_pull_request: Some(Box::new(HeldPullRequest {
+                    number: 42,
+                    attempt: first.attempt,
+                    hold: hold.clone(),
+                })),
+                request_id: "operator-press".into(),
+            },
+        };
+        let outcome = review::exec(
+            &core,
+            review::Command::Dashboard(DashboardOrigin::default(), Box::new(action)),
+        )
+        .unwrap();
+        match outcome {
+            review::Outcome::Dashboard(review::DashboardWritten::Applied(_)) => {}
+            review::Outcome::Dashboard(review::DashboardWritten::Refused { message, .. }) => {
+                panic!("{message}")
+            }
+            review::Outcome::Dashboard(review::DashboardWritten::Failed(error)) => {
+                panic!("{error}")
+            }
+            _ => panic!("expected approval"),
+        }
+    };
+    press();
+    if path {
+        assert!(fx.attempt().job_run_id.is_none(), "{:?}", fx.attempt());
+        std::fs::rename(hidden, job).unwrap();
+        press();
+        let job = fx
+            .attempt()
+            .job_run_id
+            .expect("replayed the recorded start");
+        press();
+        assert_eq!(fx.attempt().job_run_id.as_ref(), Some(&job));
+    }
+    let history = task::get_task_history(rt.stored(), &fx.task).unwrap();
+    let mut approvals = history
+        .iter()
+        .filter(|e| e.event == "held_pull_request_approved");
+    let note = approvals.next().unwrap().note.as_deref().unwrap();
+    assert_eq!(
+        serde_json::from_str::<HeldPullRequest>(note).unwrap().hold,
+        *hold
+    );
+    assert!(approvals.next().is_none());
     assert_eq!(fx.attempt().attempt, first.attempt + 1);
     let stopped = fx.stop(LandingWaitGate::RequiredChecksPending);
     assert!(!fx.forge.join("merged").exists());
@@ -400,6 +447,7 @@ fn dashboard_approval_waits_then_merges_the_held_version() {
 crate::scenario_table!(
     dashboard_held_landing,
     dashboard_approval_waits_then_merges_the_held_version,
+    path_approval_replays_before_dispatch,
 );
 
 fn waiting_gates_resume_and_land_the_same_handoff() {

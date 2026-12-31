@@ -238,7 +238,7 @@ impl TaskCoordination {
         }
         let remedy = match &accepted.handoff.candidate.delivery {
             HandoffDelivery::PullRequest { .. } => {
-                "Review the pull request and merge it on GitHub if it is still open."
+                "An operator can approve the held version in Delivery or merge it on GitHub if it is still open."
             }
             _ => "Review it, then land the candidate yourself.",
         };

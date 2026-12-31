@@ -84,7 +84,7 @@ pub(crate) fn evaluate_completion_hold(
     changed: &ChangedPaths,
     run_id: &str,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    evaluate_rules(rules.iter().enumerate(), tasks, changed, run_id)
+    evaluate_rules(rules, tasks, changed, run_id, None)
 }
 
 /// Re-evaluate every rule in its configured position. Only the exact match
@@ -94,129 +94,120 @@ pub(super) fn remaining_hold(
     task: &Task,
     changed: &ChangedPaths,
     run_id: &str,
-    mut approved: Option<&CompletionHold>,
+    approved: Option<&CompletionHold>,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    let mut remaining = rules.iter().enumerate();
-    while let Some(hold) =
-        evaluate_rules(&mut remaining, std::slice::from_ref(task), changed, run_id)?
-    {
-        if !approved.take().is_some_and(|prior| {
-            let mut recorded = hold.clone();
-            recorded.run_id.clone_from(&prior.run_id);
-            if recorded.matched_task_id.as_deref() == Some(&task.id) {
-                recorded.matched_task_id = None;
-            }
-            &recorded == prior
-        }) {
-            return Ok(Some(hold));
-        }
-    }
-    Ok(None)
+    evaluate_rules(rules, std::slice::from_ref(task), changed, run_id, approved)
 }
 
-fn evaluate_rules<'a>(
-    rules: impl Iterator<Item = (usize, &'a CompletionHoldRule)>,
+fn evaluate_rules(
+    rules: &[CompletionHoldRule],
     tasks: &[Task],
     changed: &ChangedPaths,
     run_id: &str,
+    mut approved: Option<&CompletionHold>,
 ) -> Result<Option<CompletionHold>, OrbitError> {
-    for (index, rule) in rules {
+    for (index, rule) in rules.iter().enumerate() {
         let label = rule.label(index);
-        let hold = |field, pattern: String, matched: String, task: Option<&Task>| CompletionHold {
-            rule: label.clone(),
-            field,
-            pattern,
-            matched,
-            matched_task_id: task.map(|task| task.id.clone()),
-            run_id: run_id.to_string(),
+        let mut hold = |field, pattern: String, matched: String, task: Option<&Task>| {
+            let found = CompletionHold {
+                rule: label.clone(),
+                field,
+                pattern,
+                matched,
+                matched_task_id: task.map(|task| task.id.clone()),
+                run_id: run_id.to_string(),
+            };
+            if approved.as_ref().is_some_and(|prior| {
+                let mut recorded = found.clone();
+                recorded.run_id.clone_from(&prior.run_id);
+                // Single-task records can omit the bundle member.
+                if prior.matched_task_id.is_none() && tasks.len() == 1 {
+                    recorded.matched_task_id = None;
+                }
+                &recorded == *prior
+            }) {
+                approved = None;
+                None
+            } else {
+                Some(found)
+            }
         };
         if !rule.paths.is_empty() {
             match changed {
                 ChangedPaths::Read(paths) => {
-                    if let Some(found) = first_path_match(rule, &label, paths)? {
-                        return Ok(Some(hold(
-                            CompletionHoldField::Paths,
-                            found.0,
-                            found.1,
-                            None,
-                        )));
+                    let key = format!("{label}.paths");
+                    let filter = PathFilter::new(&key, &rule.paths)?;
+                    for path in paths.iter().filter(|path| filter.matches(path)) {
+                        for glob in rule.paths.iter().filter(|glob| !glob.starts_with('!')) {
+                            if PathFilter::new(&key, std::slice::from_ref(glob))?.matches(path)
+                                && let Some(found) = hold(
+                                    CompletionHoldField::Paths,
+                                    glob.clone(),
+                                    path.clone(),
+                                    None,
+                                )
+                            {
+                                return Ok(Some(found));
+                            }
+                        }
                     }
                 }
                 ChangedPaths::Unreadable(reason) => {
-                    return Ok(Some(hold(
-                        CompletionHoldField::Paths,
-                        rule.paths.join(", "),
-                        format!("changed files unreadable ({reason})"),
-                        None,
-                    )));
+                    return Ok(Some(CompletionHold {
+                        rule: label,
+                        field: CompletionHoldField::Paths,
+                        pattern: rule.paths.join(", "),
+                        matched: format!("changed files unreadable ({reason})"),
+                        matched_task_id: None,
+                        run_id: run_id.to_string(),
+                    }));
                 }
                 ChangedPaths::NoDiff => {}
             }
         }
         if let Some(floor) = rule.complexity_at_least
-            && let Some(floor_rank) = completion_hold_complexity_rank(floor)
-            && let Some((task, complexity)) = tasks.iter().find_map(|task| {
-                let complexity = task.complexity?;
-                (completion_hold_complexity_rank(complexity)? >= floor_rank)
-                    .then_some((task, complexity))
-            })
+            && let Some(rank) = completion_hold_complexity_rank(floor)
         {
-            return Ok(Some(hold(
-                CompletionHoldField::ComplexityAtLeast,
-                floor.as_str().to_string(),
-                complexity.as_str().to_string(),
-                Some(task),
-            )));
-        }
-        if let Some(task) = tasks
-            .iter()
-            .find(|task| rule.types.contains(&task.task_type))
-        {
-            return Ok(Some(hold(
-                CompletionHoldField::Types,
-                task.task_type.to_string(),
-                task.task_type.to_string(),
-                Some(task),
-            )));
+            for task in tasks {
+                if let Some(level) = task.complexity
+                    && completion_hold_complexity_rank(level).is_some_and(|r| r >= rank)
+                    && let Some(found) = hold(
+                        CompletionHoldField::ComplexityAtLeast,
+                        floor.as_str().into(),
+                        level.as_str().into(),
+                        Some(task),
+                    )
+                {
+                    return Ok(Some(found));
+                }
+            }
         }
         for task in tasks {
-            if let Some(tag) = task
+            if rule.types.contains(&task.task_type)
+                && let Some(found) = hold(
+                    CompletionHoldField::Types,
+                    task.task_type.to_string(),
+                    task.task_type.to_string(),
+                    Some(task),
+                )
+            {
+                return Ok(Some(found));
+            }
+        }
+        for task in tasks {
+            for tag in task
                 .tags
                 .iter()
                 .filter_map(|tag| normalize_instruction_tag(tag))
-                .find(|tag| rule.tags.contains(tag))
+                .filter(|tag| rule.tags.contains(tag))
             {
-                return Ok(Some(hold(
-                    CompletionHoldField::Tags,
-                    tag.clone(),
-                    tag,
-                    Some(task),
-                )));
+                if let Some(found) = hold(CompletionHoldField::Tags, tag.clone(), tag, Some(task)) {
+                    return Ok(Some(found));
+                }
             }
         }
     }
     Ok(None)
-}
-
-/// The first changed path a rule's `paths` filter admits, and the including
-/// glob that matched it.
-fn first_path_match(
-    rule: &CompletionHoldRule,
-    label: &str,
-    paths: &[String],
-) -> Result<Option<(String, String)>, OrbitError> {
-    let key = format!("{label}.paths");
-    let filter = PathFilter::new(&key, &rule.paths)?;
-    let Some(path) = paths.iter().find(|path| filter.matches(path)) else {
-        return Ok(None);
-    };
-    // Name the one including glob that admits the path, for the record.
-    for glob in rule.paths.iter().filter(|glob| !glob.starts_with('!')) {
-        if PathFilter::new(&key, std::slice::from_ref(glob))?.matches(path) {
-            return Ok(Some((glob.clone(), path.clone())));
-        }
-    }
-    Ok(Some((rule.paths.join(", "), path.clone())))
 }
 
 /// The files a pull request from `candidate` into `base` changes: the diff

@@ -553,8 +553,13 @@ fn handoff_approval_respects_open_revision_decisions() {
     isolated(
         "distributed_contracts::handoff_approval_respects_open_revision_decisions",
         || {
-            for (has_decision, held) in [(true, false), (false, false), (true, true), (false, true)]
-            {
+            for (has_decision, held, path) in [
+                (true, false, false),
+                (false, false, false),
+                (true, true, false),
+                (false, true, false),
+                (false, true, true),
+            ] {
                 let fixture = if held {
                     Fixture::new()
                         .with_workspace_config("[workflow]\ndistributed_completion = 'done'\n")
@@ -562,8 +567,13 @@ fn handoff_approval_respects_open_revision_decisions() {
                     Fixture::new()
                 };
                 let runtime = &fixture.runtime;
-                let hold = json!({"rule":"security", "field":"tags", "pattern":"security",
-                     "matched":"security", "run_id":"held-1"});
+                let hold = if path {
+                    json!({"rule":"protected", "field":"paths","pattern":"src/**",
+                        "matched":"src/lib.rs","run_id":"held-1"})
+                } else {
+                    json!({"rule":"security", "field":"tags", "pattern":"security",
+                     "matched":"security", "run_id":"held-1"})
+                };
                 let task = task::add_task(
                     runtime,
                     TaskAddParams {
@@ -935,8 +945,16 @@ fn handoff_approval_respects_open_revision_decisions() {
                 let approved: Value = response.json().unwrap();
                 assert!(status.is_success(), "{status}: {approved}");
                 assert_eq!(count_authorizations(), 1);
+                #[cfg(unix)]
+                if path {
+                    let gh = bin.path().join("gh");
+                    let script = std::fs::read_to_string(&gh).unwrap();
+                    assert!(script.contains("OPEN"));
+                    std::fs::write(gh, script.replace("OPEN", "MERGED")).unwrap();
+                }
                 let replay = server.send("POST", uri, body.clone());
                 assert!(replay.status().is_success());
+                assert_eq!(replay.json::<Value>().unwrap(), approved);
                 assert_eq!(count_authorizations(), 1);
                 if held {
                     body["request_id"] = json!("approve-2");

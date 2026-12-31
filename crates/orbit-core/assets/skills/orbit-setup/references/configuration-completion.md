@@ -81,10 +81,14 @@ remains visible in either case.
 A held claimed leaf (an owner landing under
 `workflow.distributed_completion = "done"`) ends its run `held`
 (`delivery_completion_held`), not `failed`. The open claim prevents task approval with
-`--approve`. For a held follower pull request, the operator can choose
+`--approve`.
+
+For a held follower pull request, the operator can choose
 **Approve and merge** in **Delivery** or **For you**. This answers only the
 shown hold on that head and base. Required checks, review, open decisions
-and other rules still apply. A changed version needs a new approval.
+and every other match still apply, even within the same rule. A changed
+version needs a new approval. You can withdraw approval in **Delivery**
+until Orbit sends the merge request.
 
 After a manual merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
 refuses, run:
