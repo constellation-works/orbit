@@ -10,6 +10,7 @@ use tempfile::TempDir;
 
 #[cfg(unix)]
 use crate::host::forge;
+use crate::host::forge::review_delivery::delivery_from_answer;
 use crate::host::forge::task_forge_gh_request;
 #[cfg(unix)]
 use crate::host::forge::{BaseCommitChecks, BaseMergeInspection};
@@ -109,13 +110,25 @@ fn delivery_from_answer_reads_is_draft() {
             "mergeable": "MERGEABLE",
             "baseRef": {
                 "branchProtectionRule": null,
-                "target": {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": []}}}
+                "target": {
+                    "statusCheckRollup": {
+                        "contexts": {
+                            "pageInfo": {"hasNextPage": false},
+                            "nodes": []
+                        }
+                    }
+                }
             },
             "commits": {
                 "nodes": [{
                     "commit": {
                         "oid": "c6165c18daee7bd3b401965daa2a49f445283e37",
-                        "statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": false}, "nodes": []}}
+                        "statusCheckRollup": {
+                            "contexts": {
+                                "pageInfo": {"hasNextPage": false},
+                                "nodes": []
+                            }
+                        }
                     }
                 }]
             }
@@ -124,7 +137,7 @@ fn delivery_from_answer_reads_is_draft() {
             pull["isDraft"] = json!(flag);
         }
         let answer = json!({"pull_request": pull, "head_push": null});
-        match super::super::review_delivery::delivery_from_answer(42, &answer).unwrap() {
+        match delivery_from_answer(42, &answer).unwrap() {
             ReviewDelivery::Open(head) => head.is_draft,
             ReviewDelivery::Closed => panic!("expected open PR"),
         }

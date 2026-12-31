@@ -722,6 +722,7 @@
         "host/forge/tests/pr_forge.rs::base_history_reads_each_first_parent_commit_by_its_required_checks",
         "host/forge/tests/pr_forge.rs::base_without_required_checks_is_green_only_when_reported_checks_pass",
         "host/forge/tests/pr_forge.rs::branch_refresh_refuses_closed_pr_and_propagates_poll_throttle",
+        "host/forge/tests/pr_forge.rs::delivery_from_answer_reads_is_draft",
         "host/forge/tests/pr_forge.rs::forge_gh_children_get_only_the_gh_environment",
         "host/forge/tests/pr_forge.rs::held_forge_read_is_refused_typed_and_runs_nothing",
         "host/forge/tests/pr_forge.rs::live_read_preserves_another_stale_observation",

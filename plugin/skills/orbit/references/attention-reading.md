@@ -22,12 +22,7 @@ For `run_stuck`, `detail.owner_liveness` is `alive`, `stopped`, or `unknown`; `u
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide; open act requests appear separately as `act_open` (never folded into `decision_open`) across every registered host, carrying the request id and linking to `orbit decision show <id>`, and disappear once answered, superseded/withdrawn, or expired. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 
-`review_delivery_stalled` names the owner-side PR, blocker and next action
-when landing stopped, its current head has been conflicting or failing a
-required check for 30 minutes without an active delivery or repair, or its
-newest delivery run was cancelled or interrupted before review finished (30
-minutes after the run ended, excluding drafts, holds and reviewed heads). The
-task board shows the same warning. See [Review waits](attention-kinds.md#review-waits).
+`review_delivery_stalled` names the owner-side PR, blocker and next action when landing stopped, its current head has been conflicting or failing a required check for 30 minutes without an active delivery or repair, or its newest delivery run was cancelled or interrupted before review finished (30 minutes after the run ended, excluding drafts, holds and reviewed heads). The task board shows the same warning. See [Review waits](attention-kinds-review.md#review-waits).
 
 ## Kind filters and scope
 
