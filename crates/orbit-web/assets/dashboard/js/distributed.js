@@ -96,6 +96,7 @@ export function claimsForTask(payload, taskId) {
 /// do, and the owner's `distributed_completion` setting. A replica has no claims.
 export function taskConsole(payload, taskId) {
   return {
+    owner: payload?.owner_workspace && payload.owner_delivery ? ownerAttempt(taskId, payload.owner_delivery) : null,
     ownerRead: payload?.owner_workspace === true && Array.isArray(payload.claims),
     claims: payload?.owner_workspace === false ? [] : claimsForTask(payload, taskId),
     capabilities: payload?.capabilities || {},
@@ -166,6 +167,25 @@ export function newRequestId() {
   return `dash-${Date.now().toString(36)}-${random}`;
 }
 
+// Adapt a native delivery for the shared cards only. It never enters the claim list.
+function ownerAttempt(taskId, owner) {
+  const v = owner.version;
+  return {
+    task_id: taskId, owner, hold_approved: owner.approved,
+    held_pull_request: owner.approved ? null : v,
+    executed_on: { known: Boolean(v), machine_id: v?.machine },
+    bound_run: { run_id: v?.hold.run_id }, bound_run_navigable: true,
+    recover_targets: v && !owner.approved ? ["backlog"] : [],
+  };
+}
+
+export function ownerRequest(claim, withdraw, requestId, reason) {
+  return {
+    path: `/api/distributed/owner/${encodeURIComponent(claim.task_id)}/approval`,
+    body: { version: claim.owner.version, withdraw, reason, request_id: requestId || newRequestId() },
+  };
+}
+
 function expectedCandidate(claim) {
   const candidate = (claim.handoff && claim.handoff.candidate) || {};
   return {
@@ -178,7 +198,7 @@ export function approveHandoff(claim, requestId, submit = postJson) {
   const request = handoffApprovalRequest(claim, requestId);
   const shown = claim.held_pull_request;
   if (!shown) return submit(request.path, request.body);
-  const identity = [getWorkspace(), claim.handoff.handoff_id, expectedCandidate(claim), shown];
+  const identity = [getWorkspace(), request.path, expectedCandidate(claim), shown];
   return withReplayKey("approval", identity, request.body.request_id,
     (key) => submit(request.path, { ...request.body, request_id: key }));
 }
@@ -186,6 +206,7 @@ export function approveHandoff(claim, requestId, submit = postJson) {
 /// The owner approval a review task's handed-off claim needs: the endpoint
 /// and the exact candidate the operator is approving.
 export function handoffApprovalRequest(claim, requestId) {
+  if (claim.owner) return ownerRequest(claim, false, requestId);
   return {
     path: `/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/approve`,
     body: { ...expectedCandidate(claim), held_pull_request: claim.held_pull_request, request_id: requestId || newRequestId() },
@@ -287,6 +308,10 @@ function withReplayKey(action, identity, requestId, submit) {
 }
 
 export function revokeHandoff(claim, reason, requestId) {
+  if (claim.owner) {
+    const request = ownerRequest(claim, true, requestId, reason);
+    return postJson(request.path, request.body);
+  }
   return postJson(`/api/distributed/handoffs/${encodeURIComponent(claim.handoff.handoff_id)}/revoke`, {
     ...expectedCandidate(claim),
     reason: reason || "",

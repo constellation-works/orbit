@@ -225,6 +225,7 @@ pub(crate) use escalation_triage_step::{
     PilotWarningDecision, PilotWarningTriageRequest, pilot_warning_candidates_json,
     record_pilot_warning_triage,
 };
+pub(crate) use external_merge::owner_approval;
 pub(crate) use external_merge::{
     LandingStops, PullRequestMerge, PullRequestMergeAttribution, STALLED_REVIEW_AFTER,
     audited_delivery_refreshes, audited_forge_merge, audited_private_vcs_merge,

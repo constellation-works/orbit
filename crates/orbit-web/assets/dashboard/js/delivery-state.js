@@ -80,6 +80,7 @@ export function recoverTargets(claim) {
 /// The owner actions that apply to a claim now. While a merge is unconfirmed
 /// the owner refuses to withdraw or to end, so neither applies.
 export function claimActions(claim, hold) {
+  if (claim.owner) return { approve: !!claim.held_pull_request, withdraw: !!claim.hold_approved, end: !!claim.held_pull_request };
   const uncertain = Boolean(claim.unresolved_merge_intent);
   return {
     approve: Boolean(claim.handoff && claim.phase === "handed_off" && !claim.landing_invalidated &&
@@ -153,12 +154,13 @@ const WAITS = {
 };
 
 export function heldVersion(claim) {
+  if (claim.owner) return `${claim.owner.version.head.slice(0, 8)} → ${claim.owner.version.base_branch}`;
   const candidate = claim.handoff.candidate;
   return `${candidate.candidate.commit.slice(0, 8)} → ${candidate.landing_branch}`;
 }
 
 function stoppedLanding(claim, evidence, hold) {
-  const landing = claim.handoff.landing;
+  const landing = claim.handoff?.landing;
   if (claim.phase === "repair_pending") {
     return { kind: "repairing", tone: "active", title: ["Landing of ", SUBJECT, " stopped"], next: "Orbit is repairing it.", landing: "failed" };
   }
@@ -211,6 +213,12 @@ function stoppedLanding(claim, evidence, hold) {
 /// `landing` is how the strip's landing step reads. `completion` is the owner's
 /// `distributed_completion` setting and `hold` the task's completion hold.
 export function deliveryState(claim, { completion = null, hold = null } = {}) {
+  if (claim.owner?.reason) {
+    return { kind: "held", tone: "warn", title: ["Landing paused"], why: [claim.owner.reason], landing: "held" };
+  }
+  if (claim.owner) return claim.hold_approved
+    ? { kind: "landing", tone: "active", title: ["Orbit is merging ", SUBJECT], landing: "active" }
+    : stoppedLanding(claim, null, hold);
   const { phase, handoff } = claim;
   const evidence = readLandingEvidence(handoff?.landing?.evidence);
   const authority = authorityState(claim);
@@ -267,7 +275,7 @@ export function deliveryShowsHold(claims, hold, { completion = null } = {}) {
 export function deliverySteps(claim, state) {
   const authority = authorityState(claim);
   const landed = state.landing === "done";
-  const submitted = Boolean(claim.handoff) || landed;
+  const submitted = Boolean(claim.handoff || claim.owner?.version) || landed;
   const step = (label, stage, extra = {}) => ({ label, state: stage, ...extra });
   let built = step("Building", "active");
   if (submitted) built = step("Built", "done");
@@ -276,7 +284,7 @@ export function deliverySteps(claim, state) {
   let approved = step("Approved", "pending");
   if (state.kind === "withdrawn" || authority === "revoked") approved = step("Withdrawn", "failed");
   else if (claim.held_pull_request || state.kind === "approval") approved = step("Approval", "awaiting");
-  else if (authority === "authorized" || landed) approved = step("Approved", "done");
+  else if (claim.hold_approved || authority === "authorized" || landed) approved = step("Approved", "done");
   const landing = {
     done: step("Landing", "done"),
     active: step("Landing", "active"),

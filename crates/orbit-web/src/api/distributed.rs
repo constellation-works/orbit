@@ -124,6 +124,15 @@ pub(super) struct RetryHandoffRequest {
     request_key: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnerApproval {
+    version: Value,
+    request_id: String,
+    withdraw: bool,
+    reason: Option<String>,
+}
+
 /// `GET /api/distributed/claims` — read-only owner inspection.
 ///
 /// Creates nothing: no receipt, no reservation, no claim, no task transition.
@@ -166,6 +175,37 @@ pub(super) async fn list_claims(
         Ok(_) => unexpected_outcome("distributed claim console"),
         Err(response) => *response,
     }
+}
+
+pub(super) async fn owner_approval(
+    State(state): State<DashboardState>,
+    write_caller: super::write_caller::WebWriteCaller,
+    Query(query): Query<OperationsQuery>,
+    WsCore(core): WsCore,
+    Path(id): Path<String>,
+    Json(body): Json<OwnerApproval>,
+) -> Response {
+    let Ok(task_id) = validate_id(&id) else {
+        return bad_request("Invalid task ID.".into());
+    };
+    let Ok(request_id) = review::replay_key(&body.request_id) else {
+        return bad_request("Invalid request ID.".into());
+    };
+    run_owner_action(
+        state,
+        write_caller,
+        query,
+        core,
+        "owner.approval",
+        DashboardWrite::OwnerDelivery {
+            task_id: task_id.to_string(),
+            version: body.version,
+            withdraw: body.withdraw,
+            reason: body.reason,
+            request_id,
+        },
+    )
+    .await
 }
 
 /// `POST /api/distributed/handoffs/:id/approve` — record completion authority

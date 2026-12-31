@@ -22,10 +22,11 @@ export function forgetDeliveries() {
 
 /// The answer of `at` for an open card, read once: `value` once it is there.
 function readOnce(item, at, redraw, keep = (body) => body) {
-  const kept = deliveries.get(item.id);
+  const key = JSON.stringify([item.id, at.url]);
+  const kept = deliveries.get(key);
   if (kept) return kept;
   const entry = { busy: Boolean(at.url), failure: at.url ? "" : at.refusal, value: null };
-  deliveries.set(item.id, entry);
+  deliveries.set(key, entry);
   if (!at.url) return entry;
   const visit = captureWorkspaceVisit();
   fetchJson(at.url)
@@ -33,7 +34,7 @@ function readOnce(item, at, redraw, keep = (body) => body) {
     .catch((error) => { entry.failure = error?.message || String(error); })
     .then(() => {
       entry.busy = false;
-      if (visit.isCurrent() && deliveries.get(item.id) === entry) redraw();
+      if (visit.isCurrent() && deliveries.get(key) === entry) redraw();
     });
   return entry;
 }
@@ -48,6 +49,7 @@ const PASSED = new Set(["accept", "accept_with_fixes"]);
 
 /// What the record of the hand-over says was checked, or "".
 function checkedText(handoff) {
+  if (!handoff) return "";
   const disposition = handoff.review?.disposition;
   const evidence = disposition && typeof disposition === "object" ? Object.values(disposition)[0] : null;
   const candidate = handoff.candidate?.candidate?.commit;
@@ -145,27 +147,32 @@ function awaitedText(read) {
 export function mergeCard(item, redraw) {
   const { pr_number: number } = item.refs;
   const url = pullRequestPage(item);
-  if (number && item.refs.claim_id) {
+  if (item.refs.task_id) {
     const read = readDelivery(item, redraw);
     if (read.busy) return { pending: "Reading the held version…", choices: [] };
-    const claim = currentClaim(read.value?.claims);
-    if (claim?.claim_id === item.refs.claim_id && claim.held_pull_request?.number === number &&
+    const owner = read.value?.owner;
+    if (owner?.owner.reason || owner?.hold_approved) {
+      return { why: [[owner.owner.reason || "Orbit is merging this version."]], choices: [] };
+    }
+    const claim = owner || currentClaim(read.value?.claims);
+    if (claim && (owner ? !item.refs.claim_id && (!url || owner.owner.version?.url === url) : claim.claim_id === item.refs.claim_id) &&
+        number && String(claim.held_pull_request?.number) === String(number) &&
         claim.held_pull_request.hold.run_id === item.refs.run_id) {
-      const card = approvalCard(item, redraw);
+      const card = approvalCard(item, redraw, claim);
       card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], [checkedText(claim.handoff)]];
       if (url) card.choices.splice(1, 0, { id: "open", label: `Open #${number}`, href: url, does: "Review this version." });
       return card;
     }
-    if (claim?.claim_id === item.refs.claim_id && claim.remaining_hold) {
+    if (claim && claim.claim_id === item.refs.claim_id && claim.remaining_hold) {
       return { why: [ruleParts({ detail: claim.remaining_hold })], choices: [] };
     }
-    if (claim?.claim_id === item.refs.claim_id && claim.hold_approved) {
+    if (claim && claim.claim_id === item.refs.claim_id && claim.hold_approved) {
       const status = deliveryState(claim);
       const reason = status.kind === "landing" ? "Orbit is merging this version." : status.next || "Check the landing in Delivery.";
       const detail = status.why?.map((part) => part?.mono || part).join("");
       return { why: [[detail || reason]], choices: [] };
     }
-    return { why: [[read.failure || "Check the current landing in Delivery."]], choices: [] };
+    if (item.refs.claim_id || owner || read.failure) return { why: [[read.failure || "Check the current landing in Delivery."]], choices: [] };
   }
   const checked = number
     ? awaitedText(readOnce(item, itemEndpoint(item, `/api/tasks/${encodeURIComponent(item.refs.task_id)}/awaited-approval`), redraw))
@@ -209,19 +216,19 @@ export function mergedCard(item) {
 }
 
 /// A change Orbit merges as soon as the operator approves it.
-export function approvalCard(item, redraw) {
+export function approvalCard(item, redraw, matched = null) {
   const read = readDelivery(item, redraw);
   if (read.busy) return { pending: "Reading what was handed over…", choices: [] };
-  const claim = read.value && currentClaim(read.value.claims);
+  const claim = matched || (read.value && currentClaim(read.value.claims));
   if (!claim) {
     return {
       why: [[read.failure ? `What was handed over could not be read: ${read.failure}` : "Nothing is handed over for this task any more."]],
-      reread: () => { deliveries.delete(item.id); redraw(); },
+      reread: () => { forgetDeliveries(); redraw(); },
       choices: [],
     };
   }
   const state = deliveryState(claim, { completion: read.value.completion });
-  const delivered = claim.handoff?.candidate?.delivery || {};
+  const delivered = claim.owner?.version || claim.handoff?.candidate?.delivery || {};
   if (!claimActions(claim).approve) {
     return { why: [[state.kind === "landing" ? "It is approved, and Orbit is landing it." : "It no longer waits for an approval."]], choices: [] };
   }

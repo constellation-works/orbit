@@ -16,6 +16,7 @@ use crate::Core;
 use crate::app::exec::{DashboardOrigin, DashboardRow, Operation};
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::operator_input;
+use crate::app::task::owner_approval;
 use crate::app::task::with_task_write_provenance;
 
 /// Actor recorded for a dashboard-authored owner decision. The dashboard is a
@@ -24,6 +25,7 @@ use crate::app::task::with_task_write_provenance;
 const OPERATOR_ACTOR: &str = "human";
 
 enum PreparedWrite {
+    OwnerDelivery(String, Value, bool, String, Option<String>),
     Approve {
         handoff_id: String,
         expected: super::ExpectedCandidate,
@@ -67,6 +69,18 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
     let outcome = with_task_write_provenance(
         TaskWriteProvenance::new(Some(TaskWriteSurface::Web), write_caller),
         || match prepared {
+            PreparedWrite::OwnerDelivery(id, version, withdraw, key, reason) => {
+                let key = operator_input::replay_key(&key)?;
+                let reason = withdraw
+                    .then(|| {
+                        operator_input::reason(
+                            reason.as_deref().unwrap_or_default(),
+                            "Withdraw approval",
+                        )
+                    })
+                    .transpose()?;
+                owner_approval::decide(runtime, &id, version, &key, reason)
+            }
             PreparedWrite::Approve {
                 handoff_id,
                 expected,
@@ -153,6 +167,22 @@ pub(super) fn row(
 /// reach the runtime method, which refuses them on the operator path.
 fn prepare(write: DashboardWrite) -> (&'static GovernedOperation, String, Value, PreparedWrite) {
     match write {
+        DashboardWrite::OwnerDelivery {
+            task_id,
+            version,
+            reason,
+            withdraw,
+            request_id,
+        } => (
+            if withdraw {
+                &DASHBOARD_HANDOFF_REVOKE
+            } else {
+                &DASHBOARD_HANDOFF_APPROVE
+            },
+            task_id.clone(),
+            json!({"task_id":task_id,"withdraw":withdraw}),
+            PreparedWrite::OwnerDelivery(task_id, version, withdraw, request_id, reason),
+        ),
         DashboardWrite::ApproveHandoff {
             handoff_id,
             expected,

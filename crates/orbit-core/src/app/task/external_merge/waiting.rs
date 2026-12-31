@@ -41,7 +41,7 @@ use crate::runtime::task_pr_forge::MergedPullRequest;
 
 const LOCK_LABEL: &str = "delivery completion check wait";
 
-const OPERATOR_MERGE_REFUSED_EVENT: &str = "pr_completion_operator_merge_refused";
+pub(super) const OPERATOR_MERGE_REFUSED_EVENT: &str = "pr_completion_operator_merge_refused";
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -424,6 +424,7 @@ pub(super) fn land_waiting_delivery(
             &task.id,
             number,
             DeliveryMergePin {
+                approved_base: None,
                 head: Some(&offer.head_sha),
                 head_branch: Some(&offer.head_branch),
                 url: Some(&offer.url),
@@ -523,7 +524,7 @@ pub(super) fn land_waiting_delivery(
     })
 }
 
-fn record_operator_merge(
+pub(super) fn record_operator_merge(
     rt: &Stored,
     id: &str,
     event: &str,
@@ -620,7 +621,7 @@ fn verify_manual_landing(rt: &Run, task: &Task, run_id: &str) -> Result<(), Orbi
 /// Keep a native merge attempt from racing the operator, scoped to this PR.
 /// Local rebases and base refresh merges never call the forge merge endpoint;
 /// unknown or unreadable operations remain fail-closed.
-fn has_unresolved_native_merge_for_pr(history: &[TaskHistoryEntry], pr: &str) -> bool {
+pub(super) fn has_unresolved_native_merge_for_pr(history: &[TaskHistoryEntry], pr: &str) -> bool {
     pr_completion_mutation_attempts(history).any(|(entry, unsent)| {
         unsent.is_none()
             && entry
