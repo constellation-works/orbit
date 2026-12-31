@@ -216,8 +216,11 @@ impl Stored {
         let Some(catalog) = self.workspace_catalog() else {
             return Ok(None);
         };
+        let logical_id = catalog.workspace_of_task_partition(workspace_id)?;
         for target in catalog.resolve_scope(&WorkspaceScope::AllRegistered)? {
-            if target.workspace_id != workspace_id {
+            if target.workspace_id != workspace_id
+                && logical_id.as_deref() != Some(target.workspace_id.as_str())
+            {
                 continue;
             }
             let owner = catalog.open(&target)?;
