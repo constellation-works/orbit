@@ -78,7 +78,7 @@ fn recorded(fx: &Fixture, task: &str) -> impl PartialEq + std::fmt::Debug {
 
 /// The preview and the confirmed close both refuse with the same message and
 /// change nothing.
-fn refused(fx: &Fixture, task: &str, target: TaskStatus, case: &str) -> String {
+pub(super) fn refused(fx: &Fixture, task: &str, target: TaskStatus, case: &str) -> String {
     let before = recorded(fx, task);
     let [preview, confirmed] = [false, true].map(|confirmed| {
         close(fx, task, target, confirmed)

@@ -81,6 +81,7 @@ crate::scenario_table!(
     handoff_claims,
     a_revoked_handoff_and_its_claim_settle_from_its_candidate_pr_merged_outside_orbit,
     landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path,
+    completion_held_stopped_handoff_refusal_avoids_retry_guidance,
     a_handed_off_claim_refuses_settlement_unless_its_revoked_handoffs_own_pr_merged,
     external_merge_recovery_suggestions_include_the_observed_claim_phase,
     the_owner_store_settles_a_revoked_handoff_and_its_task_in_one_write_or_neither,
@@ -824,6 +825,145 @@ fn landing_a_stopped_authorized_handoff_reports_its_stop_and_retry_path() {
         );
         review_handed_off(&fx, &handoff, "stopped/revoked stays review and handed off");
     }
+}
+
+fn completion_held_stopped_handoff_refusal_avoids_retry_guidance() {
+    let sample_hold = |run_id: &str| CompletionHold {
+        rule: "guarded".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "delivery.txt".into(),
+        matched: "delivery.txt".into(),
+        matched_task_id: None,
+        run_id: run_id.into(),
+    };
+    let assert_all_refusals =
+        |fx: &Fixture, handoff: &Handoff, case: &str, expected: &[&str], forbidden: &[&str]| {
+            let before = landing::landing_attempts(fx.runtime.stored()).unwrap();
+            let land_err = task::land_task_pull_request(&fx.runtime, &handoff.task, None)
+                .unwrap_err()
+                .to_string();
+            let settle_err = fx.settle_err(&handoff.task, case);
+            let close_err = close_refusal::refused(fx, &handoff.task, Done, case);
+            for (surface, message) in [
+                ("land", land_err),
+                ("settle-merged", settle_err),
+                ("close", close_err),
+            ] {
+                let label = format!("{case} ({surface})");
+                has_all(&message, expected, &label);
+                has_none(&message, forbidden, &label);
+            }
+            assert_eq!(
+                landing::landing_attempts(fx.runtime.stored()).unwrap(),
+                before,
+                "{case}"
+            );
+            review_handed_off(fx, handoff, case);
+        };
+
+    // Automatic authorization with a matching stopped attempt: dashboard
+    // Approve and merge is offered, so retry guidance is suppressed.
+    let pr = 4940;
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    let handoff = fx.handed_off_with_stop_hold(
+        pr,
+        Authority::Stopped,
+        HandoffDelivery::PullRequest { number: pr },
+        Some(sample_hold("jrun-held")),
+    );
+    assert_all_refusals(
+        &fx,
+        &handoff,
+        "held, matching attempt",
+        &[
+            "completion.hold",
+            "guarded",
+            "delivery.txt",
+            "landing retries are refused",
+            "Approve and merge",
+            "Delivery",
+            "For you",
+        ],
+        &["Try landing again", "retry-handoff", "on GitHub"],
+    );
+
+    // Automatic authorization where Approve and merge is not offered (a task
+    // hold stands on the held delivery): direct to GitHub without retry
+    // guidance or promising Approve and merge.
+    let pr = 4941;
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    let handoff = fx.handed_off_with_stop_hold(
+        pr,
+        Authority::Stopped,
+        HandoffDelivery::PullRequest { number: pr },
+        Some(sample_hold("jrun-held")),
+    );
+    task::update_task_screened(
+        &fx.runtime,
+        &handoff.task,
+        task::TaskUpdateParams {
+            hold: Some(orbit_types::task::TaskHoldInput::Set(
+                orbit_types::task::TaskHoldText {
+                    reason: "Wait for release".into(),
+                    until: "Window opens".into(),
+                },
+            )),
+            ..Default::default()
+        },
+        &task::TaskWriteScreen::default(),
+        task::TaskUpdateAuthority::default(),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_all_refusals(
+        &fx,
+        &handoff,
+        "held, non-matching attempt",
+        &[
+            "completion.hold",
+            "guarded",
+            "delivery.txt",
+            "landing retries are refused",
+            "merge pull request #4941 on GitHub",
+        ],
+        &["Try landing again", "retry-handoff", "Approve and merge"],
+    );
+
+    // Non-held stopped handoff keeps retry guidance.
+    let pr = 4942;
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    let handoff = fx.handed_off_with_stop_hold(
+        pr,
+        Authority::Stopped,
+        HandoffDelivery::PullRequest { number: pr },
+        None,
+    );
+    assert_all_refusals(
+        &fx,
+        &handoff,
+        "non-held stopped",
+        &["Try landing again", "retry-handoff"],
+        &["Approve and merge", "landing retries are refused"],
+    );
+
+    // Operator-approved stopped handoff keeps retry guidance even with a
+    // standing completion hold.
+    let pr = 4943;
+    let fx = Fixture::with_config(LANDS_ON_BASE);
+    let handoff = fx.handed_off_with_stop_hold(
+        pr,
+        Authority::ApprovedStopped,
+        HandoffDelivery::PullRequest { number: pr },
+        Some(sample_hold("jrun-held")),
+    );
+    assert_all_refusals(
+        &fx,
+        &handoff,
+        "operator-approved held",
+        &["Try landing again", "retry-handoff"],
+        &["Approve and merge", "landing retries are refused"],
+    );
 }
 
 /// The input `orbit task retry-handoff` would send for `command`.
