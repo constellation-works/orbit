@@ -25,8 +25,10 @@ template:
       `orbit tool run orbit.codebase --input '{"action":"analytics","window":"7d","min_support":1,"model":"<agent-family>"}'`,
       again with `"window":"30d"`, and once per escape value that needs
       isolation with `"escape":"unclassified"` and `"escape":"absent"`
-      in the 30d call. Analytics ranks culprit tasks by their completion
-      window and caps path drill-downs; it is context, not a complete
+      in the 30d call. Analytics omits per-row drill-downs
+      (`regressed_tasks` and `sites` absent; only the
+      `regressed_tasks_omitted`/`sites_omitted` counts) and reports only
+      aggregate `breakdowns`/`cross_tabs`; it is context, not a complete
       census of regression tasks filed in the window. Inspect a task with
       `orbit tool run orbit.task.show --input '{"id":"<id>","model":"<agent-family>"}'`.
       Search with
@@ -199,14 +201,17 @@ template:
     ## Cluster by nature, escape, layer and mechanism
 
     Group every regression link in the pinned 30d ledger, classified or not,
-    by nature x escape x layer. The layer is the fix layer the
-    analytics payload reports for the regression task (its landed
-    paths, else its declared footprint, else `unknown`). To recover a
-    dimension missing from the capped analytics rows, use
+    by nature x escape x layer. The layer is the fix layer reported by
+    `orbit.codebase` action `show` for the regression link
+    (`rankings.regressions.tasks[].regressions[].layer`: its landed
+    paths, else its declared footprint, else `unknown`), not by
+    `analytics`, which omits per-row `regressed_tasks`/`sites`. Query
+    `show` per verified culprit footprint path with
     `orbit tool run orbit.codebase --input '{"action":"show","path":"<verified culprit footprint path>","window":"all","min_support":1,"model":"<agent-family>"}'`
     and match the culprit and regression IDs. If no row reports the layer,
-    state a consistent repository module layer from the verified fix paths
-    and label that inference; use `unknown` when no fix paths exist. Inside each
+    infer a consistent repository module layer from the verified fix
+    paths and label that inference; use `unknown` when no fix paths
+    exist. Inside each
     group, split by mechanism: read enough of each regression task and
     culprit diff to state the shared mechanism in one line, for
     example (labelled examples only) a serialized default changed
