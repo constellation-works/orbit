@@ -26,6 +26,10 @@ struct Dashboard {
     drains: Vec<Value>,
     hidden_failed: HashSet<String>,
     report_failed_unavailable: bool,
+    /// Each route answers JSON without an `items` array when set.
+    malformed_drains: bool,
+    malformed_failed: bool,
+    malformed_review: bool,
     remote: Option<RemoteHost>,
 }
 
@@ -43,6 +47,9 @@ impl Dashboard {
             drains: Vec::new(),
             hidden_failed: HashSet::new(),
             report_failed_unavailable: false,
+            malformed_drains: false,
+            malformed_failed: false,
+            malformed_review: false,
             remote: None,
         }
     }
@@ -56,10 +63,23 @@ impl Dashboard {
         match url.path() {
             "/api/hosts" => return Some(self.hosts_body()),
             "/api/fleet/drains" => {
+                if self.malformed_drains {
+                    return Some(json!({"unexpected": true}));
+                }
                 return Some(json!({"items": self.drains, "total": self.drains.len()}));
             }
-            "/api/job-runs/all" => return Some(self.failed_body()),
-            "/api/tasks/all" => {}
+            "/api/job-runs/all" => {
+                return Some(if self.malformed_failed {
+                    json!({"unexpected": true})
+                } else {
+                    self.failed_body()
+                });
+            }
+            "/api/tasks/all" => {
+                if self.malformed_review {
+                    return Some(json!({"unexpected": true}));
+                }
+            }
             other => panic!("unexpected dashboard route: {other}"),
         }
         let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
@@ -787,6 +807,60 @@ fn a_failed_run_from_an_unavailable_workspace_is_not_announced_again() {
     assert!(
         dashboard.poll(&mut watcher).is_empty(),
         "failed-run recovery still suppresses every item of a workspace that was unavailable, including a failure first seen after recovery"
+    );
+}
+
+#[test]
+fn a_malformed_failed_payload_preserves_the_baseline_and_marks_failed_unavailable() {
+    let mut dashboard = Dashboard::new(0);
+    dashboard
+        .failed
+        .push(failed_run("run-old", "workspace-a", "Old failure"));
+    let mut watcher = Watcher::default();
+    let (notes, summary) = dashboard.poll_summary(&mut watcher);
+    assert!(notes.is_empty(), "the first read only records the baseline");
+    assert_eq!(live_counts(&summary), (Some(0), Some(1)));
+
+    dashboard.malformed_failed = true;
+    let (notes, summary) = dashboard.poll_summary(&mut watcher);
+    assert!(notes.is_empty());
+    assert_eq!(
+        live_counts(&summary),
+        (Some(0), None),
+        "an unparsed failed-run body is unavailable, not a zero count"
+    );
+
+    dashboard.malformed_failed = false;
+    assert!(
+        dashboard.poll(&mut watcher).is_empty(),
+        "existing failed runs are not re-announced after a malformed poll recovers"
+    );
+    dashboard
+        .failed
+        .push(failed_run("run-new", "workspace-a", "New failure"));
+    assert_eq!(
+        dashboard.poll(&mut watcher),
+        vec![("Run failed".into(), "New failure · Workspace A".into())],
+        "a failure first seen after recovery is still announced once"
+    );
+    assert!(dashboard.poll(&mut watcher).is_empty());
+}
+
+#[test]
+fn all_malformed_routes_yield_unreadable() {
+    let mut dashboard = Dashboard::new(0);
+    let mut watcher = Watcher::default();
+    assert!(dashboard.poll(&mut watcher).is_empty());
+
+    dashboard.malformed_drains = true;
+    dashboard.malformed_failed = true;
+    dashboard.malformed_review = true;
+    let (notes, summary) = dashboard.poll_summary(&mut watcher);
+    assert!(notes.is_empty());
+    assert_eq!(
+        summary,
+        PollSummary::Unreadable,
+        "no route parsed, so the poll is unreadable rather than live with every count unavailable"
     );
 }
 
