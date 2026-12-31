@@ -515,6 +515,56 @@ fn diagnostic_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
                     "{args:?} at {width} columns overflows: {line:?}"
                 );
             }
+            if args[0] == "codebase" {
+                // The covers line's colon sits inside a sentence, so a wrapped
+                // continuation keeps the line's own two-space indent [ORB-44564].
+                let limit = width.parse::<usize>().unwrap();
+                let piped_text = String::from_utf8_lossy(&piped.stdout);
+                let logicals: Vec<_> = piped_text
+                    .lines()
+                    .filter(|line| line.starts_with("  covers "))
+                    .collect();
+                let analytics_lines: Vec<_> = stdout.lines().collect();
+                let starts: Vec<_> = analytics_lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| line.starts_with("  covers "))
+                    .map(|(index, _)| index)
+                    .collect();
+                assert_eq!(
+                    starts.len(),
+                    logicals.len(),
+                    "{args:?} at {width} columns covers lines:\n{stdout}"
+                );
+                for (logical, start) in logicals.iter().zip(starts) {
+                    if logical.chars().count() > limit {
+                        let continuation = analytics_lines[start + 1];
+                        assert!(
+                            continuation.starts_with("  ") && !continuation.starts_with("   "),
+                            "{args:?} at {width} columns covers continuation: {continuation:?}"
+                        );
+                    }
+                }
+            }
+            if args[0] == "agent" {
+                // `Units:` is a real label, so its continuation hangs under
+                // the value after it [ORB-44564].
+                let limit = width.parse::<usize>().unwrap();
+                let piped_text = String::from_utf8_lossy(&piped.stdout);
+                let logical = piped_text.lines().find(|line| line.starts_with("Units: "));
+                if logical.is_some_and(|line| line.chars().count() > limit) {
+                    let units_lines: Vec<_> = stdout.lines().collect();
+                    let start = units_lines
+                        .iter()
+                        .position(|line| line.starts_with("Units: "))
+                        .unwrap();
+                    assert!(
+                        units_lines[start + 1].starts_with(&" ".repeat("Units: ".len())),
+                        "{args:?} at {width} columns units continuation: {:?}",
+                        units_lines[start + 1]
+                    );
+                }
+            }
             let terminal_text = normalize(&format!("{stdout} {stderr}"));
             for line in String::from_utf8_lossy(&piped.stdout)
                 .lines()
@@ -816,6 +866,21 @@ fn admission_receipt_summary_wraps_and_plain_bytes_stay_unchanged() {
                 .any(|line| line.starts_with("Logical payload bytes exclude")),
             "the final explanation starts on its own section line:\n{stdout}"
         );
+        if width < 120 {
+            // The receipt label is a real label, so its continuation hangs
+            // under the value after `Claim mutation receipts: ` [ORB-44564].
+            let receipt_lines: Vec<_> = stdout.lines().collect();
+            let start = receipt_lines
+                .iter()
+                .position(|line| line.starts_with("Claim mutation receipts: "))
+                .expect("claim mutation receipts line");
+            assert!(
+                receipt_lines[start + 1]
+                    .starts_with(&" ".repeat("Claim mutation receipts: ".len())),
+                "claim mutation receipts continuation at {width} columns: {:?}",
+                receipt_lines[start + 1]
+            );
+        }
 
         let terminal_plain = run_cli_on_terminal_at_width(
             &workspace,
@@ -976,5 +1041,79 @@ fn failed_run_header_wraps_without_changing_plain_or_json_output() {
         let actual_json: serde_json::Value = serde_json::from_slice(&terminal_json.stdout).unwrap();
         assert_eq!(actual_json, expected_json);
         assert_eq!(terminal_json.stderr, piped_json.stderr);
+    }
+}
+
+/// The grok telemetry paragraph opens with a sentence, not a label, so its
+/// wrapped lines use the full terminal width instead of starting forty
+/// columns in [ORB-44564]. Piped output keeps the paragraph whole.
+#[test]
+fn doctor_providers_telemetry_paragraph_wraps_at_the_line_width() {
+    use std::fs;
+
+    let workspace = diagnostic_workspace("doctor-providers-telemetry");
+    // Install the audited grok definition: single-document JSON output.
+    let mut edited = Vec::new();
+    for resources in [
+        workspace.work.join(".orbit/resources/executors"),
+        workspace.home.join(".orbit/resources/executors"),
+    ] {
+        let path = resources.join("grok.yaml");
+        if path.exists() {
+            let mut def: serde_yaml::Value =
+                serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            def["spec"]["args"] = serde_yaml::to_value([
+                "--permission-mode",
+                "bypassPermissions",
+                "--output-format",
+                "json",
+                "--no-plan",
+                "--prompt-file",
+                "/dev/stdin",
+            ])
+            .unwrap();
+            fs::write(&path, serde_yaml::to_string(&def).unwrap()).unwrap();
+            edited.push(path);
+        }
+    }
+    assert!(!edited.is_empty(), "no grok executor definition installed");
+
+    let args = ["doctor", "providers"];
+    let piped = workspace.run(&args, "piped doctor providers");
+    let piped_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&piped.stdout),
+        String::from_utf8_lossy(&piped.stderr)
+    );
+    assert!(
+        piped_text.contains("grok tool telemetry unavailable (json): "),
+        "fixture must report the json transport:\n{piped_text}"
+    );
+
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
+    for width in ["60", "80"] {
+        let limit = width.parse::<usize>().unwrap();
+        let terminal = run_cli_on_terminal_at_width(&workspace, &args, width);
+        let text = format!(
+            "{}{}",
+            ansi.replace_all(&String::from_utf8_lossy(&terminal.stdout), ""),
+            ansi.replace_all(&String::from_utf8_lossy(&terminal.stderr), "")
+        );
+        let lines: Vec<_> = text.lines().collect();
+        let start = lines
+            .iter()
+            .position(|line| line.starts_with("grok tool telemetry unavailable (json): "))
+            .unwrap_or_else(|| panic!("telemetry paragraph at {width} columns:\n{text}"));
+        for continuation in &lines[start + 1..start + 4] {
+            assert!(
+                !continuation.starts_with(' ') && continuation.chars().count() <= limit,
+                "telemetry continuation at {width} columns: {continuation:?}"
+            );
+        }
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized.contains("only runs started afterwards record tool calls."),
+            "telemetry paragraph words at {width} columns:\n{text}"
+        );
     }
 }
