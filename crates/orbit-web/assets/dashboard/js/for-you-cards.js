@@ -202,12 +202,15 @@ function decisionCard(item, hooks) {
 // ---- everything else ----
 
 /// An item whose next step stands elsewhere, or is one call.
-function plainCard(item, action, hooks) {
-  const reason = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+function plainCard(item, action, hooks, heading = "") {
+  const raw = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const trimmed = raw.trim();
+  const reason = !trimmed || trimmed === String(heading || "").trim() ? "" : raw;
+  const why = reason ? [[reason]] : [];
   if (action.press) {
     const node = buildNextPressButton(item, item.next, null, hooks, { label: action.label, className: "delivery-button" });
     return {
-      why: [[reason]],
+      why,
       before: [buildNextPressOutcome(item, null, hooks)],
       choices: [{ id: "press", node, does: item.next.summary || "" }],
     };
@@ -216,9 +219,9 @@ function plainCard(item, action, hooks) {
     const choices = canDismissCardWithoutOpenRequest(item)
       ? [{ id: "dismiss", label: "Take it off the page", does: "Changes nothing. It stays in Tasks.", run: () => dismissClosedItem(item, hooks), local: true }]
       : [];
-    return { why: [[reason]], before: [buildAttentionDetailParts(item, hooks).next], choices };
+    return { why, before: [buildAttentionDetailParts(item, hooks).next], choices };
   }
-  return { why: [[reason]], choices: [{ id: "lead", node: action.node, does: item.next?.summary || "" }] };
+  return { why, choices: [{ id: "lead", node: action.node, does: item.next?.summary || "" }] };
 }
 
 function checkStatusPill(status) {
@@ -390,7 +393,7 @@ function residentCard(item, action, hooks) {
   };
 }
 
-function contentOf(item, action, hooks) {
+function contentOf(item, action, hooks, heading = "") {
   if (item.refs?.decision_id) return decisionCard(item, hooks);
   const waiting = item.kind === "review_waiting" ? item.detail?.waiting_on : "";
   if (waiting === "completion_hold") return mergeCard(item, hooks.redrawDetail);
@@ -398,7 +401,7 @@ function contentOf(item, action, hooks) {
   if (waitsMerged(item)) return mergedCard(item);
   if (isDoctorHostItem(item)) return hostHealthCard(item, action, hooks);
   if (nobodyOnDuty(item)) return residentCard(item, action, hooks);
-  return plainCard(item, action, hooks);
+  return plainCard(item, action, hooks, heading);
 }
 
 // ---- drawing ----
@@ -526,9 +529,10 @@ function refusalNode({ text, lost, neutral, unconfirmed, label }, key) {
 
 /// What a card says and offers for one item: the reason, the answers, and what
 /// Orbit could not check. `action` is the item's one action where it has no
-/// answers of its own.
-export function cardBody(item, action, hooks, { heading = "" } = {}) {
-  const content = contentOf(item, action, hooks);
+/// answers of its own. `shownHeading` names a heading already rendered above
+/// this body so a matching reason is not repeated.
+export function cardBody(item, action, hooks, { heading = "", shownHeading = "" } = {}) {
+  const content = contentOf(item, action, hooks, heading || shownHeading);
   const refused = refusals.get(item.id) || content.refused;
   const readOnly = content.choices.find((choice) => choice.refusal)?.refusal;
   const title = content.ownHeading ? "" : (content.heading || heading);
