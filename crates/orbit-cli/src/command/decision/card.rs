@@ -175,7 +175,19 @@ fn summary_rows(
         );
     }
     if let Some(location) = summary["command"]["where"].as_str() {
-        let _ = write!(out, "\nWhere: {}", safe_str(location));
+        // The summary carries its own line break between the host/user and
+        // workspace/branch lines. Escape each line on its own so that break
+        // renders as a break instead of a literal `\n`, while untrusted
+        // characters inside a line stay visibly escaped.
+        let mut lines = location.split('\n');
+        let _ = write!(
+            out,
+            "\nWhere: {}",
+            safe_str(lines.next().unwrap_or_default())
+        );
+        for line in lines {
+            let _ = write!(out, "\n  {}", safe_str(line));
+        }
     }
     if let Some(limit) = summary["command"]["time_limit"].as_str() {
         let _ = write!(out, "\nTime limit: {}", safe_str(limit));

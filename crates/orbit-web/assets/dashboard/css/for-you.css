@@ -1,7 +1,5 @@
-/* Work › For you: a list that is worked through from the top. One entry is open
-   as a card with its answers; the others are a few words. Its buttons are the
-   ones of a task's Delivery section (delivery.css). */
-#for-you-panel { max-width: 720px; border-radius: var(--radius); container: for-you / inline-size; }
+/* Work › For you uses Attention's queue, row and detail rules in health.css. */
+#for-you-panel { border-radius: var(--radius); container: for-you / inline-size; }
 #for-you-panel > header {
   flex-wrap: nowrap;
   justify-content: flex-start;
@@ -19,70 +17,190 @@
   color: var(--fg);
   font: var(--text-md)/1.5 var(--font-sans);
 }
+#for-you-panel:has(> #for-you-body > .for-you-triage) { overflow: clip; }
+#for-you-body:has(> .for-you-triage) { overflow: clip; }
 /* A read replaces every waiting time; washing them all would say nothing. */
 .for-you-body :is(.data-new, .data-changed) { animation: none; }
 .for-you-body p { margin: 0; }
 .for-you-body p a { color: var(--accent); text-decoration: none; }
 .for-you-body p a:hover { text-decoration: underline; }
 
-/* ---- a closed entry ---- */
-.for-you-item { border-top: 1px solid var(--hair); }
-.for-you-item:first-child, .for-you-told + .for-you-item { border-top: 0; }
-.for-you-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+/* Group cards and tinted headers separate categories; the detail surface sits beside them. */
+.for-you-triage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+}
+.for-you-triage > .attention-queue {
+  min-height: 100%;
+  gap: var(--space-8);
+  padding: var(--space-12);
+}
+.for-you-triage.has-detail > .attention-queue { border-right: 1px solid var(--border); }
+.for-you-step {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+}
+.for-you-kind-stopped {
+  --kind-ink: var(--danger-fg);
+  --kind-wash: var(--danger-wash);
+  --kind-line: var(--danger-line);
+  --kind-edge: var(--state-failed);
+}
+.for-you-kind-delivery {
+  --kind-ink: var(--state-held);
+  --kind-wash: var(--held-wash);
+  --kind-line: var(--held-line);
+  --kind-edge: var(--state-held);
+}
+.for-you-kind-act {
+  --kind-ink: var(--accent-hi);
+  --kind-wash: var(--accent-wash);
+  --kind-line: var(--accent-line);
+  --kind-edge: var(--accent);
+}
+.for-you-kind-proposal {
+  --kind-ink: var(--warn-fg);
+  --kind-wash: var(--warn-wash);
+  --kind-line: var(--warn-line);
+  --kind-edge: var(--state-pending);
+}
+.for-you-kind-decision {
+  --kind-ink: var(--fg-soft);
+  --kind-wash: var(--bg-sunk);
+  --kind-line: var(--border-strong);
+  --kind-edge: var(--fg-dim);
+}
+.for-you-step-head {
+  display: flex;
   align-items: center;
-  gap: 0 var(--space-12);
-  width: 100%;
-  min-height: 56px;
-  padding: var(--space-10) 0;
+  background: var(--kind-wash);
+}
+.for-you-step-toggle {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 38px;
   border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
+  padding: var(--space-6) var(--space-10);
+  background: transparent;
+  color: var(--fg);
   text-align: left;
+  font: 600 var(--text-sm)/1.4 var(--font-sans);
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.for-you-row > :first-child { min-width: 0; }
+.for-you-step-toggle:hover { background: var(--bg-hover); }
+.for-you-step-bulk {
+  flex: none;
+  min-height: 30px;
+  margin-inline-end: var(--space-6);
+  padding: var(--space-4) var(--space-10);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  color: var(--fg);
+  font: 600 var(--text-sm)/1.3 var(--font-sans);
+  cursor: pointer;
+}
+.for-you-step-bulk:hover { background: var(--bg-selected); }
+.for-you-step-bulk[aria-expanded="true"] {
+  color: var(--accent-hi);
+  background: var(--accent-wash);
+  border-color: var(--accent-line);
+}
 .for-you-chevron {
-  width: 8px;
-  height: 8px;
-  margin-right: var(--space-4);
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-inline: var(--space-2) var(--space-4);
   border-right: 1.5px solid var(--fg-mute);
   border-bottom: 1.5px solid var(--fg-mute);
   transform: rotate(-45deg);
 }
-.for-you-chevron.down { margin-top: calc(-1 * var(--space-4)); transform: rotate(45deg); }
-@media (hover: hover) {
-  .for-you-row:hover .for-you-sentence { text-decoration: underline; text-decoration-color: var(--fg-mute); text-underline-offset: 3px; }
+.for-you-step-toggle[aria-expanded="true"] > .for-you-chevron { transform: translateY(-2px) rotate(45deg); }
+.for-you-step > .attention-row {
+  min-height: 44px;
+  padding: var(--space-8) var(--space-10);
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  border-left-color: var(--kind-edge);
 }
-.for-you-row:focus-visible, .for-you-body p a:focus-visible, .for-you-words:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.for-you-step > .attention-row:first-child { border-top: 0; }
+.for-you-kind {
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 18px;
+  padding-inline: var(--space-6);
+  border: 1px solid var(--kind-line);
+  border-radius: var(--radius-pill);
+  background: var(--kind-wash);
+  color: var(--kind-ink);
+  font: 600 var(--text-xs)/1.3 var(--font-sans);
+  white-space: nowrap;
+}
+.for-you-kind::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.for-you-title {
+  color: var(--fg-strong); font-size: var(--text-base); font-weight: 600;
+  line-height: 1.36; text-wrap: pretty; overflow-wrap: anywhere;
+}
+.for-you-step .attention-scope { overflow: hidden; text-overflow: ellipsis; }
+.for-you-step-toggle:focus-visible, .for-you-step-bulk:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.for-you-body p a:focus-visible, .for-you-words:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
   border-radius: var(--radius-2xs);
 }
 .for-you-sentence { display: block; margin: 0; color: var(--fg-strong); font-size: var(--text-base); font-weight: 600; text-wrap: pretty; }
-.for-you-subject { display: block; color: var(--fg-soft); overflow-wrap: anywhere; }
 .for-you-meta { display: block; color: var(--fg-dim); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .for-you-body .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
-.for-you-meta .mono { font-size: var(--text-xs); white-space: nowrap; }
+.for-you-meta .mono, .for-you-step .attention-age { font-size: var(--text-xs); white-space: nowrap; }
 
-/* ---- the open entry ---- */
-.for-you-card {
-  margin: 0 0 var(--space-8);
-  padding: var(--space-16);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg-sunk);
+.for-you-detail {
+  min-height: 320px;
+  padding: var(--space-16) var(--space-20) var(--space-20);
+  background: var(--bg-elev);
+  border-left: 0;
+  border-end-end-radius: var(--radius);
+  border-start-end-radius: var(--radius);
+  container: for-you-answer / inline-size;
 }
-.for-you-card.stops { border-color: var(--danger-line); background: var(--danger-wash); }
-/* It takes the focus when it opens; the reader sees it open. */
+.for-you-detail-empty {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  color: var(--fg-strong);
+  font: 600 var(--text-base)/1.4 var(--font-sans);
+  text-align: center;
+}
+.for-you-detail-title {
+  margin: var(--space-10) 0 0;
+  color: var(--fg-strong);
+  font: 600 var(--text-lg)/1.35 var(--font-sans);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.for-you-card { min-width: 0; overflow-wrap: anywhere; }
 :is(.for-you-card, .for-you-told):focus { outline: none; }
 :is(.for-you-card, .for-you-told):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.for-you-card.inside:last-of-type { margin-bottom: var(--space-8); }
-.for-you-item.inside { padding-left: var(--space-16); }
 .for-you-why { margin-top: var(--space-10); max-width: 66ch; color: var(--fg-soft); overflow-wrap: anywhere; }
 .for-you-card > .for-you-why { margin-top: var(--space-10); }
+.for-you-card > .attention-next { margin-top: var(--space-12); }
 .for-you-pending { color: var(--fg-dim); }
 .for-you-also { margin-top: var(--space-16); padding-top: var(--space-14); border-top: 1px solid var(--border); }
 
@@ -120,8 +238,21 @@
 .for-you-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .for-you-pick > a { flex: none; color: var(--accent); text-decoration: none; }
 .for-you-pick > a:hover { text-decoration: underline; }
-.for-you-choices.for-you-act-choices { display: flex; flex-wrap: wrap; }
-.for-you-act-choices > .for-you-choice { flex: 1 1 8rem; }
+.for-you-choices.for-you-act-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-10);
+  padding-top: var(--space-12);
+}
+.for-you-act-choices > .for-you-choice {
+  display: flex;
+  flex: 1 1 8rem;
+  align-items: stretch;
+  padding: 0;
+  border-bottom: 0;
+}
+.for-you-act-choices > .for-you-choice > .delivery-button { width: 100%; }
 .for-you-act-choices .for-you-choice:has(.for-you-ask) { flex-basis: 100%; }
 .for-you-picks + .for-you-choices { border-top: 0; }
 
@@ -152,14 +283,23 @@
   overflow-wrap: anywhere;
 }
 /* The way on stands beside the line, or under it where there is no room. */
-.for-you-told:has(> .for-you-link) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-16); }
+.for-you-told:has(> .for-you-link),
+.for-you-told:has(> .for-you-told-acts) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-16);
+}
+.for-you-told-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); }
 .for-you-told > .for-you-causes { flex: 1 0 100%; }
 .for-you-told b { color: var(--fg-strong); font-weight: 600; }
 .for-you-link { padding: var(--space-4) 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: none; cursor: pointer; }
 .for-you-link:hover { text-decoration: underline; }
 .for-you-told.warn { border-color: var(--warn-line); background: var(--warn-wash); }
 .for-you-told.bad { border-color: var(--danger-line); background: var(--danger-wash); }
-.for-you-card .for-you-told { margin: var(--space-12) 0 0; background: var(--bg-elev); }
+.for-you-told.neutral { border-color: var(--border); background: var(--bg-elev); }
+.for-you-card .for-you-told { margin: var(--space-12) 0 0; }
 
 /* Attention's own line about a request that closed meanwhile. */
 .for-you-notice {
@@ -181,7 +321,7 @@
 .for-you-body .for-you-note { margin-top: var(--space-4); color: var(--fg-soft); }
 
 /* A read that failed leaves what stood here before, with nothing to press. */
-.for-you-old { padding: var(--space-10) 0; opacity: 0.7; }
+.for-you-old { display: grid; gap: var(--space-4); padding: var(--space-10) 0; opacity: 0.7; }
 .for-you-causes { margin-top: var(--space-6); color: var(--fg-soft); font-size: var(--text-sm); }
 .for-you-causes ul { margin: var(--space-4) 0 0; padding-left: var(--space-18); }
 
@@ -192,10 +332,31 @@
 @container for-you (max-width: 480px) {
   #for-you-panel > header { padding: var(--space-16) var(--space-16) 0; }
   .panel > .for-you-body { padding: var(--space-14) var(--space-16) var(--space-16); }
-  .for-you-card { padding: var(--space-14); }
+}
+@container for-you-answer (max-width: 480px) {
   .for-you-choices { grid-template-columns: minmax(0, 1fr); }
   .for-you-choice > .delivery-button { justify-self: start; width: auto; }
+  .for-you-act-choices > .for-you-choice > .delivery-button { width: 100%; }
   .for-you-body .delivery-button { min-height: 44px; }
   .for-you-pick { min-height: 44px; }
   .for-you-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
+
+@media (max-width: 900px) {
+  .for-you-triage > .attention-queue { padding: var(--space-8); }
+  .for-you-detail {
+    min-height: 0;
+    padding: var(--space-12) var(--space-14) var(--space-14);
+    border-top: 1px solid var(--border);
+    border-left: 2px solid var(--kind-edge, var(--accent));
+    border-bottom: 0;
+    border-radius: 0;
+    background: var(--bg-sunk);
+  }
+  .for-you-step-toggle { min-height: 44px; }
+  .for-you-step-bulk { min-height: 36px; }
+}
+
+.for-you-triage .for-you-detail-head { display: flex; align-items: center; gap: var(--space-8); }
+.for-you-detail-head .esc-close { margin-left: auto; }
+.for-you-detail .doctor-outcome.neutral { border-color: var(--border); background: var(--bg-elev); }

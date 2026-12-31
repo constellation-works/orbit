@@ -47,10 +47,12 @@ A view of its own at `#for-you`, first in the bottom bar, and the start page at 
 below. The bar becomes **For you · Tasks · Drain · Jobs · More**; Health moves under More.
 Wider screens reach the same view from the rail and keep Tasks as the start page.
 
-- An entry says what it asks in one sentence, then its title and a muted line with task,
-  workspace and how long it waits. One entry is open as a card; the others are closed rows.
+- The task title leads the row, with the project and wait in smaller text.
+  A request without a task shows its question. On a phone its card opens beneath the row.
+  Press the row again, fold its group, or press Escape to close it. Refreshing
+  retains the selection or leaves it closed.
 - The card gives each answer its own row: the button, what it does, and whether it can be
-  undone. Below 480px of page width the words stand under the button.
+  undone. Below 480px of detail width the words stand under the button.
 - It lists only what waits for the operator, and closes with one line that counts the rest.
   Attention stays the complete list.
 - Empty is the good case. It says that nothing needs the operator and when that was read.
