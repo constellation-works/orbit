@@ -457,8 +457,19 @@ other shape, a repeated or self reference, a fifth sibling and a sibling that
 itself needs siblings refuse. A skipped check
 run on the old head that no policy requires does not stop the path. The
 workflow scan authenticates path-filtered (`paths` or `paths-ignore`) PR
-workflows but derives no guaranteed contexts from them; they cannot justify
-a base update or prevent a sibling workflow from proving its own emission. The
+workflows and label-gated jobs (no `needs` or `uses`, and an exact
+`${{ contains(github.event.pull_request.labels.*.name, '<label>') }}`
+condition — optionally prefixed with
+`github.event_name == 'workflow_dispatch' || ` — where `<label>` is a
+non-empty literal up to 100 bytes of ASCII alphanumerics or `-_.:/`), deriving
+no guaranteed contexts from them; they cannot justify a base update or prevent
+sibling jobs or workflows from proving their own emission. (Label-gated jobs
+still pass the job identity, supported hosted runner, and steps checks.) A
+prior PR workflow run on the old head may conclude `skipped` (keeping the same
+conclusion across observation and re-read, and passing the same head,
+repository, app, and check-suite authentication) only when that workflow
+produces no guaranteed PR contexts; a `skipped` prior run for a workflow with
+guaranteed PR contexts yields no proof (`evidence: null`). The
 inherited-failure and absent-context paths use durable owner-task reservations.
 Inherited recovery admits up to three updates per handoff, each onto a distinct
 base, while absent-context refresh and auto-fix retain their one-update limits
