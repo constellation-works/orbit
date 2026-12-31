@@ -156,15 +156,17 @@ outdated feasibility rules, it runs a full assessment with
 `mode_reason: feasibility_rules_changed`.
 
 A backlog task that keeps a publication is exempt from the feasibility rule. A
-kept publication is the pipeline branch and pull request that a final-recovery
-requeue preserved on this machine, for the task's next run to adopt. For such a
-task, automatic pilots skip feasibility-only re-pilots, and stale feasibility
-rules alone neither hold its dispatch nor queue a pilot, so its selectors and
-crew stay as adopted. The exemption does not cover a proposed task, a task with
-an unresolved failed pilot, or a `[BLOCKED]` pull request from a failure handoff:
-a requeue keeps that one, but it is not a kept publication. A description or
-criteria edit still makes the assessment stale, and an explicit repilot still
-runs.
+publication is kept when a requeue preserved the pipeline branch and pull
+request on this machine and the task's next run would still adopt it: a
+final-recovery publication, or a requeued failure-handoff `[BLOCKED]` pull
+request. For such a task, automatic pilots skip feasibility-only re-pilots, and
+stale feasibility rules alone neither hold its dispatch nor queue a pilot, so
+its selectors and crew stay as adopted. The exemption does not cover a proposed
+task or a task with an unresolved failed pilot. A discarded candidate, or a
+task change the next run would refuse on adoption, ends the exemption; a
+publication record that cannot be read keeps the dispatch hold and withholds
+the automatic pilot. A description or criteria edit still makes the assessment
+stale, and an explicit repilot still runs.
 
 Only the `task_pilot` routine (and its downstream preparation/execution) skips `no-diff-expected` and its alias `no-diff-needed`; explicit manual, dashboard, MCP, decision, edit, and `--approve-proposed` drain requests still pilot them without `--force`. A comment, a plan or
 execution-summary update, the pilot's own selector writes, the selectors a run

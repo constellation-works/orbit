@@ -343,14 +343,20 @@ the current exclusion unless an explicitly supported preparation contract needs
 them. Missing selectors are one reason for a first assessment. Edits to the
 description or acceptance criteria queue a fresh automatic pilot, and so do
 shipped pilot feasibility rules, except for a backlog task that keeps a
-publication. A kept publication is the pipeline branch and pull request that a
-final-recovery requeue preserved on this machine for the task's next run to
-adopt: the publication `published_resume` accepts. For such a task, automatic
+publication. A kept publication is a pipeline branch and pull request that a
+requeue preserved on this machine and that the task's next run would still
+adopt, as `has_kept_publication` decides: a final-recovery publication, or a
+requeued failure-handoff `[BLOCKED]` pull request. For such a task, automatic
 pilots skip feasibility-only re-pilots, and stale feasibility rules alone neither
 hold its dispatch nor queue a pilot, so its selectors and crew stay as adopted.
-The exemption does not reach a proposed task, a task with an unresolved failed
-pilot, or a failure-handoff `[BLOCKED]` pull request, which `published_resume`
-does not accept. A description or criteria edit still queues a pilot. An
+The exemption does not reach a proposed task or a task with an unresolved failed
+pilot. It is wider than `published_resume`, not the same test:
+`published_resume` still accepts only final-recovery publications, so a
+failure-handoff pull request kept for this exemption gets no lock bypass or
+follower pull hold from it. A discarded candidate, or a task change adoption
+refuses, ends the exemption, while an unreadable publication record keeps the
+dispatch hold and withholds the automatic pilot. A description or criteria edit
+still queues a pilot. An
 ordinary selector edit also queues one when the latest receipt holds a warning
 or admission hold; a clean receipt remains settled.
 Zero-input preparation uses the same held-selector rule. An `--approve-proposed`
