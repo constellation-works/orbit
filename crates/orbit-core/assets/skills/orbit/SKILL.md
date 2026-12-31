@@ -15,9 +15,9 @@ Agents start an orchestrator or on-call inspection with the read-only
 `orbit_attention` MCP tool (the advertised name; canonical id
 `orbit.attention`). `orbit attention --json` is for an operator shell, which
 an interactive terminal supplies with the Operator capability. A sandboxed
-agent shell holds neither capability and is refused that read, so agents use
-the MCP tool (`orbit tool run orbit.attention` carries the same session
-provenance).
+agent shell holds neither capability and is refused that read — and
+`orbit tool run orbit.attention` from such a shell is refused the same way,
+so only the `orbit_attention` MCP tool works there.
 
 Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, open act requests (`act_open`), settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
 Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
