@@ -262,9 +262,9 @@ const CI_FAILURES: OperationSpec<AgentsVerb> = OperationSpec {
     cli_about: "List required-check failures on candidate heads by cause",
     cli_help: CliHelp {
         long_about: Some(
-            "List required-check failures on candidate heads by cause.\n\nClasses: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) and unknown.\n\n--json carries each record's evidence and its audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
+            "List required-check failures on candidate heads by cause. Classes: code, flaky, infrastructure, unknown (no cause established). --json carries each record's evidence and its audited class changes.\n\nDetails: the installed orbit skill reference `cli-command-details.md`.",
         ),
-        after_help: Some("Use --json to inspect evidence and audited class changes."),
+        after_help: None,
         flag_order: &[],
         constraints: &[],
     },
