@@ -144,7 +144,7 @@ fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     output::common::pipe::install_handler();
 
     let ParsedCli {
-        cli,
+        mut cli,
         command_path,
         requested_format,
         legacy_json,
