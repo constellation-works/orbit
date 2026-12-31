@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use crate::git_repo::WorkCheckout;
 use crate::output::doctor;
+use crate::output::payload::{Block, CommandOutput, View};
+use crate::output::render::detail_text;
 use crate::output::wrap::display_width;
 
 macro_rules! child_guard {
@@ -1798,6 +1800,19 @@ fn doctor_shows_findings_by_default_and_keeps_full_reports() {
             normal = rows(&out);
         }
     }
+    for warning in normal.iter().filter(|en| en["status"] == "warning") {
+        let name = warning["check"].as_str().expect("warning check name");
+        let remediation = warning["remediation"].as_str().unwrap_or("").trim();
+        assert!(
+            !remediation.is_empty(),
+            "warning {name} must carry a concrete next step: {warning}"
+        );
+        let detail = utf8(fx.ok(&format!("doctor --check {name}")).stdout);
+        assert!(
+            detail.contains("Action:") && detail.contains(remediation),
+            "doctor --check {name} must show the concrete next step: {detail}"
+        );
+    }
     let fails = normal.iter().filter(|en| en["status"] == "error").count();
     let warns = normal.iter().filter(|en| en["status"] == "warning").count();
     let nd = fx.run("doctor --format ndjson");
@@ -2123,7 +2138,7 @@ fn short_report_fits_each_registered_probe_and_never_hides_warnings() {
             Some("Inspect the check and correct the named setting."),
         ] {
             let row = short_doctor_warning(probe.name, message.clone(), fix);
-            let report = doctor::short_report(&[row], &[]);
+            let report = doctor::short_report(std::slice::from_ref(&row), &[]);
             assert!(
                 report.starts_with("orbit doctor: 1 finding, 0 checks fine\n"),
                 "warning must never be counted as fine ({}, fix={fix:?}): {report}",
@@ -2131,14 +2146,159 @@ fn short_report_fits_each_registered_probe_and_never_hides_warnings() {
             );
             let mut lines = report.lines().filter(|line| line.starts_with("  "));
             let line = lines.next().expect("finding line");
+            let rendered = detail_text(line);
             assert!(
-                line.contains(probe.name) && display_width(line) <= 100,
-                "{line}"
+                rendered.contains(probe.name) && display_width(&rendered) <= 100,
+                "{rendered}"
             );
             assert!(lines.next().is_none(), "{report}");
             assert!(report.contains("orbit doctor --check <name>"), "{report}");
+            if let Some(next_step) = fix {
+                let output = doctor::report_output(
+                    vec![row],
+                    doctor::DoctorReportFilter::Findings,
+                    Some(probe.name),
+                    &[],
+                )
+                .expect("check detail output");
+                let CommandOutput::Payload(payload) = output else {
+                    panic!("--check {} returned Silent", probe.name);
+                };
+                let (doc, _, view) = payload.into_parts();
+                assert_eq!(
+                    doc["remediation"].as_str(),
+                    Some(next_step),
+                    "--check {} JSON must preserve concrete next step: {doc}",
+                    probe.name
+                );
+                let View::Blocks(blocks) = view else {
+                    panic!("--check {} returned non-block view", probe.name);
+                };
+                let Some(Block::Text(detail_prose)) = blocks.first() else {
+                    panic!("--check {} missing detail text block", probe.name);
+                };
+                assert!(
+                    detail_prose.contains(&format!("Action: {next_step}")),
+                    "--check {} human view must show concrete next step: {detail_prose}",
+                    probe.name
+                );
+            }
         }
     }
+}
+
+#[test]
+fn short_report_counts_statuses_separately_and_surfaces_actionable_skipped() {
+    let ok = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "database".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Ok,
+        message: "database healthy".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let info = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "github-auth".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Info,
+        message: "Remote write access is unconfirmed".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let quiet_skipped = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "council".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "no council configured".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let missing_pull_protocol = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "pull-protocol".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "the pull drain job is not installed in this workspace, so no pull drain has run"
+            .to_string(),
+        remediation: Some(
+            "Run `orbit init` to install the workspace's job definitions; `orbit doctor` only observes them."
+                .to_string(),
+        ),
+        call: None,
+        duration_ms: 0,
+    };
+    let missing_pull_gates = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "pull-gates".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "the pull drain job is not installed in this workspace, so no pull drain has run"
+            .to_string(),
+        remediation: Some(
+            "Run `orbit init` to install the workspace's job definitions; `orbit doctor` only observes them."
+                .to_string(),
+        ),
+        call: None,
+        duration_ms: 0,
+    };
+
+    let report = doctor::short_report(
+        &[
+            ok,
+            info,
+            quiet_skipped,
+            missing_pull_protocol,
+            missing_pull_gates,
+        ],
+        &["store-retention"],
+    );
+    assert!(
+        report.starts_with("orbit doctor: 2 findings, 1 check fine, 1 skipped, 1 info\n"),
+        "{report}"
+    );
+    assert!(report.contains("These need you"), "{report}");
+    assert!(
+        report.contains("pull-protocol           pull drain job is not installed; run orbit init"),
+        "{report}"
+    );
+    assert!(
+        report.contains("pull-gates              pull drain job is not installed; run orbit init"),
+        "{report}"
+    );
+    for line in report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn short_report_rejects_bidi_control_overflow_before_rendering() {
+    // Twelve U+202E chars measure as 0 raw display columns but expand to 96
+    // columns when detail_text escapes each as `\u{202e}`.
+    let bidi_msg = format!("short warning {}", "\u{202e}".repeat(12));
+    let row_msg = short_doctor_warning("config", bidi_msg, Some("Fix config."));
+    let bidi_name = short_doctor_warning(
+        "check\u{202e}name",
+        "plain warning".to_string(),
+        Some("Fix check."),
+    );
+    let report = doctor::short_report(&[row_msg, bidi_name], &[]);
+    for line in report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols ({}): {rendered}",
+            display_width(&rendered)
+        );
+        assert!(
+            !rendered.contains("\\u{202e}"),
+            "unsafe bidi char must not be selected into short line: {rendered}"
+        );
+    }
+    assert!(
+        report.contains("Check the workspace or host configuration"),
+        "{report}"
+    );
+    assert!(report.contains("See --all"), "{report}");
 }
 
 #[test]
@@ -2216,7 +2376,15 @@ fn short_report_groups_actions_and_counts_deferred_checks() {
 
 #[test]
 fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
-    let row = orbit_core::app::doctor::WorkspaceDoctorResult {
+    let ok = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "database".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Ok,
+        message: "database healthy".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
+    let info = orbit_core::app::doctor::WorkspaceDoctorResult {
         check_name: "github-auth".to_string(),
         status: orbit_core::app::doctor::WorkspaceDoctorStatus::Info,
         message: "Remote write access is unconfirmed".to_string(),
@@ -2224,8 +2392,20 @@ fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
         call: None,
         duration_ms: 0,
     };
+    let skipped = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "council".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Skipped,
+        message: "no council configured".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
     assert_eq!(
-        doctor::short_report(std::slice::from_ref(&row), &["store-retention"]),
+        doctor::short_report(std::slice::from_ref(&ok), &["store-retention"]),
         "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
+    );
+    assert_eq!(
+        doctor::short_report(&[ok, info, skipped], &["store-retention"]),
+        "orbit doctor: 1 check fine, 1 skipped, 1 info    1 check not run (store-retention, use --deep)"
     );
 }

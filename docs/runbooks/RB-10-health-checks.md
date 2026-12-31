@@ -57,7 +57,7 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
 
-The default report shows one line per finding and names the check deferred to `--deep`. A warning with no next step stays out of the short report. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
+The default report shows one line per finding (errors, warnings, and actionable skipped checks), counts ok, skipped, and info rows separately, and names any check deferred to `--deep`. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
 
 ### Deep database checks and structured output
 
