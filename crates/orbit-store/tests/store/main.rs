@@ -9,6 +9,7 @@
 #[cfg(unix)]
 #[path = "publication/archive.rs"]
 mod archive;
+mod audit_denial;
 #[path = "allocation_admission/claim_reads.rs"]
 mod claim_reads;
 #[path = "allocation_admission/claim_retention.rs"]

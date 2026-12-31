@@ -161,6 +161,7 @@ fn grant_changes_and_denied_calls_share_the_authorization_audit_predicate() {
         auth_arguments["dispatch_execution_id"],
         wrapper.execution_id
     );
+    assert_eq!(auth_arguments["denial_correlation_version"], 1);
     let arguments: serde_json::Value =
         serde_json::from_str(wrapper.arguments_json.as_deref().unwrap()).unwrap();
     assert_eq!(arguments["denial_correlation_version"], 1);
