@@ -225,7 +225,8 @@ fn probe_github(
         "{mode}; identity {identity}; remote github.com/{repository} {reachable}"
     )];
     let mut refused_required = Vec::new();
-    let mut unverified_required = Vec::new();
+    let mut inconclusive_required = Vec::new();
+    let mut unconfirmed_write_only = Vec::new();
     for permission in REQUIRED_PERMISSIONS {
         let answer = match (permission.probe, &metadata) {
             (None, _) => ProbeAnswer::NotProbed,
@@ -251,8 +252,14 @@ fn probe_github(
             refused_required.push(permission.label());
         }
         let unverified = !permission.optional && answer.unverified();
-        if unverified {
-            unverified_required.push(permission.label());
+        if !permission.optional {
+            match answer {
+                ProbeAnswer::ReadGranted => unconfirmed_write_only.push(permission.label()),
+                ProbeAnswer::NotFound | ProbeAnswer::Unknown(_) | ProbeAnswer::NotProbed => {
+                    inconclusive_required.push(permission.label());
+                }
+                _ => {}
+            }
         }
         lines.push(format!(
             "{} {}{} (needed for {})",
@@ -269,9 +276,16 @@ fn probe_github(
         ));
     }
     let message = lines.join("\n");
-    if refused_required.is_empty() && unverified_required.is_empty() && metadata.is_ok() {
-        return row(WorkspaceDoctorStatus::Ok, message, None);
+    if refused_required.is_empty() && inconclusive_required.is_empty() && metadata.is_ok() {
+        let status = if unconfirmed_write_only.is_empty() {
+            WorkspaceDoctorStatus::Ok
+        } else {
+            WorkspaceDoctorStatus::Info
+        };
+        return row(status, message, None);
     }
+    let mut unverified_required = unconfirmed_write_only;
+    unverified_required.extend(inconclusive_required);
     let mut steps = Vec::new();
     if !refused_required.is_empty() {
         steps.push(format!(

@@ -22,7 +22,7 @@ pub struct DoctorCommand {
     #[command(subcommand)]
     pub command: Option<DoctorSubcommand>,
 
-    /// Run deferred checks and scan every database page (SQLite quick_check)
+    /// Run deferred checks and full SQLite quick_check
     #[arg(long)]
     pub deep: bool,
 

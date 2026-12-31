@@ -113,9 +113,24 @@ fn summarized_message(row: &WorkspaceDoctorResult) -> Option<String> {
             let (first, _) = row.message.split_once(", older than ")?;
             Some(first.trim_start_matches("routine ").replace('\'', ""))
         }
-        "artifacts-auto-tasks" => {
+        check if check.starts_with("artifacts-") => {
             let (summary, _) = row.message.split_once(" — ")?;
             Some(summary.to_string())
+        }
+        check if check.starts_with("provider-limits") => {
+            let summary = row
+                .message
+                .split_once(": ")
+                .map(|(head, _)| head)
+                .or_else(|| row.message.split_once("; ").map(|(head, _)| head))?;
+            Some(summary.trim().to_string())
+        }
+        "pull-gates" => {
+            let (summary, _) = row.message.split_once(": ")?;
+            Some(summary.trim().to_string())
+        }
+        "clock-unit" if row.message.contains("Two installs; the clock can drift") => {
+            Some("clock unit runs a different orbit binary; the clock can drift".to_string())
         }
         "build-budget" => {
             let (_, detail) = row.message.split_once(": Drain concurrency ")?;
@@ -130,9 +145,12 @@ fn summarized_message(row: &WorkspaceDoctorResult) -> Option<String> {
         "task-relations" => {
             let (count, _) = row.message.split_once(" unresolved relation/dependency")?;
             let count: u64 = count.parse().ok()?;
-            Some(format!(
-                "{count} task relations or dependencies point to missing tasks"
-            ))
+            let line = if count == 1 {
+                "1 task relation or dependency points to a missing task".to_string()
+            } else {
+                format!("{count} task relations or dependencies point to missing tasks")
+            };
+            Some(line)
         }
         "store-retention" => {
             let (size, _) = row.message.strip_prefix("host store ")?.split_once(" (")?;
@@ -144,9 +162,11 @@ fn summarized_message(row: &WorkspaceDoctorResult) -> Option<String> {
 
 fn fallback(check: &str, status: WorkspaceDoctorStatus) -> &'static str {
     match check {
+        check if check.starts_with("artifacts-") => "Some Orbit-managed files need attention",
         "automation-consumers" => "An automated reviewer needs attention",
         "build-budget" => "A drain can start more work than this host can build",
         "claude-worker-token" => "Check Claude worker credentials and execution.env.pass",
+        "clock-unit" => "Check the Orbit scheduler clock unit",
         "config" => "Check the workspace or host configuration",
         "database" => "The database needs attention",
         "disk-space" => "This host is low on storage",
@@ -154,7 +174,8 @@ fn fallback(check: &str, status: WorkspaceDoctorStatus) -> &'static str {
         "git-protection" => "A Git operation was blocked",
         "github-auth" => "Check GitHub access for this workspace",
         "orphan-task-stores" => "Some task stores have no registered workspace",
-        "provider" | "provider-auth" | "provider-limits" => "Check the provider setup",
+        check if check.starts_with("provider") => "Check the provider setup",
+        "pull-gates" => "Replica validation gates differ from the owner's",
         "retired-config-keys" => "Replace configuration keys that no longer work",
         "routine-freshness" => "An enabled routine is overdue",
         "runtime" => "Orbit could not open the workspace",

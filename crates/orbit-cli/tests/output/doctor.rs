@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::git_repo::WorkCheckout;
 use crate::output::doctor;
+use crate::output::wrap::display_width;
 
 macro_rules! child_guard {
     ($name:ident) => {
@@ -2127,7 +2128,7 @@ fn short_report_fits_each_registered_probe_and_requires_a_warning_next_step() {
         let mut lines = report.lines().filter(|line| line.starts_with("  "));
         let line = lines.next().expect("finding line");
         assert!(
-            line.contains(probe.name) && crate::output::wrap::display_width(line) <= 100,
+            line.contains(probe.name) && display_width(line) <= 100,
             "{line}"
         );
         assert!(lines.next().is_none(), "{report}");
@@ -2160,6 +2161,52 @@ fn short_report_groups_actions_and_counts_deferred_checks() {
     assert!(report.contains("5 workspaces still use older copies of Orbit's files"));
     assert!(report.contains("These need you\n  build-budget"));
     assert!(report.contains("the drain may run 17 tasks, but this host can build 15 at once"));
+
+    let extra = [
+        short_doctor_warning(
+            "artifacts-skills",
+            "10 of 10 skills need attention (9 stale, 1 dangling link) — stale: foo".into(),
+            Some("Run `orbit init`."),
+        ),
+        short_doctor_warning(
+            "provider-limits:codex",
+            "codex usage window exhausted until 2027-01-06 01:41Z: astra skipped; pressure x0"
+                .into(),
+            Some("Wait for reset."),
+        ),
+        short_doctor_warning(
+            "pull-gates",
+            "this replica's validation gates differ from the owner's: workflow.required_validation_commands"
+                .into(),
+            Some("Copy the owner's value."),
+        ),
+        short_doctor_warning(
+            "clock-unit",
+            "clock unit /tmp/a runs /tmp/b; this binary is /tmp/c. Two installs; the clock can drift"
+                .into(),
+            Some("Run `orbit clock repair`."),
+        ),
+    ];
+    let extra_report = doctor::short_report(&extra, &[]);
+    assert!(
+        extra_report.contains("10 of 10 skills need attention (9 stale, 1 dangling link)"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("codex usage window exhausted until 2027-01-06 01:41Z"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("this replica's validation gates differ from the owner's"),
+        "{extra_report}"
+    );
+    assert!(
+        extra_report.contains("clock unit runs a different orbit binary; the clock can drift"),
+        "{extra_report}"
+    );
+    for line in extra_report.lines().filter(|line| line.starts_with("  ")) {
+        assert!(display_width(line) <= 100, "line exceeds 100 cols: {line}");
+    }
 }
 
 #[test]
