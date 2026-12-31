@@ -1424,20 +1424,55 @@ analytics_test!(
         block_on_run_failure(&fixture, &failed, "jrun-fail", "-", "tests failed");
 
         let server = fixture.server(false);
-        let mut api = analytics(&server, "window=30d&min_support=1");
-        let mut tool = codebase_tool(
+        let api = analytics(&server, "window=30d&min_support=1");
+        let tool = codebase_tool(
             &fixture,
             json!({"action": "analytics", "window": "30d", "min_support": 1 }),
         );
         assert_eq!(api["cache_ttl_seconds"], 300, "the route caches its scan");
         assert_eq!(tool["cache_ttl_seconds"], 0, "the tool scans per call");
-        for payload in [&mut api, &mut tool] {
+        assert!(
+            api["known_paths"].is_array(),
+            "the dashboard keeps known_paths"
+        );
+        assert!(
+            tool.get("known_paths").is_none(),
+            "the tool omits known_paths"
+        );
+        let api_row = row(&api["regressions"], shared).unwrap();
+        let tool_row = row(&tool["regressions"], shared).unwrap();
+        assert_eq!(items(&api_row["regressed_tasks"]).len(), 1);
+        assert_eq!(items(&api_row["sites"]).len(), 1);
+        assert_eq!(api_row["regressed_tasks_omitted"], 0);
+        assert_eq!(api_row["sites_omitted"], 0);
+        assert!(tool_row.get("regressed_tasks").is_none());
+        assert!(tool_row.get("sites").is_none());
+        assert_eq!(tool_row["regressed_tasks_omitted"], 1);
+        assert_eq!(tool_row["sites_omitted"], 1);
+        let mut api_shared = api.clone();
+        let mut tool_shared = tool.clone();
+        api_shared.as_object_mut().unwrap().remove("known_paths");
+        for payload in [&mut api_shared, &mut tool_shared] {
             let object = payload.as_object_mut().unwrap();
             for scan_time in ["computed_at", "since", "cache_ttl_seconds"] {
                 object.remove(scan_time);
             }
+            for row in payload["regressions"]["rows"].as_array_mut().unwrap() {
+                let row = row.as_object_mut().unwrap();
+                for field in [
+                    "regressed_tasks",
+                    "regressed_tasks_omitted",
+                    "sites",
+                    "sites_omitted",
+                ] {
+                    row.remove(field);
+                }
+            }
         }
-        assert_eq!(api, tool, "one service serves the route and the tool");
+        assert_eq!(
+            api_shared, tool_shared,
+            "one service serves the route and the tool rankings"
+        );
         assert_eq!(
             api["overlap"]["rows"][0],
             json!({
@@ -1617,6 +1652,68 @@ analytics_test!(
 // every path it declared: a hub file every task declares takes no blame, a
 // site outside the footprint still shows, and links without sites are
 // counted as unsited instead of spread over the footprint.
+analytics_test!(
+    codebase_analytics_bounds_row_evidence_and_keeps_full_evidence_in_show,
+    |fixture| {
+        let hot = "src/busy.rs";
+        let mut regressed = Vec::new();
+        for index in 0..22 {
+            let task = done(&fixture, &format!("busy {index}"), &[hot]);
+            let site = format!("symbol:{hot}#fn_{index:02}:function");
+            add(
+                &fixture,
+                &format!("fix busy {index}"),
+                &["src/fix.rs"],
+                sited_link(&task, &[&site]),
+            );
+            regressed.push(task);
+        }
+        // Unrelated files must not grow the tool/CLI analytics payload.
+        for index in 0..50 {
+            done(
+                &fixture,
+                &format!("other {index}"),
+                &[&format!("src/other_{index:02}.rs")],
+            );
+        }
+
+        let server = fixture.server(false);
+        let dashboard = analytics(&server, "window=all&min_support=1");
+        assert!(
+            dashboard["known_paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p == "src/other_49.rs"),
+            "dashboard keeps known_paths for path search"
+        );
+        let dash_row = row(&dashboard["regressions"], hot).unwrap();
+        assert_eq!(items(&dash_row["regressed_tasks"]).len(), 20);
+        assert_eq!(dash_row["regressed_tasks_omitted"], 2);
+        assert_eq!(items(&dash_row["sites"]).len(), 20);
+        assert_eq!(dash_row["sites_omitted"], 2);
+
+        let tool = codebase_tool(
+            &fixture,
+            json!({"action": "analytics", "window": "all", "min_support": 1}),
+        );
+        assert!(tool.get("known_paths").is_none(), "{tool}");
+        let tool_row = row(&tool["regressions"], hot).unwrap();
+        assert!(tool_row.get("regressed_tasks").is_none(), "{tool_row}");
+        assert!(tool_row.get("sites").is_none(), "{tool_row}");
+        assert_eq!(tool_row["regressed_tasks_omitted"], 22);
+        assert_eq!(tool_row["sites_omitted"], 22);
+
+        let detail = codebase_tool(
+            &fixture,
+            json!({"action": "show", "path": hot, "window": "all", "min_support": 1}),
+        );
+        let standing = &detail["rankings"]["regressions"];
+        assert_eq!(items(&standing["tasks"]).len(), 22);
+        assert_eq!(items(&standing["sites"]).len(), 22);
+    }
+);
+
 analytics_test!(
     codebase_regressions_count_culprits_at_recorded_sites_not_their_footprint,
     |fixture| {
@@ -1936,9 +2033,20 @@ prefixes = ["crates/orbit-store/"]
             for count in ["numerator", "denominator"] {
                 assert_eq!(standing[count], ranked[count], "{layer:?}: {count}");
             }
+            assert!(analytics.get("known_paths").is_none(), "{analytics}");
+            assert!(ranked.get("regressed_tasks").is_none(), "{ranked}");
+            assert!(ranked.get("sites").is_none(), "{ranked}");
+            assert_eq!(
+                ranked["regressed_tasks_omitted"],
+                json!(items(&standing["tasks"]).len()),
+                "{layer:?}: omitted task count matches show"
+            );
+            assert_eq!(
+                ranked["sites_omitted"],
+                json!(items(&standing["sites"]).len()),
+                "{layer:?}: omitted site count matches show"
+            );
             let detail_links = regression_links(&standing["tasks"]);
-            let analytics_links = regression_links(&ranked["regressed_tasks"]);
-            assert_eq!(detail_links, analytics_links, "{layer:?}: matching links");
             let fix = detail_links
                 .iter()
                 .find(|link| link["task_id"] == reviewed)
@@ -2285,6 +2393,11 @@ analytics_test!(
                 .unwrap()
                 .iter()
                 .any(|p| p == "docs/b.md")
+        );
+        let tool_analytics = codebase_tool(&fixture, json!({"action": "analytics"}));
+        assert!(
+            tool_analytics.get("known_paths").is_none(),
+            "tool analytics must not return known_paths: {tool_analytics}"
         );
     }
 );

@@ -32,6 +32,18 @@ pub(in crate::app::codebase) const BELOW_SUPPORT: &str = "below_support";
 /// Coverage reason: nothing the ranking counts happened in the group.
 const NOTHING_TO_RANK: &str = "nothing_to_rank";
 
+/// Whether ranking rows carry per-row drill-down evidence (`regressed_tasks`
+/// and `sites`) or only counts saying how much was left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app::codebase) enum RowEvidence {
+    /// Tool and CLI analytics: omit per-row drill-down arrays and report how
+    /// many entries were left out; `show` carries the full evidence.
+    Omitted,
+    /// Dashboard analytics: keep up to [`DRILLDOWN_LIMIT`] entries per row and
+    /// report how many were left out.
+    Bounded,
+}
+
 /// How footprint paths are grouped before counting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app::codebase) enum Rollup {
@@ -201,9 +213,13 @@ pub(in crate::app::codebase) fn merge(mut base: Value, extra: Value) -> Value {
     base
 }
 
-pub(in crate::app::codebase) fn all_sections(facts: &CodebaseFacts, params: &Params) -> Value {
+pub(in crate::app::codebase) fn all_sections(
+    facts: &CodebaseFacts,
+    params: &Params,
+    evidence: RowEvidence,
+) -> Value {
     let mut sections = json!({
-        "regressions": regressions(facts, params),
+        "regressions": regressions(facts, params, evidence),
         "lock_contention": lock_contention(facts, params),
         "footprint_misses": footprint_misses(facts, params),
         "change_coupling": change_coupling(facts, params),

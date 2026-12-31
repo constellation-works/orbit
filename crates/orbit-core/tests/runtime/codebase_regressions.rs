@@ -1,7 +1,7 @@
 //! Directory regression sites cover descendant keys introduced by other
 //! sites, including paths neither culprit declared in its footprint.
 
-use orbit_core::app::codebase::{CodebaseQuery, scan_analytics};
+use orbit_core::app::codebase::{CodebaseQuery, scan_analytics, scan_path_detail};
 use orbit_core::app::task;
 use orbit_core::app::task::TaskAddParams;
 use orbit_core::app::task::TaskWriteScreen;
@@ -99,16 +99,30 @@ fn directory_sites_cover_site_only_descendants() {
                 (&json!(2), &json!(2)),
                 "{site}: directory attribution adds an undeclared culprit once: {row}"
             );
-            let regressed = row["regressed_tasks"].as_array().unwrap();
-            assert_eq!(regressed.len(), 2, "distinct culprits: {row}");
+            assert!(analytics.get("known_paths").is_none(), "{analytics}");
+            assert!(
+                row.get("regressed_tasks").is_none(),
+                "tool/CLI analytics omits row drill-down: {row}"
+            );
+            assert!(
+                row.get("sites").is_none(),
+                "tool/CLI analytics omits row sites: {row}"
+            );
+            assert_eq!(row["regressed_tasks_omitted"], json!(2), "{row}");
+            assert_eq!(row["sites_omitted"], json!(2), "{row}");
+
+            let detail = scan_path_detail(&runtime, &query, path).unwrap();
+            let standing = &detail["rankings"]["regressions"];
+            let regressed = standing["tasks"].as_array().unwrap();
+            assert_eq!(regressed.len(), 2, "distinct culprits: {standing}");
             for (culprit, expected_site) in culprits.iter().zip(["dir:src/area", site]) {
                 let task = regressed
                     .iter()
                     .find(|task| task["task_id"] == *culprit)
                     .unwrap();
-                assert_eq!(task["sites"], json!([expected_site]), "{row}");
+                assert_eq!(task["sites"], json!([expected_site]), "{standing}");
             }
-            let mut selectors: Vec<_> = row["sites"]
+            let mut selectors: Vec<_> = standing["sites"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -117,7 +131,7 @@ fn directory_sites_cover_site_only_descendants() {
             selectors.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
             let mut expected = vec![json!("dir:src/area"), json!(site)];
             expected.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
-            assert_eq!(selectors, expected, "both matching sites: {row}");
+            assert_eq!(selectors, expected, "both matching sites: {standing}");
             if rollup == "file" && min_support == 1 {
                 let sibling = rows
                     .iter()

@@ -181,6 +181,14 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         )
         .expect("analytics")
     };
+    let show_file = |path: &str| {
+        orbit_core::adapter::tool_execution::run_tool(
+            &runtime,
+            "orbit.codebase.show",
+            json!({"path":path, "window":"all", "min_support":1}),
+        )
+        .expect("detail")
+    };
     let before_replacement = query("file");
     let previous_replaced = before_replacement["regressions"]["rows"]
         .as_array()
@@ -189,6 +197,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         .find(|row| row["path"] == "src/replaced.rs")
         .expect("historical file row before replacement");
     assert!(previous_replaced.get("absent_at_head").is_none());
+    let previous_replaced_detail = show_file("src/replaced.rs");
     let previous_nested = before_replacement["regressions"]["rows"]
         .as_array()
         .expect("previous rows")
@@ -196,6 +205,7 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
         .find(|row| row["path"] == "src/nested/child.rs")
         .expect("historical nested row before replacement");
     assert!(previous_nested.get("absent_at_head").is_none());
+    let previous_nested_detail = show_file("src/nested/child.rs");
 
     std::fs::remove_file(repo.join("src/replaced.rs")).expect("remove historical file");
     std::fs::create_dir(repo.join("src/replaced.rs")).expect("replace file with directory");
@@ -230,19 +240,19 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
             .as_u64()
             .is_some_and(|count| count > 0)
     );
-    assert!(
-        !replaced["regressed_tasks"]
-            .as_array()
-            .expect("history")
-            .is_empty()
+    assert!(analytics.get("known_paths").is_none(), "{analytics}");
+    assert!(replaced.get("regressed_tasks").is_none(), "{replaced}");
+    assert!(replaced.get("sites").is_none(), "{replaced}");
+    assert_eq!(
+        replaced["regressed_tasks_omitted"],
+        previous_replaced["regressed_tasks_omitted"]
+    );
+    assert_eq!(
+        replaced["sites_omitted"],
+        previous_replaced["sites_omitted"]
     );
     assert_eq!(replaced["numerator"], previous_replaced["numerator"]);
     assert_eq!(replaced["denominator"], previous_replaced["denominator"]);
-    assert_eq!(
-        replaced["regressed_tasks"],
-        previous_replaced["regressed_tasks"]
-    );
-    assert_eq!(replaced["sites"], previous_replaced["sites"]);
     let nested = rows
         .iter()
         .find(|row| row["path"] == "src/nested/child.rs")
@@ -251,9 +261,10 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
     assert!(nested["numerator"].as_u64().is_some_and(|count| count > 0));
     assert_eq!(nested["numerator"], previous_nested["numerator"]);
     assert_eq!(nested["denominator"], previous_nested["denominator"]);
+    assert!(nested.get("regressed_tasks").is_none(), "{nested}");
     assert_eq!(
-        nested["regressed_tasks"],
-        previous_nested["regressed_tasks"]
+        nested["regressed_tasks_omitted"],
+        previous_nested["regressed_tasks_omitted"]
     );
     let pair = analytics["change_coupling"]["rows"]
         .as_array()
@@ -299,6 +310,18 @@ fn file_rollup_marks_missing_and_replaced_paths_absent_in_analytics_and_show() {
             .as_array()
             .expect("history")
             .is_empty()
+    );
+    assert_eq!(
+        detail_regressions["tasks"],
+        previous_replaced_detail["rankings"]["regressions"]["tasks"]
+    );
+    assert_eq!(
+        detail_regressions["sites"],
+        previous_replaced_detail["rankings"]["regressions"]["sites"]
+    );
+    assert_eq!(
+        nested_detail["rankings"]["regressions"]["tasks"],
+        previous_nested_detail["rankings"]["regressions"]["tasks"]
     );
     for rollup in ["dir", "crate"] {
         let result = query(rollup);
