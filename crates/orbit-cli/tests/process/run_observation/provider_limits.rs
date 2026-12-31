@@ -267,8 +267,32 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         .lines()
         .find(|line| line.starts_with(&format!("{task}: ")))
         .unwrap();
+    // The readiness text prints the reset in the short UTC form; the JSON
+    // `detail` above keeps the full RFC 3339 stamp it carries.
+    let stamp = detail
+        .split("until ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("detail carries no reset stamp: {detail}"));
+    let reset_at: DateTime<Utc> = stamp.parse().unwrap_or_else(|_| {
+        let mut normalized = stamp.to_string();
+        normalized.replace_range(10..11, "T");
+        normalized.parse().unwrap()
+    });
+    let now = Utc::now();
+    let reset_short =
+        if reset_at.format("%Y-%m-%d").to_string() == now.format("%Y-%m-%d").to_string() {
+            reset_at.format("%H:%M").to_string()
+        } else if reset_at.format("%Y").to_string() == now.format("%Y").to_string() {
+            reset_at.format("%m-%d %H:%M").to_string()
+        } else {
+            reset_at.format("%Y-%m-%d %H:%M").to_string()
+        };
+    let detail_short = detail.replace(stamp, &reset_short);
     assert!(
-        task_line.contains("waiting (provider_limit)") && task_line.contains(detail),
+        task_line.contains("waiting (provider_limit)")
+            && task_line.contains(&detail_short)
+            && !task_line.contains(stamp),
         "{task_line}"
     );
 
