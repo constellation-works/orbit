@@ -13,7 +13,7 @@ use orbit_common::protocol::tool_input::{reject_unknown_tool_fields, required_st
 use serde_json::{Value, json};
 
 use super::domain_control::{bounded, bounded_read, ensure_operator_leaf};
-use super::operation::{GuardedModes, operation_tool_schema};
+use super::operation::{GuardedModes, operation_tool_schema, preview_identifier};
 use crate::{OrbitBuiltinAction, ToolContext};
 
 impl GuardedModes for WorkflowVerb {
@@ -104,6 +104,23 @@ impl GuardedModes for WorkflowVerb {
             | WorkflowVerb::RunObserve
             | WorkflowVerb::RunShow
             | WorkflowVerb::Ship => Ok(()),
+        }
+    }
+
+    fn preview(self, input: &Value) -> Option<String> {
+        match self {
+            WorkflowVerb::RunResume if input.get("source_repair").is_none() => {
+                let id = preview_identifier(input.get("id")?.as_str()?)?;
+                Some(format!("Starts a new run linked to {id}."))
+            }
+            WorkflowVerb::Auto
+            | WorkflowVerb::Land
+            | WorkflowVerb::Refresh
+            | WorkflowVerb::RunList
+            | WorkflowVerb::RunObserve
+            | WorkflowVerb::RunResume
+            | WorkflowVerb::RunShow
+            | WorkflowVerb::Ship => None,
         }
     }
 }
