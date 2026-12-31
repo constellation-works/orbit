@@ -598,3 +598,6 @@ pub fn pending_migration_warning(core: &Core) -> Option<&str> {
 pub fn exec(core: &Core, command: Command<'_>) -> Result<Outcome, crate::Error> {
     exec::run::<WorkspaceApp<'_>>(core, command)
 }
+
+#[cfg(test)]
+mod tests;

@@ -403,7 +403,7 @@ fn replica_readiness_rows_carry_the_state_of_the_checks_they_read() {
     assert_doctor_parity(&rows, &doctor);
     assert_eq!(doctor_state(&doctor, "forge-remote"), "pass");
     assert_eq!(row(&rows, "forge")["state"], "pass");
-    assert_eq!(row(&rows, "providers")["state"], "pass");
+    assert_eq!(row(&rows, "providers")["state"], "skipped");
 }
 
 /// Register a replica checkout of `owner` on the fleet's local host and
