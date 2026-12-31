@@ -118,12 +118,16 @@ function linkButton(label, onPress) {
 
 function toldNode() {
   const { action } = told;
-  const lead = !action ? null
-    : action.hash ? el("a", { class: "for-you-link", text: action.label })
-      : linkButton(action.label, () => { void takeBack(told); });
-  if (action?.hash) bindItemNavLink(lead, action.hash, action.item);
+  let lead = null;
+  if (action?.hash) {
+    if (linkHostFor(action.item) !== undefined) {
+      lead = bindItemNavLink(el("a", { class: "for-you-link", text: action.label }), action.hash, action.item);
+    }
+  } else if (action) {
+    lead = linkButton(action.label, () => { void takeBack(told); });
+    lead.disabled = Boolean(told.busy);
+  }
   const node = lineNode("for-you-told", told, lead);
-  if (lead) lead.disabled = Boolean(told.busy);
   node.dataset.hash = JSON.stringify([told.head, told.text, told.tone, told.busy]);
   return node;
 }

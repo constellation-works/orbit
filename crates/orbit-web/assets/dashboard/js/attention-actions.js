@@ -13,6 +13,7 @@ import {
   formatAge,
   formatDateTime,
   getHost,
+  getRegisteredHosts,
   hostWriteRefusal,
   postJson,
   pushScopedHash,
@@ -225,7 +226,9 @@ function resolveItemTarget(item) {
       refusal: registered === findRegisteredHost(selectedHost) ? hostWriteRefusal() : "",
     };
   }
-  if (!hostId && !selectedHost) return { prefix: "", wsId, refusal: "" };
+  if (!selectedHost && (!hostId || !getRegisteredHosts().length)) {
+    return { prefix: "", wsId, refusal: "" };
+  }
   return {
     prefix: null,
     wsId,
@@ -248,13 +251,14 @@ export function itemEndpoint(item, route, extraParams = {}) {
 }
 
 /// The host selector for a link. Null selects the serving host; undefined
-/// means the item's machine ID is absent from the registry.
+/// means the item's machine ID is absent from the loaded registry.
 export function linkHostFor(item) {
   const hostId = item?.host?.machine_id || "";
   const hostName = item?.host?.name || "";
   const registered = hostId ? findRegisteredHostByMachineId(hostId) : findRegisteredHost(hostName);
   if (registered) return registeredHostToken(registered);
-  return hostId ? undefined : getHost();
+  if (!hostId) return getHost();
+  return !getHost() && !getRegisteredHosts().length ? null : undefined;
 }
 
 /// Point `link` at `hash` in the item's own host and workspace.
