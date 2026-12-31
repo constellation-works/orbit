@@ -32,6 +32,7 @@ fn unreadable_glob_subtree_does_not_abort_profile_and_sibling_match_stays_pinned
         name: "unreadable-glob-fixture".to_string(),
         read: Vec::new(),
         modify: vec![workspace_text.clone(), format!("!{workspace_text}/**/.env")],
+        skip_rustdoc_env_pages: false,
     };
     let result = compile_macos_sandbox_profile(&orbit_common::Env::capture(), &rules, "codex");
 
@@ -85,6 +86,7 @@ fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
             name: "workspace docs".into(),
             read: Vec::new(),
             modify: vec![format!("{}/{rule}", workspace.display())],
+            skip_rustdoc_env_pages: false,
         };
         let scope = WorkspaceWriteScope::new(workspace.clone(), &profile);
         profile.modify.push(runtime.display().to_string());
@@ -139,6 +141,7 @@ fn os_compilers_keep_workspace_grants_at_their_policy_paths() {
                 name: "workspace docs".into(),
                 read: Vec::new(),
                 modify: vec![format!("{}/{name}{suffix}", workspace.display())],
+                skip_rustdoc_env_pages: false,
             };
             let scope = WorkspaceWriteScope::new(workspace.clone(), &profile);
             assert!(matches!(
@@ -201,6 +204,7 @@ fn macos_compiler_refuses_a_relative_rule() {
             name: "relative".to_string(),
             read,
             modify,
+            skip_rustdoc_env_pages: false,
         };
         match compile_macos_sandbox_profile(&env, &profile, "codex") {
             Err(OrbitError::InvalidInput(message)) => assert!(
@@ -214,6 +218,7 @@ fn macos_compiler_refuses_a_relative_rule() {
         name: "anchored".to_string(),
         read: vec![format!("{ws}/**"), format!("!{ws}/secrets/**")],
         modify: vec![format!("{ws}/**"), format!("!{ws}/.env")],
+        skip_rustdoc_env_pages: false,
     };
     compile_macos_sandbox_profile(&env, &anchored, "codex").expect("absolute rules compile");
 }
@@ -243,6 +248,7 @@ fn linux_cache_mount_requires_an_allowed_directory() {
         name: "managed workspace".into(),
         read: Vec::new(),
         modify: vec![format!("{}/**", workspace.display())],
+        skip_rustdoc_env_pages: false,
     };
     let compile = |profile: &ResolvedFsProfile| {
         compile_linux_bwrap_argv(&env, profile, "/bin/true", &[], Some(&workspace), true)
@@ -308,6 +314,7 @@ fn provider_paths_escape_regex_wildcards() {
         name: "wildcards".into(),
         read: vec![],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let text = compile_macos_sandbox_profile(&env, &profile, "claude").expect("compile");
     assert!(text.contains(r"a\\*b\\?c"), "{text}");
@@ -333,6 +340,7 @@ fn scratch_alias_pins_physical_ancestors() {
         name: "scratch".into(),
         read: vec![],
         modify: vec![format!("!{}/secret", parent.display())],
+        skip_rustdoc_env_pages: false,
     };
     let text = render_macos_profile_with_scratch_root(&profile, alias.to_str().expect("UTF-8"))
         .expect("compile");
@@ -362,6 +370,7 @@ fn rule_clauses(modify: Vec<String>, read: Vec<String>) -> Vec<String> {
             name: "rules".into(),
             read,
             modify,
+            skip_rustdoc_env_pages: false,
         };
         render_macos_profile_with_scratch_root(&profile, "/unlikely-orbit-scratch")
             .expect("compile")
@@ -588,6 +597,7 @@ fn what_holds_a_glob_match_beneath_a_scratch_root_is_pinned() {
             name: "scratch".into(),
             read: vec![format!("!{}/**/*.key", rule_root.display())],
             modify: vec![],
+            skip_rustdoc_env_pages: false,
         };
         let text =
             render_macos_profile_with_scratch_root(&profile, scratch.to_str().expect("UTF-8"))
@@ -648,6 +658,7 @@ fn the_default_credential_denies_pin_the_directories_above_them() {
         name: "credentials".into(),
         read: vec![],
         modify: vec![format!("{}/**", root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let text = compile_macos_sandbox_profile(&env, &profile, "claude").expect("compile");
     let lines: Vec<&str> = text.lines().collect();

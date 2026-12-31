@@ -15,10 +15,6 @@
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
 use orbit_types::policy::PolicyDef;
-use orbit_types::resource::{
-    POLICY_RESOURCE_SCHEMA_VERSION, PolicyResource, PolicyResourceSpec, ResourceKind,
-    ResourceMetadata,
-};
 use std::fs;
 use std::marker::PhantomData;
 
@@ -57,23 +53,9 @@ impl<'a, 'tx> PolicyDefRepository<'a, FileTx<'tx, PolicyDefDirs>> {
         def.validate()?;
         let path = dir.path(&def.name)?;
         dir.ensure_layout()?;
-        write_yaml_atomic_with(
-            &path,
-            &PolicyResource {
-                schema_version: POLICY_RESOURCE_SCHEMA_VERSION,
-                kind: ResourceKind::Policy,
-                metadata: ResourceMetadata::named(def.name.clone()),
-                spec: PolicyResourceSpec {
-                    description: def.description.clone(),
-                    deny_read: def.deny_read.clone(),
-                    deny_modify: def.deny_modify.clone(),
-                    fs_profiles: def.fs_profiles.clone(),
-                    created_at: def.created_at,
-                    updated_at: def.updated_at,
-                },
-            },
-            |e| OrbitError::InvalidInput(format!("failed to serialize policy {}: {e}", def.name)),
-        )
+        write_yaml_atomic_with(&path, &def.to_resource(dir.host_policy), |e| {
+            OrbitError::InvalidInput(format!("failed to serialize policy {}: {e}", def.name))
+        })
     }
 }
 
@@ -114,6 +96,49 @@ impl<Access> PolicyDefRepository<'_, Access> {
             (None, None) => Ok(None),
         }
     }
+
+    /// Whether the file for `def.name` in the primary directory is byte-for-byte
+    /// identical to what Orbit writes for `def` without host annotations (including
+    /// timestamps), allowing only `fsProfiles` key order differences from `HashMap`.
+    pub fn primary_matches_unannotated_render(&self, def: &PolicyDef) -> Result<bool, OrbitError> {
+        if def.created_at.is_none() || def.updated_at.is_none() {
+            return Ok(false);
+        }
+        let path = self.dirs.primary.path(&def.name)?;
+        if !path.exists() {
+            return Ok(false);
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| OrbitError::Io(e.to_string()))?;
+        let Ok(raw_value) = serde_yaml::from_str::<serde_yaml::Value>(&raw) else {
+            return Ok(false);
+        };
+        let Ok(mut rendered) = serde_yaml::to_value(def.to_resource(false)) else {
+            return Ok(false);
+        };
+        if let (Some(raw_profiles), Some(rendered_profiles)) = (
+            raw_value
+                .get("spec")
+                .and_then(|spec| spec.get("fsProfiles"))
+                .and_then(serde_yaml::Value::as_mapping),
+            rendered
+                .get_mut("spec")
+                .and_then(|spec| spec.get_mut("fsProfiles"))
+                .and_then(serde_yaml::Value::as_mapping_mut),
+        ) {
+            let mut ordered = serde_yaml::Mapping::with_capacity(rendered_profiles.len());
+            for key in raw_profiles.keys() {
+                let Some(value) = rendered_profiles.remove(key) else {
+                    return Ok(false);
+                };
+                ordered.insert(key.clone(), value);
+            }
+            if !rendered_profiles.is_empty() {
+                return Ok(false);
+            }
+            *rendered_profiles = ordered;
+        }
+        Ok(serde_yaml::to_string(&rendered).is_ok_and(|text| text == raw))
+    }
 }
 
 fn list_dir(dir: &PolicyDefDir) -> Result<Vec<PolicyDef>, OrbitError> {
@@ -134,21 +159,17 @@ fn get_in_dir(dir: &PolicyDefDir, name: &str) -> Result<Option<PolicyDef>, Orbit
         return Ok(None);
     }
     let content = fs::read_to_string(&path).map_err(|e| OrbitError::Io(e.to_string()))?;
-    let def = parse_policy_def(&content, format!("policy {name}"))?;
+    let def = parse_policy_def(&content, format!("policy {name}"), dir.host_policy)?;
     Ok(Some(def))
 }
 
-fn parse_policy_def(content: &str, label: String) -> Result<PolicyDef, OrbitError> {
+fn parse_policy_def(
+    content: &str,
+    label: String,
+    host_policy: bool,
+) -> Result<PolicyDef, OrbitError> {
     let doc = parse_policy_resource(content, &label)?;
-    let def = PolicyDef {
-        name: doc.metadata.name,
-        description: doc.spec.description,
-        deny_read: doc.spec.deny_read,
-        deny_modify: doc.spec.deny_modify,
-        fs_profiles: doc.spec.fs_profiles,
-        created_at: doc.spec.created_at,
-        updated_at: doc.spec.updated_at,
-    };
+    let def = PolicyDef::from_resource(doc, host_policy);
     def.validate()?;
     Ok(def)
 }

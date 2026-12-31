@@ -133,11 +133,13 @@ fn compile_plan_with_namespace(
         validate_workspace_write_prefixes(profile, scope)?;
     }
     let expanded = expand_each_rule(
-        profile
-            .modify
-            .iter()
-            .map(|rule| rule.strip_prefix('!').unwrap_or(rule))
-            .filter(|body| !is_exact_or_subtree(body)),
+        profile,
+        profile.modify.iter().filter_map(|rule| {
+            let (negated, body) = rule
+                .strip_prefix('!')
+                .map_or((false, rule.as_str()), |body| (true, body));
+            (!is_exact_or_subtree(body)).then_some((body, negated))
+        }),
     )?;
     let mut out = namespace;
     let mut dropped_grants = Vec::new();
@@ -194,7 +196,7 @@ fn compile_plan_with_namespace(
             // A missing exact/subtree root cannot receive a read-only mount.
             // A direct invocation has no post-run guard to catch its creation.
             if !managed_worktree
-                && overlaps_writable_root(denied, &writable_roots)
+                && overlaps_writable_root(profile, denied, &writable_roots)
                 && (!is_exact_or_subtree(denied) || paths.is_empty())
             {
                 let reason = if paths.is_empty() && is_exact_or_subtree(denied) {

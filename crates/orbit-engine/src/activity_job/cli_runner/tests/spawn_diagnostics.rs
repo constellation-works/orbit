@@ -12,6 +12,7 @@ fn sandbox(read_rules: Vec<String>) -> ResolvedSandbox {
             name: "test-profile".to_string(),
             read: read_rules,
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         },
         workspace_write_scope: None,
         allow_fallback: false,

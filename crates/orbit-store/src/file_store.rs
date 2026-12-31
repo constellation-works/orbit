@@ -87,7 +87,7 @@ impl FileStore<SessionLogDir> {
 impl FileStore<PolicyDefDirs> {
     /// The policy definitions under the global `policies/` directory `root`.
     pub fn global_policy_def_store(root: PathBuf) -> FileStore<PolicyDefDirs> {
-        FileStore::new(PolicyDefDirs::single(root))
+        FileStore::new(PolicyDefDirs::host(root))
     }
 
     /// The policy definitions under a workspace's `policies/` directory `root`

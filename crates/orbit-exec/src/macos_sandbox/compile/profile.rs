@@ -323,7 +323,7 @@ fn compile_macos_sandbox_profile_with_env(
         if let Some(deny_path) = rule.strip_prefix('!') {
             out.push_str(&format!(
                 "(deny file-write* {})\n",
-                sbpl_filter::sbpl_filter_for_deny_rule(deny_path)?
+                sbpl_filter::sbpl_filter_for_deny_rule(rules, deny_path)?
             ));
             continue;
         }
@@ -345,7 +345,7 @@ fn compile_macos_sandbox_profile_with_env(
     for rule in &rules.read {
         if let Some(deny_path) = rule.strip_prefix('!') {
             emit_read_deny(
-                &sbpl_filter::sbpl_filter_for_deny_rule(deny_path)?,
+                &sbpl_filter::sbpl_filter_for_deny_rule(rules, deny_path)?,
                 &mut out,
             );
         }

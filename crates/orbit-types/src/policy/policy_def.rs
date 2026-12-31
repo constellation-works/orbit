@@ -2,38 +2,96 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use crate::policy::dotenv::{
+    LEGACY_DOTENV_SIDECAR_GLOB, is_dotenv_sidecar_glob, is_rustdoc_env_page_matching, path_basename,
+};
 use crate::policy::fs_rules::CompiledFsRules;
 use crate::policy::glob::validate_glob_rule;
 use crate::policy::{PolicyError, PolicyTimestamp, glob};
-use crate::resource::validate_resource_name;
+use crate::resource::{
+    POLICY_RESOURCE_SCHEMA_VERSION, PolicyResource, PolicyResourceSpec, ResourceKind,
+    validate_resource_name,
+};
 
 pub const DEFAULT_POLICY_NAME: &str = "default";
 
 pub const UNRESTRICTED_FS_PROFILE: &str = "unrestricted";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+const STOCK_DOTENV_SIDECAR_ANNOTATION: &str = "orbit.stock-dotenv-sidecars";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyDef {
     pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(rename = "denyRead", default, skip_serializing_if = "Vec::is_empty")]
     pub deny_read: Vec<String>,
-    #[serde(rename = "denyModify", default, skip_serializing_if = "Vec::is_empty")]
     pub deny_modify: Vec<String>,
-    #[serde(
-        rename = "fsProfiles",
-        default,
-        skip_serializing_if = "HashMap::is_empty"
-    )]
+    /// Whether the stock `**/*.env.*` rule in this policy skips the exact
+    /// rustdoc `Env` page names. True only for the annotated host default when
+    /// no workspace layer or custom rule wrote the rule itself.
+    pub skip_rustdoc_env_pages: bool,
     pub fs_profiles: HashMap<String, FsProfile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<PolicyTimestamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<PolicyTimestamp>,
 }
 
 impl PolicyDef {
+    /// Interpret the stock sidecar rule only in the host default. The broad
+    /// rule stays in both persisted lists so older Orbit readers keep it.
+    pub fn from_resource(resource: PolicyResource, host_policy: bool) -> Self {
+        let spec = resource.spec;
+        let skip_rustdoc_env_pages = host_policy
+            && resource.metadata.name == DEFAULT_POLICY_NAME
+            && resource
+                .metadata
+                .annotations
+                .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+                .map(String::as_str)
+                == Some("1")
+            && has_only_trailing_stock_dotenv_sidecar(&spec.deny_read)
+            && has_only_trailing_stock_dotenv_sidecar(&spec.deny_modify)
+            && !profiles_mention_dotenv_sidecar(&spec.fs_profiles);
+        Self {
+            name: resource.metadata.name,
+            description: spec.description,
+            deny_read: spec.deny_read,
+            deny_modify: spec.deny_modify,
+            skip_rustdoc_env_pages,
+            fs_profiles: spec.fs_profiles,
+            created_at: spec.created_at,
+            updated_at: spec.updated_at,
+        }
+    }
+
+    /// Keep a plain broad deny in the resource for older Orbit releases.
+    pub fn to_resource(&self, host_policy: bool) -> PolicyResource {
+        let mut resource = PolicyResource::new(
+            POLICY_RESOURCE_SCHEMA_VERSION,
+            ResourceKind::Policy,
+            self.name.clone(),
+            PolicyResourceSpec {
+                description: self.description.clone(),
+                deny_read: self.deny_read.clone(),
+                deny_modify: self.deny_modify.clone(),
+                fs_profiles: self.fs_profiles.clone(),
+                created_at: self.created_at,
+                updated_at: self.updated_at,
+            },
+        );
+        if host_policy
+            && self.name == DEFAULT_POLICY_NAME
+            && self.skip_rustdoc_env_pages
+            && has_only_trailing_stock_dotenv_sidecar(&self.deny_read)
+            && has_only_trailing_stock_dotenv_sidecar(&self.deny_modify)
+            && !profiles_mention_dotenv_sidecar(&self.fs_profiles)
+        {
+            resource
+                .metadata
+                .annotations
+                .insert(STOCK_DOTENV_SIDECAR_ANNOTATION.to_string(), "1".to_string());
+        }
+        resource
+    }
+
     pub fn validate(&self) -> Result<(), PolicyError> {
         validate_resource_name(&self.name)
             .map_err(|error| PolicyError::Invalid(error.to_string()))?;
@@ -109,6 +167,7 @@ impl PolicyDef {
             fs_profiles.insert(name.clone(), profile.clone());
         }
 
+        let workspace_read = normalize_rule_set(&workspace.deny_read, "workspace spec.denyRead")?;
         let mut deny_read = global.deny_read.clone();
         extend_unique(&mut deny_read, &workspace.deny_read);
 
@@ -118,6 +177,10 @@ impl PolicyDef {
             normalize_rule_set(&workspace.deny_modify, "workspace spec.denyModify")?;
         extend_ordered_modify_rules(&mut deny_modify, host_len, &workspace_modify);
 
+        let workspace_wrote_dotenv_sidecar = rules_mention_dotenv_sidecar(&workspace_read)
+            || rules_mention_dotenv_sidecar(&workspace_modify)
+            || profiles_mention_dotenv_sidecar(&workspace.fs_profiles);
+
         let merged = Self {
             name: workspace.name.clone(),
             description: workspace
@@ -126,6 +189,8 @@ impl PolicyDef {
                 .or_else(|| global.description.clone()),
             deny_read,
             deny_modify,
+            skip_rustdoc_env_pages: global.skip_rustdoc_env_pages
+                && !workspace_wrote_dotenv_sidecar,
             fs_profiles,
             created_at: global.created_at.or(workspace.created_at),
             updated_at: workspace.updated_at.max(global.updated_at),
@@ -149,12 +214,20 @@ impl PolicyDef {
             }
         };
 
-        let mut read = normalize_rule_set(&base.read, &format!("fsProfile `{profile_name}` read"))?;
+        let base_read =
+            normalize_rule_set(&base.read, &format!("fsProfile `{profile_name}` read"))?;
+        let mut read = base_read.clone();
         let base_modify =
             normalize_rule_set(&base.modify, &format!("fsProfile `{profile_name}` modify"))?;
         let mut modify = base_modify.clone();
         let deny_read = normalize_rule_set(&self.deny_read, "spec.denyRead")?;
         let deny_modify = normalize_rule_set(&self.deny_modify, "spec.denyModify")?;
+
+        let skip_rustdoc_env_pages = self.skip_rustdoc_env_pages
+            && !rules_mention_dotenv_sidecar(&base_read)
+            && !rules_mention_dotenv_sidecar(&base_modify)
+            && !has_non_stock_dotenv_sidecar(&deny_read)
+            && !has_non_stock_dotenv_sidecar(&deny_modify);
 
         read.extend(deny_read.into_iter().map(negate_rule));
         for rule in deny_modify {
@@ -169,6 +242,7 @@ impl PolicyDef {
             name: profile_name.to_string(),
             read,
             modify,
+            skip_rustdoc_env_pages,
         })
     }
 
@@ -197,6 +271,10 @@ pub struct ResolvedFsProfile {
     pub name: String,
     pub read: Vec<String>,
     pub modify: Vec<String>,
+    /// Whether the stock `!**/*.env.*` deny in this profile skips the exact
+    /// rustdoc `Env` page names. False whenever a workspace layer or custom
+    /// policy wrote the rule itself.
+    pub skip_rustdoc_env_pages: bool,
 }
 
 impl ResolvedFsProfile {
@@ -207,10 +285,42 @@ impl ResolvedFsProfile {
             FsOperation::Read => &self.read,
             FsOperation::Modify => &self.modify,
         };
-        CompiledFsRules::compile(
+        CompiledFsRules::compile_with_rustdoc_env(
             rules,
             &format!("fsProfile `{}` {}", self.name, operation.as_str()),
+            self.skip_rustdoc_env_pages,
         )
+    }
+
+    /// Whether negated rule `rule_body` (without its leading `!`) carries the
+    /// stock rustdoc `Env` page exclusion in this profile.
+    pub fn rule_skips_rustdoc_env_pages(&self, rule_body: &str) -> bool {
+        self.skip_rustdoc_env_pages && is_dotenv_sidecar_glob(rule_body)
+    }
+
+    /// Whether a negated deny rule `rule_body` whose glob matched `path` still
+    /// denies `path` under this profile.
+    ///
+    /// `case_insensitive` selects ASCII case folding for the listed page names
+    /// (`true` for macOS Seatbelt, `false` for Linux Bubblewrap).
+    pub fn deny_rule_matches_path(
+        &self,
+        rule_body: &str,
+        path: &str,
+        case_insensitive: bool,
+    ) -> bool {
+        !(self.rule_skips_rustdoc_env_pages(rule_body)
+            && is_rustdoc_env_page_matching(path_basename(path), case_insensitive))
+    }
+
+    /// Decide an anchored (absolute) path against this profile's rules for
+    /// `operation` under last-match-wins precedence.
+    pub fn evaluate_absolute_path(
+        &self,
+        operation: FsOperation,
+        path: &Path,
+    ) -> Result<FsCheckResult, PolicyError> {
+        Ok(self.compile(operation)?.evaluate_absolute(path))
     }
 }
 
@@ -285,6 +395,54 @@ fn extend_unique(target: &mut Vec<String>, extra: &[String]) {
             target.push(value.clone());
         }
     }
+}
+
+fn normalized_rule_body(rule: &str) -> String {
+    let (_, body) = split_rule(rule.trim());
+    let mut normalized = body.replace('\\', "/");
+    while let Some(stripped) = normalized.strip_prefix("./") {
+        normalized = stripped.to_string();
+    }
+    if normalized.is_empty() {
+        normalized = ".".to_string();
+    }
+    let path = Path::new(&normalized);
+    if path
+        .components()
+        .all(|component| matches!(component, Component::CurDir | Component::Normal(_)))
+    {
+        let joined = glob::join_normal_components(path);
+        if !joined.is_empty() {
+            return joined;
+        }
+    }
+    normalized
+}
+
+fn rules_mention_dotenv_sidecar(rules: &[String]) -> bool {
+    rules
+        .iter()
+        .any(|rule| is_dotenv_sidecar_glob(&normalized_rule_body(rule)))
+}
+
+fn profiles_mention_dotenv_sidecar(profiles: &HashMap<String, FsProfile>) -> bool {
+    profiles.values().any(|profile| {
+        rules_mention_dotenv_sidecar(&profile.read) || rules_mention_dotenv_sidecar(&profile.modify)
+    })
+}
+
+fn has_only_trailing_stock_dotenv_sidecar(rules: &[String]) -> bool {
+    let Some((last, earlier)) = rules.split_last() else {
+        return false;
+    };
+    last == LEGACY_DOTENV_SIDECAR_GLOB && !rules_mention_dotenv_sidecar(earlier)
+}
+
+fn has_non_stock_dotenv_sidecar(rules: &[String]) -> bool {
+    rules.iter().any(|rule| {
+        let body = normalized_rule_body(rule);
+        is_dotenv_sidecar_glob(&body) && body != LEGACY_DOTENV_SIDECAR_GLOB
+    })
 }
 
 /// Append workspace `denyModify` rules after the host rules.

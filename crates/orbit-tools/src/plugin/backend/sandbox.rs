@@ -210,6 +210,7 @@ impl PluginSandboxProfile {
                 .macos_write_rules()
                 .chain(self.caller_write_rules.iter().cloned())
                 .collect(),
+            skip_rustdoc_env_pages: false,
         }
     }
 
@@ -457,6 +458,7 @@ fn spawn_confined(
             name: rules.name.clone(),
             read: Vec::new(),
             modify: profile.macos_write_rules().collect(),
+            skip_rustdoc_env_pages: false,
         },
     );
     let mut profile_text = compile_macos_scoped_sandbox_profile(

@@ -1035,6 +1035,7 @@ fn resident_broker_under(
         name: "test".into(),
         read: vec![],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     let run = PluginBrokerRun {
         envelope: orbit_engine::test_support::managed_run_envelope(run_id, Some(mandate)),

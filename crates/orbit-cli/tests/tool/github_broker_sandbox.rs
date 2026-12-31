@@ -165,6 +165,7 @@ fn sandbox_fixture() {
         name: "github_probe".to_string(),
         read: vec!["/**".to_string()],
         modify: vec![format!("{}/**", root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let run = PluginBrokerRun {
         envelope: orbit_core::test_support::fixture_engine::test_support::managed_run_envelope(

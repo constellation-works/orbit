@@ -28,6 +28,7 @@ pub(super) fn profile(name: &str, read: &[&str], modify: &[&str]) -> ResolvedFsP
         name: name.to_string(),
         read: read.iter().map(|s| s.to_string()).collect(),
         modify: modify.iter().map(|s| s.to_string()).collect(),
+        skip_rustdoc_env_pages: false,
     }
 }
 

@@ -84,6 +84,7 @@ impl Scratch {
                     name: "broker-test".to_string(),
                     read: vec!["/**".to_string()],
                     modify: vec![format!("{}/**", self.root.join("results").display())],
+                    skip_rustdoc_env_pages: false,
                 },
                 workspace_write_scope: None,
                 allow_fallback: false,
