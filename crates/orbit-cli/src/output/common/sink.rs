@@ -23,6 +23,11 @@ use std::io::IsTerminal;
 
 use super::wrap::{display_width, wrap_prose_lines};
 
+/// The widest `Label:` (colon included) that counts as a label. Longer
+/// prefixes are sentences that happen to contain a colon; hanging under
+/// them would narrow every continuation line.
+const MAX_LABEL_COLUMNS: usize = 32;
+
 /// The value of the global `--format` argument, and of `ORBIT_FORMAT`.
 ///
 /// `auto` is a request to decide from the sink; the other values name a
@@ -293,8 +298,8 @@ fn read_var(value: Option<&OsStr>) -> Option<String> {
 // Return the literal first-line prefix and its display width. ANSI SGR sequences
 // in labels are retained but do not occupy columns. Keep at least one column
 // available for prose on unusually narrow terminals. A `- ` bullet, a leading
-// timestamp (see `stamp_prefix_end`) or a `Label: ` hangs its continuation
-// under the text it introduces.
+// timestamp (see `stamp_prefix_end`) or a short `Label: ` (see
+// `is_short_label`) hangs its continuation under the text it introduces.
 fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
     use unicode_width::UnicodeWidthStr;
 
@@ -320,14 +325,16 @@ fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
                 continue;
             }
             if colon && ch == ' ' {
-                end = leading + offset + 1;
+                if is_short_label(&visible) {
+                    end = leading + offset + 1;
+                }
                 break;
             }
             if colon {
                 break;
             }
             visible.push(ch);
-            if visible.width() > 40 {
+            if visible.width() > MAX_LABEL_COLUMNS {
                 break;
             }
             colon = ch == ':';
@@ -361,6 +368,16 @@ fn prose_prefix(line: &str, width: usize) -> (&str, &str, usize) {
         return ("", line, 0);
     }
     (prefix, &line[end..], indent)
+}
+
+/// Whether the visible text scanned so far, ending in `:`, is a label rather
+/// than the opening of a sentence. The scan has already refused anything
+/// wider than [`MAX_LABEL_COLUMNS`]; a label is also at most three words and
+/// parenthesis-free, so `… (left out: …)` and
+/// `grok tool telemetry unavailable (json): …` wrap at the line's own indent
+/// while `Claim mutation receipts: …` still hangs.
+fn is_short_label(visible: &str) -> bool {
+    visible.split_whitespace().count() <= 3 && !visible.contains(['(', ')'])
 }
 
 /// The byte offset just past a timestamp that opens `rest` and the space after
