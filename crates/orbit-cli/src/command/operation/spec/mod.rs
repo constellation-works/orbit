@@ -23,5 +23,8 @@ pub(super) use handler::{
     dispatch_workspace,
 };
 pub(super) use model::dispatch_mismatch;
-pub use model::{BesideRunBroker, CommandDispatch, CommandOperation, DispatchContext, RuntimeNeed};
+pub use model::{
+    BesideRunBroker, CommandDispatch, CommandOperation, DegradedReport, DispatchContext,
+    RuntimeNeed,
+};
 pub use orbit_core::app::CommandMeta;

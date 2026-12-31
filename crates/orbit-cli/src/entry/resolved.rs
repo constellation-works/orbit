@@ -6,8 +6,9 @@
 //! resolved eagerly and a failure is kept until a command asks for the root.
 //! The worker invocation may wait on its protected record, so composition
 //! reads it on the first ask and never again, and routes the workspace a
-//! command opens from it. Nothing here is a static: the value lives in `run`
-//! and is borrowed by the invocation value (`DispatchContext`).
+//! command opens from it. Nothing here is a static: the value lives in the
+//! entry's prepared invocation and is borrowed by the invocation value
+//! (`DispatchContext`).
 
 use orbit_cmd::registry_runtime::{PreOpenRoute, PreOpenWorkerBinding, replay_refusal};
 use orbit_common::Env;
