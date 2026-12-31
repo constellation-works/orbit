@@ -67,11 +67,10 @@ template:
     the line suffix: `symbol:<path>#<name>:<kind>` for the function, method or
     type that holds it (`<name>` qualified by its type for a member, e.g.
     `Store::claim:method`), or `file:<path>` when the defect is file-wide or
-    the file has no symbols. Add the matching regression-test location as
-    `file:`. Use existing
-    paths where possible; for a test file that must be created, set
-    `allow_missing_context: true` and identify that intended path. Never file a
-    finding without context selectors.
+    the file has no symbols. Add the matching existing or admitted
+    regression-test location as `file:` when part of the fix. For a missing
+    test the workspace rules admit, set `allow_missing_context: true` and
+    identify its path. Never file a finding without context selectors.
     `acceptance_criteria` must not name an operator-reserved governed operation
     (for example `orbit.experiment.abandon`, `orbit.experiment.conclude` or
     `orbit.task.recover` action `requeue`): the implementing lane cannot call it, and the pilot
