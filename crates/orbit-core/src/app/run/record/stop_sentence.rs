@@ -174,7 +174,9 @@ fn other_sentence(code: &str, message: Option<&str>) -> Option<String> {
     Some(sentence.to_string())
 }
 
-const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
+/// The plain sentence for a `delivery_*` refusal. It names no code, so a
+/// held delivery's reason reads the same on every surface.
+pub(crate) const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
     match refusal {
         DeliveryRefusal::HeadChanged => {
             "The pull request no longer holds the commit this run published"

@@ -13,7 +13,7 @@ use orbit_types::workflow::{
     current_completion_hold,
 };
 
-use crate::app::run::newest_single_task_delivery_run;
+use crate::app::run::{newest_single_task_delivery_run, refusal_sentence};
 use crate::app::task;
 use crate::runtime::Stored;
 
@@ -72,7 +72,9 @@ pub struct ReviewHold {
     pub pr_number: Option<String>,
     /// When the hold became current.
     pub since: DateTime<Utc>,
-    /// One line naming the code, or the rule and its match.
+    /// One line saying in plain words why the task waits: the delivery
+    /// refusal's sentence (with the task's own hold beside it), or the
+    /// completion rule and its match. The typed code stays in `code`.
     pub reason: String,
     /// The documented next step. Reading it changes nothing.
     pub next_summary: String,
@@ -421,11 +423,14 @@ pub fn current_review_hold(
             pr_number: task.github_pr_number().map(str::to_string),
             since: run.finished_at.unwrap_or(run.recency_at()),
             reason: hold.map_or_else(
-                || code.to_string(),
+                || refusal_sentence(refusal).to_string(),
                 |hold| {
                     format!(
-                        "{code}: {} (until: {}; set by {})",
-                        hold.reason, hold.until, hold.set_by
+                        "{}: {} (until: {}; set by {})",
+                        refusal_sentence(refusal),
+                        hold.reason,
+                        hold.until,
+                        hold.set_by
                     )
                 },
             ),

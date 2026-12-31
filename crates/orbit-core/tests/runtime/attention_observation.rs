@@ -1336,6 +1336,15 @@ fn delivery_hold_attention_next_is_workspace_qualified_with_tool() {
         assert_eq!(detail["waiting_on"], "delivery_hold", "{ctx}");
         assert_eq!(detail["code"], code, "{ctx}");
         assert_eq!(detail["run_id"], run_id, "{ctx}");
+        // The reason is a sentence for a person; the code stays in the detail.
+        let reason = item["reason"].as_str().unwrap_or_default();
+        assert!(
+            !reason.is_empty() && !reason.starts_with("delivery_") && reason != code,
+            "{ctx}: the reason must say why in words: {reason}"
+        );
+        if code == "delivery_pr_draft" {
+            assert!(reason.contains("draft"), "{ctx}: {reason}");
+        }
         let waited =
             orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
                 &rt,
