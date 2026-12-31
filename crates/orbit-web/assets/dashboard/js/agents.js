@@ -1612,7 +1612,7 @@ function detailNode(rankedRow, { radarTooltipId = "agents-radar-tooltip" } = {})
   const node = el("aside", { class: "agents-detail", "aria-label": `Detail for ${rowLabel(row)}` }, children);
   node.id = "agents-detail";
   node.dataset.key = "detail";
-  node.dataset.hash = JSON.stringify([role, rankedRow, activeTier(), scorecard.rows, scorecard.terms, scorecard.min_support, scorecard.warning_min_support, scorecard.sources, scorecard.fleet_average]);
+  node.dataset.hash = JSON.stringify([role, rankedRow, activeTier(), scorecard.rows, scorecard.terms, scorecard.min_support, scorecard.warning_min_support, scorecard.sources, scorecard.fleet_average, scorecard.reviews]);
   return node;
 }
 
