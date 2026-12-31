@@ -979,8 +979,17 @@ impl Wire {
 
     fn accept_with_attribution(
         &self,
+        handoff: TaskHandoff,
+        attribution: orbit_store::contract::ClaimAttribution,
+    ) -> Result<(), OrbitError> {
+        self.accept_with_policy(handoff, attribution, None)
+    }
+
+    fn accept_with_policy(
+        &self,
         mut handoff: TaskHandoff,
         attribution: orbit_store::contract::ClaimAttribution,
+        owner_completion_authority: Option<String>,
     ) -> Result<(), OrbitError> {
         let required_commands = self
             .owner
@@ -1046,7 +1055,7 @@ impl Wire {
             footprint_widening: vec![],
             candidate: handoff.candidate.clone(),
             required_commands,
-            owner_completion_authority: None,
+            owner_completion_authority,
             review: None,
             known_red: vec![],
             light_delivery: Vec::new(),

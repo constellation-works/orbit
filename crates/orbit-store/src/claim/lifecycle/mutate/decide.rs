@@ -9,7 +9,7 @@ use orbit_types::workflow::handoff::TaskHandoff;
 
 use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
-use crate::claim::landing::ExternalMerge;
+use crate::claim::landing::{ExternalMerge, LandingCommit};
 use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_INVOCATIONS, LEAF_RUN_EVIDENCE};
 use crate::claim::lifecycle::{decode_state, invalid, row};
 use crate::contract::*;
@@ -88,6 +88,26 @@ impl TaskCoordination {
                 let ClaimDecision { state, params, .. } = decision;
                 self.approve_typed_handoff(auth, state, handoff_id, candidate, params)?;
                 state.last_event = "handoff_approved".into();
+                Ok(())
+            }
+            ClaimMutation::ApproveHeldPullRequest {
+                handoff_id,
+                candidate,
+                shown,
+            } => {
+                let accepted =
+                    self.validate_operator_approval(auth, &decision.state, handoff_id, candidate)?;
+                self.approve_held_pull_request(
+                    auth,
+                    &decision.state,
+                    &accepted,
+                    shown,
+                    LandingCommit {
+                        params: &mut decision.params,
+                        effects: &mut decision.handoff_effects,
+                    },
+                )?;
+                decision.state.last_event = "held_pull_request_approved".into();
                 Ok(())
             }
             ClaimMutation::RevokeHandoff { handoff_id, reason } => {

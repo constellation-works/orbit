@@ -225,19 +225,20 @@ impl TaskCoordination {
         accepted: &AcceptedHandoff,
         bundle: &TaskBundleV2,
     ) -> Result<(), OrbitError> {
-        if matches!(
-            self.current_landing_authorization(accepted)?.source,
-            HandoffAuthorizationSource::Operator
-        ) {
+        let authorization = self.current_landing_authorization(accepted)?;
+        if matches!(authorization.source, HandoffAuthorizationSource::Operator) {
             return Ok(());
         }
         let history = task_history_from_events(bundle.events.clone());
         let Some(hold) = current_completion_hold(bundle.envelope.status, &history) else {
             return Ok(());
         };
+        if self.approved_completion_hold(&authorization)?.as_ref() == Some(hold) {
+            return Ok(());
+        }
         let remedy = match &accepted.handoff.candidate.delivery {
             HandoffDelivery::PullRequest { .. } => {
-                "Review the pull request and merge it on GitHub if it is still open."
+                "An operator can approve the held version in Delivery or merge it on GitHub if it is still open."
             }
             _ => "Review it, then land the candidate yourself.",
         };

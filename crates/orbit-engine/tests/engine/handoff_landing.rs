@@ -537,6 +537,8 @@ struct FakeForge {
     updates: Mutex<Vec<HandoffLandingUpdate>>,
     history: Mutex<Vec<TaskHistoryEntry>>,
     fail_stop: Mutex<bool>,
+    rules: Vec<orbit_types::workflow::CompletionHoldRule>,
+    extra_tag: Arc<AtomicUsize>,
     ci_retry_policy: CiInfrastructureRetryPolicy,
 }
 
@@ -559,6 +561,8 @@ impl FakeForge {
             updates: Mutex::default(),
             history: Mutex::default(),
             fail_stop: Mutex::default(),
+            rules: vec![],
+            extra_tag: Arc::default(),
             ci_retry_policy: Default::default(),
         }
     }
@@ -1076,6 +1080,7 @@ impl_test_host! {
         fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
             std::sync::Arc::new(orbit_engine::RunSettings {
                 execution: orbit_engine::ExecutionSettings::resolve(&orbit_common::Env::capture()),
+                completion_hold_rules: self.rules.clone(),
                 pr_config: PrConfig {
                     ci_infrastructure_retry: self.ci_retry_policy,
                     ..Default::default()
@@ -1093,7 +1098,15 @@ impl_test_host! {
             if state.task_unreadable {
                 return Err(OrbitError::Store("task record is damaged".into()));
             }
-            Ok(held_fixture::task(id, state.held))
+            let mut task = held_fixture::task(id, state.held);
+            if !self.rules.is_empty() {
+                task.complexity = Some(orbit_types::task::TaskComplexity::Hard);
+                task.tags.push("security".into());
+                if self.extra_tag.load(Ordering::SeqCst) > 0 {
+                    task.tags.push("late".into());
+                }
+            }
+            Ok(task)
         }
 
         fn apply_task_automation_update(
@@ -1181,6 +1194,16 @@ impl_test_host! {
                 _ => {}
             }
             self.updates.lock().unwrap().push(update.clone());
+            Ok(())
+        }
+
+        fn record_handoff_landing_completion_hold(
+            &self,
+            _: &str,
+            entry: &TaskHistoryEntry,
+            _: &str,
+        ) -> Result<(), OrbitError> {
+            self.push_history(entry.clone());
             Ok(())
         }
 
@@ -1415,6 +1438,7 @@ fn owner_checkout(repo: &Path) -> LandingHost {
             automatic_repair_spent: false,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
         },
@@ -2365,6 +2389,111 @@ fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
     let (err, waits) = drive(vec![running.clone(), running, queued], 180);
     assert_contains(&err, &["within 180s"], "reset budget");
     assert_eq!(waits, [30, 60, 30, 60]);
+}
+
+fn approval_consumes_one_match_even_when_checks_wait() {
+    use orbit_types::workflow::CompletionHoldField::{ComplexityAtLeast, Paths, Tags, Types};
+    use orbit_types::workflow::{CompletionHold, current_completion_hold};
+    for (field, pattern, matched, rule, second, other) in [
+        (
+            Paths,
+            "*.txt",
+            "work.txt",
+            json!({"paths":["*.txt"]}),
+            json!({"paths":["work.txt"]}),
+            Paths,
+        ),
+        (
+            ComplexityAtLeast,
+            "medium",
+            "hard",
+            json!({"complexity_at_least":"medium"}),
+            json!({"types":["bug"]}),
+            Types,
+        ),
+        (
+            Types,
+            "bug",
+            "bug",
+            json!({"types":["bug"]}),
+            json!({"tags":["security"]}),
+            Tags,
+        ),
+        (
+            Tags,
+            "security",
+            "security",
+            json!({"tags":["security"]}),
+            json!({"tags":["late"]}),
+            Tags,
+        ),
+    ] {
+        for separate in [true, false] {
+            let (_sb, mut forge, _) = pending_forge(
+                vec![blocked_aggregate(), json!({"mergeStateStatus":"CLEAN"})],
+                |h| {
+                    vec![
+                        pending_policy(h, "QUEUED", true),
+                        pending_policy(h, "COMPLETED", true),
+                    ]
+                },
+            );
+            let base = forge.context.candidate.base.commit.clone();
+            forge.with_state(|state| {
+                let last = state.policies.back().unwrap().clone();
+                state.policies.push_back(last);
+                for policy in &mut state.policies {
+                    policy["pull_request"]["baseRef"] = json!({"target":{"oid":base}});
+                }
+            });
+            forge.context.owner_distributed_completion_done = true;
+            forge.context.approved_hold = Some(CompletionHold {
+                rule: "first".into(),
+                field,
+                pattern: pattern.into(),
+                matched: matched.into(),
+                matched_task_id: None,
+                run_id: "previous".into(),
+            });
+            let mut first = rule.clone();
+            first["name"] = json!("first");
+            let mut next = second.clone();
+            if separate {
+                next["name"] = json!("second");
+                forge.rules = serde_json::from_value(json!([first, next])).unwrap();
+            } else {
+                for (key, value) in next.as_object().unwrap() {
+                    if let Some(values) = first[key].as_array_mut() {
+                        values.extend(value.as_array().unwrap().clone());
+                    } else {
+                        first[key] = value.clone();
+                    }
+                }
+                forge.rules = serde_json::from_value(json!([first])).unwrap();
+            }
+            let late = forge.extra_tag.clone();
+            let (result, waited) = land_with_logical_clock(&forge, 15, 5, move |_| {
+                late.store(1, Ordering::SeqCst);
+            });
+            let err = result.unwrap_err();
+            if field == Tags {
+                assert!(waited > 0, "{err}");
+            }
+            let history = forge.history.lock().unwrap();
+            let held = current_completion_hold(TaskStatus::Review, &history)
+                .unwrap_or_else(|| panic!("{field:?} {err}"));
+            assert_eq!(held.rule, if separate { "second" } else { "first" });
+            assert_eq!(held.field, other);
+            assert_ne!(held.pattern, pattern);
+            assert!(
+                !forge
+                    .steps()
+                    .iter()
+                    .any(|step| matches!(step, PublishIntent { .. }))
+            );
+            forge.assert_sent("pr.merge", 0, "held");
+        }
+    }
 }
 
 fn owner_landing_waits_for_exact_required_checks_before_one_verified_merge() {
@@ -4139,6 +4268,7 @@ scenario_family! {
 scenario_family! {
     handoff_landing_contracts_3:
         unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
+        approval_consumes_one_match_even_when_checks_wait,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,
         owner_landing_waits_for_required_checks_the_head_has_not_reported,

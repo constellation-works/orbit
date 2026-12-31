@@ -15,7 +15,9 @@ use crate::executor::automation::vcs::checks::{
 };
 use crate::executor::automation::vcs::delivery::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::base::refresh::RefreshStep;
-use crate::executor::automation::vcs::delivery::completion_hold::pull_request_changed_paths;
+use crate::executor::automation::vcs::delivery::completion_hold::{
+    candidate_commit_changed_paths, pull_request_changed_paths,
+};
 use crate::executor::automation::vcs::delivery::landing::intent::LandingView;
 use crate::executor::automation::vcs::delivery::landing::observe::{
     adopt_base_update, ensure_no_earlier_merged_pr, pin_for,
@@ -156,6 +158,35 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "required_checks":{"state":"not_collected"},
                 "checks":{"state":"not_collected"}, "status_observations":0,
                 "classification":{"state":"not_collected"}}),
+        }
+    }
+
+    pub(super) fn recheck_completion_hold(&self) -> Result<(), OrbitError> {
+        let context = self.context;
+        if !rules_apply(self.host, context) {
+            return Ok(());
+        }
+        let candidate = &context.candidate;
+        let settings = self.host.run_settings();
+        let checkout = Checkout::local(&settings.execution.delivery, &self.workspace);
+        let changed = if context.approved_hold.is_some() {
+            // A moving tracking ref cannot answer a hold on a pinned delivery.
+            candidate_commit_changed_paths(
+                &checkout,
+                &candidate.base.commit,
+                &candidate.candidate.commit,
+            )
+        } else {
+            pull_request_changed_paths(
+                &checkout,
+                Some(&candidate.base_branch),
+                false,
+                Some(&candidate.candidate.commit),
+            )
+        };
+        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
+            Some(held) => Err(held),
+            None => Ok(()),
         }
     }
 
@@ -429,32 +460,19 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             return Ok(());
         }
         self.completion_hold_checked = true;
-        let context = self.context;
-        if !rules_apply(self.host, context) {
-            return Ok(());
-        }
-        let candidate = &context.candidate;
-        if has_origin(
-            &self.host.run_settings().execution.delivery,
-            &self.workspace,
-        ) {
+        if rules_apply(self.host, self.context)
+            && has_origin(
+                &self.host.run_settings().execution.delivery,
+                &self.workspace,
+            )
+        {
             let _ = refresh_from_origin(
                 &self.host.run_settings().execution.delivery,
                 &self.workspace,
-                &candidate.source_branch,
+                &self.context.candidate.source_branch,
             );
         }
-        let settings = self.host.run_settings();
-        let changed = pull_request_changed_paths(
-            &Checkout::local(&settings.execution.delivery, &self.workspace),
-            Some(&candidate.base_branch),
-            false,
-            Some(&candidate.candidate.commit),
-        );
-        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
-            Some(held) => Err(held),
-            None => Ok(()),
-        }
+        self.recheck_completion_hold()
     }
 
     fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
@@ -579,6 +597,17 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         }
         let status = poll.read_status()?;
         let state = poll.observe_status(&status)?;
+        if context.approved_hold.is_some()
+            && (status.number != Some(poll.number)
+                || status.head_sha.as_deref() != Some(context.candidate.candidate.commit.as_str())
+                || status.base_branch.as_deref() != Some(context.candidate.landing_branch.as_str()))
+        {
+            return Err(poll.hold(
+                false,
+                DeliveryRefusal::EvidenceStale,
+                "the pull request no longer matches the approved version",
+            )?);
+        }
         if context.security_state_review_required
             && status
                 .head_sha

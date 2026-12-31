@@ -58,8 +58,10 @@ pub(crate) fn handoff_landing_context(
         .into_iter()
         .filter(|number| Some(*number) != current_pr)
         .collect();
-    let authorization = admission_claims(rt)?.current_landing_authorization(&accepted)?;
+    let claims = admission_claims(rt)?;
+    let authorization = claims.current_landing_authorization(&accepted)?;
     Ok(HandoffLandingContext {
+        approved_hold: claims.approved_completion_hold(&authorization)?,
         operator_approved: matches!(authorization.source, HandoffAuthorizationSource::Operator),
         security_state_review_required,
         handoff_id: accepted.handoff_id,
