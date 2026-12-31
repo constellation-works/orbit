@@ -51,7 +51,8 @@ pub use orbit_store::contract::LandedDiffStats;
 pub use regression::RegressionFilter;
 pub use risk::TaskRiskinessModel;
 pub use service::{
-    CodebaseQuery, RelatedQuery, codebase_analytics, codebase_path_detail, codebase_related,
+    CodebaseQuery, RelatedQuery, codebase_analytics, codebase_dashboard_analytics,
+    codebase_path_detail, codebase_related,
 };
 // Crate-internal re-exports for sibling apps, units and adapters.
 #[cfg(not(feature = "test-support"))]

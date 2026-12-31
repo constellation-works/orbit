@@ -95,6 +95,15 @@ fn codebase_cli_ranks_paths_and_lists_the_tasks_behind_a_count() {
         object.remove("since");
     }
     assert_eq!(analytics, tool, "the command prints the tool's payload");
+    assert!(
+        analytics.get("known_paths").is_none(),
+        "analytics JSON omits known_paths: {analytics}"
+    );
+    let reg_row = &analytics["regressions"]["rows"][0];
+    assert!(reg_row.get("regressed_tasks").is_none(), "{reg_row}");
+    assert!(reg_row.get("sites").is_none(), "{reg_row}");
+    assert_eq!(reg_row["regressed_tasks_omitted"], 1, "{reg_row}");
+    assert_eq!(reg_row["sites_omitted"], 1, "{reg_row}");
 
     let detail = fixture.json(
         &[

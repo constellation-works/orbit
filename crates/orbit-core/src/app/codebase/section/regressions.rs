@@ -164,7 +164,11 @@ pub(in crate::app::codebase) fn regression_rows<'a>(
     }
 }
 
-pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Params) -> Value {
+pub(in crate::app::codebase) fn regressions(
+    facts: &CodebaseFacts,
+    params: &Params,
+    evidence: RowEvidence,
+) -> Value {
     let RegressionRows {
         rows,
         population,
@@ -182,22 +186,40 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
         .into_iter()
         .take(ROW_LIMIT)
         .map(|(path, mut row)| {
-            row.regressed
-                .sort_by_key(|regressed| std::cmp::Reverse(regressed.done_at));
-            let regressed: Vec<Value> = row
-                .regressed
-                .iter()
-                .take(DRILLDOWN_LIMIT)
-                .map(|task| {
-                    merge(
-                        json!({ "task_id": task.id, "title": task.title }),
-                        regressed_fields(task, &row, &params.filter),
-                    )
-                })
-                .collect();
-            let mut sites = site_entries(&row, &params.filter);
-            let sites_omitted = sites.len().saturating_sub(DRILLDOWN_LIMIT);
-            sites.truncate(DRILLDOWN_LIMIT);
+            let mut entry = merge(
+                rate_fields(row.tally.numerator, row.tally.denominator),
+                json!({ "path": path }),
+            );
+            match evidence {
+                RowEvidence::Omitted => {
+                    entry["regressed_tasks_omitted"] = json!(row.regressed.len());
+                    entry["sites_omitted"] = json!(distinct_site_count(&row));
+                }
+                RowEvidence::Bounded => {
+                    row.regressed
+                        .sort_by_key(|regressed| std::cmp::Reverse(regressed.done_at));
+                    let regressed_tasks_omitted =
+                        row.regressed.len().saturating_sub(DRILLDOWN_LIMIT);
+                    let regressed: Vec<Value> = row
+                        .regressed
+                        .iter()
+                        .take(DRILLDOWN_LIMIT)
+                        .map(|task| {
+                            merge(
+                                json!({ "task_id": task.id, "title": task.title }),
+                                regressed_fields(task, &row, &params.filter),
+                            )
+                        })
+                        .collect();
+                    let mut sites = site_entries(&row, &params.filter);
+                    let sites_omitted = sites.len().saturating_sub(DRILLDOWN_LIMIT);
+                    sites.truncate(DRILLDOWN_LIMIT);
+                    entry["regressed_tasks"] = json!(regressed);
+                    entry["regressed_tasks_omitted"] = json!(regressed_tasks_omitted);
+                    entry["sites"] = json!(sites);
+                    entry["sites_omitted"] = json!(sites_omitted);
+                }
+            }
             let mut by_crew: Vec<(String, Tally)> = row.by_crew.into_iter().collect();
             by_crew.sort_by(|(left_crew, left), (right_crew, right)| {
                 right
@@ -206,22 +228,16 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
                     .then_with(|| right.denominator.cmp(&left.denominator))
                     .then_with(|| left_crew.cmp(right_crew))
             });
-            merge(
-                rate_fields(row.tally.numerator, row.tally.denominator),
-                json!({
-                    "path": path,
-                    "regressed_tasks": regressed,
-                    "sites": sites,
-                    "sites_omitted": sites_omitted,
-                    "by_crew": by_crew
-                        .into_iter()
-                        .map(|(crew, tally)| merge(
-                            rate_fields(tally.numerator, tally.denominator),
-                            json!({ "crew": crew }),
-                        ))
-                        .collect::<Vec<_>>(),
-                }),
-            )
+            entry["by_crew"] = by_crew
+                .into_iter()
+                .map(|(crew, tally)| {
+                    merge(
+                        rate_fields(tally.numerator, tally.denominator),
+                        json!({ "crew": crew }),
+                    )
+                })
+                .collect();
+            entry
         })
         .collect();
     merge(
@@ -235,6 +251,17 @@ pub(in crate::app::codebase) fn regressions(facts: &CodebaseFacts, params: &Para
         }),
         summary(facts, params),
     )
+}
+
+/// Distinct site selectors attributing `row`'s regressed tasks to its path.
+fn distinct_site_count(row: &RegressionRow) -> usize {
+    row.regressed
+        .iter()
+        .filter_map(|task| row.sites.get(task.id.as_str()))
+        .flatten()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 /// What a regressed task's entry adds: its crew and complexity, the links

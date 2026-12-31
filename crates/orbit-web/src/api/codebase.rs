@@ -176,7 +176,7 @@ pub(super) async fn codebase_analytics(
     let age = served.age_header();
     let facts = Arc::clone(&served.body);
     let payload = match blocking_join("codebase analytics", move || {
-        codebase_app::codebase_analytics(&facts, &query, CODEBASE_ANALYTICS_TTL)
+        codebase_app::codebase_dashboard_analytics(&facts, &query, CODEBASE_ANALYTICS_TTL)
     })
     .await
     {
