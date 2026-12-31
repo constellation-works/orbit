@@ -30,6 +30,7 @@ pub enum ReviewDelivery {
 #[derive(Debug, Clone)]
 pub struct ReviewDeliveryHead {
     pub head_sha: String,
+    pub is_draft: bool,
     pub conflicting: bool,
     pub failed_required_checks: Vec<String>,
     pub pending_required_checks: bool,
@@ -235,6 +236,7 @@ fn delivery_from_evidence(
     }
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
+    let is_draft = pull.get("isDraft") == Some(&Value::Bool(true));
     let conflicting = pull["mergeable"] == "CONFLICTING";
     let pushed_at = pull["headRefName"]
         .as_str()
@@ -270,6 +272,7 @@ fn delivery_from_evidence(
     let base_green = base_green(pull, required);
     Ok(ReviewDelivery::Open(ReviewDeliveryHead {
         head_sha: head.to_owned(),
+        is_draft,
         conflicting,
         failed_required_checks,
         pending_required_checks,

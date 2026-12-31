@@ -112,6 +112,7 @@ const STALLED_DELIVERY_SENTENCES = {
   landing_stopped: "Its pull request was not merged",
   conflict: "Its pull request conflicts with newer work",
   failed_checks: "Its pull request fails a check",
+  delivery_cancelled: "Its delivery was cancelled before review finished",
 };
 
 const SETTLEMENT_SENTENCES = {

@@ -31,7 +31,7 @@ An open decision may be folded into its hold, block or review. An open act reque
 | `act_open` | An act request is waiting on operator approval. |
 | `act_failed` | A command line pre-approved in `[[acts.allow]]` settled with no approval, and its run failed or ended with no outcome. |
 | `review_waiting` | A `review` task waiting on an operator: human approval of a settled review, an exhausted review budget, a delivery/completion hold, or an unmet-criteria hold. |
-| `review_delivery_stalled` | A review task's PR stopped landing, or its current head conflicts or fails a required check for 30 minutes without a delivery run or repair. |
+| `review_delivery_stalled` | A review task's PR stopped landing, its current head conflicts or fails a required check for 30 minutes, or its newest delivery run was cancelled or interrupted before review finished (30 minutes after it ended, excluding drafts, holds, active review/repair runs, and reviewed heads). |
 | `merge_settlement_refused` | A review task whose delivery PR has merged, but the external-merge sweep refused to settle the task. Unlike `review_delivery_stalled`, the PR is no longer open. Clears when the task leaves `review`. |
 | `run_failed` | A recent job run failed. |
 | `run_stuck` | A job run has stalled without progress. |

@@ -248,6 +248,10 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit/references/attention-kinds-ci.md"),
     ),
     (
+        "orbit/references/attention-kinds-review.md",
+        include_str!("../../../assets/skills/orbit/references/attention-kinds-review.md"),
+    ),
+    (
         "orbit/references/manager-mandates.md",
         include_str!("../../../assets/skills/orbit/references/manager-mandates.md"),
     ),
