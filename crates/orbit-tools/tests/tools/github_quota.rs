@@ -2011,3 +2011,66 @@ fn legacy_hold_without_provenance_throttles_locally_without_claiming_provider_re
         "{confirmed_throttle:?}"
     );
 }
+
+/// Regression [ORB-44561]: an unwritable quota record (a sandboxed lane that
+/// may read but not write) decides from the read-only copy on every call and
+/// records one plain notice for the process; repeat failures must not each
+/// warn again, and the decision and record bytes stay as they were.
+#[cfg(unix)]
+#[test]
+fn unwritable_record_notices_once_and_decides_from_read_only_copy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePermissions<'a>(&'a Path);
+    impl Drop for RestorePermissions<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    let f = QuotaFixture::new();
+    let at = now();
+    f.seed(ACCOUNT, at, 4000, at + 3600);
+    assert_eq!(
+        f.store().record_problem_notice(),
+        None,
+        "a writable record has no notice"
+    );
+    let seeded = std::fs::read(f.record_path(ACCOUNT)).unwrap();
+
+    let _restore = RestorePermissions(f.path());
+    std::fs::set_permissions(f.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(f.path().join("probe.lock"))
+            .is_err(),
+        "requires an unwritable quota directory"
+    );
+
+    // The refresh claim, the admission update and the refusal count each fail
+    // to write; every call still decides from the readable copy.
+    f.store()
+        .refresh_if_due(&f.policy, ACCOUNT, at + 1, &unknown_not_due);
+    f.admit(ACCOUNT, Agent, at + 1, &unknown_not_due)
+        .expect("read-only copy admits below the reserve");
+    f.admit(ACCOUNT, Agent, at + 2, &unknown_not_due)
+        .expect("repeated read-only admission stays admitted");
+    f.store()
+        .record_refusal(ACCOUNT, Agent, RESOURCE_CORE, at + 3);
+
+    let notice = f
+        .store()
+        .record_problem_notice()
+        .expect("the first unwritable failure records the notice");
+    assert!(
+        notice.contains("could not be updated"),
+        "notice says what it means: {notice}"
+    );
+    assert_eq!(
+        std::fs::read(f.record_path(ACCOUNT)).unwrap(),
+        seeded,
+        "an unwritable record is preserved byte for byte"
+    );
+}

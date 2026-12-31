@@ -27,6 +27,8 @@ mod deployment_gc;
 #[cfg(unix)]
 mod doctor_confirm;
 mod doctor_providers_tool_telemetry;
+#[cfg(unix)]
+mod doctor_quota_notice;
 mod doctor_runtime;
 mod doctor_tracked_file;
 #[path = "../support/fixture_crew.rs"]
