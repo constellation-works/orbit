@@ -64,9 +64,23 @@
   most 20 candidate regression tasks, recording the rest in
   `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count).
 
-  The next run finishes unsettled counts first. A `count_settled` row is left
-  uninspected unless a new link shares its cluster key and falls in its
-  observation bounds. A partial count gets no verdict.
+  The next run finishes unsettled counts first. A `count_settled` row stays
+  uninspected unless the current bounds
+  `[L, min(L + 30 days, current_scan_time))` contain a link sharing its
+  nature, escape and layer, or an unclassified, absent or
+  `pending_classification` link.
+
+  A nature, escape and layer link reopens the row for inspection, and
+  mechanism is matched during that inspection. An unclassified, absent or
+  `pending_classification` link in those bounds clears `count_settled` and
+  withholds any verdict.
+
+  Candidates are oldest regression `created_at` first, tie-broken by
+  regression task ID. `inspected_through` stays before an earlier in-bounds
+  link still pending classification. A link the previous artifact listed in
+  `pending_classification` is inspected once classified even when its key is
+  at or before the cursor, so it is not skipped. A partial count gets no
+  verdict.
 
   A settled count is `observing` until 30 days after verified delivery, then
   `effective` for zero recurrences, `partial` for fewer than at filing (kept),
