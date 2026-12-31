@@ -1088,3 +1088,285 @@ fn commented_unannotated_older_default_policy_stays_opted_out_after_merge_rewrit
         "rustdoc Env exception must stay off after second init"
     );
 }
+
+/// Regression [ORB-44631]: a canonical unannotated default policy with a
+/// custom deny rule (so `primary_matches_unannotated_render` is true) that is
+/// missing a shipped rule must receive `orbit.stock-dotenv-sidecars: "0"` on
+/// the merge rewrite and keep `skip_rustdoc_env_pages` off on later init and
+/// startup.
+#[test]
+fn canonical_unannotated_custom_deny_stays_opted_out_after_merge_rewrite() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "canonical_unannotated_custom_deny_stays_opted_out_after_merge_rewrite",
+    ) {
+        return;
+    }
+
+    use orbit_types::policy::{
+        FsOperation, PolicyDef, PolicyTimestamp, STOCK_DOTENV_SIDECAR_ANNOTATION,
+    };
+    use std::time::SystemTime;
+
+    let env = orbit_common::Env::capture();
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global/.orbit");
+    let workspace_root = temp.path().join("workspace/.orbit");
+    let policy_path = global_root.join("resources/policies/default.yaml");
+
+    init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("seed global root");
+
+    let bundled = include_str!("../../../assets/policies/default.yaml");
+    let mut older_def = PolicyDef::from_resource(
+        orbit_common::protocol::yaml::parse_policy_resource(bundled, "shipped default")
+            .expect("shipped default"),
+        false,
+    );
+    let then = PolicyTimestamp::try_from(SystemTime::now()).expect("timestamp");
+    older_def.created_at = Some(then);
+    older_def.updated_at = Some(then);
+    older_def.deny_read.retain(|rule| rule != "**/*.env");
+    older_def.deny_read.insert(0, "vault/**".to_string());
+    let canonical_custom =
+        serde_yaml::to_string(&older_def.to_resource(false)).expect("canonical custom yaml");
+    assert!(
+        !canonical_custom.contains(STOCK_DOTENV_SIDECAR_ANNOTATION),
+        "fixture must be unannotated"
+    );
+    fs::write(&policy_path, &canonical_custom).expect("write canonical custom default policy");
+
+    let first = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("first merge adds missing rule");
+    assert_eq!(first.refreshed_default_policies, 1);
+
+    let after_first = orbit_common::protocol::yaml::parse_policy_resource(
+        &fs::read_to_string(&policy_path).expect("read merged policy"),
+        "merged policy",
+    )
+    .expect("parse merged policy");
+    assert!(
+        after_first
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/*.env"),
+        "missing shipped rule must be added"
+    );
+    assert!(
+        after_first
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "vault/**"),
+        "custom deny rule must be kept: {:?}",
+        after_first.spec.deny_read
+    );
+    assert_eq!(
+        after_first
+            .metadata
+            .annotations
+            .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+            .map(String::as_str),
+        Some("0"),
+        "merge rewrite of canonical unannotated custom policy must record opt-out"
+    );
+    let first_def = PolicyDef::from_resource(after_first, true);
+    assert!(
+        !first_def.skip_rustdoc_env_pages,
+        "rustdoc Env exception must stay off after first merge"
+    );
+
+    let _ = fs::remove_dir_all(global_root.join("state"));
+    let stamp = global_root.join("resources/.orbit-global-defaults.json");
+    if stamp.exists() {
+        fs::write(&stamp, "{}").expect("reset defaults stamp");
+    }
+    let _ = fs::create_dir_all(&workspace_root);
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("reopen runtime on second start");
+    assert!(
+        !runtime.base().policy_engine().def().skip_rustdoc_env_pages,
+        "rustdoc Env exception must stay off on second startup"
+    );
+    assert!(
+        !runtime
+            .base()
+            .policy_engine()
+            .check(
+                "implementer",
+                FsOperation::Modify,
+                "target/doc/macro.env.html",
+            )
+            .expect("check macro.env.html")
+            .allowed,
+        "target/doc/macro.env.html must remain denied after second startup"
+    );
+    drop(runtime);
+
+    let second = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("second init after merge");
+    assert_eq!(second.refreshed_default_policies, 0);
+
+    let after_second = orbit_common::protocol::yaml::parse_policy_resource(
+        &fs::read_to_string(&policy_path).expect("read policy after second init"),
+        "policy after second init",
+    )
+    .expect("parse policy after second init");
+    assert_eq!(
+        after_second
+            .metadata
+            .annotations
+            .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+            .map(String::as_str),
+        Some("0"),
+        "opt-out annotation must survive second startup and init"
+    );
+    let second_def = PolicyDef::from_resource(after_second, true);
+    assert!(
+        !second_def.skip_rustdoc_env_pages,
+        "rustdoc Env exception must stay off after second init"
+    );
+}
+
+/// An exact older stock file that is missing only a shipped rule keeps the
+/// upgrade path: the merge does not stamp `orbit.stock-dotenv-sidecars: "0"`,
+/// and a later startup turns the exception on once the body matches.
+#[test]
+fn exact_older_stock_missing_shipped_rule_keeps_dotenv_upgrade_path() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "exact_older_stock_missing_shipped_rule_keeps_dotenv_upgrade_path",
+    ) {
+        return;
+    }
+
+    use orbit_types::policy::{PolicyDef, PolicyTimestamp, STOCK_DOTENV_SIDECAR_ANNOTATION};
+    use std::time::SystemTime;
+
+    let env = orbit_common::Env::capture();
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global/.orbit");
+    let workspace_root = temp.path().join("workspace/.orbit");
+    let policy_path = global_root.join("resources/policies/default.yaml");
+
+    init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("seed global root");
+
+    let bundled = include_str!("../../../assets/policies/default.yaml");
+    let mut older_def = PolicyDef::from_resource(
+        orbit_common::protocol::yaml::parse_policy_resource(bundled, "shipped default")
+            .expect("shipped default"),
+        false,
+    );
+    let then = PolicyTimestamp::try_from(SystemTime::now()).expect("timestamp");
+    older_def.created_at = Some(then);
+    older_def.updated_at = Some(then);
+    older_def.deny_read.retain(|rule| rule != "**/*.env");
+    let older_rendered =
+        serde_yaml::to_string(&older_def.to_resource(false)).expect("older rendered yaml");
+    fs::write(&policy_path, &older_rendered).expect("write exact older stock missing a rule");
+
+    let first = init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("first merge adds missing rule");
+    assert_eq!(first.refreshed_default_policies, 1);
+
+    let after_first = orbit_common::protocol::yaml::parse_policy_resource(
+        &fs::read_to_string(&policy_path).expect("read merged policy"),
+        "merged policy",
+    )
+    .expect("parse merged policy");
+    assert!(
+        after_first
+            .spec
+            .deny_read
+            .iter()
+            .any(|rule| rule == "**/*.env"),
+        "missing shipped rule must be added"
+    );
+    assert_eq!(
+        after_first
+            .metadata
+            .annotations
+            .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+            .map(String::as_str),
+        None,
+        "exact older stock missing only a shipped rule must not be stamped opted out"
+    );
+    let first_def = PolicyDef::from_resource(after_first, true);
+    assert!(
+        !first_def.skip_rustdoc_env_pages,
+        "exception stays off until a later run sees the restored stock body"
+    );
+
+    let _ = fs::remove_dir_all(global_root.join("state"));
+    let stamp = global_root.join("resources/.orbit-global-defaults.json");
+    if stamp.exists() {
+        fs::write(&stamp, "{}").expect("reset defaults stamp");
+    }
+    let _ = fs::create_dir_all(&workspace_root);
+    let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+        .expect("reopen runtime on second start");
+    assert!(
+        runtime.base().policy_engine().def().skip_rustdoc_env_pages,
+        "later startup must turn the exception on for restored exact older stock"
+    );
+    drop(runtime);
+
+    let upgraded = orbit_common::protocol::yaml::parse_policy_resource(
+        &fs::read_to_string(&policy_path).expect("read upgraded policy"),
+        "upgraded policy",
+    )
+    .expect("parse upgraded policy");
+    assert_eq!(
+        upgraded
+            .metadata
+            .annotations
+            .get(STOCK_DOTENV_SIDECAR_ANNOTATION)
+            .map(String::as_str),
+        Some("1"),
+        "upgrade must record orbit.stock-dotenv-sidecars: \"1\""
+    );
+}

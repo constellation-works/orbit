@@ -76,12 +76,19 @@ fn seed_in(
                 warnings.extend(policy_warnings);
                 if let Some(merged) = merged {
                     // A merge rewrite strips YAML comments (and empty
-                    // `annotations: {}`), which could otherwise let a second
-                    // run mistake a non-stock policy for an exact older stock
-                    // default and turn on `orbit.stock-dotenv-sidecars`.
+                    // `annotations: {}`). `primary_matches_unannotated_render`
+                    // also matches any canonical unannotated file, including
+                    // one with custom rules, profiles, a custom description,
+                    // or reordered rules. Either kind of non-stock rewrite
+                    // must record `orbit.stock-dotenv-sidecars: "0"` when the
+                    // key is absent, or a later run can turn the exception on.
+                    // An exact older stock file whose merged body matches the
+                    // shipped default keeps the upgrade path and is not stamped.
+                    let stock_upgrade_candidate =
+                        exact_older_stock && shipped_content_matches(&merged, &shipped);
                     let fallback_annotations = if shipped.skip_rustdoc_env_pages
                         && !merged.skip_rustdoc_env_pages
-                        && !exact_older_stock
+                        && !stock_upgrade_candidate
                     {
                         &[(STOCK_DOTENV_SIDECAR_ANNOTATION, "0")][..]
                     } else {
@@ -108,7 +115,8 @@ fn seed_in(
 ///
 /// Operator-added rules and profile bodies stay in place. The stock rustdoc
 /// `Env` exception is switched on only when the on-disk file is byte-for-byte
-/// what an older Orbit wrote. Shipped `!` modify exceptions that an
+/// what an older Orbit wrote and the policy body matches the shipped default.
+/// Shipped `!` modify exceptions that an
 /// operator-authored deny rule covers, overlaps, or may overlap are skipped
 /// with a warning; missing shipped rules that fail validation against an
 /// operator profile are also skipped with a warning so other valid shipped
@@ -119,12 +127,7 @@ fn merge_shipped_policy_defaults(
     shipped: &PolicyDef,
     now: PolicyTimestamp,
 ) -> (Option<PolicyDef>, Vec<String>) {
-    if exact_older_stock
-        && existing.deny_read == shipped.deny_read
-        && existing.deny_modify == shipped.deny_modify
-        && existing.fs_profiles == shipped.fs_profiles
-        && existing.description == shipped.description
-    {
+    if exact_older_stock && shipped_content_matches(&existing, shipped) {
         existing.skip_rustdoc_env_pages = true;
         existing.updated_at = Some(now);
         if existing.validate().is_ok() {
@@ -153,6 +156,16 @@ fn merge_shipped_policy_defaults(
     }
     existing.updated_at = Some(now);
     (Some(existing), warnings)
+}
+
+/// Deny lists, profiles and description of the shipped default.
+///
+/// Deny-list order counts. A reordered rule list is not the shipped body.
+fn shipped_content_matches(policy: &PolicyDef, shipped: &PolicyDef) -> bool {
+    policy.deny_read == shipped.deny_read
+        && policy.deny_modify == shipped.deny_modify
+        && policy.fs_profiles == shipped.fs_profiles
+        && policy.description == shipped.description
 }
 
 fn operator_modify_denies(existing: &[String], shipped: &[String]) -> Vec<String> {
