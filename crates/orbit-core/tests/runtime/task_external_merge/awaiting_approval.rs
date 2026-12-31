@@ -27,6 +27,7 @@ crate::scenario_table!(
     each_missing_condition_keeps_the_label_off,
     only_an_accepted_verdict_of_someone_else_counts,
     an_approved_handoff_loses_the_label,
+    an_approved_held_pull_request_stops_waiting_until_a_later_hold,
     a_revoked_handoff_before_first_authorization_loses_the_label,
     a_revoked_handoff_with_a_hold_loses_the_label,
     a_held_stopped_landing_omits_awaiting_approval_when_cache_is_unavailable,
@@ -576,6 +577,196 @@ fn an_approved_handoff_loses_the_label() {
     .expect("the operator approves the handoff");
     assert_eq!(labels(), [REMOVED], "the approval is no longer missing");
     fx.assert_status(&handoff.task, Review, "the landing has not run yet");
+}
+
+fn an_approved_held_pull_request_stops_waiting_until_a_later_hold() {
+    use orbit_types::workflow::handoff::{HandoffAuthorizationSource, HeldPullRequest};
+
+    let fx = Fixture::with_config(RULES_ONLY);
+    let head = "a".repeat(40);
+    let by_session = |session: &str, event: &str| {
+        let mut entry = TaskHistoryEntry::new(Utc::now(), "claude", event);
+        entry.actor = Some(Box::new(agent_session(session)));
+        entry
+    };
+    let mut started = by_session(AUTHOR, "status_changed");
+    started.to_status = Some(InProgress);
+    let mut returned = by_session(AUTHOR, "status_changed");
+    returned.from_status = Some(InProgress);
+    returned.to_status = Some(TaskStatus::Backlog);
+    let accepted_verdict = by_session(REVIEWER, REVIEW_VERDICT_RECORDED_EVENT).with_decision(Some(
+        TaskDecision::ReviewVerdict(RecordedReviewVerdict {
+            decision: DesktopReviewDecision::Accept,
+            head: head.clone(),
+            pull_request: format!("https://github.com/owner/repository/pull/{LAND_PR}"),
+            reviewer: "codex".into(),
+        }),
+    ));
+    *fx.update_before_claim.borrow_mut() = Some(TaskAutomationUpdate {
+        append_history: vec![started, returned, accepted_verdict],
+        implemented_by: Some("claude".into()),
+        ..TaskAutomationUpdate::default()
+    });
+    let handoff = fx.handed_off(LAND_PR, Authority::Authorized);
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+            .unwrap();
+    let candidate = accepted.handoff.candidate.clone();
+    let operator = ClaimInvocation::trusted_operator(
+        handoff.task.clone(),
+        handoff.claim_id.clone(),
+        "operator".into(),
+    );
+    let hold = CompletionHold {
+        rule: "guarded".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "shared.txt".into(),
+        matched: "shared.txt".into(),
+        matched_task_id: None,
+        run_id: "jrun-held".into(),
+    };
+    let record_hold = |key: &str, recorded: &CompletionHold| {
+        let reason = recorded.summary();
+        mutate(
+            &fx,
+            &operator,
+            key,
+            ClaimMutation::RecordLandingCompletionHold {
+                handoff_id: handoff.handoff_id.clone(),
+                history: TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                    .with_note(Some(reason.clone()))
+                    .with_decision(Some(TaskDecision::CompletionHeld(recorded.clone()))),
+                comment: reason,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{key}: {error}"));
+    };
+    mutate(
+        &fx,
+        &operator,
+        "dispatch",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: None,
+        },
+    )
+    .expect("the owner dispatches the landing");
+    mutate(
+        &fx,
+        &operator,
+        "attach-held-run",
+        ClaimMutation::DispatchLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            job_run_id: Some(hold.run_id.clone()),
+        },
+    )
+    .expect("the landing attempt carries the hold's run");
+    record_hold("record-hold", &hold);
+    mutate(
+        &fx,
+        &operator,
+        "stop-hold",
+        ClaimMutation::StopLanding {
+            handoff_id: handoff.handoff_id.clone(),
+            reason: "held by completion.hold".into(),
+            disposition: orbit_store::contract::LandingStopDisposition::Hold,
+        },
+    )
+    .expect("the owner stops the held landing");
+    fx.forge.script_land(&handoff.task, LANDING, &[], Mergeable);
+    fx.forge.move_head(&head);
+    let task = || task::get_task(fx.runtime.stored(), &handoff.task).unwrap();
+    let awaited = || task::awaited_approval(&fx.runtime, &task()).unwrap();
+    let labels = || {
+        task::refresh_awaiting_approval_labels(&fx.runtime, Utc::now()).unwrap();
+        fx.forge.take_label_requests()
+    };
+    assert_eq!(
+        awaited(),
+        Some(task::AwaitedApproval {
+            pull_request: LAND_PR,
+            head: head.clone(),
+        }),
+        "an unapproved hold still asks a person"
+    );
+    assert_eq!(labels(), [ADDED], "the held handoff waits for a person");
+
+    let attempt = orbit_core::unit::landing::landing_attempts(fx.runtime.stored())
+        .unwrap()
+        .into_iter()
+        .find(|attempt| attempt.handoff_id == handoff.handoff_id)
+        .expect("the stopped attempt");
+    let observing = operator
+        .clone()
+        .with_handoff_observation(HandoffObservation {
+            candidate: candidate.clone(),
+            footprint_widening: vec![],
+            required_commands: vec![],
+            owner_completion_authority: Some(COMPLETION_POLICY.into()),
+            review: None,
+            known_red: vec![],
+            light_delivery: vec![],
+        });
+    mutate(
+        &fx,
+        &observing,
+        "approve-held",
+        ClaimMutation::ApproveHeldPullRequest {
+            handoff_id: handoff.handoff_id.clone(),
+            candidate,
+            shown: Box::new(HeldPullRequest {
+                number: LAND_PR,
+                attempt: attempt.attempt,
+                hold: hold.clone(),
+            }),
+        },
+    )
+    .expect("the operator approves the held pull request");
+    let coordination = fx.boundary();
+    let authorization = coordination
+        .current_landing_authorization(&accepted)
+        .unwrap();
+    assert!(matches!(
+        authorization.source,
+        HandoffAuthorizationSource::OwnerPolicy { .. }
+    ));
+    assert_eq!(
+        coordination
+            .observe_approved_completion_hold(&authorization)
+            .unwrap()
+            .as_ref(),
+        Some(&hold)
+    );
+    assert_eq!(
+        awaited(),
+        None,
+        "the approved hold no longer asks a person while the landing is pending"
+    );
+    assert_eq!(labels(), [REMOVED], "the approval takes the label off");
+    fx.assert_status(&handoff.task, Review, "the landing has not finished");
+
+    let later = CompletionHold {
+        run_id: "jrun-later".into(),
+        ..hold.clone()
+    };
+    record_hold("record-later-hold", &later);
+    assert_eq!(
+        coordination
+            .observe_approved_completion_hold(&authorization)
+            .unwrap()
+            .as_ref(),
+        Some(&hold),
+        "the recorded approval still names the first hold"
+    );
+    assert_eq!(
+        awaited(),
+        Some(task::AwaitedApproval {
+            pull_request: LAND_PR,
+            head,
+        }),
+        "a later hold asks a person again"
+    );
+    assert_eq!(labels(), [ADDED], "the later hold puts the label back");
 }
 
 fn a_revoked_handoff_before_first_authorization_loses_the_label() {
