@@ -82,7 +82,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 
 ### `delivery_evidence_stale`
 
-Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. An owner landing of an already-landed or no-diff delivery also holds here when the task's scope changed after the evidence was captured.
+Pinned delivery identity is missing or cannot be confirmed, or merge evidence is contradictory. Verified `already-landed.json` evidence also holds here on a task scope change after capture: owner landing holds on any scope mismatch, while the implement-side commit holds only when comments were appended and fails the step on other mismatches. `no-diff.json` uses a separate verifier that never compares captured scope or comments, so scope never holds it.
 
 Immediately before requesting a merge, completion (`pr_complete`) and owner landing reread the pull request's base branch, its tip and its required-check policy. In `pr_complete`'s poll loop, when only the base tip advances (same base branch name and same required-check policy), completion sends no merge on the old evidence, waits one poll, rereads the pull request and its required checks against the new tip, and confirms again—at most three pre-merge base confirmations (two rereads) within the completion deadline. If that attempt ceiling is reached or a base-tip advance leaves no budget for another poll, completion sends no merge, leaves the task in `review`, and holds with `delivery_evidence_stale`; let an `--auto-fix` drain pass (or dashboard **Fix PR**) hand the task back to completion once the base settles, or start a new delivery attempt.
 
@@ -327,7 +327,9 @@ These codes come from typed refusals, never from matching diagnostic wording. Th
 
 For `delivery_origin_unavailable` and `delivery_dependency_not_delivered`, backlog tasks remain there and a later normal admission retries worktree setup. An already-in-progress task follows ordinary run failure handling, or claim settlement for a claimed leaf; the held run itself has no generic resume path. Routine fires retain their existing `succeeded` status for a held underlying run.
 
-Missing pinned identity fields, including the PR head, and contradictory merge evidence produce typed `delivery_evidence_stale` holds. Owner landing also records this hold and keeps the candidate in review when it rechecks verified already-landed evidence (`already-landed.json`) and finds that the task scope has changed since capture. At the implement-side commit, the already-landed scope comparison produces the same hold when one or more comments were appended, all captured comments still match in order, and the rest of the scope still matches. Other scope mismatches at commit fail the step.
+Missing pinned identity fields, including the PR head, and contradictory merge evidence produce typed `delivery_evidence_stale` holds. Owner landing also records this hold and keeps the candidate in review when it rechecks verified already-landed evidence (`already-landed.json`) and finds that the task scope has changed since capture.
+
+At the implement-side commit, the already-landed scope comparison produces the same hold when one or more comments were appended, all captured comments still match in order, and the rest of the scope still matches. Other scope mismatches at commit fail the step.
 
 Genuine no-change evidence (`no-diff.json`) has a separate verification path at commit and owner landing. It checks the task ID, run lineage, tested head and validation logs without comparing the task's captured scope or comments.
 
