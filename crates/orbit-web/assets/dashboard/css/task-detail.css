@@ -784,14 +784,19 @@
 .regression-list { display: block; }
 .regression-entry { display: inline-flex; align-items: center; vertical-align: top; max-width: 100%; }
 .regression-entry[hidden] { display: none; }
-/* The ⓘ keeps its 44px target around a 14px circle; the negative vertical
-   margins keep that target from growing the row at wider widths, where a
-   phone instead gives the entry a 44px row of its own (below). The left
-   margin puts the circle 6px after its id (the .info-hint gap). Before a
-   comma, the right margin pulls the comma back onto the circle's edge.
-   Where the target overlaps the next ID's hit area, let the hint receive
-   the pointer; raise it above the top bar while its fixed bubble is open. */
-.regression-entry .info-hint.info-hint-pinned { margin: -15px 0 -15px -9px; z-index: 1; }
+/* The ⓘ's target around its 14px circle is 20px tall at wider widths, the
+   height of its entry's line: 10px each side of the circle's centre, so a
+   wrapped line's target cannot reach the centre of the circle below it
+   (ORB-44596). The -3px vertical margins keep the same 14px margin box the
+   44px target had with -15px margins (44px - 15px - 15px), so the circle
+   stays centred on its line and the row keeps its height. A phone instead
+   gives the entry a 44px row of its own (below), where the target keeps its
+   full 44px. The left margin puts the circle 6px after its id (the
+   .info-hint gap). Before a comma, the right margin pulls the comma back
+   onto the circle's edge. Where the target overlaps the next ID's hit area,
+   let the hint receive the pointer; raise it above the top bar while its
+   fixed bubble is open. */
+.regression-entry .info-hint.info-hint-pinned { height: 20px; margin: -3px 0 -3px -9px; z-index: 1; }
 .regression-entry .info-hint.info-hint-pinned:is(:hover, :focus) { z-index: 31; }
 .regression-entry:not(:last-of-type) .info-hint.info-hint-pinned { margin-right: -15px; }
 .regression-entry:has(+ .regression-entry[hidden]) .info-hint.info-hint-pinned { margin-right: 0; }
@@ -801,11 +806,13 @@
 .regression-entry:has(+ .regression-entry[hidden])::after { content: ""; margin-right: 0; }
 .relation-sep { margin-right: 0.5em; }
 .regression-entry .info-hint-text .mono { overflow-wrap: anywhere; }
-/* On a phone each entry is a 44px row, so wrapped entries' ⓘ targets
-   never meet and the button beside the ⓘ is easy to touch. */
+/* On a phone each entry is a 44px row and its ⓘ target is the full 44px
+   again (22px each side of the centre), so wrapped entries' targets touch
+   at the row boundary but never overlap, and the button beside the ⓘ is
+   easy to touch. */
 @media (max-width: 760px) {
   .regression-entry { min-height: 44px; }
-  .regression-entry .info-hint.info-hint-pinned { margin-top: 0; margin-bottom: 0; }
+  .regression-entry .info-hint.info-hint-pinned { height: 44px; margin-top: 0; margin-bottom: 0; }
 }
 /* Other relation rows retain their count-based disclosure. */
 .relation-overflow { display: contents; }
