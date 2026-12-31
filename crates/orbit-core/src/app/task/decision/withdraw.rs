@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use super::act::checked_write_call;
-use super::listing::list_open_agent_decision_requests;
+use super::listing::list_open_task_act_requests;
 use super::raise::can_archive_act_request_holder;
 use crate::app::task::{self, SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
@@ -22,7 +22,7 @@ pub(crate) fn withdraw_finished_task_acts(rt: &Run, deadline: Instant) -> Result
         return Ok(());
     }
     rt.stored().ensure_coordination_task_write_permitted()?;
-    for request in list_open_agent_decision_requests(rt)?.requests {
+    for request in list_open_task_act_requests(rt)?.requests {
         if Instant::now() >= deadline {
             break;
         }
