@@ -12,8 +12,7 @@ use super::state_file::{self, OBJECT_ID_LIMIT};
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_with_env, git_run_bytes, git_run_bytes_with_env, git_success,
-    with_scratch_index, working_tree_snapshot,
+    git_output, git_run_bytes, git_success, with_scratch_index, working_tree_snapshot,
 };
 use crate::executor::automation::vcs::worktree::cleanup::remove_worktree;
 use crate::executor::automation::vcs::worktree::rescue::{
@@ -125,23 +124,11 @@ fn stage_tree(
         }
     }
     with_scratch_index(env, path, |scratch| {
-        git_output_with_env(env, path, &["read-tree", "--empty"], scratch)?;
+        scratch.git_index_output(&["read-tree", "--empty"], None)?;
         if !entries.is_empty() {
-            let output = git_run_bytes_with_env(
-                env,
-                path,
-                &["update-index", "-z", "--index-info"],
-                Some(&entries),
-                scratch,
-            )?;
-            if !output.success || output.timed_out {
-                return Err(OrbitError::Execution(format!(
-                    "cannot preserve index stage: {}",
-                    output.stderr
-                )));
-            }
+            scratch.git_index_output(&["update-index", "-z", "--index-info"], Some(&entries))?;
         }
-        git_output_with_env(env, path, &["write-tree"], scratch)
+        scratch.git_index_output(&["write-tree"], None)
     })
 }
 
