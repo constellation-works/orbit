@@ -13,6 +13,7 @@ The full text behind the `## Code` bullets of the root [`AGENTS.md`](../../AGENT
 - User-facing CLI help and errors, MCP descriptions and UI text must stand alone: no Orbit source-tree paths or repo docs, only verified published docs or installed resources. Contributor docs may cite source paths; user-workspace paths like `.orbit/tmp/` are fine.
 - A CLI option and its text share one help line of at most 100 columns: what it does, its values and its default, each once. A value list that does not fit moves under its own `--flag values:` heading automatically. Put longer explanation in the orbit skill's `references/cli-options-*.md`.
 - Skill docs are canonical under `crates/orbit-core/assets/skills/`; after editing, run `scripts/plugins/sync-plugin-skills.sh` to regenerate `plugin/skills/`.
+- A new POST or PATCH route in `crates/orbit-web` whose body denies unknown fields needs a probe body in `crates/orbit-web/tests/http_api/guards.rs`. Without it the guard test gets 422 before it reaches the 403 it checks (ORB-44474; the route itself lands with pull request 17259).
 
 ## Builtin MCP tool companions
 
