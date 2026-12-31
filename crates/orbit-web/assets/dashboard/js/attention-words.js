@@ -141,13 +141,28 @@ function failingChecks(detail) {
   return (Array.isArray(detail?.checks) ? detail.checks : []).filter((check) => check?.status === "error");
 }
 
+function signInChecks(detail) {
+  return Array.isArray(detail?.sign_in_checks)
+    ? detail.sign_in_checks.filter((name) => typeof name === "string" && name)
+    : [];
+}
+
 function healthSentence(_item, detail, hosts) {
   const many = hosts.length > 1;
   if (detail.cause === "version_skew") return `${listed(hosts)} ${many ? "run" : "runs"} another version of Orbit`;
   if (detail.cause && detail.cause !== "doctor") return `${listed(hosts)} could not be read`;
-  if (detail.sign_in_needed === true) return `${listed(hosts)} ${many ? "need" : "needs"} a sign-in`;
-  const failing = failingChecks(detail).length;
-  if (failing) return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(failing, "health check")}`;
+  const failing = failingChecks(detail);
+  if (detail.sign_in_needed === true) {
+    const signIns = new Set(signInChecks(detail));
+    const otherErrors = signIns.size
+      ? failing.filter((check) => !signIns.has(check.check)).length
+      : failing.filter((check) => check.check !== "github-auth" && !String(check.check || "").startsWith("provider-auth:")).length;
+    if (otherErrors) {
+      return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(otherErrors, "health check")} and ${many ? "need" : "needs"} a sign-in`;
+    }
+    return `${listed(hosts)} ${many ? "need" : "needs"} a sign-in`;
+  }
+  if (failing.length) return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(failing.length, "health check")}`;
   const warnings = Array.isArray(detail.checks) ? detail.checks.length : 0;
   return warnings ? `${listed(hosts)} ${many ? "have" : "has"} ${counted(warnings, "health warning")}` : "";
 }

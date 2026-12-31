@@ -11,8 +11,11 @@
 //! a gap never names a narrower party than the items it could hide.
 
 use orbit_common::governance::attention::host::host_unhealthy;
+use orbit_tools::github_auth::refusal::{GithubRefusal, classify_github_refusal};
 use orbit_types::record::NoticeKind;
-use orbit_types::tool::{AttentionAwaits, AttentionDegraded, AttentionItem, AttentionKind};
+use orbit_types::tool::{
+    AttentionAwaits, AttentionDegraded, AttentionHealthCheck, AttentionItem, AttentionKind,
+};
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
@@ -33,13 +36,38 @@ enum Rule {
     ByDetail(fn(&Value) -> AttentionAwaits),
 }
 
-/// Whether a failing host check is a sign-in or credential edit only a person
-/// can do.
-pub(super) fn is_sign_in_check(check: &str) -> bool {
+/// Whether a failing host check is a genuine sign-in failure that only a
+/// person signing in can clear.
+///
+/// `env-pass-dropped` and `claude-worker-token` are credential-configuration
+/// edits, not login prompts. `github-auth` requires a sign-in only when its
+/// diagnostic reports a missing or refused credential (never for unverified
+/// write permissions, permission refusals, or transient probe failures).
+/// `provider-auth:<account>` rows report an active drain login failure; the
+/// bare `provider-auth` row reports an inspection error.
+pub(super) fn is_sign_in_check(check: &AttentionHealthCheck) -> bool {
+    if check.check.starts_with("provider-auth:") {
+        return true;
+    }
+    if check.check == "github-auth" {
+        return github_auth_needs_sign_in(&check.message);
+    }
+    false
+}
+
+/// Whether a `github-auth` message reports a missing or rejected credential.
+fn github_auth_needs_sign_in(message: &str) -> bool {
+    classify_github_refusal(message) == Some(GithubRefusal::Credential)
+        || message.to_ascii_lowercase().contains("credential refused")
+}
+
+/// Whether a failing host check is a credential or auth configuration warning
+/// for the operator that is distinct from a sign-in prompt.
+pub(super) fn is_credential_config_check(check: &str) -> bool {
     matches!(
         check,
-        "github-auth" | "claude-worker-token" | "env-pass-dropped"
-    ) || check.starts_with("provider-auth")
+        "env-pass-dropped" | "claude-worker-token" | "github-auth" | "provider-auth"
+    ) || check.starts_with("provider-auth:")
 }
 
 /// Whether a failing host check leaves work standing until someone acts: every
