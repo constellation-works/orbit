@@ -29,14 +29,12 @@ template:
       `orbit tool run orbit.task.add --input '{"title":"<title>","description":"<markdown>","acceptance_criteria":["<observable outcome>"],"complexity":"low","type":"chore","tags":["qa-full-sweep","qa-full-sweep-rollup","no-diff-expected","auto-task:qa-full-sweep"],"required_tools":["orbit.task.show","orbit.task.artifact:get","orbit.task.artifact:put"],"relations":[{"type":"spawned_from","target":"<this task ID>"}],"priority":"medium","workspace":"<current workspace path>","model":"<agent-family>"}'`.
       Do not use direct lifecycle CLI subcommands; they skip agent provenance.
     - Area tasks carry exactly the tags `qa-full-sweep` and `no-diff-expected`,
-      complexity `hard` at most (never `xhard`). The coordinator's filing
-      payload omits `crew`, so runtime policy may store a compatible,
-      automatically selected crew. The coordinator does not pin a crew or add
-      an `os:` tag to area tasks, so they stay portable. The roll-up filing
-      payload also omits `crew` and has no `os:` tag: its owner-local routing
-      comes from the owner-evidence contract in its brief, recorded as
-      `required_machine`, not from a crew or tag. Do not copy that contract or
-      an `os:` tag onto an area task.
+      complexity `hard` at most (never `xhard`). Filing payloads omit `crew`,
+      so runtime policy may store a compatible, automatically selected crew.
+      Neither area tasks nor the roll-up carry an `os:` tag, so area tasks stay
+      portable. The roll-up's owner-local routing comes from its owner-evidence
+      contract, recorded as `required_machine`, not from a crew or tag. Never
+      copy that contract or an `os:` tag onto an area task.
     - The roll-up carries this definition's `auto-task:qa-full-sweep`
       provenance tag on purpose: the scheduler's open-instance dedupe then
       refuses to mint another sweep until the roll-up is done, and the roll-up
@@ -208,9 +206,8 @@ template:
     > invocation and disposable fallback paths. Include
     > `--website-build --run-commands`: the website leg prepares dependencies
     > with `npm ci` and a private npm cache in a scratch source copy through the
-    > repository's own isolated procedure (in a repository that ships it,
-    > the isolated procedure in `docs/runbooks/RB-22-website-validation.md` when
-    > that file is present), then builds and records `PASS`
+    > repository's own isolated procedure (such as RB-22, named above), then
+    > builds and records `PASS`
     > or `FAIL`. It never deploys. For other repositories, use their own
     > isolated dependency preparation and build commands.
     >
@@ -277,9 +274,8 @@ template:
     > or wiring the culprit only touched alongside.
     > If no landed task can be held responsible (for example the defect predates
     > task-tagged history), omit that relation and state why in the description.
-    > In owner and claimed runs, include a `spawned_from` relation targeting this
-    > review/QA task; claimed runs may also file the classified `regression_from`
-    > to a task in the claimed workspace while their claim is active.
+    > Claimed runs may also file the classified `regression_from` to a task in
+    > the claimed workspace while their claim is active.
     > `severity` is how much the defect matters, on the one scale findings and
     > regression links share; a new link without it is refused. Rate the worst
     > real impact the evidence shows, not the size of the fix, and take the lower
@@ -417,7 +413,7 @@ template:
   acceptance_criteria:
   - 'For a new or resumed sweep (no open tasks from another coordinator): one integration-branch commit was pinned by full SHA and every area task and the roll-up name it; an existing roll-up is reused only when its `spawned_from` relation targets this coordinator and it names the pinned SHA.'
   - 'For a new or resumed sweep: `qa-full-sweep-inventory.json` is attached to this task with `schema_version`, `pinned_sha`, the areas and their scenarios, and every exclusion with its reason; each area holds at most 20 required scenarios.'
-  - 'For a new or resumed sweep: each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most; the coordinator''s `orbit.task.add` payload omits `crew`, so a compatible crew assigned by normal runtime policy is permitted on the stored task; source or documentation context selectors are present, a `spawned_from` relation to this task, and the hands-on area brief.'
+  - 'For a new or resumed sweep: each area has exactly one filed `chore` tagged `qa-full-sweep` and `no-diff-expected`, complexity `hard` at most, with crew and `os:` tags as the Rules section sets; source or documentation context selectors are present, a `spawned_from` relation to this task, and the hands-on area brief.'
   - 'For a new or resumed sweep: one roll-up chore tagged `qa-full-sweep`, `qa-full-sweep-rollup`, `no-diff-expected` and `auto-task:qa-full-sweep` was filed with a `spawned_from` relation to this task, the roll-up brief''s owner-evidence contract in its description and acceptance criteria, and dependencies on every area task. Those dependencies are the roll-up''s `dependencies` field, read with `orbit.task.show` or returned after `orbit.task.update` on the owner; a comment or summary that only names the area IDs does not satisfy this criterion.'
   - When open area tasks or roll-ups belong to another coordinator, including at the same SHA, no area tasks or roll-up were filed or rewired and their IDs are in the execution summary.
   - 'For a new or resumed sweep: the execution summary records the pinned SHA, the area table with every area task ID, the exclusions and the roll-up task ID.'
