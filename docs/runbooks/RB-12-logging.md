@@ -136,11 +136,11 @@ Coverage can therefore start inside the last hour even while older process logs 
 
 The Tasks dock's **Log** view (`#tasks?dock=log`) and the bottom status bar put the message before structured context.
 
-- Agent relays show the provider event kind (or stream name for plain output), its item kind when present, and a compact run ID first. The raw provider line is omitted when the kind is known.
+- Agent relays show the provider event kind (its `type`, else its `event`), its item kind when present, and a compact run ID first. A stdout line with neither shows as `agent output` and its length. The raw line is never shown in a stdout row, tooltips included; the complete line stays in the log file and the run's own output. A stderr relay keeps its first 200 characters.
 - Targets show their last segment; hover for the complete target.
 - Home paths use `~`, and managed worktree paths show the run and relative path; tooltips keep the full value.
-- The **agent** toggle hides stdout relays independently of severity filters and remembers the choice in this browser. Stderr and orchestration events stay subject to severity filters.
-- The status bar follows the same toggle. While stdout relays are hidden, it holds the newest non-relay event, so a drain's agent traffic does not hide an Orbit warning.
+- The **agent** toggle shows stdout relays and is **off by default**: a browser with no stored choice shows none until the operator turns them on, and that choice is remembered in this browser. Stderr and orchestration events stay subject to severity filters.
+- The status bar never shows stdout relays, whatever the toggle says. It holds the newest other event (a stderr relay or an Orbit event), so a drain's agent traffic does not hide an Orbit warning.
 
 <a id="rotation-and-retention"></a>
 

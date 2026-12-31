@@ -63,9 +63,10 @@ function loadLogPanelPrefs() {
     // `status` is the Drain mode's name before ORB-12898; a stored one opens as Drain.
     const dockMode = ["status", "start"].includes(parsed.dockMode) ? "drain" : parsed.dockMode;
     const known = DOCK_MODES.includes(dockMode);
-    return { dockMode: known ? dockMode : "drain", showAgent: parsed.showAgent !== false };
+    // Agent stdout stays hidden until the operator turns it on; only a stored `true` shows it.
+    return { dockMode: known ? dockMode : "drain", showAgent: parsed.showAgent === true };
   } catch (_) {
-    return { dockMode: "drain", showAgent: true };
+    return { dockMode: "drain", showAgent: false };
   }
 }
 
@@ -625,16 +626,13 @@ function wireDockModeToggle() {
 // once at boot and never torn down on a tab change, so mirroring here is
 // enough to keep the bar live everywhere.
 //
-// The bar follows the dock's agent toggle: while agent stdout is hidden, relays
-// never replace the line, so an operator glancing at it sees the newest Orbit
-// event rather than a drain's raw agent traffic. Both candidates are kept so
-// flipping the toggle can redraw the bar without waiting for another event.
-let statusNewestEvent = null;
-let statusQuietEvent = null;
+// Agent stdout relays never reach the bar, whatever the Agent toggle says: the
+// bar holds the newest other line, so a drain's raw agent traffic never shows
+// there and an Orbit event is not hidden behind it.
+let statusEvent = null;
 
 function trackLogStatusEvent(ev) {
-  statusNewestEvent = ev;
-  if (ev.agent_stdout !== true) statusQuietEvent = ev;
+  if (ev.agent_stdout !== true) statusEvent = ev;
 }
 
 function noteLogStatusEvent(ev) {
@@ -644,7 +642,7 @@ function noteLogStatusEvent(ev) {
 }
 
 function refreshLogStatusBar() {
-  writeLogStatusBar(logPanelPrefs.showAgent ? statusNewestEvent : statusQuietEvent);
+  writeLogStatusBar(statusEvent);
 }
 
 // No event clears the bar: a snapshot without one, or a host switch, must not
@@ -836,8 +834,7 @@ function applyLogSnapshot(payload) {
     logRows.push(row);
   });
   applyLogFilters();
-  statusNewestEvent = null;
-  statusQuietEvent = null;
+  statusEvent = null;
   events.forEach(trackLogStatusEvent);
   refreshLogStatusBar();
   connectLogStream();
@@ -904,8 +901,7 @@ function clearLogView() {
     btnBuffered.removeAttribute("aria-description");
     btnBuffered.style.display = "none";
   }
-  statusNewestEvent = null;
-  statusQuietEvent = null;
+  statusEvent = null;
   refreshLogStatusBar();
 }
 
@@ -960,7 +956,6 @@ export function initLogTail() {
       saveLogPanelPrefs(logPanelPrefs);
       syncLogFilterPills();
       applyLogFilters();
-      refreshLogStatusBar();
     });
   }
 
