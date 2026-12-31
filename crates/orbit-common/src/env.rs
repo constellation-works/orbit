@@ -44,7 +44,8 @@ pub struct GithubApp {
 // Two names on purpose. rustdoc names a type's page after the type, and the
 // sandbox denies a worker writes to `*.env.*`, which `struct.Env.html` matches.
 // Hidden, this name gets no page. Code goes on writing `Env`; do not rename its
-// uses.
+// uses. Kept while workspaces still carry their own copy of `default.yaml`,
+// which intentionally turns off the stock rustdoc exception.
 #[doc(hidden)]
 pub type Env = EnvSnapshot;
 

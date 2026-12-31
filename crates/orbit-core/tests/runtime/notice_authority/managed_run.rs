@@ -1014,6 +1014,7 @@ fn broker_run(
                 name: "broker-e2e".into(),
                 read: vec!["/**".into()],
                 modify: vec![format!("{}/**", cwd.display())],
+                skip_rustdoc_env_pages: false,
             },
             proc_allowed_programs: Vec::new(),
             proc_disallowed_programs: None,

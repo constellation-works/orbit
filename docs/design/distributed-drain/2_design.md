@@ -1446,8 +1446,12 @@ once-per-head transient/flaky budget **before** the provider call, under the own
 live handoff claim journal. Admission rechecks native/source/PR authority; the initiating caller
 confirms the reservation again and the adapter re-reads identities, policy, sources, diagnostics
 and the whole failed set before sending. Only the caller that created the reservation may send.
-An unknown/lost reply leaves that reservation intact; restart or concurrent observation never
-resends it. A definite accepted request also records `ci_check_rerun`. Current provider attempts
+An unknown/lost reply leaves that reservation intact. After a recorded first send error and a
+60-second observation, the same completed attempt may be sent once more; the owner atomically
+claims that second send in `ci_check_rerun_second_send` before attempting it. A restart or
+concurrent observation never sends a third time, even when the second outcome was not recorded.
+A send error may also be a refusal before the provider call. A definite accepted request records
+`ci_check_rerun`. Current provider attempts
 and every current required check are still observed; a reservation is no passing-check evidence.
 Only the same PR/head/workflow/run's next attempt repeating a reserved root's job/signature can
 attribute that repeat to the candidate. Other signatures or runs inherit neither attribution nor

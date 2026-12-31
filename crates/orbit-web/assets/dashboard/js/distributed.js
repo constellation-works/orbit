@@ -7,7 +7,7 @@
 // identity the operator was shown, and the owner decides authority,
 // currentness and merge certainty again inside the transaction.
 
-import { el, fetchJson, postJson, isAggregateView, getRegisteredHosts, getWorkspace, getWorkspaceRevision, runHref } from './common.js';
+import { el, fetchJson, postJson, isAggregateView, getRegisteredHosts, getWorkspace, getWorkspaceRevision, hostScope, runHref } from './common.js';
 
 const CONSOLE_PATH = "/api/distributed/claims";
 
@@ -145,7 +145,7 @@ export function buildExecutionProvenance(location, run = null) {
       text: formatExecutionLocation(location),
       title: `Open run ${run.runId} on ${host.name}`,
     });
-    link.href = runHref(run.runId, { host: host.name, workspace: run.workspace || getWorkspace() });
+    link.href = runHref(run.runId, { host: hostScope(host), workspace: run.workspace || getWorkspace() });
     link.addEventListener("click", (event) => event.stopPropagation());
     return link;
   }

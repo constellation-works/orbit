@@ -1,6 +1,6 @@
 // These live chips observe the selected host (the serving host unless the host
 // picker names another), independently of workspace scope.
-import { resourcePillTone, el, findRegisteredHost, getHost, getServingHost, hostDisplayName, infoHint, isHostUnavailable } from './common.js';
+import { resourcePillTone, el, findRegisteredHost, getHost, hostApiPrefix, getServingHost, hostDisplayName, infoHint, isHostUnavailable } from './common.js';
 import { renderProviderUsage } from './provider-usage.js';
 
 export { describeProviderReading, providerReadingAge, renderProviderUsage } from './provider-usage.js';
@@ -405,8 +405,10 @@ export async function fetchHostResourcePayloadFor(hostName, { shareSelected = fa
       && (selectedRead.pending || Date.now() - selectedRead.at < 1000)) {
     return selectedRead.promise;
   }
+  // A listed row (`identity`) is addressed by `hostApiPrefix`; the selected
+  // host's `hostName` is already an unambiguous token.
   const path = hostName
-    ? `/api/on/${encodeURIComponent(hostName)}/host/resources`
+    ? `${identity ? hostApiPrefix(identity) : `/api/on/${encodeURIComponent(hostName)}`}/host/resources`
     : '/api/host/resources';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 30000);

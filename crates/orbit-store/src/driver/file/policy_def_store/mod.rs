@@ -12,6 +12,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub(crate) struct PolicyDefDir {
     root: PathBuf,
+    pub(crate) host_policy: bool,
 }
 
 impl PolicyDefDir {
@@ -78,10 +79,11 @@ pub struct PolicyDefDirs {
 impl PolicyDefDirs {
     /// Policy definitions in `root` alone.
     pub fn single(root: PathBuf) -> Self {
-        Self {
-            primary: PolicyDefDir { root },
-            global: None,
-        }
+        Self::single_with_scope(root, false)
+    }
+
+    pub(crate) fn host(root: PathBuf) -> Self {
+        Self::single_with_scope(root, true)
     }
 
     /// Policy definitions in `workspace`, layered over those in `global`.
@@ -89,6 +91,13 @@ impl PolicyDefDirs {
         Self {
             primary: workspace,
             global: Some(global),
+        }
+    }
+
+    fn single_with_scope(root: PathBuf, host_policy: bool) -> Self {
+        Self {
+            primary: PolicyDefDir { root, host_policy },
+            global: None,
         }
     }
 }

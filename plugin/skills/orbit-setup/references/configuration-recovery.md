@@ -100,9 +100,14 @@ Behavior:
 - Reservations are durable per head across restarts and workflow runs,
   including unknown send outcomes. If no send outcome was recorded, later polls
   only observe the reservation. A new head gets its own budget.
-- After a recorded first `ci_check_rerun_send_failed`, Orbit retries the request
-  once under the same reservation after 60 seconds if a fresh authenticated read
-  confirms the same workflow run attempt is still completed.
+- After a recorded first `ci_check_rerun_send_failed`, Orbit may attempt one
+  more send under the same reservation after 60 seconds once a fresh
+  authenticated read confirms the same workflow attempt is still completed. The
+  error can be a refusal before any request was sent.
+- Orbit claims that second send with `ci_check_rerun_second_send` before
+  attempting it, so a crash observes without a third send. If the outcome stays
+  unknown, inspect the run on GitHub, start the failed jobs again if needed,
+  then retry the landing.
 - The watch or completion deadline is never extended. Backoff uses durable
   reservation timestamps and avoids re-reading completed-job logs or
   authenticating another rerun while one is owed. Provider throttling uses the

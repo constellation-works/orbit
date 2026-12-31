@@ -22,7 +22,7 @@ use orbit_types::task::{
     AgentDecisionOptionInput, DecisionAct, DecisionActBinding, DecisionActInput, DecisionActState,
     DecisionAnswer, DecisionRequest, DecisionRequestState, FREE_FORM_ACT_KIND,
     FREE_FORM_COMMAND_MAX_CHARS, FREE_FORM_DEFAULT_TIMEOUT_SECONDS, FREE_FORM_MAX_TIMEOUT_SECONDS,
-    FreeFormAct, MAX_DECISION_ACTS, ORBIT_ACT_KIND, OrbitAct, SCRIPT_ACT_KIND, ScriptAct,
+    FreeFormAct, MAX_DECISION_ACTS, ORBIT_ACT_KIND, OrbitAct, SCRIPT_ACT_KIND, ScriptAct, Task,
     decision_answer_line,
 };
 use orbit_types::tool::{McpCapability, McpIdRoute, ToolSessionContext};
@@ -673,13 +673,35 @@ pub(super) fn attach_act_cards(
     }
     let rt = rt_run.host();
     let acts = super::approval::host_acts(rt.base());
+    let has_acts = request.answers.iter().any(|answer| !answer.acts.is_empty());
+    if has_acts {
+        value["act_asker"] = json!(super::act_summary::asker(request));
+    }
     for (index, answer) in request.answers.iter().enumerate() {
+        if has_acts
+            && !super::act_summary::is_core_leave_it(answer)
+            && let Some(shown_answer) = value
+                .pointer_mut(&format!("/answers/{index}"))
+                .and_then(Value::as_object_mut)
+        {
+            shown_answer.insert(
+                "recorded_as".to_string(),
+                json!({
+                    "label": super::act_summary::clean_full_text(&answer.label),
+                    "consequence": super::act_summary::clean_full_text(&answer.consequence),
+                }),
+            );
+        }
         let mut any_refused = false;
         for (position, act) in answer.acts.iter().enumerate() {
-            let mut card = match act {
+            let (mut card, target) = match act {
                 DecisionAct::Orbit(orbit_act) => {
-                    let mut card =
-                        call_card(rt, &orbit_act.tool, &orbit_act.input, dry_run(orbit_act));
+                    let (mut card, mut target) = call_card_with_target(
+                        rt,
+                        &orbit_act.tool,
+                        &orbit_act.input,
+                        dry_run(orbit_act),
+                    );
                     if card.pointer("/admission/allowed").and_then(Value::as_bool) == Some(true) {
                         let mut extra_refusals =
                             moved_bindings(rt.stored(), std::slice::from_ref(act))
@@ -715,13 +737,15 @@ pub(super) fn attach_act_cards(
                     {
                         card["preview"] = json!(effect);
                         card["previewed"] = json!(true);
+                        card["complete"] = json!(observed.complete);
+                        target = Some(observed.target);
                         if let Some(number) = observed.repair_pull_request {
                             card["repair_pull_request"] = json!(number);
                         }
                     }
-                    card
+                    (card, target)
                 }
-                DecisionAct::Script(act) => jobs.script_act_card(act),
+                DecisionAct::Script(act) => (jobs.script_act_card(act), None),
                 DecisionAct::FreeForm(act) => {
                     let mut card = jobs.free_form_act_card(act);
                     if let Some(shown) = card.as_object_mut() {
@@ -730,9 +754,10 @@ pub(super) fn attach_act_cards(
                             json!(approved_before(&act.digest)),
                         );
                     }
-                    card
+                    (card, None)
                 }
             };
+            let summary = super::act_summary::call(rt, act, target.as_ref(), &card);
             if super::admissibility::act_card_refused(&card) {
                 any_refused = true;
             }
@@ -745,6 +770,7 @@ pub(super) fn attach_act_cards(
                 .and_then(Value::as_object_mut)
             {
                 shown.insert("card".to_string(), card);
+                shown.insert("summary".to_string(), summary);
             }
         }
         if any_refused
@@ -766,6 +792,15 @@ pub(crate) fn call_card(
     input: &Value,
     dry_run: Result<ToolAdmission, OrbitError>,
 ) -> Value {
+    call_card_with_target(rt, tool, input, dry_run).0
+}
+
+fn call_card_with_target(
+    rt: &Host,
+    tool: &str,
+    input: &Value,
+    dry_run: Result<ToolAdmission, OrbitError>,
+) -> (Value, Option<Task>) {
     let registry = rt.tool_registry();
     let (operation, call) = registry
         .resolve_tool_call(tool, input.clone())
@@ -780,12 +815,14 @@ pub(crate) fn call_card(
                 .all(|capability| *capability == McpCapability::Operator)
     });
     let mut targets: Vec<String> = Vec::new();
-    if registry.id_route(&operation) == McpIdRoute::Task
+    let mut target = None;
+    if (registry.id_route(&operation) == McpIdRoute::Task || operation == "orbit.workflow.land")
         && let Some(id) = task_id_alias_str(&call)
     {
-        targets.push(match task::get_task(rt.stored(), id) {
-            Ok(target) => format!("{} ({}): {}", target.id, target.status, target.title),
-            Err(_) => format!("{id}: cannot be read now"),
+        target = task::get_task(rt.stored(), id).ok();
+        targets.push(match &target {
+            Some(task) => format!("{} ({}): {}", task.id, task.status, task.title),
+            None => format!("{id}: cannot be read now"),
         });
     }
     let mut preview = registry.preview(&operation, &call);
@@ -816,7 +853,7 @@ pub(crate) fn call_card(
         }),
     };
     let preview = preview.and_then(|text| decision_answer_line(&text, "preview").ok());
-    json!({
+    let card = json!({
         "tool": tool,
         "command": registry.cli_spelling(&operation),
         "input": input,
@@ -834,6 +871,8 @@ pub(crate) fn call_card(
         "targets": targets,
         "preview": preview.as_deref().unwrap_or(NO_PREVIEW),
         "previewed": preview.is_some(),
+        "complete": preview.is_some() && super::act_preview::complete(&operation, &call),
         "admission": admission,
-    })
+    });
+    (card, target)
 }

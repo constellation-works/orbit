@@ -200,6 +200,7 @@ pub(super) fn engine_provider_env(
                 name: "recovery-launch".into(),
                 read: vec!["/**".into()],
                 modify: vec![format!("{}/**", results.display())],
+                skip_rustdoc_env_pages: false,
             },
             workspace_write_scope: None,
             allow_fallback: false,

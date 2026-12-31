@@ -355,7 +355,10 @@ fn split_log_snapshot_stream_and_reconnect_preserve_agent_output() {
                     "{}\n",
                     json!({
                         "timestamp":"2026-10-07T01:00:00Z", "level":"INFO", "target":"orbit_engine::activity_job::cli_runner::supervisor",
-                        "fields":{"provider":"codex", "stream":"stdout", "line":text},
+                        "fields":{
+                            "provider":"codex", "stream":"stdout",
+                            "line":json!({"type": text}).to_string()
+                        },
                     })
                 )
             };
@@ -428,7 +431,10 @@ fn split_log_reconnect_preserves_partial_records_in_either_feed() {
                             "{}\n",
                             json!({
                                 "timestamp":"2026-10-07T01:00:00Z", "level":"INFO", "target":"orbit_engine::activity_job::cli_runner::supervisor",
-                                "fields":{"provider":"codex", "stream":"stdout", "line":text},
+                                "fields":{
+                                    "provider":"codex", "stream":"stdout",
+                                    "line":json!({"type": text}).to_string()
+                                },
                             })
                         )
                     } else {
@@ -1017,7 +1023,10 @@ fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
                     json!({
                         "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
                         "target":"orbit_engine::activity_job::cli_runner::supervisor",
-                        "fields":{"provider":"codex", "stream":"stdout", "line":text},
+                        "fields":{
+                            "provider":"codex", "stream":"stdout",
+                            "line":json!({"type": text}).to_string()
+                        },
                     })
                 )
             };

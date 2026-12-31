@@ -113,6 +113,7 @@ fn resolve_executor_sandbox_on_with_env(
                 name: UNRESTRICTED_FS_PROFILE.to_string(),
                 read: Vec::new(),
                 modify: Vec::new(),
+                skip_rustdoc_env_pages: false,
             },
             workspace_write_scope: None,
             allow_fallback: false,
@@ -480,6 +481,7 @@ pub(super) fn resolve_fs_profile_absolute(
             .into_iter()
             .map(|rule| absolutize_rule(&workspace_str, &rule))
             .collect(),
+        skip_rustdoc_env_pages: resolved.skip_rustdoc_env_pages,
     };
     let workspace_scope = WorkspaceWriteScope::new(workspace_root, &profile);
     Ok((profile, workspace_scope))

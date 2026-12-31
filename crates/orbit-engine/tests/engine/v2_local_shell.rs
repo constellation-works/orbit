@@ -318,6 +318,7 @@ fn managed_linux_post_run_guard_rejects_new_deny_modify_match() {
                     format!("{}/**", workspace.display()),
                     format!("!{}/**/.env", workspace.display()),
                 ],
+                skip_rustdoc_env_pages: false,
             },
             workspace_write_scope: None,
             allow_fallback: false,

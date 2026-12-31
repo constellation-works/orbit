@@ -148,6 +148,7 @@ pub struct LinuxBwrapSpawnRequest<'a> {
 pub struct LinuxBwrapPostRunGuard {
     profile: String,
     rules: Vec<String>,
+    skip_rustdoc_env_pages: bool,
     before: BTreeSet<Match>,
 }
 
@@ -160,13 +161,14 @@ impl LinuxBwrapPostRunGuard {
         if rules.is_empty() {
             return Ok(None);
         }
-        let before = expand_each_rule(rules.iter().map(String::as_str))?
+        let before = expand_each_rule(profile, rules.iter().map(|rule| (rule.as_str(), true)))?
             .into_values()
             .flatten()
             .collect();
         Ok(Some(Self {
             profile: profile.name.clone(),
             rules,
+            skip_rustdoc_env_pages: profile.skip_rustdoc_env_pages,
             before,
         }))
     }
@@ -192,6 +194,7 @@ impl LinuxBwrapPostRunGuard {
         Some(Self {
             profile: profile.name.clone(),
             rules,
+            skip_rustdoc_env_pages: profile.skip_rustdoc_env_pages,
             before,
         })
     }
@@ -215,7 +218,16 @@ impl LinuxBwrapPostRunGuard {
         &self,
         scratch: Option<&Path>,
     ) -> Result<Vec<LinuxBwrapScratchRemoval>, OrbitError> {
-        let after = expand_each_rule(self.rules.iter().map(String::as_str))?;
+        let policy_view = ResolvedFsProfile {
+            name: self.profile.clone(),
+            read: Vec::new(),
+            modify: Vec::new(),
+            skip_rustdoc_env_pages: self.skip_rustdoc_env_pages,
+        };
+        let after = expand_each_rule(
+            &policy_view,
+            self.rules.iter().map(|rule| (rule.as_str(), true)),
+        )?;
         let mut created = BTreeMap::new();
         for (rule, paths) in after {
             for path in paths.difference(&self.before) {

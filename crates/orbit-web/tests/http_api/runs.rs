@@ -1056,6 +1056,160 @@ fn run_logs_body(fixture: &Fixture) {
     assert_eq!(record["stderr_truncated"], false);
 }
 
+// A blob longer than `2 * max_bytes` with no newline in `[max_bytes, 2 * max_bytes)`
+// still reports truncation — including under `BoundedExcerpt`, where redaction
+// can shrink the captured text back below `max_bytes`.
+scenario_test!(
+    run_log_preview_reports_truncation_past_double_max_bytes_without_newline,
+    run_log_truncation_boundary_body
+);
+
+fn run_log_truncation_boundary_body(fixture: &Fixture) {
+    use orbit_core::runtime::audit::run_logs::{
+        BOUNDED_EXCERPT_MAX_BYTES, HTTP_PREVIEW_MAX_BYTES, RunCliInvocationProfile,
+    };
+
+    let run = fixture.seed_run("jrun-logs-boundary", "fixture", JobRunState::Failed);
+    let workspace = ws_id(fixture);
+    let blob = |name: char, text: &str| {
+        let blob_ref = name.to_string().repeat(64);
+        let dir = orbit_core::runtime::data_root(fixture.runtime.base())
+            .join("state/audit/blobs")
+            .join(&blob_ref[..2]);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&blob_ref), text).unwrap();
+        blob_ref
+    };
+    let http_cap = HTTP_PREVIEW_MAX_BYTES * 2;
+    let exact_no_nl = "x".repeat(http_cap);
+    let over_no_nl = "x".repeat(http_cap + 1);
+    let exact_nl_at_cap_end = format!("{}\n", "x".repeat(http_cap - 1));
+    let over_nl_at_cap_end = format!("{}\nx", "x".repeat(http_cap - 1));
+    // Each `ghp_` token (40 bytes) + space redacts to `[REDACTED_SECRET] ` (18 bytes),
+    // so 205 tokens exceed `2 * BOUNDED_EXCERPT_MAX_BYTES` on disk (8405 > 8192)
+    // while redacting below `BOUNDED_EXCERPT_MAX_BYTES` (3690 < 4096).
+    let secret = format!("ghp_{}", "L".repeat(36));
+    let secret_blob = format!("{secret} ").repeat(205);
+    assert!(secret_blob.len() > BOUNDED_EXCERPT_MAX_BYTES * 2);
+    assert!(!secret_blob.contains('\n'));
+
+    let cases = [
+        (
+            "evt-exact-no-nl",
+            "01",
+            blob('1', &exact_no_nl),
+            blob('2', &exact_nl_at_cap_end),
+        ),
+        (
+            "evt-over-no-nl",
+            "02",
+            blob('3', &over_no_nl),
+            blob('4', &over_nl_at_cap_end),
+        ),
+        (
+            "evt-redacted-over",
+            "03",
+            blob('5', &secret_blob),
+            blob('6', "ok\n"),
+        ),
+    ];
+    let step_ts = "2026-10-10T08:00:00Z";
+    insert_test_event(
+        fixture,
+        &workspace,
+        &run.run_id,
+        "evt-step",
+        step_ts,
+        None,
+        json!({
+            "event_id": "evt-step",
+            "ts": step_ts,
+            "run_id": run.run_id,
+            "parent_event_id": null,
+            "body_kind": "step_started",
+            "step_id": "invoke",
+        }),
+    );
+    for (event_id, sec, stdout_ref, stderr_ref) in &cases {
+        let ts = format!("2026-10-10T08:00:{sec}Z");
+        insert_test_event(
+            fixture,
+            &workspace,
+            &run.run_id,
+            event_id,
+            &ts,
+            Some("evt-step"),
+            json!({
+                "event_id": event_id,
+                "ts": ts,
+                "run_id": run.run_id,
+                "parent_event_id": "evt-step",
+                "body_kind": "cli_invocation_finished",
+                "provider": "codex",
+                "exit_code": 1,
+                "timed_out": false,
+                "duration_ms": 1000,
+                "stdout_blob_ref": stdout_ref,
+                "stderr_blob_ref": stderr_ref,
+            }),
+        );
+    }
+
+    let http_rows = fixture
+        .runtime
+        .stored()
+        .collect_run_cli_invocations_bounded(
+            &run.run_id,
+            Some(10),
+            RunCliInvocationProfile::HttpPreview.blob_read_max_bytes(),
+        )
+        .unwrap();
+    let by_id = |id: &str| http_rows.iter().find(|r| r.event_id == id).unwrap();
+    assert!(!by_id("evt-exact-no-nl").stdout_blob_truncated);
+    assert!(!by_id("evt-exact-no-nl").stderr_blob_truncated);
+    assert!(by_id("evt-over-no-nl").stdout_blob_truncated);
+    assert!(by_id("evt-over-no-nl").stderr_blob_truncated);
+    assert_eq!(by_id("evt-over-no-nl").stdout.len(), http_cap);
+    assert_eq!(by_id("evt-over-no-nl").stderr.len(), http_cap);
+
+    let bounded_rows = fixture
+        .runtime
+        .stored()
+        .collect_run_cli_invocations_bounded(
+            &run.run_id,
+            Some(10),
+            RunCliInvocationProfile::BoundedExcerpt.blob_read_max_bytes(),
+        )
+        .unwrap();
+    let redacted = bounded_rows
+        .iter()
+        .find(|r| r.event_id == "evt-redacted-over")
+        .unwrap();
+    assert!(redacted.stdout_blob_truncated);
+    assert!(!redacted.stderr_blob_truncated);
+    let excerpt = redacted.to_profile_json(RunCliInvocationProfile::BoundedExcerpt);
+    let excerpt_stdout = excerpt["stdout"].as_str().unwrap();
+    assert!(!excerpt_stdout.contains(&secret));
+    assert!(
+        excerpt_stdout.len() < BOUNDED_EXCERPT_MAX_BYTES,
+        "redaction shrunk preview below max_bytes: {}",
+        excerpt_stdout.len()
+    );
+    assert_eq!(excerpt["stdout_truncated"], true);
+    assert_eq!(excerpt["stderr_truncated"], false);
+
+    let server = fixture.server(false);
+    let logs = get(&server, &format!("/api/runs/{}/logs", run.run_id));
+    let over_log = logs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["event_id"] == "evt-over-no-nl")
+        .unwrap();
+    assert_eq!(over_log["stdout_truncated"], true);
+    assert_eq!(over_log["stderr_truncated"], true);
+}
+
 // A drain that holds requests must expose its live breaker and refused
 // settlements over HTTP, including after the run ends. Healthy and ordinary
 // runs retain the same response shape with no hold records.

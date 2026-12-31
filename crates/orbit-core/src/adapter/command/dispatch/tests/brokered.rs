@@ -297,6 +297,7 @@ impl Fixture {
                     name: "broker-e2e".to_string(),
                     read: vec!["/**".to_string()],
                     modify: vec![format!("{}/**", self.worktree.display())],
+                    skip_rustdoc_env_pages: false,
                 },
                 proc_allowed_programs: Vec::new(),
                 proc_disallowed_programs: None,

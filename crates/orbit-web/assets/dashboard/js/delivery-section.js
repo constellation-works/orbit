@@ -6,7 +6,7 @@
 // exact version the operator was shown, and the owner decides authority,
 // currentness and merge certainty again before it changes anything.
 
-import { clockStamp, el, formatDateTime, getWorkspace, hostWriteRefusal, isHttpUrl, openModalDialog, pinnedInfoHint, runHref } from './common.js';
+import { clockStamp, el, formatDateTime, getWorkspace, hostScope, hostWriteRefusal, isHttpUrl, openModalDialog, pinnedInfoHint, runHref } from './common.js';
 import { registeredMachineHost } from './distributed.js';
 import { SUBJECT, canEnd, claimActions, currentClaim, deliveryState, deliverySteps, heldVersion, readLandingEvidence, recoverTargets, sentence } from './delivery-state.js';
 import { buildProgressStrip } from './progress-strip.js';
@@ -160,7 +160,7 @@ function runNodes(claim) {
   const host = run ? registeredMachineHost(place) : null;
   const nodes = [];
   if (run) {
-    const href = claim.bound_run_navigable ? runHref(run) : host ? runHref(run, { host: host.name, workspace: getWorkspace() }) : null;
+    const href = claim.bound_run_navigable ? runHref(run) : host ? runHref(run, { host: hostScope(host), workspace: getWorkspace() }) : null;
     const node = el(href ? "a" : "span", { class: "mono", text: run });
     if (href) node.href = href;
     nodes.push(node, machine ? ` on ${machine}` : " · machine not recorded");

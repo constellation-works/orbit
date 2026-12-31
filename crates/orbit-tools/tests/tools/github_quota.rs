@@ -1935,3 +1935,79 @@ fn older_cli_job_log_retry_admits_once_and_succeeds_at_the_reserve_boundary() {
         "retry keeps the admitted deadline's remainder"
     );
 }
+
+/// Regression: a quota record written before hold provenance existed (an
+/// active `held_until` with no `held_by_cooldown` field) continues to refuse
+/// reads locally without claiming a confirmed provider reset, while a newly
+/// recorded provider reset persists `held_by_cooldown: false` and keeps its
+/// known reset provenance after reload.
+#[test]
+fn legacy_hold_without_provenance_throttles_locally_without_claiming_provider_reset() {
+    let (f, gh) = (QuotaFixture::new(), FakeGh::new("{}", "ok"));
+    let (req, acct) = gh.view_req(None);
+    let now = now();
+    let legacy_until = now + 300;
+    std::fs::write(
+        f.record_path(&acct),
+        json!({
+            "refresh_claimed_at": now,
+            "refreshed_at": now,
+            "resources": {
+                "core": {
+                    "held_until": legacy_until,
+                    "window_ends_at": legacy_until,
+                    "window_exhausted": true
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let refusal = f
+        .admit(&acct, Delivery, now + 1, &unknown_not_due)
+        .expect_err("legacy active hold must still throttle locally");
+    assert_eq!(refusal.reason, QuotaRefusalReason::Exhausted);
+    assert_eq!(refusal.resume_epoch_seconds, legacy_until);
+    assert!(
+        refusal.local_cooldown,
+        "missing provenance must not claim a confirmed provider reset: {refusal:?}"
+    );
+
+    let err = f
+        .admit_gh(Delivery, &req)
+        .expect_err("legacy hold must refuse gh admission locally");
+    let throttle = refused_throttle(&err);
+    assert!(throttle.local_cooldown, "{throttle:?}");
+    assert_eq!(throttle.provided_reset(now + 1), None, "{throttle:?}");
+    assert!(gh.calls().is_empty(), "{:?}", gh.calls());
+
+    // A confirmed provider reset recorded on disk keeps known provenance on reload.
+    let confirmed_reset = now + 600;
+    f.record_hold(&acct, now + 1, confirmed_reset);
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(f.record_path(&acct)).unwrap()).unwrap();
+    assert_eq!(
+        raw["resources"]["core"]["held_by_cooldown"],
+        json!(false),
+        "confirmed provider reset must persist explicit provenance: {raw}"
+    );
+    let confirmed = f
+        .admit(&acct, Delivery, now + 2, &unknown_not_due)
+        .expect_err("confirmed provider reset must still throttle");
+    assert_eq!(confirmed.resume_epoch_seconds, confirmed_reset);
+    assert!(
+        !confirmed.local_cooldown,
+        "confirmed reset must report known provenance: {confirmed:?}"
+    );
+    let confirmed_err = f
+        .admit_gh(Delivery, &req)
+        .expect_err("confirmed reset must refuse gh admission locally");
+    let confirmed_throttle = refused_throttle(&confirmed_err);
+    assert!(!confirmed_throttle.local_cooldown, "{confirmed_throttle:?}");
+    assert_eq!(
+        confirmed_throttle.provided_reset(now + 2),
+        Some(confirmed_reset),
+        "{confirmed_throttle:?}"
+    );
+}

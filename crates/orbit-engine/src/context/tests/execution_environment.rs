@@ -8,6 +8,7 @@ fn profile() -> ResolvedFsProfile {
         name: "fixture".into(),
         read: vec![],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     }
 }
 

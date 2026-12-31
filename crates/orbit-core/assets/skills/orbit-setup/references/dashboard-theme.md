@@ -34,8 +34,11 @@ Orbit 0.56.0 and later; an older dashboard has no **Theme** control.
 
 ## Find the control
 
-- On the toggle and the icon control, find **Theme** in the dashboard's top bar
-  on screens wider than 760 pixels. At 760 pixels or narrower, the control moves
+- On the toggle, find the icon button in the top bar beside **Notify**. It has
+  no visible label; its name starts with **Switch to**.
+- On the icon control, find **Theme** in the top bar on screens wider than 760
+  pixels.
+- On the toggle and the icon control, at 760 pixels or narrower the control moves
   out of the top bar into the footer of the **More** dialog: choose **More** in
   the bottom navigation, then look in that dialog's footer for **Theme**.
 - On the dropdown, find **Theme** in the top bar at every width.
@@ -87,16 +90,22 @@ system's setting.
 
 ## Verify
 
-On the toggle:
+On the toggle, these steps hold whichever theme the page starts in:
 
-1. Press the button. The page turns light, the moon shows on the button, and its
-   name is **Switch to dark theme**.
-2. Reload. The page opens light and the button still shows the moon, which
-   confirms the saved choice.
-3. Confirm the default: remove the `orbit.dashboard.theme` entry from the
+1. Read the starting theme from the button. A sun with the name **Switch to light
+   theme** means the page is dark; a moon with **Switch to dark theme** means it
+   is light.
+2. Press the button. The page switches to the other theme, and the icon and name
+   flip with it. From dark, the moon shows and the name becomes **Switch to dark
+   theme**; from light, the sun shows and the name becomes **Switch to light
+   theme**.
+3. Reload. The page opens in the theme you pressed to, and the button still shows
+   the same icon and name, which confirms the saved choice.
+4. Confirm the default: remove the `orbit.dashboard.theme` entry from the
    dashboard's local storage in the browser's developer tools, or open the
-   dashboard in a private window, then reload. It opens in Dark.
-4. Set the entry to `system` with the operating system at light appearance, then
+   dashboard in a private window, then reload. It opens in Dark, with the sun
+   showing and the name **Switch to light theme**.
+5. Set the entry to `system` with the operating system at light appearance, then
    reload. The page is light, and `localStorage.getItem("orbit.dashboard.theme")`
    now returns `"light"`.
 

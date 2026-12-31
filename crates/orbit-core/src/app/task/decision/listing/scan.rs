@@ -145,6 +145,21 @@ pub(crate) fn list_open_task_decision_requests(
     Ok(scan_decision_projections(rt, &[], None, scan)?.into_listing())
 }
 
+/// Open act requests on open holder tasks: the only acts an owner withdrawal
+/// can act on, since a finished holder's binding is never current. Finished
+/// tasks cost no read, and local records only.
+pub(in crate::app::task::decision) fn list_open_task_act_requests(
+    rt: &Run,
+) -> Result<DecisionRequestListing, OrbitError> {
+    let scan = DecisionScan {
+        include_closed: false,
+        tolerate_unreadable: true,
+        population: ScanPopulation::Open,
+        derive: false,
+    };
+    Ok(scan_decision_projections(rt, &[DecisionGate::ActRequest], None, scan)?.into_listing())
+}
+
 /// Open agent-raised requests (`agent_request` and `act_request`) across
 /// readable tasks in the workspace, tolerating unrelated corrupt bundles or
 /// unreadable pilot evidence and reading local records only.

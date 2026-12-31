@@ -1145,6 +1145,45 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .count(),
         1
     );
+    // Separate callers can observe the same failed send at once. Owner claim
+    // admission must grant exactly one second send under its journal lock.
+    let failure = orbit_types::workflow::CiCheckRerunSendFailedRecord {
+        head: Some(retry.head_sha.clone()),
+        pr_number: Some(42),
+        run_id: Some(retry.run_id),
+        run_attempt: Some(retry.run_attempt),
+        attempt: Some(1),
+        failed_at_ms: Some(1),
+        error: Some("lost reply".into()),
+    }
+    .to_history_note()
+    .unwrap();
+    ReviewGate::record_handoff_landing_history(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &accepted.handoff_id,
+        orbit_types::workflow::CI_CHECK_RERUN_SEND_FAILED_EVENT,
+        &failure,
+    )
+    .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let claims = std::thread::scope(|scope| {
+        let claim = || {
+            barrier.wait();
+            ReviewGate::claim_ci_rerun_second_send(
+                &orbit_core::test_support::EngineHost::new(owner),
+                std::slice::from_ref(&accepted.handoff.task_id),
+                Some(&accepted.handoff_id),
+                &retry,
+                chrono::Utc::now().timestamp_millis() as u64,
+            )
+            .unwrap()
+        };
+        let a = scope.spawn(claim);
+        let b = scope.spawn(claim);
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(claims.into_iter().filter(|claimed| *claimed).count(), 1);
+
     let reopened = calm_host(orbit_core::runtime::with_automation_machine_identity(
         orbit_core::composition::from_roots(
             &owner.base().paths().global_dir,

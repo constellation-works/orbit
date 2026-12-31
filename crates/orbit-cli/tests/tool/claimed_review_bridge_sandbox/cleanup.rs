@@ -394,6 +394,7 @@ fn confined_pre_supervision_failures_reap_the_provider_and_end_its_group() {
         name: "claimed_review_cleanup".to_string(),
         read: vec!["/**".to_string()],
         modify: vec![format!("{}/**", root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let home = [("HOME", follower.home.display().to_string())];
     for failure in ["binding", "readiness"] {

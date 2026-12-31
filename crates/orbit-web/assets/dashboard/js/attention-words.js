@@ -261,20 +261,30 @@ export function attentionSentence(item, hosts = [item?.host?.name || "A host"]) 
   return sentence || "Something needs a look";
 }
 
-// Kinds whose reason is a title a person wrote. An act request names itself:
-// its task is only the container Orbit filed for it.
-const TITLED_BY_REASON = new Set(["act_open", "act_failed", "friction_untriaged", "notice_open"]);
+// Kinds whose reason is a title a person wrote. Act requests never stand bare
+// by their asker's question; Orbit's own question or sentence names them.
+const TITLED_BY_REASON = new Set(["friction_untriaged", "notice_open"]);
 
-/// The words of an item's row where nothing else names it: the title a person
-/// gave a request, notice or record, else the sentence.
+/// The words of an item's row where nothing else names it: Orbit's own question
+/// for an act request, the title a person gave a notice or record, else the
+/// sentence.
 export function attentionRowText(item) {
+  if (item?.kind === "act_open") {
+    return String(item.detail?.question || "").trim() || attentionSentence(item);
+  }
   const title = TITLED_BY_REASON.has(item?.kind) ? String(item.reason || "").trim() : "";
   return title || attentionSentence(item);
 }
 
 /// What the sentence is about: the task's title without its bracketed prefix,
-/// or the title of the request, notice or record. `prefix` is that prefix.
+/// or the title of the notice or record. `prefix` is that prefix.
 export function attentionSubject(item) {
+  if (item?.kind === "act_open") {
+    const target = item.detail?.target_task?.title;
+    if (target) return attentionSubject({ task: { title: target } });
+    return { title: String(item.detail?.question || "").trim(), prefix: "" };
+  }
+  if (item?.kind === "act_failed") return { title: "", prefix: "" };
   if (TITLED_BY_REASON.has(item?.kind)) return { title: String(item.reason || "").trim(), prefix: "" };
   const title = String(item?.task?.title || "").trim();
   const prefixed = /^\[([^\]]+)\]\s*(\S.*)$/s.exec(title);

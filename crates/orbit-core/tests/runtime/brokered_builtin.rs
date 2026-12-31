@@ -133,6 +133,7 @@ impl Fixture {
                     name: "broker-e2e".into(),
                     read: vec!["/**".into()],
                     modify: vec![format!("{}/**", self.cwd.display())],
+                    skip_rustdoc_env_pages: false,
                 },
                 proc_allowed_programs: Vec::new(),
                 proc_disallowed_programs: None,

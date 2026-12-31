@@ -1,6 +1,6 @@
 use cw_sandbox::rule::Glob;
 use orbit_common::OrbitError;
-use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::policy::{ResolvedFsProfile, render_glob_path};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,7 @@ pub struct PreparedWriteGrants {
 /// last-match-wins lookup a compile makes shares these globs instead of
 /// compiling one per rule per lookup.
 pub(super) struct CompiledModifyRules<'a> {
+    profile: &'a ResolvedFsProfile,
     rules: Vec<(&'a str, Glob)>,
 }
 
@@ -69,15 +70,22 @@ impl<'a> CompiledModifyRules<'a> {
             .map(|rule| Glob::new(rule).map(|glob| (rule.as_str(), glob)))
             .collect::<Result<_, _>>()
             .map_err(crate::sandbox_error::sandbox_error)?;
-        Ok(Self { rules })
+        Ok(Self { profile, rules })
     }
 
     /// The rule that decides `path` under last-match-wins, if any matches.
     fn deciding_rule(&self, path: &Path) -> Option<&'a str> {
+        let rendered = render_glob_path(path);
         self.rules
             .iter()
             .rev()
-            .find(|(_, glob)| glob.matches(path))
+            .find(|(rule, glob)| {
+                glob.matches(path)
+                    && match rule.strip_prefix('!') {
+                        Some(body) => self.profile.deny_rule_matches_path(body, &rendered, false),
+                        None => true,
+                    }
+            })
             .map(|(rule, _)| *rule)
     }
 

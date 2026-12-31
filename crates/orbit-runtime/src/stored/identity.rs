@@ -1,4 +1,4 @@
-//! them.
+//! Automation execution location and machine identity accessors for [`Stored`].
 
 use crate::stored::Stored;
 

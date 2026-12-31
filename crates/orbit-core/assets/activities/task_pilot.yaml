@@ -909,12 +909,17 @@ spec:
         coverage using a disposable repository.` This is about Orbit's own
         `git_rebase` tests; do not emit a holding finding for those references.
 
-    - **Auto-task definitions.** Writing or changing an auto-task definition,
-      including a named auto-task's prompt or template, is unavailable to the
-      implementation lane: `orbit.auto_task` is disallowed there. Hold such a
-      criterion as an operator handoff even when it names no tool: return a
-      `utility_warnings` object with `holds_promotion: true` that names the
-      criterion and the definition. Never recommend relaxing the disallow list.
+    - **Auto-task definitions.** Writing or changing a live workspace
+      auto-task definition — under `.orbit/auto_tasks/` or through
+      `orbit.auto_task`, including a named auto-task's prompt or template —
+      is unavailable to the implementation lane: `orbit.auto_task` is
+      disallowed there. Hold such a criterion as an operator handoff even
+      when it names no tool: return a `utility_warnings` object with
+      `holds_promotion: true` that names the criterion and the definition.
+      Never recommend relaxing the disallow list. Editing repository-tracked
+      shipped asset files (for example the bundled `assets/auto_tasks/*.yaml`
+      defaults and their related body-history and doc files) is ordinary
+      file-edit work; it does not hold promotion.
 
     - **Claimed-leaf decision routing.** When the description or criteria
       require or conditionally delegate raising an owner decision (e.g.

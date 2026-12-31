@@ -19,9 +19,9 @@ import {
   rereadDecision,
   submitDecisionAnswer,
 } from './attention-actions.js';
-import { answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
+import { actAnswerEffect, actAnswerLabel, actOutcomeNotice, answerIsRefused, answerReadOnlyNote, buildActAccount, buildDecisionResumeHint, closedDecisionLine, requestHasActs } from './decision-act.js';
 import { approvalCard, forgetDeliveries, mergeCard, mergedCard, startOverChoice } from './for-you-delivery.js';
-import { asSentence, nobodyOnDuty, waitsMerged } from './for-you-words.js';
+import { asSentence, closedAnswerStatus, nobodyOnDuty, waitsMerged } from './for-you-words.js';
 
 // The most characters of a refusal that stand open on a card.
 const LONG_REASON = 240;
@@ -85,14 +85,6 @@ function unmarkedNote(request) {
 /// An older Orbit does not say whether an answer can be undone.
 const UNSTATED = { state: "not_stated", sentence: "This Orbit does not say whether this can be undone." };
 
-/// Everything a press would run, as Orbit reads it.
-function accountNode(request) {
-  return keepsFold(el("details", { class: "for-you-account" }, [
-    el("summary", { text: "See exactly what would run" }),
-    buildActAccount(request),
-  ]), request.id);
-}
-
 /// A fold that stays as the operator left it when the card is drawn again.
 function keepsFold(details, key) {
   details.open = unfolded.has(key);
@@ -103,23 +95,15 @@ function keepsFold(details, key) {
   return details;
 }
 
-/// One call in a sentence, as Orbit reads it.
-function callWords(act) {
-  const card = act.card || {};
-  const mono = (text) => el("span", { class: "mono", text });
-  if (act.kind === "free_form") return ["Runs ", mono(act.command || ""), ` on ${card.host || "this host"}${card.user ? ` as ${card.user}` : ""}. `];
-  if (act.kind === "script") return ["Runs the script ", mono(act.script || ""), ". "];
-  return card.preview ? [`${card.preview}. `] : ["Calls ", mono(act.tool || ""), ". "];
-}
-
-/// The words of an answer that may run something: Orbit's, never the agent's
-/// own label.
-function actWords(answers, answer) {
-  const runs = (candidate) => (candidate.acts || []).length > 0;
-  const alike = answers.filter((candidate) => runs(candidate) === runs(answer));
-  const which = alike.length > 1 ? `option ${answers.indexOf(answer) + 1}` : "";
-  if (!runs(answer)) return { label: which ? `Choose ${which}` : "Refuse", does: "Nothing runs, and the agent is told." };
-  return { label: `Allow ${which || "it"}`, more: "…", does: [...answer.acts.flatMap(callWords), "Orbit does it, not the agent."] };
+/// Put the effect in the confirmation. The act card already shows it.
+function actWords(request, answer) {
+  const effect = actAnswerEffect(request, answer);
+  return {
+    label: actAnswerLabel(request, answer),
+    does: effect || "This choice runs no calls.",
+    confirmAction: Boolean(effect),
+    compact: true,
+  };
 }
 
 /// What a request says, with its writer named: only Orbit's own words stand bare.
@@ -149,35 +133,49 @@ function decisionCard(item, hooks) {
   const { request } = load;
   if (!request || request.state !== "open") {
     return {
-      why: [[request ? closedDecisionLine(request.state) : load.message || "This request is no longer open."]],
+      why: [[request ? closedDecisionLine(request.state, request.superseded_reason) : load.message || "This request is no longer open."]],
       choices: [{ id: "dismiss", label: "Take it off the page", does: "Changes nothing.", run: () => dismissClosedItem(item, hooks), local: true }],
     };
   }
   const acts = requestHasActs(request);
   const answers = Array.isArray(request.answers) ? request.answers : [];
-  const why = [askedWords(item, request), request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
+  const untrustedSummary = ["act_request", "agent_request", "plugin_request"].includes(request.gate);
+  const heading = !acts && !untrustedSummary && typeof request.summary === "string" ? request.summary.trim() : "";
+  const why = [acts || heading ? null : askedWords(item, request), request.human_action && `Do this: ${request.human_action}`].filter(Boolean).map((text) => [text]);
   if (request.derived_answers?.state === "unavailable") {
     why.push([`Some answers could not be checked: ${request.derived_answers.reason || "the evidence is not available"}`]);
   }
   // An answer Orbit has just refused stays on the card, switched off.
   const off = refused?.answer != null && !refused.lost ? String(refused.answer) : null;
-  const choices = answers.map((answer) => (String(answer.id) === off || answerIsRefused(answer) ? {
-    id: String(answer.id),
-    label: (acts && actWords(answers, answer).label) || answer.label || String(answer.id),
-    does: String(answer.id) === off ? "Not possible now." : "Not possible now. “See exactly what would run” says why.",
-    disabled: true,
-  } : {
-    id: String(answer.id),
-    label: answer.label || String(answer.id),
-    does: answer.consequence || "",
-    ...(acts ? actWords(answers, answer) : {}),
-    undo: answer.undo || UNSTATED,
-    recommended: recommendationOf(request, answer),
-    refusal,
-    busy,
-    run: () => submitDecisionAnswer(item, request, String(answer.id), "", hooks),
-    done: `${item.refs.task_id || request.id}: “${(acts && actWords(answers, answer).label) || answer.label || answer.id}”.`,
-  }));
+  const itemAnswers = Array.isArray(item.answers) ? item.answers : [];
+  const choices = answers.map((answer) => {
+    const id = String(answer.id);
+    if (id === off || answerIsRefused(answer)) {
+      return {
+        id,
+        label: (acts && actWords(request, answer).label) || answer.label || id,
+        does: id === off ? "Not possible now." : "Not possible now. The exact call says why.",
+        disabled: true,
+      };
+    }
+    const listedAnswer = itemAnswers.find((entry) => String(entry?.id) === id);
+    const noChange = listedAnswer?.changes === false
+      || ((id === "leave" || id === "dismiss") && !answer.option && !(Array.isArray(answer.acts) && answer.acts.length));
+    const undo = answer.undo || UNSTATED;
+    return {
+      id,
+      label: answer.label || id,
+      does: answer.consequence || "",
+      ...(acts ? actWords(request, answer) : {}),
+      undo,
+      hideUndo: noChange && Boolean(answer.consequence) && undo.state === "yes",
+      recommended: recommendationOf(request, answer),
+      refusal,
+      busy,
+      run: () => submitDecisionAnswer(item, request, id, "", hooks),
+      done: `${item.refs.task_id || request.id}: “${(acts && actWords(request, answer).label) || answer.label || id}”.`,
+    };
+  });
   // A stopped task Orbit asks about can also begin anew. Leaving it comes last.
   if (request.gate === "block_triage" && request.raised_by === "final_recovery") {
     const last = choices.findIndex((choice) => choice.id === "dismiss");
@@ -186,11 +184,18 @@ function decisionCard(item, hooks) {
   const refusedAnswer = off && answers.find((answer) => String(answer.id) === off);
   choices.sort((left, right) => Number(Boolean(right.recommended)) - Number(Boolean(left.recommended)));
   return {
+    heading,
+    ownHeading: acts,
     why,
     choices,
-    before: [buildDecisionResumeHint(request), acts ? accountNode(request) : null],
-    refused: refusedAnswer ? { ...refused, label: (acts && actWords(answers, refusedAnswer).label) || refusedAnswer.label } : refused,
-    note: unmarkedNote(request),
+    actChoices: acts,
+    before: [buildDecisionResumeHint(request), acts ? buildActAccount(request, {
+      linkTask: (link, id) => bindItemNavLink(link, `#tasks?open=${encodeURIComponent(id)}`, item),
+    }) : null],
+    refused: refusedAnswer
+      ? { ...refused, label: (acts && actWords(request, refusedAnswer).label) || refusedAnswer.label }
+      : refused,
+    note: acts ? "" : unmarkedNote(request),
   };
 }
 
@@ -289,13 +294,14 @@ function doesNode(choice) {
   const { recommended } = choice;
   const parts = Array.isArray(choice.does) ? choice.does : [choice.does];
   const checked = recommended?.checkedAt ? ` Checked at ${clockText(recommended.checkedAt)}.` : "";
+  const showUndo = !choice.compact && !choice.hideUndo && Boolean(choice.undo);
   return el("p", { class: "for-you-does" }, [
     recommended
       ? el("span", { class: "for-you-recommended" }, [el("b", { text: "Recommended:" }), ` ${recommended.reason}${checked}`])
       : null,
-    ...parts,
-    choice.undo ? " " : null,
-    finalWords(choice.undo),
+    ...(choice.compact ? [] : parts),
+    showUndo ? " " : null,
+    showUndo ? finalWords(choice.undo) : null,
   ].filter(Boolean));
 }
 
@@ -314,14 +320,24 @@ async function answer(item, choice, words, hooks) {
     result = await choice.run(words);
   } catch (error) {
     failed = true;
-    refusals.set(item.id, { text: refusalText(error), lost: error?.unconfirmed === true });
+    const status = closedAnswerStatus(error);
+    refusals.set(item.id, {
+      text: status || refusalText(error),
+      neutral: Boolean(status),
+      lost: error?.unconfirmed === true,
+    });
   }
   sending.delete(item.id);
   if (!visit.isCurrent()) return;
   // The pressed button is switched off now, and would take the focus with it.
   if (failed || result?.refused === true) hooks.redrawDetail({ focus: ".for-you-card" });
   else if (choice.local || result?.applied === false) hooks.redrawDetail();
-  else hooks.answered(item, typeof choice.done === "function" ? choice.done(result) : choice.done, choice.takeBack);
+  else {
+    const done = typeof choice.done === "function" ? choice.done(result) : choice.done;
+    const rows = result?.request?.resolution?.act_apply?.rows;
+    const failedCall = Array.isArray(rows) && rows.some((row) => row.state === "failed" || row.state === "unknown");
+    hooks.answered(item, done, choice.takeBack, failedCall ? actOutcomeNotice(result.request) : null);
+  }
 }
 
 function askNode(item, choice, hooks) {
@@ -361,8 +377,9 @@ function choiceNode(item, choice, hooks) {
       ? el("a", { class: "delivery-button", href: choice.href, target: "_blank", rel: "noopener noreferrer", text: choice.label })
       : el("span", { text: choice.label });
   } else if (!control) {
-    const asks = Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
-    control = button(`${choice.label}${choice.more || ""}`, choice.recommended ? "go" : "", () => {
+    const asks = choice.confirmAction || Boolean(choice.ask) || (choice.undo && choice.undo.state !== "yes");
+    const tone = choice.recommended ? "go" : choice.confirmAction ? "act-approval" : "";
+    control = button(`${choice.label}${choice.more || ""}`, tone, () => {
       if (!asks) {
         void answer(item, choice, "", hooks);
         return;
@@ -372,13 +389,14 @@ function choiceNode(item, choice, hooks) {
       hooks.redrawDetail({ focus: choice.ask ? ".for-you-ask textarea" : ".for-you-ask button:last-child" });
     }, { description: choice.refusal || null, disabled: Boolean(choice.disabled || choice.refusal || choice.busy) || sending.has(item.id) });
   }
-  return el("li", { class: "for-you-choice" }, [control, doesNode(choice)]);
+  return el("li", { class: "for-you-choice" }, [control, choice.compact && !choice.recommended ? null : doesNode(choice)]);
 }
 
 /// `lost` is an answer that was sent and got no reply: what it did is not known.
 /// A long reason is written for a terminal, with paths and commands, and folds.
-function refusalNode({ text, lost, label }, key) {
-  if (lost) return el("div", { class: "for-you-told bad", role: "alert" }, [el("p", { text })]);
+function refusalNode({ text, lost, neutral, unconfirmed, label }, key) {
+  if (neutral) return el("div", { class: "for-you-told neutral", role: "status" }, [el("p", { text })]);
+  if (lost || unconfirmed) return el("div", { class: "for-you-told bad", role: "alert" }, [el("p", { text })]);
   const reason = asSentence(text.replace(/^Refused( \([^)]*\))?: /, "").replace(/ Nothing was changed\./, ""));
   const head = el("b", { text: label ? `“${label}” was refused. Nothing changed.` : "Nothing changed." });
   return el("div", { class: "for-you-told bad", role: "alert" }, reason.length > LONG_REASON
@@ -389,11 +407,13 @@ function refusalNode({ text, lost, label }, key) {
 /// What a card says and offers for one item: the reason, the answers, and what
 /// Orbit could not check. `action` is the item's one action where it has no
 /// answers of its own.
-export function cardBody(item, action, hooks) {
+export function cardBody(item, action, hooks, { heading = "" } = {}) {
   const content = contentOf(item, action, hooks);
   const refused = refusals.get(item.id) || content.refused;
   const readOnly = content.choices.find((choice) => choice.refusal)?.refusal;
+  const title = content.ownHeading ? "" : (content.heading || heading);
   return [
+    title ? el("h3", { class: "for-you-detail-title", text: title }) : null,
     ...(content.why || []).filter((parts) => parts.some(Boolean)).map((parts) => el("p", { class: "for-you-why" }, parts)),
     content.pending ? el("p", { class: "for-you-why for-you-pending", role: "status", text: content.pending }) : null,
     refused ? refusalNode(refused, `refusal ${item.id}`) : null,
@@ -401,7 +421,10 @@ export function cardBody(item, action, hooks) {
     readOnly ? answerReadOnlyNote(readOnly) : null,
     content.reread ? el("div", { class: "for-you-ask-acts" }, [button("Read it again", "", content.reread)]) : null,
     content.choices.length
-      ? el("ul", { class: "for-you-choices", role: "list" }, content.choices.map((choice) => choiceNode(item, choice, hooks)))
+      ? el("ul", {
+        class: content.actChoices ? "for-you-choices for-you-act-choices" : "for-you-choices",
+        role: "list",
+      }, content.choices.map((choice) => choiceNode(item, choice, hooks)))
       : null,
     content.note ? el("p", { class: "for-you-why", text: content.note }) : null,
   ].filter(Boolean);

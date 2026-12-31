@@ -413,6 +413,7 @@ fn a_brokered_attach_reads_only_a_singly_linked_source() {
                 name: "test".into(),
                 read: vec![],
                 modify: vec![],
+                skip_rustdoc_env_pages: false,
             },
             proc_allowed_programs: vec![],
             proc_disallowed_programs: None,

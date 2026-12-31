@@ -197,6 +197,10 @@ impl CallerRules {
                 } else {
                     format!("{worktree}/{body}")
                 };
+                // The explicit plugin boundary intentionally ignores
+                // `ResolvedFsProfile::skip_rustdoc_env_pages` and keeps the
+                // broad `**/*.env.*` deny so its Linux Landlock projection
+                // matches its macOS projection.
                 let matcher = orbit_types::policy::compile_glob_regex(&pattern).map_err(|error| {
                     OrbitError::PolicyDenied(format!(
                         "the calling agent's filesystem rule `{rule}` is not a valid glob: {error}"

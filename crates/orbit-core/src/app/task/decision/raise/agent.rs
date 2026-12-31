@@ -6,7 +6,7 @@ use orbit_types::task::{
     AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DecisionBinding, DecisionGate,
     DecisionRequest, DecisionRequestState, ORBIT_REQUEST_MECHANISM, Task, TaskComplexity,
     TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation, TaskRelationType, TaskStatus,
-    TaskType, agent_decision_answers, agent_decision_options_in_answer_order,
+    TaskType, agent_decision_answers, agent_decision_options_in_answer_order, decision_answer_line,
     decision_requests_from_history, normalize_agent_decision_topic,
 };
 
@@ -193,6 +193,7 @@ impl DecisionRaiseInput<'_> {
                     .into(),
             ));
         }
+        let filer = decision_answer_line(&params.filer, "filer").map_err(|e| invalid(&e))?;
         let mcp_session = params
             .mcp_session
             .as_deref()

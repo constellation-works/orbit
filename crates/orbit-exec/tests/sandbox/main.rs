@@ -32,6 +32,7 @@ mod macos_sandbox;
 mod macos_spawn;
 mod path_identity;
 mod script_sandbox;
+mod stock_dotenv;
 mod supervised_capture;
 #[cfg(target_os = "linux")]
 mod worker_deferral;

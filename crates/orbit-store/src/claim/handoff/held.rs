@@ -29,9 +29,19 @@ impl TaskCoordination {
         &self,
         prior: &HandoffAuthorization,
     ) -> Result<Option<orbit_types::workflow::CompletionHold>, OrbitError> {
+        self.boundary
+            .enter_ordinary(|| self.observe_approved_completion_hold(prior))
+    }
+
+    /// [`Self::approved_completion_hold`] without entering the commit boundary,
+    /// so it never recovers a pending commit. For reports that write nothing.
+    pub fn observe_approved_completion_hold(
+        &self,
+        prior: &HandoffAuthorization,
+    ) -> Result<Option<orbit_types::workflow::CompletionHold>, OrbitError> {
         let Some(raw) = self
             .boundary
-            .coordination_row(HELD_APPROVAL, &prior.handoff_id)?
+            .task_coordination_row(HELD_APPROVAL, &prior.handoff_id)?
         else {
             return Ok(None);
         };

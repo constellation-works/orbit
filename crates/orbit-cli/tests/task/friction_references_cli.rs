@@ -284,3 +284,105 @@ fn friction_references_resolve_one_report_through_every_address() {
         "triaged"
     );
 }
+
+#[test]
+fn friction_updates_and_resolves_legacy_partition_workspace() {
+    let mut fixture = Fixture::new();
+    fixture.root = PathBuf::new();
+    fixture
+        .command(&[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "friction-legacy",
+            "--task-prefix",
+            "FL",
+        ])
+        .assert()
+        .success();
+    let source_repo = fixture.repo.clone();
+    fixture
+        .command(&["workspace", "init", "--name", "refs-source"])
+        .assert()
+        .success();
+    let target_repo = fixture._temp.path().join("legacy-target-repo");
+    git_repo::init(&target_repo);
+    fixture
+        .command(&["workspace", "init", "--name", "refs-target"])
+        .current_dir(&target_repo)
+        .assert()
+        .success();
+    let source = source_repo.to_str().unwrap();
+    let target = target_repo.to_str().unwrap();
+
+    // Seed a custom tag only in the target workspace's taxonomy so a fallback
+    // to the caller's taxonomy fails tag validation.
+    let target_frictions = target_repo.join(".orbit").join("frictions");
+    std::fs::create_dir_all(&target_frictions).unwrap();
+    std::fs::write(
+        target_frictions.join("tags.yaml"),
+        "legacy-owner-tag: Tag owned only by the legacy target workspace\n",
+    )
+    .unwrap();
+    let report = add(&fixture, target, "Legacy partition report");
+    let monthly = report["id"].as_str().unwrap().to_string();
+    let canonical = report["canonical_id"].as_str().unwrap().to_string();
+    let partition_id = report["workspace_id"].as_str().unwrap().to_string();
+
+    // Model a legacy checkout whose catalog logical ID differs from its
+    // persisted config.yaml partition ID.
+    let registry_path = fixture.home.join(".orbit").join("workspaces.json");
+    let mut registry: Value =
+        serde_json::from_str(&std::fs::read_to_string(&registry_path).unwrap()).unwrap();
+    const LOGICAL_ID: &str = "ws_legacy_catalog";
+    for workspace in registry["workspaces"].as_array_mut().unwrap() {
+        if workspace["id"] == partition_id.as_str() {
+            workspace["id"] = Value::String(LOGICAL_ID.to_string());
+        }
+    }
+    for checkout in registry["checkouts"].as_array_mut().unwrap() {
+        if checkout["workspace_id"] == partition_id.as_str() {
+            checkout["workspace_id"] = Value::String(LOGICAL_ID.to_string());
+        }
+    }
+    std::fs::write(
+        &registry_path,
+        serde_json::to_string_pretty(&registry).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(partition_id, LOGICAL_ID);
+
+    // Cross-workspace update by canonical ID authorizes against the owning
+    // workspace and loads its tag taxonomy instead of rejecting it as
+    // unregistered.
+    let updated = fixture.json(&[
+        "--workspace",
+        source,
+        "friction",
+        "update",
+        &canonical,
+        "--status",
+        "triaged",
+        "--tag",
+        "legacy-owner-tag",
+        "--json",
+    ]);
+    assert_eq!(updated["status"], "triaged");
+    assert_eq!(updated["workspace_id"], partition_id.as_str());
+    assert_eq!(updated["tags"], serde_json::json!(["legacy-owner-tag"]));
+
+    // Cross-workspace resolve through the stored partition ID also finds the
+    // owning workspace.
+    let qualified = format!("{partition_id}:{monthly}");
+    let resolved = fixture.json(&[
+        "--workspace",
+        source,
+        "friction",
+        "resolve",
+        &qualified,
+        "--json",
+    ]);
+    assert_eq!(resolved["status"], "resolved");
+    assert_eq!(resolved["canonical_id"], canonical.as_str());
+    assert_eq!(status(&fixture, target, &monthly), "resolved");
+}

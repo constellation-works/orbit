@@ -12,6 +12,7 @@ fn macos_sandbox() -> ResolvedSandbox {
             name: "test-profile".to_string(),
             read: vec!["**".to_string()],
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         },
         workspace_write_scope: None,
         allow_fallback: false,

@@ -1,4 +1,4 @@
-import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, findRegisteredHostByMachineId, hostWriteRefusal, writeFailureText } from './common.js';
+import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHostByMachineId, findRegisteredHostByName, hostApiPrefix, hostScope, registeredHostToken, selectedHostName, hostWriteRefusal, writeFailureText } from './common.js';
 import { drainCrewNote, drainPilotNote, drainTaskPilotOffNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
 import { autoDrainForecast, captureBacklogForecastFocus, placeBacklogForecast, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
@@ -54,8 +54,19 @@ function retireFailedDrainReadiness() {
   for (const button of $("auto-drain-body")?.querySelectorAll("button") || []) button.disabled = true;
 }
 
+// Card hosts are registered names (the fleet rows' key), and a name can also be
+// another host's machine ID, so a row is found by exact name and addressed with
+// `hostApiPrefix`, `hostScope` or `registeredHostToken`. `local` is the serving
+// host's empty card key.
+function drainHostKey(hostName) {
+  return findRegisteredHostByName(hostName)?.local ? "" : hostName;
+}
+function drainHostApiPrefix(hostName) {
+  return hostApiPrefix(findRegisteredHostByName(hostName) || { name: hostName });
+}
+
 function aggregateDrainScope(workspace, hostName, connection, generation, checkoutUnavailable, mode = "aggregate") {
-  const host = findRegisteredHost(hostName)?.local ? "" : hostName;
+  const host = drainHostKey(hostName);
   const revision = getWorkspaceRevision();
   const refusal = hostWriteRefusal(host, connection?.forward_writes) || (checkoutUnavailable ? PULL_OWNER_UNAVAILABLE : "");
   return {
@@ -68,7 +79,7 @@ function aggregateDrainScope(workspace, hostName, connection, generation, checko
       return isAggregateView() && aggregateDrainWorkspace === workspace.id && aggregateDrainHost === hostName;
     },
     writeRefusal: () => refusal,
-    path: path => `${host ? `/api/on/${encodeURIComponent(host)}` : "/api"}/${path.slice("/api/".length)}?workspace=${encodeURIComponent(workspace.id)}`,
+    path: path => `${host ? drainHostApiPrefix(hostName) : "/api"}/${path.slice("/api/".length)}?workspace=${encodeURIComponent(workspace.id)}`,
   };
 }
 // The card's chosen workspace and host survive a reload like the dock's other
@@ -120,7 +131,7 @@ function chooseBoardHost(workspaceId, host) {
 }
 // The host this board already addresses. The serving host has no rail host.
 function boardHostName() {
-  return getHost() || getServingHost()?.name || "";
+  return selectedHostName();
 }
 // The selected host's owned workspaces, in picker order (alphabetical by the
 // name shown). All workspaces is the whole aggregate board, so the Tasks chip
@@ -336,13 +347,13 @@ function onDrainTargetChanged({ workspaceId, host }, role) {
   fetchAndRenderAutoDrain().catch(error => console.error(error));
 }
 function drainReadinessPath(hostName, workspaceId, detailTaskId) {
-  const host = hostName ? (findRegisteredHost(hostName)?.local ? "" : hostName) : getHost() || "";
+  const host = hostName ? drainHostKey(hostName) : getHost() || "";
   const concurrency = autoDrainConcurrencyValue(host);
   const params = new URLSearchParams();
   if (workspaceId) params.set("workspace", workspaceId);
   if (concurrency) params.set("concurrency", concurrency);
   if (detailTaskId) params.set("also_task", detailTaskId);
-  const path = hostName ? `/api/on/${encodeURIComponent(hostName)}/workflows/auto/readiness` : "/api/workflows/auto/readiness";
+  const path = hostName ? `${drainHostApiPrefix(hostName)}/workflows/auto/readiness` : "/api/workflows/auto/readiness";
   return `${path}${params.size ? `?${params}` : ""}`;
 }
 
@@ -357,8 +368,9 @@ async function loadScopedDrainReadiness({ fleet, workspace, hostName, generation
   let checkoutUnavailable = !row || row.pending;
   const unavailable = () => ({ capacity: { drain_phase: "idle" }, replica: true,
     start_options: { checkout: "replica", workspace_id: workspace.id, pull_refusal: PULL_OWNER_UNAVAILABLE } });
+  const hostRow = findRegisteredHostByName(hostName);
   const [connection, readiness] = await Promise.all([
-    findRegisteredHost(hostName)?.local ? null : fetchJson(`/api/hosts/${encodeURIComponent(hostName)}/connection`),
+    hostRow?.local ? null : fetchJson(`/api/hosts/${encodeURIComponent(hostRow ? registeredHostToken(hostRow) : hostName)}/connection`),
     checkoutUnavailable ? unavailable() : fetchJson(drainReadinessPath(hostName, workspace.id))
       .catch(error => {
         // Only a replica reads as an unavailable owner; an owner whose
@@ -732,12 +744,13 @@ function retargetDrainLinks(body, scope) {
   const hostName = scope?.hostName;
   const workspaceId = scope?.workspace?.id;
   if (!hostName || !workspaceId) return;
+  const linkHost = hostScope(findRegisteredHostByName(hostName)) ?? hostName;
   for (const anchor of body.querySelectorAll("a[href]")) {
     // The backlog forecast line keeps its own (rail) scope; see placeBacklogForecast.
     if (anchor.dataset.drainScope === "rail") continue;
     const url = new URL(anchor.href, window.location.href);
     if (url.origin !== window.location.origin) continue;
-    url.searchParams.set("host", hostName);
+    url.searchParams.set("host", linkHost);
     url.searchParams.set("workspace", workspaceId);
     url.searchParams.delete("workspaces");
     anchor.href = url.href;

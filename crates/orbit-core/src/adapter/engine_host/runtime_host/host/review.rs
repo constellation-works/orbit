@@ -296,7 +296,30 @@ impl ReviewGate for EngineHost<'_> {
             handoff_id,
             plan,
             now_ms,
+            false,
         )
+    }
+
+    fn claim_ci_rerun_second_send(
+        &self,
+        task_ids: &[String],
+        handoff_id: Option<&str>,
+        plan: &orbit_types::workflow::CiRerunPlan,
+        now_ms: u64,
+    ) -> Result<bool, OrbitError> {
+        self.ensure_bound_run_not_terminal()?;
+        Ok(matches!(
+            admit_ci_rerun(
+                self.runtime,
+                self.bound_run_id(),
+                task_ids,
+                handoff_id,
+                plan,
+                now_ms,
+                true
+            )?,
+            orbit_types::workflow::CiRerunAdmission::Reserved
+        ))
     }
 
     fn admit_pr_infrastructure(

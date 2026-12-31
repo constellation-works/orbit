@@ -8,7 +8,7 @@
 import { captureWorkspaceVisit, el, refusalText, requestJson } from './common.js';
 import { bindItemNavLink, itemEndpoint, linkHostFor } from './attention-actions.js';
 import { answerReadOnlyNote } from './decision-act.js';
-import { plural } from './for-you-words.js';
+import { closedAnswerStatus, plural } from './for-you-words.js';
 
 // Matches `MAX_LISTED_TASKS` on `POST /api/tasks/answer`.
 const MAX_LISTED_TASKS = 100;
@@ -89,13 +89,16 @@ async function start(items, visit) {
         for (const item of chunk) {
           const result = byId.get(item.refs.task_id);
           if (result?.done) started.push(item);
-          else refused.push({ item, reason: reasonWords(result?.reason || "Orbit gave no answer for it.", item.refs.task_id) });
+          else {
+            const reason = reasonWords(result?.reason || "Orbit gave no answer for it.", item.refs.task_id);
+            refused.push({ item, reason, status: closedAnswerStatus(reason) });
+          }
         }
       } catch (error) {
         if (!visit.isCurrent() || error?.code === "stale_workspace_visit") {
           return { started, refused };
         }
-        for (const item of chunk) refused.push({ item, reason: refusalText(error) });
+        for (const item of chunk) refused.push({ item, reason: refusalText(error), status: closedAnswerStatus(error) });
       }
     }
   }

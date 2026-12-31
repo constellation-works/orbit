@@ -2302,6 +2302,71 @@ fn pr_open_quota_refusal_holds_repo_view_and_pr_create_and_resumes_cleanly() {
                     "{message}"
                 );
             });
+
+            // A pre-upgrade quota record on disk (active `held_until` without
+            // `held_by_cooldown`) still throttles `gh repo view` locally, but
+            // must not surface as a confirmed `pr_open` quota hold.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = fx_host(row);
+                seed_recovery(&host, &fx);
+                configure_screenshots(&host);
+                let store = GithubQuotaStore::new(fx.forge.join("legacy-unknown-provenance"));
+                let account = github_quota::inherited_account_key(&orbit_common::Env::capture());
+                std::fs::create_dir_all(store.directory()).unwrap();
+                std::fs::write(
+                    store.directory().join(format!("{account}.json")),
+                    json!({
+                        "refresh_claimed_at": now,
+                        "refreshed_at": now,
+                        "resources": {
+                            "graphql": {
+                                "held_until": reset,
+                                "window_ends_at": reset,
+                                "window_exhausted": true
+                            }
+                        }
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                let job = build_job(fx.open_input(&fx.candidate, &fx.base_sha));
+                let audit = tempfile::tempdir().unwrap();
+                let (writer, _, _) = build_writer_and_sinks(audit.path(), RUN_ID);
+                let result =
+                    github_quota::with_scoped_guard(store, GithubQuotaPolicy::default(), || {
+                        execute_job_with_resume(
+                            &job,
+                            json!({"task_ids": [TASK_ID], "workspace_path": fx.repo}),
+                            RUN_ID,
+                            writer.clone(),
+                            &host,
+                            None,
+                        )
+                    });
+                assert!(
+                    !matches!(
+                        &result,
+                        Err(DispatchError::DeliveryRefused { .. })
+                            | Err(DispatchError::PrOpenGraphqlQuota { .. })
+                    ),
+                    "legacy hold without provenance must not admit a timed pr_open hold: {result:?}"
+                );
+                let error = result
+                    .expect_err("legacy hold must still refuse pr_open")
+                    .to_string();
+                assert!(error.contains("refused locally"), "{error}");
+                assert!(
+                    !fx.forge_calls().iter().any(|call| call == "repo view"),
+                    "legacy hold must still throttle locally without calling gh repo view: {:?}",
+                    fx.forge_calls()
+                );
+                let events = writer.events_snapshot().expect("audit events");
+                assert!(events.iter().any(|event| matches!(
+                    &event.kind,
+                    V2AuditEventKind::StepFinished { step_id, outcome, .. }
+                        if step_id == "pr_open" && outcome == "error"
+                )));
+            });
         },
     );
 }

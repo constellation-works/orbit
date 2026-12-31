@@ -87,6 +87,7 @@ fn metadata_aliases_and_invalid_pointers_fail_closed() {
             name: "test".to_string(),
             read: Vec::new(),
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         };
         assert!(
             append_git_denies(&workspace, &mut profile).is_err(),
@@ -178,6 +179,7 @@ fn git_scan_revalidation_denies_unsafe_replacements() {
             name: "test".to_string(),
             read: Vec::new(),
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         };
         let error = append_git_denies(&workspace, &mut profile).unwrap_err();
         assert!(
@@ -211,6 +213,7 @@ fn git_scan_survives_worker_spawn_failure_with_the_same_refusals() {
             name: "test".to_string(),
             read: Vec::new(),
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         };
         append_git_denies(&workspace, &mut profile)
     };
@@ -256,6 +259,7 @@ fn symlinked_metadata_pointer_targets_fail_closed() {
         name: "test".to_string(),
         read: Vec::new(),
         modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
     };
 
     for (case, target) in [
@@ -402,6 +406,7 @@ fn git_scan_tracks_link_count_growth_between_object_names() {
         name: "fixture".into(),
         read: Vec::new(),
         modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
     };
     assert!(matches!(
         append_git_denies(&checkout, &mut profile),

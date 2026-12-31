@@ -1,6 +1,6 @@
 use cw_sandbox::rule::{Glob, Matches, expand_each};
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
+use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope, render_glob_path};
 use std::collections::BTreeSet;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -129,7 +129,11 @@ pub(super) fn is_exact_or_subtree(rule: &str) -> bool {
     !body.contains(['*', '?'])
 }
 
-pub(super) fn overlaps_writable_root(rule: &str, roots: &[PathBuf]) -> bool {
+pub(super) fn overlaps_writable_root(
+    profile: &ResolvedFsProfile,
+    rule: &str,
+    roots: &[PathBuf],
+) -> bool {
     let prefix = static_prefix(rule);
     roots.iter().any(|root| {
         if !(root.starts_with(&prefix) || prefix.starts_with(root)) {
@@ -155,7 +159,10 @@ pub(super) fn overlaps_writable_root(rule: &str, roots: &[PathBuf]) -> bool {
                     return true;
                 }
             }
-            return Glob::new(rule).map_or(true, |glob| glob.matches(root));
+            let rendered = render_glob_path(root);
+            return Glob::new(rule).map_or(true, |glob| {
+                glob.matches(root) && profile.deny_rule_matches_path(rule, &rendered, false)
+            });
         }
         true
     })
@@ -211,9 +218,37 @@ fn deny_has_nested_reallow(modify: &[String], deny_index: usize) -> bool {
 /// post-run guard need them before and after every sandboxed invocation; a
 /// walk per rule would traverse the whole workspace a dozen times per step.
 pub(super) fn expand_each_rule<'a>(
-    rules: impl IntoIterator<Item = &'a str>,
+    profile: &ResolvedFsProfile,
+    rules: impl IntoIterator<Item = (&'a str, bool)>,
 ) -> Result<Matches<'a>, OrbitError> {
-    expand_each(rules).map_err(expansion_error)
+    let rules: Vec<_> = rules.into_iter().collect();
+    let mut expanded = expand_each(rules.iter().map(|(body, _)| *body)).map_err(expansion_error)?;
+    for (body, negated) in rules {
+        if !negated || !profile.rule_skips_rustdoc_env_pages(body) {
+            continue;
+        }
+        if let Some(matches) = expanded.get_mut(body) {
+            matches.retain(|entry| {
+                let plain_file = entry.entry.symlink_metadata().is_ok_and(|metadata| {
+                    #[cfg(unix)]
+                    {
+                        metadata.is_file() && metadata.nlink() == 1
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        metadata.is_file()
+                    }
+                });
+                // A link, directory, or hardlinked file keeps its target
+                // protected. The rustdoc exemption covers only a plain regular
+                // file matching one of the exact listed basenames.
+                entry.target.resolved() != Some(entry.entry.as_path())
+                    || !plain_file
+                    || profile.deny_rule_matches_path(body, &render_glob_path(&entry.entry), false)
+            });
+        }
+    }
+    Ok(expanded)
 }
 
 fn static_prefix(rule: &str) -> PathBuf {

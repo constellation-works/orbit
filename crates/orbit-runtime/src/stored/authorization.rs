@@ -182,6 +182,11 @@ impl Stored {
                 if let Some(id) = dispatch_id {
                     fields.insert("dispatch_execution_id".into(), id.into());
                 }
+                // A standalone denial uses its row's execution id even if
+                // its trace is shared. Unmarked rows retain legacy counting.
+                if status == AuditEventStatus::Denied {
+                    fields.insert("denial_correlation_version".into(), 1.into());
+                }
                 (!fields.is_empty()).then(|| serde_json::Value::Object(fields).to_string())
             },
             error_message,

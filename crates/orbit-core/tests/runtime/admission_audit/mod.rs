@@ -51,6 +51,7 @@ mod run_failure;
 mod run_support;
 #[cfg(target_os = "macos")]
 mod sandbox_git_metadata;
+mod sandbox_policy;
 mod sandbox_resolve;
 mod secret_store;
 mod store_support;
