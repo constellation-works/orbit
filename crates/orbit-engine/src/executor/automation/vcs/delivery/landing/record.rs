@@ -312,9 +312,11 @@ pub(super) fn record_stop<H: ReviewGate + ?Sized>(
 /// before anything merges or lands, leaving the task in review for a
 /// person. Returns the typed [`DeliveryRefusal::CompletionHeld`]
 /// error that holds the run, or `None` when the landing may proceed.
-/// Callers that first observe the candidate already merged or contained
-/// settle that fact instead and never reach this gate: a merge that
-/// already happened cannot be held.
+/// Callers that first observe the candidate already contained do not reach
+/// this gate; they ask [`delivered_elsewhere_hold`] first, which applies
+/// the standing holds and then these rules before completing a delivery
+/// the landing did not make, so an already-contained candidate can still
+/// be held.
 pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     context: &LandingPass,

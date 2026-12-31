@@ -173,6 +173,8 @@ The owner verifies the delivered version, pull request and target branch. It clo
 
 Every merge Orbit sends still meets its original hold, decision, review and check gates. The rule above applies once the owner has proved the merge. Historical deliveries identified only by branch or author keep their earlier settlement behavior.
 
+**An operator-approved stopped handoff.** The operator's approval of a stopped handoff accepts the readable shortfall it reported: neither a recorded completion hold nor a matching rule then keeps that handoff from settling on its verified merge, and no `merged_past_hold` is recorded for it. The criteria still owed go to the follow-up the close files. An open operator decision still keeps an approved handoff open, even when its report owes nothing, until the decision is answered.
+
 **What the linked route asks.** A link the operator makes themself, in their own name, names a
 head and is their approval of it, written before or after the merge. So it answers a matching
 rule. It does not answer a recorded hold or an open decision. A link an agent writes answers none

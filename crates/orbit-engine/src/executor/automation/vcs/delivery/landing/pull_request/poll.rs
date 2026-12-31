@@ -450,9 +450,12 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     /// [ORB-23365] Decide a completion hold before any recovery write or
-    /// merge request. An already-merged pull request is settled as the fact
-    /// it is; it cannot be held after the fact. The candidate's objects reach
-    /// this checkout by fetching its source branch, best effort: a diff that
+    /// merge request. An already-merged pull request skips this gate: its
+    /// merge is a fact, recorded past any standing hold at settlement,
+    /// while an open operator decision still stops completion of a
+    /// delivery merged elsewhere (`delivered_elsewhere_decision_stop`). The
+    /// candidate's objects reach this checkout by fetching its source branch,
+    /// best effort: a diff that
     /// still cannot be read holds under a `paths` rule rather than landing
     /// unchecked, as in `pr_complete`.
     fn decide_completion_hold(&mut self, state: &PrMergeState) -> Result<(), OrbitError> {

@@ -794,9 +794,12 @@ delivery. Until you link yours, `orbit task settle-merged` refuses with
 
 By default, only an operator can link a pull request. Run the command
 yourself, or use an MCP session the operator started with operator authority
-that identifies its agent. Managed runs, follower workers, routines, plugin
-backends, automation, unattributed callers, and — by default — agent sessions
-are refused.
+that identifies its agent. A link from that session is still an agent's link:
+it names its agent, approves no `completion.hold` rule, and never replaces the
+operator's own link of the same head. Only a link the operator writes themself,
+in their own name, answers a matching rule. Managed runs, follower workers,
+routines, plugin backends, automation, unattributed callers, and — by default —
+agent sessions are refused.
 
 When the operator turns on
 [`machine.delivery.agent_link`](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md#let-agent-sessions-link-pull-requests)
