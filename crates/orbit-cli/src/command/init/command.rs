@@ -30,7 +30,13 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                   linux-bwrap dispatch stays blocked until `orbit doctor providers` reports \
                   the sandbox ready. Fix the cause named in the warning, then retry with \
                   `orbit init --host-prerequisites-only`.",
-    after_long_help = "On Linux, sandbox preparation failures warn and initialization \
+    after_long_help = "--force resets shipped defaults (config outside [machine], skills, \
+                       activities, jobs, executors, and policies) atomically while preserving \
+                       bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and \
+                       [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a \
+                       staged swap (requires --confirm non-interactively, or typing WIPE on a \
+                       terminal).\n\n\
+                       On Linux, sandbox preparation failures warn and initialization \
                        continues. linux-bwrap dispatch stays blocked until `orbit doctor \
                        providers` reports the sandbox ready. Fix the cause named in the \
                        warning, then retry with `orbit init --host-prerequisites-only`.\n\n\
@@ -39,9 +45,17 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                        orbit-setup skill `references/linux-sandbox.md`."
 )]
 pub struct InitCommand {
-    /// Reset the global Orbit root (~/.orbit/) to shipped defaults first
+    /// Reset shipped defaults atomically; preserves operator state and identity
     #[arg(long)]
     pub force: bool,
+
+    /// Delete all state in ~/.orbit/ and re-initialize (needs --confirm)
+    #[arg(long)]
+    pub wipe_all: bool,
+
+    /// Confirm a destructive --wipe-all reset
+    #[arg(long)]
+    pub confirm: bool,
 
     /// Only prepare the Linux host; write no identity or Orbit state
     #[arg(long)]
@@ -102,12 +116,15 @@ impl InitCommand {
         if self.host_prerequisites_only {
             if root_override.is_some()
                 || self.force
+                || self.wipe_all
+                || self.confirm
                 || self.machine_name.is_some()
                 || self.task_prefix.is_some()
                 || self.human_name.is_some()
             {
                 return Err(OrbitError::InvalidInput(
-                    "--host-prerequisites-only cannot be combined with --root, --force, --machine-name, --task-prefix, or --human-name"
+                    "--host-prerequisites-only cannot be combined with --root, --force, \
+                     --wipe-all, --confirm, --machine-name, --task-prefix, or --human-name"
                         .to_string(),
                 ));
             }
@@ -115,22 +132,32 @@ impl InitCommand {
             eprintln!("Linux sandbox: {}", self.prepare_linux_host(env)?.reason);
             return Ok(CommandOutput::Silent);
         }
+        if self.confirm && !self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "--confirm requires --wipe-all".to_string(),
+            ));
+        }
+        let global_root_for_preflight = resolve_global_root(root_override, resolved)?;
+        if self.wipe_all && !self.confirm {
+            confirm_wipe_all(&global_root_for_preflight, self.non_interactive)?;
+        }
         // Reject a malformed or (non-interactively) missing --machine-name/
         // --task-prefix before anything is written: skills, activities, jobs,
         // executors, and config.toml all seed ahead of the machine identity,
         // so a late validation error left a half-initialized root behind
-        // [ORB-12112].
+        // [ORB-12112]. Only `--wipe-all` discards an existing identity;
+        // `--force` resets shipped defaults while preserving `[machine]`.
         reject_invalid_fresh_identity_inputs(
             root_override,
             resolved,
-            self.force,
+            self.wipe_all,
             self.non_interactive,
             self.machine_name.as_deref(),
             self.task_prefix.as_deref(),
         )?;
         human_crew::reject_unusable_human_name(
-            &resolve_global_root(root_override, resolved)?.join("config.toml"),
-            self.force,
+            &global_root_for_preflight.join("config.toml"),
+            self.force || self.wipe_all,
             self.non_interactive,
             self.human_name.as_deref(),
             env,
@@ -153,7 +180,7 @@ impl InitCommand {
         let config_seed = collect_config_seed_for_init(
             root_override,
             resolved,
-            self.force,
+            self.force || self.wipe_all,
             self.non_interactive,
             env,
         )?;
@@ -162,6 +189,7 @@ impl InitCommand {
             root_override,
             InitOptions {
                 force: self.force,
+                wipe_all: self.wipe_all,
                 refresh_defaults: true,
                 config_seed: Some(config_seed),
                 ..Default::default()
@@ -301,6 +329,36 @@ impl LinuxSandboxReadiness {
 struct ReportedInitPaths {
     skills_root: &'static str,
     config_path: &'static str,
+}
+
+fn confirm_wipe_all(global_root: &Path, non_interactive: bool) -> Result<(), OrbitError> {
+    if !global_root.exists() {
+        return Ok(());
+    }
+    if non_interactive || !sink::stdin_is_terminal() {
+        return Err(OrbitError::InvalidInput(format!(
+            "`--wipe-all` permanently deletes all state in '{}' (including bin/, tasks/, \
+             hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity). \
+             Re-run with `--wipe-all --confirm` to proceed non-interactively, or use `--force` \
+             to reset shipped defaults while preserving operator state.",
+            global_root.display()
+        )));
+    }
+    let prompt = format!(
+        "Type WIPE to permanently delete everything in '{}' (including bin/, tasks/, \
+         hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity): ",
+        global_root.display()
+    );
+    let stderr = sink::stderr();
+    let mut output = stderr.lock();
+    let answer =
+        prompt_stdin::read_trimmed_line(&prompt, &mut output).map_err(prompt_io_to_orbit)?;
+    if answer == "WIPE" {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(
+        "wipe aborted; nothing was modified".to_string(),
+    ))
 }
 
 fn resolve_global_root(

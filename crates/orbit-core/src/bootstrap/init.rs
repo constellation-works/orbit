@@ -26,6 +26,14 @@ use crate::runtime::resolve_global_root;
 use crate::unit::executor::seed_default_executors;
 use crate::unit::managed_asset::MANAGED_ASSET_MANIFEST_FILE;
 
+const GLOBAL_DEFAULT_DIRS: &[&str] = &[
+    "resources/activities",
+    "resources/jobs",
+    "resources/executors",
+    "resources/policies",
+    "skills",
+];
+
 #[derive(Debug, Clone)]
 pub struct InitResult {
     pub refreshed_skill_files: usize,
@@ -44,7 +52,16 @@ pub struct InitResult {
 
 #[derive(Debug, Clone, Default)]
 pub struct InitOptions {
+    /// Reset shipped global defaults (`config.toml` outside `[machine]`,
+    /// `skills/`, `resources/activities/`, `resources/jobs/`,
+    /// `resources/executors/`, and `resources/policies/`) atomically while
+    /// preserving `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`,
+    /// `orbit.db`, plugins, and `[machine]` identity.
     pub force: bool,
+    /// Destructively replace the entire global Orbit root atomically via a
+    /// staged sibling swap. Must be gated by explicit operator confirmation at
+    /// the CLI boundary.
+    pub wipe_all: bool,
     /// When true, always overwrite default skill files even if
     /// they already exist.  Explicit `orbit init` sets this; implicit
     /// bootstrap from other commands does not.
@@ -82,6 +99,18 @@ pub struct InitOptions {
     /// policy and config keys are written into the workspace config before its
     /// defaults are reconciled, so the policy governs this very seed.
     pub workspace_preset: Option<WorkspacePreset>,
+}
+
+struct SeededGlobalDefaults {
+    refreshed_skill_files: usize,
+    created_config: bool,
+    refreshed_default_activities: usize,
+    retired_default_activities: usize,
+    refreshed_default_jobs: usize,
+    retired_default_jobs: usize,
+    managed_asset_warnings: Vec<String>,
+    refreshed_default_executors: usize,
+    refreshed_default_policies: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -229,8 +258,11 @@ pub fn init_workspace_at_root(
     if let Some(global_root) = workspace_global_root.as_deref() {
         validate_roots(&[global_root])?;
     }
-    if options.force {
-        remove_path_if_exists(&orbit_root)?;
+    if options.global_only && options.wipe_all {
+        return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options);
+    }
+    if options.global_only && options.force && orbit_root.exists() {
+        return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
     }
     let claim = claim_root(&orbit_root);
     ignore_denied_implicit_bootstrap_write("product marker", &orbit_root, claim)?;
@@ -291,12 +323,13 @@ pub fn init_workspace_at_root(
             // Executors and the default policy do not overwrite on
             // `refresh_defaults`: overwriting would restore shipped sandbox
             // settings (wiping an operator `spec.sandbox: off`) or drop
-            // operator-added policy rules and profiles. Passing `options.force`
-            // keeps ordinary init on the policy merge path; `--force` still
-            // resets both by deleting the root first.
+            // operator-added policy rules and profiles. Ordinary init stays on
+            // the policy merge path; `--force` resets shipped defaults
+            // atomically without deleting operator state.
+            let overwrite_defaults = options.force || options.wipe_all;
             let refreshed_default_executors =
-                seed_default_executors(&executor_store, options.force)?;
-            let policy_reconciliation = seed_default_policies(&policy_store, options.force)?;
+                seed_default_executors(&executor_store, overwrite_defaults)?;
+            let policy_reconciliation = seed_default_policies(&policy_store, overwrite_defaults)?;
             let activity_reconciliation =
                 seed_default_activities(&layout.activities_dir, overwrite)?;
             let job_reconciliation = seed_default_jobs(&layout.jobs_dir, overwrite)?;
@@ -601,4 +634,489 @@ pub fn allocated_task_prefix(global_root: &Path) -> Result<Option<(String, u32)>
         return Ok(None);
     }
     TaskRegistryStore::open_read_only(&path)?.allocated_task_prefix()
+}
+
+/// Atomically reset only shipped defaults in an existing global Orbit root.
+///
+/// 1. Preflight writability of `orbit_root`, every replaced default tree, and
+///    readability/TOML validity of `config.toml` (extracting `[machine]`).
+/// 2. Seed all replacement defaults into a private staging directory under
+///    `orbit_root`, rendering skill paths against the live `orbit_root`.
+/// 3. Swap each default path with a backup directory, rolling back every
+///    completed rename in reverse order if any move fails.
+/// 4. Update the global-defaults stamp and client skill links only after the
+///    swap succeeds.
+fn reset_global_defaults_atomically(
+    env: &orbit_common::Env,
+    orbit_root: &Path,
+    init_target: &InitTarget,
+    options: &InitOptions,
+) -> Result<InitResult, OrbitError> {
+    let _ = env;
+    preflight_writable_dir(orbit_root, "global Orbit root")?;
+    let resources_dir = orbit_root.join("resources");
+    if resources_dir.exists() {
+        preflight_writable_dir(&resources_dir, "resources directory")?;
+    }
+    for rel in GLOBAL_DEFAULT_DIRS {
+        let target = orbit_root.join(rel);
+        if target.exists() {
+            preflight_writable_tree(&target)?;
+        }
+    }
+    let config_path = orbit_root.join("config.toml");
+    let preserved_machine = preflight_and_extract_machine_table(&config_path)?;
+
+    let stage_dir = create_private_tempdir_in(orbit_root, ".reset-stage-")?;
+    let backup_dir = create_private_tempdir_in(orbit_root, ".reset-backup-")?;
+    let seeded = seed_global_defaults_into(
+        stage_dir.path(),
+        orbit_root,
+        options.config_seed.as_ref(),
+        preserved_machine.as_deref(),
+        true,
+    )?;
+
+    let mut swap_paths: Vec<&str> = GLOBAL_DEFAULT_DIRS.to_vec();
+    swap_paths.push("config.toml");
+    ensure_parent_dirs_for_swap(orbit_root, &swap_paths)?;
+    swap_paths_with_rollback(orbit_root, stage_dir.path(), backup_dir.path(), &swap_paths)?;
+
+    let claim = claim_root(orbit_root);
+    ignore_denied_implicit_bootstrap_write("product marker", orbit_root, claim)?;
+    let stamp = record_global_defaults_reconciled(orbit_root);
+    ignore_denied_implicit_bootstrap_write("global defaults stamp", orbit_root, stamp)?;
+
+    let mut created_skills_symlink = false;
+    if options.link_global_skills {
+        let skill_ids = default_skill_ids();
+        let skills_root = global_skills_dir(orbit_root);
+        for skills_links_root in &init_target.skills_links_roots {
+            created_skills_symlink |=
+                ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
+        }
+    }
+
+    Ok(InitResult {
+        refreshed_skill_files: seeded.refreshed_skill_files,
+        created_skills_symlink,
+        created_config: seeded.created_config,
+        refreshed_default_activities: seeded.refreshed_default_activities,
+        retired_default_activities: seeded.retired_default_activities,
+        refreshed_default_jobs: seeded.refreshed_default_jobs,
+        retired_default_jobs: seeded.retired_default_jobs,
+        managed_asset_warnings: seeded.managed_asset_warnings,
+        refreshed_default_executors: seeded.refreshed_default_executors,
+        refreshed_default_policies: seeded.refreshed_default_policies,
+        refreshed_default_routines: 0,
+        seeded_default_auto_tasks: 0,
+    })
+}
+
+/// Atomically wipe and re-seed an entire global Orbit root via a sibling
+/// staging directory and rename swap so a preflight or staging failure never
+/// leaves the live root partially deleted.
+fn wipe_and_seed_global_root(
+    env: &orbit_common::Env,
+    orbit_root: &Path,
+    init_target: &InitTarget,
+    options: &InitOptions,
+) -> Result<InitResult, OrbitError> {
+    let _ = env;
+    let parent = orbit_root.parent().ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "cannot wipe global Orbit root '{}': path has no parent directory",
+            orbit_root.display()
+        ))
+    })?;
+    if orbit_root.exists() {
+        preflight_writable_dir(parent, "parent of global Orbit root")?;
+        preflight_writable_tree(orbit_root)?;
+    } else {
+        create_private_dir_all(parent).map_err(OrbitError::from)?;
+        preflight_writable_dir(parent, "parent of global Orbit root")?;
+    }
+
+    let stage_dir = create_private_tempdir_in(parent, ".orbit-wipe-stage-")?;
+    let claim = claim_root(stage_dir.path());
+    ignore_denied_implicit_bootstrap_write("product marker", stage_dir.path(), claim)?;
+    let seeded = seed_global_defaults_into(
+        stage_dir.path(),
+        orbit_root,
+        options.config_seed.as_ref(),
+        None,
+        true,
+    )?;
+
+    let stage_path = stage_dir.keep();
+    let backup_path = if orbit_root.exists() {
+        let backup = create_private_tempdir_in(parent, ".orbit-wipe-backup-")?;
+        let backup_path = backup.keep();
+        let _ = fs::remove_dir(&backup_path);
+        fs::rename(orbit_root, &backup_path).map_err(|error| {
+            let _ = remove_path_if_exists(&stage_path);
+            OrbitError::io_with_context(
+                &error,
+                format!(
+                    "move existing global Orbit root '{}' aside before wipe: {error}",
+                    orbit_root.display()
+                ),
+            )
+        })?;
+        Some(backup_path)
+    } else {
+        None
+    };
+
+    if let Err(error) = fs::rename(&stage_path, orbit_root) {
+        if let Some(backup_path) = &backup_path
+            && let Err(restore_err) = fs::rename(backup_path, orbit_root)
+        {
+            let _ = remove_path_if_exists(&stage_path);
+            return Err(OrbitError::Io(format!(
+                "swap wiped global Orbit root into '{}' failed ({error}) and rollback from '{}' \
+                 failed ({restore_err})",
+                orbit_root.display(),
+                backup_path.display()
+            )));
+        }
+        let _ = remove_path_if_exists(&stage_path);
+        return Err(OrbitError::io_with_context(
+            &error,
+            format!(
+                "swap staged global Orbit root into '{}' failed (previous root restored): {error}",
+                orbit_root.display()
+            ),
+        ));
+    }
+
+    let mut warnings = seeded.managed_asset_warnings;
+    if let Some(backup_path) = backup_path
+        && let Err(error) = remove_path_if_exists(&backup_path)
+    {
+        warnings.push(format!(
+            "previous global Orbit root backup at '{}' could not be removed completely: {error}",
+            backup_path.display()
+        ));
+    }
+
+    let stamp = record_global_defaults_reconciled(orbit_root);
+    ignore_denied_implicit_bootstrap_write("global defaults stamp", orbit_root, stamp)?;
+
+    let mut created_skills_symlink = false;
+    if options.link_global_skills {
+        let skill_ids = default_skill_ids();
+        let skills_root = global_skills_dir(orbit_root);
+        for skills_links_root in &init_target.skills_links_roots {
+            created_skills_symlink |=
+                ensure_skill_links(&skills_root, &skill_ids, skills_links_root, true)?;
+        }
+    }
+
+    Ok(InitResult {
+        refreshed_skill_files: seeded.refreshed_skill_files,
+        created_skills_symlink,
+        created_config: seeded.created_config,
+        refreshed_default_activities: seeded.refreshed_default_activities,
+        retired_default_activities: seeded.retired_default_activities,
+        refreshed_default_jobs: seeded.refreshed_default_jobs,
+        retired_default_jobs: seeded.retired_default_jobs,
+        managed_asset_warnings: warnings,
+        refreshed_default_executors: seeded.refreshed_default_executors,
+        refreshed_default_policies: seeded.refreshed_default_policies,
+        refreshed_default_routines: 0,
+        seeded_default_auto_tasks: 0,
+    })
+}
+
+fn seed_global_defaults_into(
+    target_root: &Path,
+    display_root: &Path,
+    config_seed: Option<&ConfigSeed>,
+    preserved_machine_section: Option<&str>,
+    overwrite: bool,
+) -> Result<SeededGlobalDefaults, OrbitError> {
+    let layout = prepare_global_root_layout(target_root)?;
+    let skills_root = global_skills_dir(target_root);
+    let skill_reconciliation = seed_default_skills(&skills_root, display_root, overwrite)?;
+    let config_path = target_root.join("config.toml");
+    let created_config = seed_default_config(&config_path, config_seed)?;
+    if let Some(section) = preserved_machine_section {
+        let mut content = fs::read_to_string(&config_path).map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!("read staged config '{}': {error}", config_path.display()),
+            )
+        })?;
+        if !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push('\n');
+        content.push_str(section);
+        orbit_common::fs::io::atomic_write_text(&config_path, &content).map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!(
+                    "write preserved [machine] section into '{}': {error}",
+                    config_path.display()
+                ),
+            )
+        })?;
+    }
+
+    let executor_store =
+        orbit_store::FileStore::global_executor_def_store(layout.executors_dir.clone());
+    let policy_store = orbit_store::FileStore::global_policy_def_store(layout.policies_dir.clone());
+    let refreshed_default_executors = seed_default_executors(&executor_store, overwrite)?;
+    let policy_reconciliation = seed_default_policies(&policy_store, overwrite)?;
+    let activity_reconciliation = seed_default_activities(&layout.activities_dir, overwrite)?;
+    let job_reconciliation = seed_default_jobs(&layout.jobs_dir, overwrite)?;
+    let mut managed_asset_warnings = skill_reconciliation.warnings;
+    managed_asset_warnings.extend(policy_reconciliation.warnings);
+    managed_asset_warnings.extend(activity_reconciliation.warnings);
+    managed_asset_warnings.extend(job_reconciliation.warnings);
+    Ok(SeededGlobalDefaults {
+        refreshed_skill_files: skill_reconciliation.refreshed,
+        created_config,
+        refreshed_default_activities: activity_reconciliation.refreshed,
+        retired_default_activities: activity_reconciliation.retired,
+        refreshed_default_jobs: job_reconciliation.refreshed,
+        retired_default_jobs: job_reconciliation.retired,
+        managed_asset_warnings,
+        refreshed_default_executors,
+        refreshed_default_policies: policy_reconciliation.refreshed,
+    })
+}
+
+fn create_private_tempdir_in(parent: &Path, prefix: &str) -> Result<tempfile::TempDir, OrbitError> {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(parent)
+        .map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!(
+                    "create staging directory under '{}': {error}",
+                    parent.display()
+                ),
+            )
+        })
+}
+
+fn preflight_and_extract_machine_table(config_path: &Path) -> Result<Option<String>, OrbitError> {
+    if !config_path.exists() {
+        return Ok(None);
+    }
+    preflight_writable_file(config_path, "config.toml")?;
+    let raw = fs::read_to_string(config_path).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot reset defaults: read '{}': {error}",
+                config_path.display()
+            ),
+        )
+    })?;
+    let parsed: toml::Table = toml::from_str(&raw).map_err(|error| {
+        OrbitError::InvalidInput(format!(
+            "cannot reset defaults: '{}' is not valid TOML ({error}); repair it before running \
+             `orbit init --force`",
+            config_path.display()
+        ))
+    })?;
+    let Some(machine) = parsed.get("machine") else {
+        return Ok(None);
+    };
+    let mut wrapper = toml::Table::new();
+    wrapper.insert("machine".to_string(), machine.clone());
+    let rendered = toml::to_string(&wrapper).map_err(|error| {
+        OrbitError::InvalidInput(format!(
+            "cannot reset defaults: serialize [machine] table from '{}': {error}",
+            config_path.display()
+        ))
+    })?;
+    Ok(Some(rendered))
+}
+
+fn ensure_parent_dirs_for_swap(orbit_root: &Path, rel_paths: &[&str]) -> Result<(), OrbitError> {
+    for rel in rel_paths {
+        let live = orbit_root.join(rel);
+        if let Some(parent) = live.parent()
+            && !parent.exists()
+        {
+            create_private_dir_all(parent).map_err(OrbitError::from)?;
+        }
+    }
+    Ok(())
+}
+
+fn swap_paths_with_rollback(
+    orbit_root: &Path,
+    stage_root: &Path,
+    backup_root: &Path,
+    rel_paths: &[&str],
+) -> Result<(), OrbitError> {
+    struct SwappedItem {
+        live: PathBuf,
+        backup: PathBuf,
+        had_live: bool,
+        installed_stage: bool,
+    }
+
+    let mut swapped: Vec<SwappedItem> = Vec::with_capacity(rel_paths.len());
+    for rel in rel_paths {
+        let live = orbit_root.join(rel);
+        let stage = stage_root.join(rel);
+        let backup = backup_root.join(rel);
+        if let Some(parent) = backup.parent() {
+            create_private_dir_all(parent).map_err(OrbitError::from)?;
+        }
+        let had_live = fs::symlink_metadata(&live).is_ok();
+        if had_live && let Err(error) = fs::rename(&live, &backup) {
+            rollback_swaps(&swapped);
+            return Err(OrbitError::io_with_context(
+                &error,
+                format!(
+                    "back up '{}' during `orbit init --force` failed (previous state restored): \
+                     {error}",
+                    live.display()
+                ),
+            ));
+        }
+        let mut item = SwappedItem {
+            live: live.clone(),
+            backup,
+            had_live,
+            installed_stage: false,
+        };
+        if let Err(error) = fs::rename(&stage, &live) {
+            if item.had_live {
+                let _ = fs::rename(&item.backup, &item.live);
+            }
+            rollback_swaps(&swapped);
+            return Err(OrbitError::io_with_context(
+                &error,
+                format!(
+                    "install replacement '{}' during `orbit init --force` failed (previous state \
+                     restored): {error}",
+                    live.display()
+                ),
+            ));
+        }
+        item.installed_stage = true;
+        swapped.push(item);
+    }
+    return Ok(());
+
+    fn rollback_swaps(swapped: &[SwappedItem]) {
+        for item in swapped.iter().rev() {
+            if item.installed_stage {
+                let _ = remove_path_if_exists(&item.live);
+            }
+            if item.had_live {
+                let _ = fs::rename(&item.backup, &item.live);
+            }
+        }
+    }
+}
+
+fn preflight_writable_tree(root: &Path) -> Result<(), OrbitError> {
+    let meta = fs::symlink_metadata(root).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot reset '{}': inspect metadata: {error}",
+                root.display()
+            ),
+        )
+    })?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if !meta.is_dir() {
+        return preflight_writable_file(root, "file");
+    }
+    preflight_writable_dir(root, "directory")?;
+    let entries = fs::read_dir(root).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!("cannot reset '{}': read directory: {error}", root.display()),
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!("cannot reset '{}': read entry: {error}", root.display()),
+            )
+        })?;
+        let path = entry.path();
+        let entry_meta = fs::symlink_metadata(&path).map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!("cannot reset '{}': inspect entry: {error}", path.display()),
+            )
+        })?;
+        if entry_meta.file_type().is_dir() {
+            preflight_writable_tree(&path)?;
+        }
+    }
+    Ok(())
+}
+
+fn preflight_writable_dir(path: &Path, label: &str) -> Result<(), OrbitError> {
+    if !path_access_writable_dir(path) {
+        return Err(OrbitError::Io(format!(
+            "cannot reset defaults: permission denied on {label} '{}' (no write/execute access); \
+             nothing was modified",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn preflight_writable_file(path: &Path, label: &str) -> Result<(), OrbitError> {
+    if !path_access_writable_file(path) {
+        return Err(OrbitError::Io(format!(
+            "cannot reset defaults: permission denied on {label} '{}' (not writable); \
+             nothing was modified",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn path_access_writable_dir(path: &Path) -> bool {
+    path_unix_access(path, libc::W_OK | libc::X_OK)
+}
+
+#[cfg(unix)]
+fn path_access_writable_file(path: &Path) -> bool {
+    path_unix_access(path, libc::R_OK | libc::W_OK)
+}
+
+#[cfg(unix)]
+fn path_unix_access(path: &Path, mode: libc::c_int) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `c_path` is a NUL-terminated path buffer valid for the call.
+    unsafe { libc::access(c_path.as_ptr(), mode) == 0 }
+}
+
+#[cfg(not(unix))]
+fn path_access_writable_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| !meta.permissions().readonly())
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn path_access_writable_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| !meta.permissions().readonly())
+        .unwrap_or(false)
 }
