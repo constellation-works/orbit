@@ -22,14 +22,10 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
     let question = single
         .and_then(|act| act["summary"]["question"].as_str())
         .unwrap_or("Approve these calls?");
-    let asker = request["act_asker"]
-        .as_str()
-        .or_else(|| request["filer"].as_str())
-        .or_else(|| request["actor"]["label"].as_str())
-        .unwrap_or("an unnamed raiser");
+    let asker = act_asker(request);
     let _ = write!(
         out,
-        "{}\nAsked by {} · {} · expires {}",
+        "{}\nAsked by {}, as claimed · {} · expires {}",
         safe_str(question),
         safe_str(asker),
         text(&request["raised_at"]),
@@ -217,13 +213,10 @@ pub(super) fn council_section(out: &mut String, request: &Value) {
 
 /// The raiser's own words for every option of `request`, marked as theirs.
 pub(super) fn raiser_section(out: &mut String, request: &Value) {
-    let raiser = request["filer"]
-        .as_str()
-        .filter(|filer| !filer.is_empty())
-        .unwrap_or("an unnamed raiser");
+    let raiser = act_asker(request);
     let _ = write!(
         out,
-        "\n\nThe raiser's words (raised by {}). Orbit did not write or check these:",
+        "\n\nThe raiser's words (raised by {}, as claimed). Orbit did not write or check these:",
         safe_str(raiser)
     );
     if let Some(question) = request["summary"].as_str() {
@@ -278,6 +271,18 @@ pub(super) fn rows_section(out: &mut String, request: &Value) {
             let _ = write!(out, "\n  output: {}", safe_json(&row["output"]));
         }
     }
+}
+
+fn act_asker(request: &Value) -> &str {
+    [
+        &request["act_asker"],
+        &request["filer"],
+        &request["actor"]["label"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_str)
+    .find(|name| !name.is_empty())
+    .unwrap_or("an unnamed raiser")
 }
 
 fn options(request: &Value) -> impl Iterator<Item = &Value> {

@@ -15,6 +15,7 @@ use crate::runtime::Run;
 pub(super) struct ObservedPreview {
     pub(super) effect: String,
     pub(super) target: Task,
+    pub(super) complete: bool,
     pub(super) repair_pull_request: Option<u64>,
 }
 
@@ -39,9 +40,8 @@ pub(super) fn complete(operation: &str, call: &Value) -> bool {
         "orbit.task.reject" | "orbit.task.repilot" => &["id", "task_id"],
         "orbit.task.requeue" => &["id", "task_id", "discard_candidate"],
         "orbit.task.recover_claim" => &["claim_id", "expected_phase", "status"],
-        // The repair card visibly calls out its instructions and names the
-        // published delivery authenticated for that bound run.
-        "orbit.task.resume_delivery" => &["id", "task_id", "run_id", "diagnosis", "workspace"],
+        // The repair card visibly calls out its instructions.
+        "orbit.task.resume_delivery" => &["id", "task_id", "run_id", "diagnosis"],
         "orbit.workflow.run.resume" => &["id"],
         "orbit.pipeline.cancel" => &["run_id", "confirm"],
         "orbit.config.set" => &["key", "old_value", "value"],
@@ -82,6 +82,7 @@ fn recover_claim(rt: &Run, call: &Value) -> Option<ObservedPreview> {
             status.cli_name(),
         ),
         target,
+        complete: complete("orbit.task.recover_claim", call),
         repair_pull_request: None,
     })
 }
@@ -115,6 +116,9 @@ fn resume_delivery(
             target.id
         ),
         target,
+        // The pull request in the summary stands for the run only when
+        // the authenticated publication names that run as its publisher.
+        complete: publication.publisher == source && complete("orbit.task.resume_delivery", call),
         repair_pull_request: Some(number),
     })
 }

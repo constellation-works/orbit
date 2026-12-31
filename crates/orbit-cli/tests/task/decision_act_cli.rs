@@ -207,7 +207,7 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
     let digest = shown["answers"][0]["acts"][0]["digest"].as_str().unwrap();
     let parts = [
         "Reject this task?".to_string(),
-        "Asked by codex".to_string(),
+        "Asked by codex, as claimed".to_string(),
         format!("What happens: Rejects {target}"),
         format!("Task: {target} (backlog) Design part one"),
         "Undo: Orbit cannot say whether this can be undone.".to_string(),
@@ -231,7 +231,11 @@ fn the_card_shows_orbits_account_of_the_call_before_the_raisers_words() {
         format!("preview: Rejects {target}"),
         "dry run: would be admitted".to_string(),
         "approval: operator — ".to_string(),
-        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        concat!(
+            "The raiser's words (raised by codex, as claimed). ",
+            "Orbit did not write or check these:",
+        )
+        .to_string(),
         format!("label: {LABEL}"),
         "consequence: Nothing is lost.".to_string(),
         "reason for call 1: The expectations proposal replaced it.".to_string(),
@@ -819,7 +823,11 @@ fn decision_show_escapes_terminal_control_and_raise_refuses_unsafe_one_line_fiel
         "dry run: would be admitted".to_string(),
         "approval: operator — ".to_string(),
         format!("id: \"{second}\""),
-        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        concat!(
+            "The raiser's words (raised by codex, as claimed). ",
+            "Orbit did not write or check these:",
+        )
+        .to_string(),
         format!("question: Withdraw {escaped_payload}?"),
         format!("reason for call 1: {long_reason}"),
     ];

@@ -612,7 +612,7 @@ export function buildActAccount(request, { linkTask } = {}) {
     text: relativeTime(value) || formatDateTime(value),
   });
   const meta = [
-    "Asked by ", el("bdi", { text: asker }),
+    "Asked by ", el("bdi", { text: asker }), ", as claimed",
     ...(request.raised_at ? [" · ", time(request.raised_at)] : []),
     ...(request.expires_at ? [" · expires ", time(request.expires_at)] : []),
   ];

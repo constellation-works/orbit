@@ -722,7 +722,7 @@ pub(super) fn attach_act_cards(
                     {
                         card["preview"] = json!(effect);
                         card["previewed"] = json!(true);
-                        card["complete"] = json!(super::act_preview::complete(&operation, &call));
+                        card["complete"] = json!(observed.complete);
                         target = Some(observed.target);
                         if let Some(number) = observed.repair_pull_request {
                             card["repair_pull_request"] = json!(number);

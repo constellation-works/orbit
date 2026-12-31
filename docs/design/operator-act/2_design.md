@@ -108,11 +108,11 @@ no seat does.
 ### 3.1 What the card says
 
 The summary card starts with Orbit’s question, the requester, when they asked and
-when the request expires. Its rows read **What happens**, **Task**, **Undo**
-and **Why**. Orbit writes the effect and the undo guidance. Why is a short
-quotation attributed to the raiser and marked as unchecked. A missing reason
-on an older request leaves the rest of the card readable. The decision CLI
-shows the same facts in the same order.
+when the request expires. The requester is shown as claimed. Its rows read
+**What happens**, **Task**, **Undo** and **Why**. Orbit writes the effect and
+the undo guidance. Why is a short quotation attributed to the raiser and
+marked as unchecked. A missing reason on an older request leaves the rest of
+the card readable. The decision CLI shows the same facts in the same order.
 
 An operation can provide a preview of the target and effect without making a
 write. A requeue that discards work says that it throws away saved work and
@@ -127,11 +127,17 @@ and dependency edits keep the full call open.
 The dashboard may put the **Exact call and instructions** in a closed fold
 when Orbit marks every call complete and the current checks admit them. A
 status change that names its new value can fold. Edits with text or lists
-stay open so the approver can read their full values. The full account includes the tool, each input, its digest, the
-registry’s declarations, the current targets, the dry run, and the raiser’s
-complete instructions. The account stays open for a call without a complete
-preview or a current refusal. For a delivery repair, **Why** identifies the
-instructions and the fold is titled **Exact call and repair instructions**.
+stay open so the approver can read their full values. Delivery repair is
+the sole exception for a text input. On 2026-12-30 the operator chose
+“A, summary card”, with the diagnosis inside **Exact call and repair
+instructions** and “Includes repair instructions.” visible under **Why**.
+The repair sends the task back to review and has no authority to merge.
+A named workspace or a publication from a different run keeps the call open.
+
+The full account includes the tool, each input, its digest, the registry’s
+declarations, the current targets, the dry run, and the raiser’s complete
+instructions. The account stays open when a preview is incomplete or admission
+would be refused.
 A command line always appears whole above its summary rows. The CLI prints the
 complete account after its summary.
 
