@@ -276,8 +276,8 @@ On **Rank**, a shared rank such as `2=` is one band: models the data cannot
 separate at the stated confidence. Rows inside a band still follow score
 order; cost breaks exact score ties, then model name, and cost never moves
 a model between bands. An arrow at the edge of the interval column means
-the score or interval runs past the chart edge; read the exact values in
-the **Score** column or the row tip. This band is separate from the
+an interval end (p10 or p90) runs past the chart edge; read the exact values
+in the **Score** column or the row tip. This band is separate from the
 resampling interval: a narrow interval means a stable score, not membership
 in a higher band.
 
