@@ -16,15 +16,17 @@ pub(super) fn render(outcome: Outcome) -> CommandOut {
 }
 
 pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
+    // GATE, RISK and EXPIRES are optional under width pressure; REQUEST,
+    // TASK and STATE stay whole.
     let mut table = Table::new(vec![
         Column::new("REQUEST").fixed(),
         Column::new("TASK").fixed(),
-        Column::new("GATE").fixed(),
+        Column::new("GATE").fixed().optional(),
         Column::new("STATE").fixed(),
-        Column::new("RISK").fixed(),
+        Column::new("RISK").fixed().optional(),
         Column::new("CATEGORY"),
         Column::new("ANSWERS"),
-        Column::new("EXPIRES").fixed(),
+        Column::new("EXPIRES").fixed().optional(),
     ])
     .empty_message("no decision requests");
     for request in value["requests"].as_array().into_iter().flatten() {
