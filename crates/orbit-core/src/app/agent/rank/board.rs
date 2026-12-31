@@ -121,8 +121,8 @@ pub(super) struct Placed {
     pub(super) z_loo: Option<f64>,
     pub(super) z_shrunk: Option<f64>,
     pub(super) eligible: bool,
-    /// Why the model cannot hold the top band, when it lacks a measure the
-    /// board's best-covered eligible models were scored on.
+    /// Why the model cannot hold the top band, when it lacks a measure that
+    /// covers more than half of the board's eligible models.
     pub(super) top_band_reason: Option<String>,
     pub(super) interval: Option<(f64, f64)>,
     /// Shared rank of the model's band on a qualified board.
@@ -393,37 +393,69 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
     rest.sort_by(by_score);
     let mut order = Vec::with_capacity(rows.len());
     if qualified {
+        let mut measure_coverage = [0usize; MEASURE_COUNT];
+        for &index in &eligible_rows {
+            for (m, covered) in measure_coverage.iter_mut().enumerate() {
+                if scored[index][m] {
+                    *covered += 1;
+                }
+            }
+        }
+        // Only measures scored on more than half of eligible models gate the
+        // top band, so a sparse measure cannot lock most of the board out of
+        // Band 1.
+        let required: [bool; MEASURE_COUNT] =
+            std::array::from_fn(|m| measure_coverage[m] * 2 > eligible_rows.len());
+        let required_weight: f64 = MEASURES
+            .iter()
+            .enumerate()
+            .filter(|(m, _)| required[*m])
+            .map(|(_, measure)| measure.weight)
+            .sum();
         let best_weight = eligible_rows
             .iter()
             .map(|&index| measured[index])
             .fold(0.0, f64::max);
-        let full_weight = |index: usize| measured[index] >= best_weight;
-        let reference = eligible_rows
-            .iter()
-            .copied()
-            .find(|&index| full_weight(index));
-        for &index in &ranked {
-            if full_weight(index) {
-                continue;
+        let meets_quorum =
+            |index: usize| (0..MEASURE_COUNT).all(|m| !required[m] || scored[index][m]);
+        // Only enforce the gate when at least one eligible model covers every
+        // majority-covered measure together; otherwise no model is excluded.
+        let has_quorum_model = eligible_rows.iter().any(|&index| meets_quorum(index));
+        if has_quorum_model {
+            for &index in &ranked {
+                if meets_quorum(index) {
+                    continue;
+                }
+                let lacking: Vec<&str> = (0..MEASURE_COUNT)
+                    .filter(|&m| required[m] && !scored[index][m])
+                    .map(|m| MEASURES[m].label)
+                    .collect();
+                let covered_required: f64 = MEASURES
+                    .iter()
+                    .enumerate()
+                    .filter(|(m, _)| required[*m] && scored[index][*m])
+                    .map(|(_, measure)| measure.weight)
+                    .sum();
+                let scope = if required_weight < best_weight {
+                    "quorum points"
+                } else {
+                    "points"
+                };
+                placed[index].top_band_reason = Some(format!(
+                    "measured weight {covered_required} of {required_weight} {scope}, without {}: the top band takes only models scored on measures covering most eligible models",
+                    lacking.join(", ")
+                ));
             }
-            // Measures the best-covered model was scored on and this one was not.
-            let lacking: Vec<&str> = (0..MEASURE_COUNT)
-                .filter(|&m| reference.is_some_and(|r| scored[r][m]) && !scored[index][m])
-                .map(|m| MEASURES[m].label)
-                .collect();
-            placed[index].top_band_reason = Some(format!(
-                "measured weight {} of {best_weight} points, without {}: the top band takes only models scored on the best-covered set",
-                measured[index],
-                lacking.join(", ")
-            ));
         }
         // Each band is the leading run of the models still unbanded, joined
         // while every member already in it joins the candidate (complete
         // linkage, so no two models sharing a band differ at 95%: adjacent
         // non-rejection is not transitive). The top band draws only from
-        // models at the board's full measured weight: a model scored on fewer
-        // measures (review outcome unmeasured) is not comparable with them and
-        // can still rank in a lower band.
+        // eligible models scored on every measure that covers more than half
+        // of eligible models: a model missing a broadly measured term is not
+        // comparable with them and can still rank in a lower band, while a
+        // sparse measure (such as review outcome on a minority of models)
+        // cannot lock the majority out of Band 1.
         let joins = |above: usize, below: usize| {
             paired
                 .get(&(above, below))
@@ -432,11 +464,11 @@ pub(super) fn compute(rows: &[ModelRow], scales: &[Option<f64>; MEASURE_COUNT]) 
         let mut bands: Vec<Vec<usize>> = Vec::new();
         let mut remaining = ranked.clone();
         while !remaining.is_empty() {
-            let pool: Vec<usize> = if bands.is_empty() {
+            let pool: Vec<usize> = if bands.is_empty() && has_quorum_model {
                 remaining
                     .iter()
                     .copied()
-                    .filter(|&index| full_weight(index))
+                    .filter(|&index| meets_quorum(index))
                     .collect()
             } else {
                 remaining.clone()
