@@ -294,7 +294,9 @@ pub(super) fn review_hold_attention_item(
     );
     item.refs["run_id"] = json!(hold.run_id);
     name_pull_request(&mut item, subject.task);
-    if let Some(claim) = &hold.handed_off_claim {
+    if let Some(id) = &hold.task_hold_claim_id {
+        item.refs["claim_id"] = json!(id);
+    } else if let Some(claim) = &hold.handed_off_claim {
         item.refs["claim_id"] = json!(claim.claim_id);
     }
     item

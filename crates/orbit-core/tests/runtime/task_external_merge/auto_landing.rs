@@ -808,7 +808,7 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
     use orbit_types::task::{TaskHoldInput, TaskHoldText};
 
     let (fx, _forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
-    let hold = |id: &str| {
+    let hold = |fx: &Fixture, id: &str| {
         let params = TaskUpdateParams {
             hold: Some(TaskHoldInput::Set(TaskHoldText {
                 reason: "Wait for the vendor".into(),
@@ -830,19 +830,53 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
         .join("\n")
     };
     let idle = fx.add_task("nothing runs yet", TaskStatus::Backlog, &[]);
-    assert!(!hold(&idle).contains("is held"));
+    assert!(!hold(&fx, &idle).contains("is held"));
     let running = fx.add_task("a run works on it", TaskStatus::InProgress, &[]);
     fx.bind_live_run(&running);
     let run = task::get_task(fx.runtime.stored(), &running)
         .unwrap()
         .job_run_id
         .unwrap();
-    let notice = hold(&running);
+    let notice = hold(&fx, &running);
     assert!(
         notice.contains(&format!("run {run} goes on until its merge")),
         "{notice}"
     );
     assert!(notice.contains("comes too late"), "{notice}");
+
+    // A follower and an independent owner run can mint the same ID.
+    let owner = Fixture::new();
+    let (remote, claim, _) = owner.bound_claim(4975, LANDING, true);
+    let binding = task::get_task(owner.runtime.stored(), &remote).unwrap();
+    assert!(binding.job_run_machine.is_some());
+    let collision = binding.job_run_id.unwrap();
+    let local = owner
+        .runtime
+        .stored()
+        .stores()
+        .jobs()
+        .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
+        .unwrap();
+    owner
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            assert_eq!(
+                tx.connection()
+                    .execute(
+                        "UPDATE job_runs SET run_id = ?1 WHERE run_id = ?2",
+                        rusqlite::params![collision, local.run_id]
+                    )
+                    .unwrap(),
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    let notice = hold(&owner, &remote);
+    assert!(notice.contains(&format!("claim {claim}")), "{notice}");
 
     delivery_run(
         &fx,
@@ -851,7 +885,7 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
         JobRunState::Held,
         Some("delivery_task_held"),
     );
-    assert!(hold(&task).contains("not merged while the hold stands"));
+    assert!(hold(&fx, &task).contains("not merged while the hold stands"));
     let next = |case: &str| -> (String, String) {
         let answer = dispatch_tool(
             &fx.runtime,
@@ -874,7 +908,15 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
                 .unwrap_or_else(|| panic!("{case}: {answer}"))
                 .to_string()
         };
-        (text(&item["reason"]), text(&item["next"]["command"]))
+        let action = &item["next"];
+        if case == "held" {
+            assert_eq!(action["tool"], "orbit.task.update");
+            assert_eq!(action["input"]["hold"], json!({}));
+        } else {
+            assert_eq!(action["input"]["action"], "show");
+            assert!(!text(&action["summary"]).contains("Release"), "{action}");
+        }
+        (text(&item["reason"]), text(&action["command"]))
     };
     let (reason, command) = next("held");
     assert!(reason.contains("Wait for the vendor"), "{reason}");
