@@ -20,7 +20,7 @@ fn non_empty_unregistered_dir_under_worktree_root_is_quarantined_and_worktree_ad
     fs::write(worktree.join("nested/note.txt"), "nested content\n").unwrap();
 
     let branch = ensure_worktree(
-        &orbit_common::Env::capture(),
+        &env_without_worktree_root(),
         &repo,
         &worktree,
         "HEAD",
@@ -62,7 +62,7 @@ fn non_empty_unregistered_dir_outside_worktree_root_is_refused() {
     fs::write(worktree.join("keep.txt"), "do not move\n").unwrap();
 
     let error = ensure_worktree(
-        &orbit_common::Env::capture(),
+        &env_without_worktree_root(),
         &repo,
         &worktree,
         "HEAD",
@@ -82,6 +82,19 @@ fn non_empty_unregistered_dir_outside_worktree_root_is_refused() {
         "do not move\n"
     );
     assert!(quarantine_entries(&outside_parent, "orbit-jrun-outside").is_empty());
+}
+
+fn env_without_worktree_root() -> orbit_common::Env {
+    let vars = orbit_common::Env::capture()
+        .vars()
+        .filter(|(name, _)| {
+            !name.to_str().is_some_and(|key| {
+                key.eq_ignore_ascii_case(orbit_common::env_vars::ORBIT_WORKTREE_ROOT)
+            })
+        })
+        .map(|(name, value)| (name.to_os_string(), value.to_os_string()))
+        .collect::<Vec<_>>();
+    orbit_common::Env::from_vars(vars)
 }
 
 fn quarantine_entries(parent: &Path, dir_name: &str) -> Vec<std::path::PathBuf> {
