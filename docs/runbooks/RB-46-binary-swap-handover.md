@@ -420,7 +420,7 @@ A writing `orbit clock tick` waits for the next scheduled attempt when a pinned 
 
 An outright refusal stops scheduled routines and worktree garbage collection on that host until the incompatible processes exit or yield. This happens when a breaking migration's quiesce wait expires or when the tick uses an older incompatible binary.
 
-Each refused tick writes `clock tick refused by upgrade admission (N tick(s) in a row since …)` and its reason to stderr. In `orbit doctor`, the `clock-unit` row reports the run of refused ticks and the latest reason until a tick runs again.
+In table (plain) mode, each refused tick writes `clock tick refused by upgrade admission (N tick(s) in a row since …)` and its reason to stderr. In `json` and `ndjson` modes that plain-text banner is suppressed, so stderr contains only the single JSON error object; the refusal is still logged and recorded, and the `clock-unit` row in `orbit doctor` reports the run of refused ticks and the latest reason until a tick runs again.
 
 ### Check how a claimed worker's exit was recorded
 
