@@ -452,9 +452,25 @@ have to be green: a candidate can wake while the base stays red. The new attempt
 then rechecks the candidate and every gate before it merges.
 
 Completion auto-fix does not handle this stop. An `--auto-fix` drain pass and
-**Fix PR** hand back only the codes marked as auto-fix passes, and this code is
-not one of them. The owner sweep is what retries this stop, not the auto-fix
-pass.
+**Fix PR** hand a held run back to completion in three cases:
+
+- A refusal that a fresh forge read can clear, listed below.
+- An auto-fix stop (`auto_fix_stopped`) whose published head now reports every
+  required check green. This applies to any refusal code except
+  `base_chase_exhausted` and `delivery_candidate_rerun_pending`.
+- `delivery_repair_dispatched` after a check repair whose recovery ran without
+  repairing or publishing anything.
+
+The refusals that a fresh forge read can clear are
+`delivery_check_evidence_inconclusive`, `delivery_runner_or_network`,
+`delivery_completion_budget_expired`, `delivery_evidence_stale`,
+`delivery_requirements_unsatisfied`, `delivery_base_checks_pending`,
+`delivery_forge_observation_unavailable` and `delivery_check_runs_absent`. The
+last of these is handed back only once the head reports a pending or passed
+required check, or the forge confirms that no check is required.
+
+`delivery_candidate_rerun_pending` is not handed back. The owner sweep retries
+that stop, not the auto-fix pass.
 
 For any other stop, such as a conflict, a candidate failure or a review refusal,
 the sweep does not retry. Resolve the cause the stop names, then retry with
