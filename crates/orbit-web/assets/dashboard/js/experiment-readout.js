@@ -387,16 +387,19 @@ export function forestCard(experiment, readout, color) {
 
 // Axis text follows the dashboard clock at the bucket's own precision. An
 // hour or 6 hours can fall on the same clock time on a later day, so those
-// ticks keep the date. A day or wider is a calendar date.
+// ticks keep the date. A day or wider is a calendar date. The date is one
+// nowrap run: a hyphen is a line-break point, so a narrow axis wraps only the
+// space before the clock. Returns the tick's child nodes.
 function cumulativeTick(start, seconds) {
-  if (!start) return "—";
+  if (!start) return ["—"];
   const width = Number(seconds);
-  if (Number.isFinite(width) && width >= 86400) return formatDate(start);
+  const date = () => el("span", { class: "ex-cum-date", text: formatDate(start) });
+  if (Number.isFinite(width) && width >= 86400) return [date()];
   if (Number.isFinite(width) && width >= 3600) {
-    return `${formatDate(start)} ${formatClock(start, { seconds: false, zone: false })}`;
+    return [date(), " ", formatClock(start, { seconds: false, zone: false })];
   }
-  if (Number.isFinite(width) && width > 0) return formatClock(start, { seconds: false, zone: false });
-  return formatDateTime(start);
+  if (Number.isFinite(width) && width > 0) return [formatClock(start, { seconds: false, zone: false })];
+  return [formatDateTime(start)];
 }
 
 // Assignments in a finished bucket are those before the next boundary. The
@@ -427,9 +430,10 @@ function cumulativeHover(start, seconds, until, last) {
 
 // The axis labels are absolutely placed, so neighbours can print over each
 // other. The first and last labels always show, so the series' start and end
-// stay readable. A middle label is dropped when it would come within
-// CUM_TICK_GAP px of a neighbour; its bucket stays on hover and in its
-// accessible name (STD-07 R34, R39).
+// stay readable: experiments.css sizes a date-and-time label to its longest
+// word, two lines, so they clear each other on a narrow card. A middle label
+// is dropped when it would come within CUM_TICK_GAP px of a neighbour; its
+// bucket stays on hover and in its accessible name (STD-07 R34, R39).
 const CUM_TICK_GAP = 12;
 
 function fitCumulativeTicks(axis) {
@@ -514,8 +518,7 @@ export function cumulativeCard(readout, primary, color) {
     .map((index) => el("span", {
       class: "ex-cum-xtick",
       style: { left: `${xOf(index)}%` },
-      text: cumulativeTick(firstPoints[index]?.start, bucketSeconds),
-    }));
+    }, cumulativeTick(firstPoints[index]?.start, bucketSeconds)));
   const axis = el("div", { class: "ex-cum-x" }, xTicks);
   wireCumulativeTicks(axis);
   const tip = el("div", { class: "mx-tip ex-cum-tip" });
