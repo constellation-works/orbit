@@ -52,7 +52,7 @@ Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `sever
 
 Over MCP, agents call the advertised `orbit_attention` tool with the same filter names — for example `{"kind": ["pilot_hold", "blocked"]}` for task kinds, or `{"exclude_kind": ["ci_red"]}` to read healthy items while `ci_red` is degraded (see [red CI](attention-kinds-ci.md)).
 
-The shell forms below assume an operator shell holding the Operator capability (an interactive terminal supplies it): a shell with neither capability is refused with `capability_denied` before filtering, so a sandboxed agent uses the MCP tool, or `orbit tool run orbit.attention`, which carries the session's provenance.
+The shell forms below assume an operator shell holding the Operator capability (an interactive terminal supplies it): a shell with neither capability is refused with `capability_denied` before filtering — including `orbit tool run orbit.attention` from such a shell — so a sandboxed agent uses only the `orbit_attention` MCP tool.
 
 ```sh
 orbit attention --kind pilot_warning --status proposed --json
