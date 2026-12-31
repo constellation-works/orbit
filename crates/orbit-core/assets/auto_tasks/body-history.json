@@ -4020,6 +4020,32 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [
+        "## Classify unclassified and absent escapes",
+        "## Cluster by nature, escape, layer and mechanism",
+        "## File remedies for clusters at the bar",
+        "## Follow up earlier remedies",
+        "## Partial results file nothing and judge nothing",
+        "## Record the run",
+        "## Rules and command surfaces"
+      ],
+      "digest": "fae7962548b506d46a5f948fdc8b2b7feb745e1b44d5d10120bddc63164d53ef",
+      "revision": "30187cdf02de294590fe291a6929514d861d4d23",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "40 7 * * 1"
+        },
+        "tags": [
+          "escape-to-guard",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "flaky-test-hunt": [

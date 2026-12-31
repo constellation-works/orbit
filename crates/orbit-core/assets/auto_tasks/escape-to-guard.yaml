@@ -390,55 +390,87 @@ template:
     review-instruction remedy. Do not try to tag immutable terminal tasks.
     Missing legacy metadata stays an evidence gap, not an ignored remedy.
 
-    For each verified landing L, a settled count is the number of distinct
-    regression tasks created in [L, L + 30 days), capped at the pinned scan
-    time while the window is still open, with the same nature, escape,
-    layer and mechanism. Use the task ledger retained before filtering to
-    the current 30d scan window, so an old remedy's first month stays
-    measurable after it leaves the rolling window. Record the exact bounds,
-    recurring IDs and baseline count at filing (the
-    `pre_landing_30d_count`, not a recomputed pre-landing count).
+    For each verified landing L, the current observation bounds are
+    [L, min(L + 30 days, current_scan_time)). A settled count is the
+    number of distinct regression tasks in those bounds that share the
+    remedy's nature, escape, layer and mechanism. Mechanism is not stored
+    on the link and is not required before inspection: decide it only
+    while reading the regression task and the culprit diff, the same way
+    clustering opens on nature, escape and layer and checks mechanism
+    during the read. Use the task ledger retained before filtering to the
+    current 30d scan window, so an old remedy's first month stays
+    measurable after it leaves the rolling window. Record these current
+    bounds, the recurring IDs and the filing baseline
+    `pre_landing_30d_count`, not a recomputed pre-landing count and not
+    bounds stored from an earlier scan.
 
     Before counting, read the previous run's `guard_follow_up` rows and
     `pending_remedy_counts`. An absent `pending_remedy_counts` means this
     step has no resume cursor. Leave a row with `count_settled: true`
-    uninspected. Open that row when a ledger link shares its nature,
-    escape, layer and mechanism and its `created_at` falls in that row's
-    observation bounds (a new link touches it): inspect only the new link
-    and keep the IDs already counted. Continue unsettled rows first, from
-    `inspected_through`, keeping `recurring_ids`. Then count remedies that
-    have no settled row, oldest verified landing first, tie-broken by
-    `remedy_task_id`. A follow-up row that lacks `count_settled` keeps its
-    identity, rung, cluster key and landing evidence, and its census
-    starts unsettled with an empty cursor.
+    uninspected only when the current observation bounds contain no
+    reopening link. A ledger link that shares the remedy's nature, escape
+    and layer, lies in those bounds and is not already counted reopens
+    the row for inspection of that link only: clear `count_settled` until
+    the inspection finishes, keep the IDs already counted, and decide the
+    mechanism match during the read. A different mechanism is not a
+    recurrence. Separately, any `pending_classification` link, and any
+    unclassified or absent link whose `created_at` also lies in
+    [L, L + 30 days), reopens a `count_settled: true` row when it falls
+    in the current observation bounds: clear `count_settled` and withhold
+    any verdict (leave it null; do not keep `observing` and do not apply
+    `effective`, `partial` or `ineffective` from the stored count).
+    Continue unsettled rows first, from `inspected_through`, keeping
+    `recurring_ids`. Then count remedies that have no settled row, oldest
+    verified landing first, tie-broken by `remedy_task_id`. A follow-up
+    row that lacks `count_settled` keeps its identity, rung, cluster key
+    and landing evidence, and its census starts unsettled with an empty
+    cursor.
 
-    Give count work to at most 3 remedies this run, and inspect at most 20
-    candidate regression tasks (the regression task and its culprit diff)
-    in total. A candidate shares the remedy's cluster key, lies in its
-    observation bounds, and is not already counted. A link still in
-    `pending_classification` whose `created_at` lies in those bounds stays
-    uninspected and leaves the count unsettled. A remedy whose classified
-    candidates are already inspected, with that classification gap as its
-    only remainder, stays `unsettled` and takes none of the 3 slots or the
-    20 inspections. A previously unsettled remedy this run does not reach
-    stays `unsettled` with its cursor and `recurring_ids`. Record remedies
+    Give count work to at most 3 remedies this run, and inspect at most
+    20 candidate regression tasks (the regression task and its culprit
+    diff) in total. A candidate shares the remedy's nature, escape and
+    layer, not its mechanism or full cluster key, lies in the current
+    observation bounds, and is not already counted. Sort candidates
+    oldest regression `created_at` first, tie-broken by regression task
+    ID. `inspected_through` is the `(created_at, regression_task_id)`
+    pair of the last candidate this census inspected. Resume at the
+    first candidate strictly after that pair. Also inspect a candidate
+    at or before `inspected_through` when the previous artifact listed
+    that link in `pending_classification` and this run has not inspected
+    it yet: it was held unclassified, so classify-then-skip is forbidden.
+    Inspect those repaired candidates before candidates after the cursor.
+    If the cap stops before every such repaired candidate is inspected,
+    rewind `inspected_through` to strictly before the earliest one still
+    uninspected, so the next run's ordinary resume reaches it; do not
+    leave the cursor past an uninspected repaired candidate. Hold
+    `inspected_through` strictly before the earliest in-bounds link that
+    is still unclassified, absent or in `pending_classification`, and do
+    not inspect candidates after that hold. A link still in
+    `pending_classification`, or unclassified or absent, whose
+    `created_at` lies in the current bounds stays uninspected and leaves
+    the count unsettled. A remedy whose ready candidates are already
+    inspected, with that classification gap as its only remainder, stays
+    `unsettled` and takes none of the 3 slots or the 20 inspections. A
+    previously unsettled remedy this run does not reach stays
+    `unsettled` with its cursor and `recurring_ids`. Record remedies
     not started, and remedies started but not finished, in
     `pending_remedy_counts` (`count` and `remedies`: `remedy_task_id`,
     `reason` of `unattempted` or `unsettled`, `inspected_through`,
     `recurring_ids`). A run that hits either cap is a successful partial
     pass, not `implementation_incomplete`. A count is `count_settled`
     only when every candidate was inspected and no
-    `pending_classification` link falls in its bounds. Whether a count
-    may receive a verdict is decided only by the partial-result section.
+    `pending_classification`, unclassified or absent link falls in the
+    current observation bounds. Whether a count may receive a verdict is
+    decided only by the partial-result section.
 
     When a count is settled and a full 30 days have not elapsed since L,
     verdict is `observing` and neither strengthening nor retirement is
-    triggered. After the full window, apply the stored count: zero
-    recurrences means `effective`; fewer than the filing count means
-    `partial` (keep it and note the result); the same or more means
-    `ineffective`. A later run updates that verdict from the stored count
-    when the window elapses and no new link has touched the row. Keep
-    effective and partial remedies.
+    triggered. After the full window, apply the stored count only while
+    the row stays settled: zero recurrences means `effective`; fewer
+    than the filing count means `partial` (keep it and note the result);
+    the same or more means `ineffective`. A later run applies that
+    verdict from the stored count when the window elapses only if no
+    link reopens the row. Keep effective and partial remedies.
 
     An ineffective mechanical guard competes for the normal cap of 3 as
     a strengthened guard, naming the earlier remedy. An ineffective
@@ -526,7 +558,7 @@ template:
   - Rungs 3–5 and review-instruction remedies name a removed or merged existing rule in each edited file and measured before/after word counts with no growth, or explicitly leave an unremovable file to the operator without authorizing growth; in-line comments are exempt. No guidance was edited by this run.
   - Tag-instruction remedies explain how affected tasks receive the tag and identify host-config mapping as an operator step excluded from the remedy task acceptance criteria; global remedies demonstrate a mechanism spanning directories and task kinds that rungs 2–4 cannot cover.
   - At most 3 normal remedy tasks and separately at most 3 instruction-retirement tasks were filed, left proposed with spawned_from this run and verified non-empty context_files; open, completed and rejected work was checked for duplicates and overflow recorded.
-  - Every earlier remedy was discovered by its rung marker and structured metadata (legacy guards bootstrapped from originating artifacts), with verified delivery landing evidence. The run gave count work to at most 3 remedies and inspected at most 20 candidate regression tasks, continued unsettled rows from `pending_remedy_counts` before starting others, and left a `count_settled` row uninspected unless a new link shares its cluster key and falls in its observation bounds. It recorded `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count). Hitting either cap was a successful partial pass, not `implementation_incomplete`. A settled count is observing before 30 days, then zero recurrences is effective, fewer than at filing is partial and kept, and the same or more is ineffective. Verdicts followed the partial-result section. Missing evidence is recorded as a gap without a verdict.
+  - Every earlier remedy was discovered by its rung marker and structured metadata (legacy guards bootstrapped from originating artifacts), with verified delivery landing evidence. The run gave count work to at most 3 remedies and inspected at most 20 candidate regression tasks, continued unsettled rows from `pending_remedy_counts` before starting others, and left a `count_settled` row uninspected unless the current observation bounds [L, min(L + 30 days, current_scan_time)) contained a ledger link sharing its nature, escape and layer (mechanism matched during inspection, not required beforehand) or an unclassified, absent or `pending_classification` link. A nature, escape and layer link not already counted reopened the row for inspection of that link only. An unclassified, absent or `pending_classification` link in those bounds cleared `count_settled` and withheld any verdict. Candidates were ordered oldest regression `created_at` first, tie-broken by regression task ID. `inspected_through` is that pair for the last inspected candidate and stayed before any earlier in-bounds unclassified, absent or `pending_classification` link, and a link the previous artifact listed in `pending_classification` was inspected once classified even when its key was at or before `inspected_through`, so it was not skipped. It recorded `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count). Hitting either cap was a successful partial pass, not `implementation_incomplete`. A count that stays settled is observing before 30 days, then zero recurrences is effective, fewer than at filing is partial and kept, and the same or more is ineffective. A reopened row with an unclassified, absent or `pending_classification` link in the current bounds received none of those verdicts. Verdicts followed the partial-result section. Missing evidence is recorded as a gap without a verdict.
   - Ineffective mechanical guards compete for strengthened guards under the normal cap; ineffective instruction remedies receive one deduplicated retirement proposal per remedy under the separate cap of 3, removing the guidance and proposing a higher-reliability replacement in the same task where possible.
   - The schema_version 3 escape-to-guard.json artifact was attached on every run that stopped after classification started (including a run that hit the classification cap, the clustering cap or a remedy-count cap, each of which ended as a successful partial pass rather than implementation_incomplete) with pending_classification, pending_clustering, pending_remedy_counts, cluster partial and read_settled flags, rungs and higher-rung rejection reasons, classification counts, and follow-up count_settled, rung, landing date, pre/post 30d counts, verdict and retirement ID, all reported in the execution summary; a version-1 or version-2 previous artifact, and a version-3 artifact missing the new resume fields, was compared on shared fields without failing or inventing missing data (marking a missing field, resume cursor or settled flag unavailable, never zero and never true).
   - A workspace whose complete task ledger holds 0 regression links ended as a successful no-op with the zero-count schema_version 3 `escape-to-guard.json` attached.

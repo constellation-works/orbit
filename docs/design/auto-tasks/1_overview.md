@@ -376,8 +376,18 @@ re-init does not overwrite a workspace-authored definition of the same name.
   instructions. Follow-up counts at most 3 earlier remedies per run and
   inspects at most 20 candidate regression tasks, recording the rest in
   `pending_remedy_counts`; the next run finishes unsettled counts first. A
-  `count_settled` row is left uninspected unless a new link shares its cluster
-  key and falls in its observation bounds. A partial count gets no verdict. A
+  `count_settled` row stays uninspected unless the current bounds
+  `[L, min(L + 30 days, current_scan_time))` contain a link sharing its
+  nature, escape and layer, or an unclassified, absent or
+  `pending_classification` link. A nature, escape and layer link reopens the
+  row for inspection, and mechanism is matched during that inspection. An
+  unclassified, absent or `pending_classification` link in those bounds
+  clears `count_settled` and withholds any verdict. Candidates are oldest
+  regression `created_at` first, tie-broken by regression task ID.
+  `inspected_through` stays before an earlier in-bounds link still pending
+  classification, and a link listed in the previous `pending_classification`
+  is inspected once classified even when its key is at or before the cursor,
+  so it is not skipped. A partial count gets no verdict. A
   settled count waits 30 days from verified delivery landing: `observing`
   before then, `effective` for zero recurrences in that first month, `partial`
   for fewer than at filing (kept), and `ineffective` for the same or more.
