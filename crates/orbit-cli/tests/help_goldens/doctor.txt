@@ -1,6 +1,6 @@
 Diagnose workspace health, provider CLIs, and filesystem access
 
-With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. The default report prints findings. Use --all for the full table. --deep scans every database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.
+With no subcommand, checks the workspace: config, database, disk, indexes, locks, and runs. The default report prints findings; use --all for the full table and --deep for full SQLite quick_check. Subcommands check provider CLIs, filesystem access, and admission receipt storage.
 
 Usage: orbit doctor [OPTIONS]
        orbit doctor <COMMAND>

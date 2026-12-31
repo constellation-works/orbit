@@ -10,15 +10,7 @@ const MAX_FINDING_WIDTH: usize = 100;
 pub(crate) fn short_report(rows: &[WorkspaceDoctorResult], deferred: &[&str]) -> String {
     let findings = [WorkspaceDoctorStatus::Error, WorkspaceDoctorStatus::Warning]
         .into_iter()
-        .flat_map(|status| rows.iter().filter(move |row| row.status == status))
-        .filter(|row| {
-            row.status == WorkspaceDoctorStatus::Error
-                || row.call.is_some()
-                || row
-                    .remediation
-                    .as_deref()
-                    .is_some_and(|fix| !fix.trim().is_empty())
-        });
+        .flat_map(|status| rows.iter().filter(move |row| row.status == status));
     let (repairable, needs_you): (Vec<_>, Vec<_>) = findings.partition(|row| {
         row.call.is_some()
             || (row.check_name == "workspace-convergence"

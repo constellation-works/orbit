@@ -13,8 +13,9 @@ use crate::command::CommandOut;
     about = "Diagnose workspace health, provider CLIs, and filesystem access",
     long_about = "Diagnose workspace health, provider CLIs, and filesystem access\n\n\
         With no subcommand, checks the workspace: config, database, disk, indexes, locks, and \
-        runs. The default report prints findings. Use --all for the full table. --deep scans every \
-        database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
+        runs. The default report prints findings; use --all for the full table and --deep for \
+        full SQLite quick_check. Subcommands check provider CLIs, filesystem access, and \
+        admission receipt storage.",
     args_conflicts_with_subcommands = true
 )]
 pub struct DoctorCommand {

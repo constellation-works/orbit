@@ -2115,24 +2115,29 @@ fn short_doctor_warning(
 }
 
 #[test]
-fn short_report_fits_each_registered_probe_and_requires_a_warning_next_step() {
+fn short_report_fits_each_registered_probe_and_never_hides_warnings() {
     for probe in orbit_core::app::doctor::doctor_report_probes() {
         let message = "long detail without a short sentence ".repeat(20);
-        let mut row = short_doctor_warning(probe.name, message, None);
-        assert_eq!(
-            doctor::short_report(std::slice::from_ref(&row), &[]),
-            "orbit doctor: 1 check fine"
-        );
-        row.remediation = Some("Inspect the check and correct the named setting.".to_string());
-        let report = doctor::short_report(&[row], &[]);
-        let mut lines = report.lines().filter(|line| line.starts_with("  "));
-        let line = lines.next().expect("finding line");
-        assert!(
-            line.contains(probe.name) && display_width(line) <= 100,
-            "{line}"
-        );
-        assert!(lines.next().is_none(), "{report}");
-        assert!(report.contains("orbit doctor --check <name>"), "{report}");
+        for fix in [
+            None,
+            Some("Inspect the check and correct the named setting."),
+        ] {
+            let row = short_doctor_warning(probe.name, message.clone(), fix);
+            let report = doctor::short_report(&[row], &[]);
+            assert!(
+                report.starts_with("orbit doctor: 1 finding, 0 checks fine\n"),
+                "warning must never be counted as fine ({}, fix={fix:?}): {report}",
+                probe.name
+            );
+            let mut lines = report.lines().filter(|line| line.starts_with("  "));
+            let line = lines.next().expect("finding line");
+            assert!(
+                line.contains(probe.name) && display_width(line) <= 100,
+                "{line}"
+            );
+            assert!(lines.next().is_none(), "{report}");
+            assert!(report.contains("orbit doctor --check <name>"), "{report}");
+        }
     }
 }
 
@@ -2211,11 +2216,14 @@ fn short_report_groups_actions_and_counts_deferred_checks() {
 
 #[test]
 fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
-    let row = short_doctor_warning(
-        "github-auth",
-        "Remote write access is unconfirmed".into(),
-        None,
-    );
+    let row = orbit_core::app::doctor::WorkspaceDoctorResult {
+        check_name: "github-auth".to_string(),
+        status: orbit_core::app::doctor::WorkspaceDoctorStatus::Info,
+        message: "Remote write access is unconfirmed".to_string(),
+        remediation: None,
+        call: None,
+        duration_ms: 0,
+    };
     assert_eq!(
         doctor::short_report(std::slice::from_ref(&row), &["store-retention"]),
         "orbit doctor: 1 check fine    1 check not run (store-retention, use --deep)"
