@@ -17,6 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
+/// Fixed past-year UTC timestamp so `short_utc` always renders
+/// `YYYY-MM-DD HH:MM` and never flips format across a UTC midnight.
+pub(crate) const PAST_TIMESTAMP: &str = "2020-03-04T05:06:07Z";
+
 const SEED_REQUEST: &str = "ORBIT_TEST_TASK_SEED_REQUEST";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -161,6 +165,12 @@ impl TestWorkspace {
         self
     }
 
+    /// Pin a seeded task's timestamps to `stamp` so human output never flips
+    /// across a UTC midnight.
+    pub(crate) fn pin_task_timestamps(&self, task_id: &str, stamp: &str) {
+        pin_task_timestamps(&self.home, task_id, stamp);
+    }
+
     pub(crate) fn task_seed(&self, title: &str) -> TaskSeed {
         TaskSeed {
             title: title.into(),
@@ -284,6 +294,71 @@ impl TestWorkspace {
             .unwrap();
         assert!(status.success(), "{label} failed with status {status:?}");
         fs::read_to_string(file.path()).unwrap()
+    }
+}
+
+/// Pin a seeded task bundle's envelope, sidecar event/comment and index
+/// timestamps to `stamp` (an RFC 3339 UTC timestamp in an earlier year).
+pub(crate) fn pin_task_timestamps(home: &Path, task_id: &str, stamp: &str) {
+    let workspaces = home.join(".orbit/tasks/workspaces");
+    let bundle = fs::read_dir(&workspaces)
+        .expect("read task workspaces directory")
+        .map(|entry| entry.expect("workspace entry").path().join(task_id))
+        .find(|path| path.is_dir())
+        .unwrap_or_else(|| panic!("task bundle directory for {task_id} under {workspaces:?}"));
+    let yaml_path = bundle.join("task.yaml");
+    let yaml = fs::read_to_string(&yaml_path).expect("read task.yaml");
+    let mut updated_yaml = String::with_capacity(yaml.len());
+    for line in yaml.split_inclusive('\n') {
+        let (stripped, nl) = match line.strip_suffix('\n') {
+            Some(rest) => (rest, "\n"),
+            None => (line, ""),
+        };
+        if let Some((key, value)) = stripped.split_once(": ")
+            && matches!(key, "created_at" | "updated_at" | "started_at")
+            && value != "null"
+        {
+            updated_yaml.push_str(&format!("{key}: {stamp}{nl}"));
+        } else {
+            updated_yaml.push_str(line);
+        }
+    }
+    fs::write(&yaml_path, updated_yaml).expect("write task.yaml");
+    for sidecar in ["events.jsonl", "comments.jsonl"] {
+        let path = bundle.join(sidecar);
+        if !path.is_file() {
+            continue;
+        }
+        let content = fs::read_to_string(&path).expect("read sidecar jsonl");
+        let mut out = String::with_capacity(content.len());
+        for line in content.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut record: Value = serde_json::from_str(line).expect("parse sidecar jsonl line");
+            if let Some(obj) = record.as_object_mut()
+                && obj.contains_key("at")
+            {
+                obj.insert("at".into(), Value::String(stamp.to_owned()));
+            }
+            out.push_str(&serde_json::to_string(&record).expect("serialize sidecar jsonl line"));
+            out.push('\n');
+        }
+        fs::write(&path, out).expect("write sidecar jsonl");
+    }
+    let index_path = home.join(".orbit/tasks/index.sqlite");
+    if index_path.is_file() {
+        let conn = rusqlite::Connection::open(&index_path).expect("open task index sqlite");
+        conn.execute(
+            "UPDATE task_bundle_index SET created_at = ?1, updated_at = ?1 WHERE task_id = ?2",
+            rusqlite::params![stamp, task_id],
+        )
+        .expect("update task_bundle_index timestamps");
+        conn.execute(
+            "DELETE FROM task_envelope_stamps WHERE task_id = ?1",
+            rusqlite::params![task_id],
+        )
+        .expect("invalidate task_envelope_stamps entry");
     }
 }
 

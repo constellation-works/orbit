@@ -2083,7 +2083,9 @@ resumes below 80%); cpu 89% (throttled at \u{2265} 90% since 2026-10-04 08:41Z; 
 
 fn run_show_counts_local_deferred_tasks_once(fx: &Fixture) {
     let (id, now) = ("jrun-cli-local-deferred", chrono::Utc::now());
-    let done = now - chrono::Duration::minutes(1);
+    let done = chrono::DateTime::parse_from_rfc3339("2020-10-07T06:44:53Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
     let lock_err = "\
 record pilot operator handoffs: timed out after 30000ms acquiring task commit boundary \
 (held by pid 4242)";
