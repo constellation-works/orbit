@@ -2779,6 +2779,31 @@
     },
     {
       "comments": [],
+      "digest": "b83d887772970b8cc50e40d088ed10ef2778c3eec9356b463cff6710bad50daf",
+      "revision": "d6119493da81f0b71460d50e8d8f7aa73bcf72fd",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "deliveries_landed": {
+            "branch": "__ORBIT_BASE_BRANCH__",
+            "coverage": "landed_code_review_v1",
+            "max_items": 20,
+            "max_wait_minutes": 360,
+            "retries": 1,
+            "threshold": 3
+          }
+        },
+        "tags": [
+          "delivery-code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [],
       "digest": "c3b27efea124ebd16790859ed3ec86c676a1d4ca069ed48c5f41946f0b51883d",
       "revision": "2c143e01b0edb76f2fc75643f242808d105a3c05",
       "settings": {
@@ -4604,6 +4629,31 @@
       ],
       "digest": "1b8fb4debc67ad2737cba73289dd6e475c6b45065dbbef1cc90e1c92797a08df",
       "revision": "c01a4ee1e84451839b9b6c66670148c522a484e6",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 6 1 * *"
+        },
+        "tags": [
+          "full-code-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Cap and rank the filings",
+        "## File one area review per area",
+        "## Finish",
+        "## Partition the tree",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
+      "digest": "2492a56843bb222c0576880dcf895ff167f06af3b3c67344f9cb0f04fb9c651b",
+      "revision": "b311673237abfb6c11e7c8551708700f1abcac5c",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
@@ -6483,6 +6533,32 @@
         "## Pin the commit",
         "## Rules and command surfaces"
       ],
+      "digest": "a0b35e16d822c95775aaba41a62bb7206cc3b74974081852b3d9f26e108c0164",
+      "revision": "6a8c28c524ab4faeadbd52c463f9ac0f70f3a3f9",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
       "digest": "a5d588f867788c9462670daf6487afe06b2b6bd99350df568baed8701646d2db",
       "revision": "ef65d1a5682e7352fb809bad89080dd505b0d2d2",
       "settings": {
@@ -7161,6 +7237,27 @@
       "revision": "30d48a7801605f5536d4a67fd2923f2c278740f9",
       "settings": {
         "crew": "system",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "50 * * * *"
+        },
+        "tags": [
+          "qa-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Persist the execution summary",
+        "## Record the cursor"
+      ],
+      "digest": "e88e7d6b5e5a388b864d093910013e2942128a43cbc871bd76e6bbf4d1b6aa79",
+      "revision": "eed69d611a436ccc75a0c80c59e0e663ddffc038",
+      "settings": {
+        "complexity": "medium",
         "dedupe": "skip_if_open",
         "enabled": false,
         "priority": "medium",
@@ -8457,6 +8554,30 @@
       ],
       "digest": "e5bc988b3ad7ce6568ef096d50ea63ba20484b5d25c2ca6dd52454903a468591",
       "revision": "eee82459d578dfca467ec25cebd03d4203edeaf6",
+      "settings": {
+        "complexity": "hard",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 8 * * 1"
+        },
+        "tags": [
+          "security-review",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## Pass and evidence artifact",
+        "## Pinned commit and trust-boundary scope",
+        "## Prior confirmed misses (private owner records)",
+        "## Privacy and non-disclosure",
+        "## Rules and command surfaces"
+      ],
+      "digest": "eab632d9d250425cdb7a6729c40710bcece33d3230b7ac2e4b648be3a2a32747",
+      "revision": "41c75a88f7aa854b92f6406cd7dfe300c6bda315",
       "settings": {
         "complexity": "hard",
         "dedupe": "skip_if_open",
