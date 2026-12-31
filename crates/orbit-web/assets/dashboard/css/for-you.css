@@ -343,6 +343,7 @@
 @container for-you (max-width: 480px) {
   #for-you-panel > header { padding: var(--space-16) var(--space-16) 0; }
   .panel > .for-you-body { padding: var(--space-14) var(--space-16) var(--space-16); }
+  .for-you-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @container for-you-answer (max-width: 480px) {
   .for-you-choices { grid-template-columns: minmax(0, 1fr); }
@@ -350,7 +351,6 @@
   .for-you-act-choices > .for-you-choice > .delivery-button { width: 100%; }
   .for-you-body .delivery-button { min-height: 44px; }
   .for-you-pick { min-height: 44px; }
-  .for-you-link { display: inline-flex; align-items: center; min-height: 44px; }
 }
 
 @media (max-width: 900px) {

@@ -90,8 +90,9 @@ async function start(items, visit) {
           const result = byId.get(item.refs.task_id);
           if (result?.done) started.push(item);
           else {
-            const reason = reasonWords(result?.reason || "Orbit gave no answer for it.", item.refs.task_id);
-            refused.push({ item, reason, status: closedAnswerStatus(reason) });
+            const rawReason = result?.reason || "Orbit gave no answer for it.";
+            const reason = reasonWords(rawReason, item.refs.task_id);
+            refused.push({ item, reason, status: closedAnswerStatus(rawReason) });
           }
         }
       } catch (error) {

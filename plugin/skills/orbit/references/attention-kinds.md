@@ -54,7 +54,7 @@ Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds
 
 ## Open act requests
 
-`act_open` reports one item per open `act_request` decision on every registered host (derived on each workspace owner like other task-level kinds, never duplicated as `decision_open`). Each carries `refs.decision_id`, holder `refs.task_id`, `detail.gate` (`act_request`), `detail.act_count`, and optional `detail.filer`.
+`act_open` reports one item per open `act_request` decision on every registered host (derived on each workspace owner like other task-level kinds, never duplicated as `decision_open`). Each carries `refs.decision_id`, holder `refs.task_id`, `detail.gate` (`act_request`), `detail.act_count`, `detail.question` (Orbit's own question string, never the asker's unverified `request.summary`), optional `detail.target_task` (`id` and nullable `title`), and optional `detail.filer`.
 
 Severity is high (`authority` tier). `next` links to `orbit.decision` `show` (`orbit --workspace '<ws>' decision show <id>`) so the operator inspects Orbit's card before answering, with allowed answers in `also`. It clears when the request is answered, superseded, or expired.
 
