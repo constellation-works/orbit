@@ -198,9 +198,122 @@ fn requested_act_previews_name_the_target_and_the_material_effect() {
             Some("Clears T-1's description"),
         ),
         (
+            "orbit.task.update",
+            json!({"id": "T-1", "plan": ""}),
+            Some("Clears T-1's plan"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "execution_summary": ""}),
+            Some("Clears T-1's execution summary"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "pr_status": ""}),
+            Some("Clears T-1's recorded pull request status"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "acceptance_criteria": []}),
+            Some("Clears T-1's acceptance criteria"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "context_files": []}),
+            Some("Clears T-1's context files"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "description": null}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({
+                "id": "T-1",
+                "status": "done",
+                "description": null,
+                "plan": null,
+                "execution_summary": null,
+                "pr_status": null,
+                "relations": null,
+                "context_files": null,
+                "acceptance_criteria": null,
+                "title": null,
+                "priority": null,
+                "complexity": null,
+                "type": null,
+                "comment": null,
+                "note": null
+            }),
+            Some("Completes T-1"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": null}),
+            Some("Moves T-1 to blocked"),
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": "blocked", "note": "   "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": null}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "comment": "   "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "status": null, "description": "New plan"}),
+            Some("Updates T-1's description"),
+        ),
+        ("orbit.task.update", json!({"id": "T-1", "title": ""}), None),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "priority": "  "}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "complexity": ""}),
+            None,
+        ),
+        ("orbit.task.update", json!({"id": "T-1", "type": ""}), None),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "acceptance_criteria": ""}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "context_files": ""}),
+            None,
+        ),
+        (
+            "orbit.task.update",
+            json!({"id": "T-1", "relations": ""}),
+            None,
+        ),
+        (
             "orbit.task.reject",
             json!({"id": "T-1", "comment": "Superseded."}),
             Some("Rejects T-1 with a comment"),
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": null}),
+            Some("Rejects T-1"),
+        ),
+        (
+            "orbit.task.reject",
+            json!({"id": "T-1", "comment": "   "}),
+            None,
         ),
     ];
 

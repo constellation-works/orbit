@@ -244,8 +244,9 @@ so upgrade the destination first. `--mode federated` applies the caller’s
 selection to every destination.
 
 The `operator` role leaves ten opt-in toolsets out by default. Beside them it
-serves `orbit.resident.control` alone, so 37 tools stay out in all. The five
-toolsets below hold eight of them. Add them to enable those eight:
+serves `orbit.resident.control`, `orbit.notice.list`, `orbit.notice.show`, and
+`orbit.notice.close`, so 34 tools stay out in all. The five toolsets below hold
+eight of them. Add them to enable those eight:
 
 | Toolset | Tools |
 |---|---|
@@ -255,7 +256,7 @@ toolsets below hold eight of them. Add them to enable those eight:
 | `task-triage` | `orbit.task.block_triage` |
 | `ui` | `orbit.ui` (`orbit_ui`) |
 
-The other five omitted toolsets hold the remaining 29 tools. Name them with
+The other five omitted toolsets hold the remaining 26 tools. Name them with
 `--toolset` the same way:
 
 | Toolset | Omitted tools |
@@ -263,7 +264,7 @@ The other five omitted toolsets hold the remaining 29 tools. Name them with
 | `experiments` | 13 tools |
 | `analytics` | 3 tools |
 | `decision-channel` | 2 tools |
-| `notice` | 4 tools |
+| `notice` | 1 of its 4 tools (`orbit.notice.post`; `operator` serves `list`, `show`, and `close`) |
 | `resident` | 7 of its 8 tools (`operator` serves `orbit.resident.control`) |
 
 For one server, add the five toolsets to the operator profile:
@@ -298,10 +299,13 @@ individual tools:
 | `agent` | `tasks-read`, `tasks-write`, `decisions`, `codebase`, `search`, `ui`, `leases`, `notice` |
 | `reader` | `tasks-read`, `runs`, `codebase`, `search` |
 
-The `operator` role also grants `orbit.resident.control` alone. An operator
-session (`orbit mcp serve --operator` with no `--role`) can pause, resume, stop
-or wake a [resident mandate](/how-to/run-a-resident/#control-a-resident) without the
-`resident` toolset. The other seven `resident` tools stay opt-in.
+The `operator` role also grants `orbit.resident.control`, `orbit.notice.list`,
+`orbit.notice.show`, and `orbit.notice.close` outside their toolsets. An
+operator session (`orbit mcp serve --operator` with no `--role`) can pause,
+resume, stop or wake a [resident mandate](/how-to/run-a-resident/#control-a-resident)
+without the `resident` toolset, and list, show or close a fleet notice without
+the `notice` toolset. The other seven `resident` tools and `orbit.notice.post`
+stay opt-in.
 
 ```bash
 orbit mcp serve --role reader
