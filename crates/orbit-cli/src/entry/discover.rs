@@ -79,16 +79,36 @@ pub(super) fn explicit_root_source(
 /// afterwards (`--root`, then `ORBIT_ROOT`, then the host-global root).
 fn plugin_root_override() -> Option<std::path::PathBuf> {
     let mut args = std::env::args_os().skip(1);
+    let mut override_root = None;
     while let Some(arg) = args.next() {
-        let arg = arg.to_string_lossy().into_owned();
-        if let Some(value) = arg.strip_prefix("--root=") {
-            return Some(std::path::PathBuf::from(value));
+        if arg == "--" {
+            break;
         }
-        if arg == "--root" {
-            return args.next().map(std::path::PathBuf::from);
+        if let Some(value) = strip_root_equals(&arg) {
+            override_root = Some(value);
+        } else if arg == "--root"
+            && let Some(value) = args.next()
+        {
+            override_root = Some(std::path::PathBuf::from(value));
         }
     }
-    None
+    override_root
+}
+
+fn strip_root_equals(arg: &OsStr) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        arg.as_bytes()
+            .strip_prefix(b"--root=")
+            .map(|value| std::path::PathBuf::from(OsStr::from_bytes(value)))
+    }
+    #[cfg(not(unix))]
+    {
+        arg.to_str()
+            .and_then(|value| value.strip_prefix("--root="))
+            .map(std::path::PathBuf::from)
+    }
 }
 
 /// The `orbit <ns>` groups this host's enabled plugins contribute (§4.6).

@@ -982,3 +982,162 @@ fn every_state_changing_command_with_a_tool_names_only_agent_callable_tools_and_
         );
     }
 }
+
+/// An explicit `--root` proven apart from the run's roots must not force
+/// `observe_only()` on stored-run reads, so `orbit --root <isolated> run show`
+/// reconciles stale runs as it would outside the run, while reading the run's
+/// own root beside `ORBIT_PLUGIN_BROKER` stays observational.
+#[test]
+fn isolated_root_run_read_reconciles_while_shared_root_observes_only() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    let scratch_work = temp.path().join("scratch-work");
+    let scratch = temp.path().join("scratch");
+    let broker = temp.path().join("broker.sock");
+    std::fs::create_dir_all(&home).expect("create home");
+    crate::git_repo::seal_lookup_boundary(&work);
+    crate::git_repo::seal_lookup_boundary(&scratch_work);
+
+    let read_ws_id = |root: &Path, name: &str| {
+        let registry_path = orbit_registry::workspace_registry::registry_path_for(root);
+        let registry = orbit_registry::workspace_registry::load_registry_from(&registry_path)
+            .expect("load workspace registry");
+        registry
+            .workspaces
+            .iter()
+            .find(|ws| ws.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "workspace `{name}` not found in {}",
+                    registry_path.display()
+                )
+            })
+            .id
+            .clone()
+    };
+
+    // Initialize both the run's own root (in `work`) and an isolated root (in `scratch_work`).
+    for (checkout, root_args, name, prefix) in [
+        (&work, vec![], "run-host", "RH"),
+        (
+            &scratch_work,
+            vec!["--root", scratch.to_str().expect("utf-8 path")],
+            "scratch-host",
+            "SC",
+        ),
+    ] {
+        let mut init = root_args.clone();
+        init.extend([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            name,
+            "--task-prefix",
+            prefix,
+        ]);
+        let out = orbit(&home, checkout, None, &init);
+        assert!(
+            out.status.success(),
+            "init {name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut ws = root_args;
+        ws.extend(["workspace", "init", "--name", name]);
+        let out = orbit(&home, checkout, None, &ws);
+        assert!(
+            out.status.success(),
+            "workspace init {name}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let run_ws_id = read_ws_id(&home.join(".orbit"), "run-host");
+    let scratch_ws_id = read_ws_id(&scratch, "scratch-host");
+
+    // Obtain a guaranteed-dead PID by spawning and reaping a trivial process.
+    let mut dead_child = std::process::Command::new("sh")
+        .args(["-c", "exit 0"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn child for dead pid");
+    let dead_pid = i32::try_from(dead_child.id()).expect("pid fits i32");
+    let _ = dead_child.wait().expect("reap child");
+
+    let seed_running_run = |db_path: &Path, workspace_id: &str, run_id: &str| {
+        let db = rusqlite::Connection::open(db_path).expect("open orbit.db");
+        let at = "2026-01-01T00:00:00+00:00";
+        db.execute(
+            "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, \
+             input_json, scheduled_at, started_at, finished_at, created_at, pid) \
+             VALUES (?1, ?2, 'workspace_auto_pipeline', 1, 'running', '{}', ?3, ?3, NULL, ?3, ?4)",
+            rusqlite::params![run_id, workspace_id, at, dead_pid],
+        )
+        .expect("insert dead-pid running run");
+    };
+    let read_state = |db_path: &Path, run_id: &str| -> String {
+        rusqlite::Connection::open(db_path)
+            .expect("open orbit.db")
+            .query_row(
+                "SELECT state FROM job_runs WHERE run_id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .expect("read run state")
+    };
+
+    let scratch_db = scratch.join("orbit.db");
+    let run_db = home.join(".orbit/orbit.db");
+    seed_running_run(&scratch_db, &scratch_ws_id, "jrun-isolated-stale");
+    seed_running_run(&run_db, &run_ws_id, "jrun-shared-stale");
+
+    // Isolated root: broker is stripped, so `run show` reconciles the dead run.
+    let isolated = orbit(
+        &home,
+        &work,
+        Some(&broker),
+        &[
+            "--root",
+            scratch.to_str().expect("utf-8 path"),
+            "--workspace",
+            "scratch-host",
+            "run",
+            "show",
+            "jrun-isolated-stale",
+        ],
+    );
+    assert!(
+        isolated.status.success(),
+        "isolated run show failed: {}",
+        String::from_utf8_lossy(&isolated.stderr)
+    );
+    assert_ne!(
+        read_state(&scratch_db, "jrun-isolated-stale"),
+        "running",
+        "isolated root run show must reconcile stale runs even beside ORBIT_PLUGIN_BROKER"
+    );
+
+    // Run's own root: broker stays active, so `run show` remains observe-only.
+    let shared = orbit(
+        &home,
+        &work,
+        Some(&broker),
+        &[
+            "--workspace",
+            "run-host",
+            "run",
+            "show",
+            "jrun-shared-stale",
+        ],
+    );
+    assert!(
+        shared.status.success(),
+        "shared run show failed: {}",
+        String::from_utf8_lossy(&shared.stderr)
+    );
+    assert_eq!(
+        read_state(&run_db, "jrun-shared-stale"),
+        "running",
+        "shared root run show must stay observe-only beside ORBIT_PLUGIN_BROKER"
+    );
+}
