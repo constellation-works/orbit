@@ -39,19 +39,117 @@ pub(super) fn summary_section(out: &mut String, request: &Value) -> bool {
     if let Some(command) = command {
         let _ = write!(out, "\nline: {}", safe_str(command));
     }
+    let recorded = recorded_options(request);
+    let show_why_attribution = recorded.is_empty();
     for (index, answer) in options(request).enumerate() {
         for (position, act) in acts(answer).iter().enumerate() {
             if single.is_none() {
                 let _ = write!(out, "\n\nOption {}, call {}", index + 1, position + 1);
             }
-            summary_rows(out, act, answer, asker);
+            summary_rows(out, act, answer, asker, show_why_attribution);
         }
+    }
+    if !recorded.is_empty() {
+        out.push_str("\nRecorded as:");
+        for (button, label, consequence) in &recorded {
+            let _ = write!(out, "\n  {}: ", safe_str(button));
+            if !label.is_empty() {
+                let _ = write!(out, "“{}”", safe_str(label));
+            }
+            if !label.is_empty() && !consequence.is_empty() {
+                out.push(' ');
+            }
+            if !consequence.is_empty() {
+                let _ = write!(out, "“{}”", safe_str(consequence));
+            }
+        }
+        let _ = write!(out, "\n  {}", quoted_words_line(asker));
     }
     out.push_str("\n\n");
     command.is_some()
 }
 
-fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
+fn quoted_words_line(asker: &str) -> String {
+    if asker.is_empty() || asker == "an unnamed raiser" || asker.starts_with('“') {
+        "Quoted words are the asker’s, as claimed, not checked by Orbit".to_string()
+    } else {
+        format!(
+            "Quoted words are {}’s, as claimed, not checked by Orbit",
+            safe_str(asker)
+        )
+    }
+}
+
+fn act_answer_label(request: &Value, answer: &Value, index: usize) -> String {
+    let all_options: Vec<&Value> = options(request).collect();
+    let mut all_acts = all_options.iter().flat_map(|opt| acts(opt).iter());
+    let single = all_acts.next().filter(|_| all_acts.next().is_none());
+    let answer_acts = acts(answer);
+    if let Some(single) = single {
+        if !answer_acts.is_empty() {
+            if let Some(label) = single["summary"]["label"].as_str() {
+                return label.to_string();
+            }
+            if single["kind"] == "free_form" {
+                return "Run command".to_string();
+            }
+        }
+        if answer_acts.is_empty() && all_options.len() == 2 && answer["option"].is_null() {
+            if let Some(decline) = single["summary"]["decline"].as_str() {
+                return decline.to_string();
+            }
+            return if single["kind"] == "free_form" {
+                "Don’t run".to_string()
+            } else {
+                "Don’t allow".to_string()
+            };
+        }
+    }
+    let name = format!("option {}", index + 1);
+    if answer_acts
+        .iter()
+        .any(|act| act["kind"] == "script" && act["card"]["grant_and_run"] == true)
+    {
+        return format!("Grant and run {name}");
+    }
+    if answer_acts.is_empty() {
+        format!("Choose {name}")
+    } else {
+        format!("Approve {name}")
+    }
+}
+
+fn recorded_options(request: &Value) -> Vec<(String, String, String)> {
+    let mut rows = Vec::new();
+    for (index, answer) in options(request).enumerate() {
+        let Some(recorded) = answer["recorded_as"].as_object() else {
+            continue;
+        };
+        let label = recorded
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let consequence = recorded
+            .get("consequence")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if label.is_empty() && consequence.is_empty() {
+            continue;
+        }
+        rows.push((act_answer_label(request, answer, index), label, consequence));
+    }
+    rows
+}
+
+fn summary_rows(
+    out: &mut String,
+    act: &Value,
+    answer: &Value,
+    asker: &str,
+    show_why_attribution: bool,
+) {
     let summary = &act["summary"];
     let effect = summary["effect"].as_str().unwrap_or_else(|| {
         if act["kind"] == "free_form" {
@@ -83,12 +181,16 @@ fn summary_rows(out: &mut String, act: &Value, answer: &Value, asker: &str) {
     let _ = write!(out, "\nUndo: {}", safe_str(undo));
     let instructions = summary["repair_instructions"] == true;
     if let Some(why) = summary["why"].as_str() {
-        let _ = write!(
-            out,
-            "\nWhy: “{}” ({}’s words, as claimed, not checked by Orbit)",
-            safe_str(why),
-            safe_str(asker)
-        );
+        if show_why_attribution {
+            let _ = write!(
+                out,
+                "\nWhy: “{}” ({})",
+                safe_str(why),
+                quoted_words_line(asker)
+            );
+        } else {
+            let _ = write!(out, "\nWhy: “{}”", safe_str(why));
+        }
         if instructions {
             out.push_str(". Includes repair instructions.");
         }

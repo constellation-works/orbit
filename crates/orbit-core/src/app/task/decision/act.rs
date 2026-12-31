@@ -673,10 +673,25 @@ pub(super) fn attach_act_cards(
     }
     let rt = rt_run.host();
     let acts = super::approval::host_acts(rt.base());
-    if request.answers.iter().any(|answer| !answer.acts.is_empty()) {
+    let has_acts = request.answers.iter().any(|answer| !answer.acts.is_empty());
+    if has_acts {
         value["act_asker"] = json!(super::act_summary::asker(request));
     }
     for (index, answer) in request.answers.iter().enumerate() {
+        if has_acts
+            && !super::act_summary::is_core_leave_it(answer)
+            && let Some(shown_answer) = value
+                .pointer_mut(&format!("/answers/{index}"))
+                .and_then(Value::as_object_mut)
+        {
+            shown_answer.insert(
+                "recorded_as".to_string(),
+                json!({
+                    "label": super::act_summary::clean_full_text(&answer.label),
+                    "consequence": super::act_summary::clean_full_text(&answer.consequence),
+                }),
+            );
+        }
         let mut any_refused = false;
         for (position, act) in answer.acts.iter().enumerate() {
             let (mut card, target) = match act {

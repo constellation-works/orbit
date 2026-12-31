@@ -1320,7 +1320,7 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             .unwrap();
         let shown = task::decision_request_shown(&fx.runtime, &request.id, None).unwrap();
         let card = &shown["answers"][0]["acts"][0]["card"];
-        assert_eq!(shown["act_asker"], "codex�", "{name}");
+        assert_eq!(shown["act_asker"], "“codex\u{fffd}”", "{name}");
         assert_eq!(card["previewed"], expected.is_some(), "{name}: {card}");
         assert_eq!(card["complete"], complete, "{name}: {card}");
         if let Some(effect) = expected {
