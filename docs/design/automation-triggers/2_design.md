@@ -2,7 +2,7 @@
 title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-12-29
+updated_date: 2026-12-31
 last_validated: 2026-12-29
 status: Draft
 feature: automation-triggers
@@ -341,9 +341,18 @@ long enough to reject replay; missing state is a diagnostic, not a fresh baselin
 Observe proposed/backlog tasks authorized for preparation. No-diff tasks retain
 the current exclusion unless an explicitly supported preparation contract needs
 them. Missing selectors are one reason for a first assessment. Edits to the
-description, acceptance criteria or shipped pilot feasibility rules queue a
-fresh automatic pilot. An ordinary selector edit also queues one when the latest
-receipt holds a warning or admission hold; a clean receipt remains settled.
+description or acceptance criteria queue a fresh automatic pilot, and so do
+shipped pilot feasibility rules, except for a backlog task that keeps a
+publication. A kept publication is the pipeline branch and pull request that a
+final-recovery requeue preserved on this machine for the task's next run to
+adopt: the publication `published_resume` accepts. For such a task, automatic
+pilots skip feasibility-only re-pilots, and stale feasibility rules alone neither
+hold its dispatch nor queue a pilot, so its selectors and crew stay as adopted.
+The exemption does not reach a proposed task, a task with an unresolved failed
+pilot, or a failure-handoff `[BLOCKED]` pull request, which `published_resume`
+does not accept. A description or criteria edit still queues a pilot. An
+ordinary selector edit also queues one when the latest receipt holds a warning
+or admission hold; a clean receipt remains settled.
 Zero-input preparation uses the same held-selector rule. An `--approve-proposed`
 drain also repilots when other certified material drifted. Automatic work
 requires that no live execution claim or unresolved failed pilot holds the task.
@@ -429,8 +438,10 @@ unready verdict and evidence from an explicit pilot. Routine windows report
 receipt. Description/criteria edits renew automatic preparation eligibility for
 proposed and backlog tasks without an applied assessment. For tasks with an
 applied assessment, the routine requires a fresh pilot after an edit to the
-description, acceptance criteria or shipped feasibility rules. A receipt
-without the current feasibility digest also withholds dispatch. An
+description or acceptance criteria, and after a change to the shipped feasibility
+rules. A receipt without the current feasibility digest also withholds dispatch,
+except for a backlog task that keeps a publication (section 6): its
+feasibility-only re-pilot is skipped and the stale rules do not hold it. An
 `--approve-proposed` drain also repilots when other certified material changes.
 Active pilots and live execution claims keep their holds, and failed attempts
 retain their retry bounds before reuse. Other repilots, such as one for a
