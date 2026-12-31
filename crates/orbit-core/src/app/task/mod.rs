@@ -669,6 +669,7 @@ pub use provider_limit::{provider_limits_view, short_time};
 #[doc(hidden)]
 pub use records::search_index_checkpoint::{
     with_search_clock_probe_checkpoint, with_search_index_write_checkpoint,
+    with_search_row_read_checkpoint,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

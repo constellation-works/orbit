@@ -186,3 +186,392 @@ fn guarded_delete_retracts_an_in_flight_repair() {
     assert_eq!(index.stats().unwrap().chunks, 0);
     assert!(!index.sidecar_indexed_task_ids().unwrap().contains(&id));
 }
+
+fn plant_pending_write(
+    bundle: &std::path::Path,
+    task_id: &str,
+    commit_file: &str,
+    envelope_sha256: String,
+    comments_len: u64,
+    manifest_sha256: Option<&str>,
+    published_sha256: Option<&str>,
+) {
+    use orbit_types::task::{
+        TASK_ACCEPTANCE_FILE_NAME, TASK_DESCRIPTION_FILE_NAME, TASK_EVENTS_FILE_NAME,
+        TASK_EXECUTION_SUMMARY_FILE_NAME, TASK_PLAN_FILE_NAME,
+    };
+    let documents: serde_json::Map<String, serde_json::Value> = [
+        TASK_DESCRIPTION_FILE_NAME,
+        TASK_ACCEPTANCE_FILE_NAME,
+        TASK_PLAN_FILE_NAME,
+        TASK_EXECUTION_SUMMARY_FILE_NAME,
+    ]
+    .into_iter()
+    .map(|name| {
+        let body = std::fs::read_to_string(bundle.join(name)).unwrap();
+        (name.to_string(), serde_json::Value::String(body))
+    })
+    .collect();
+    let events_len =
+        std::fs::metadata(bundle.join(TASK_EVENTS_FILE_NAME)).map_or(0, |meta| meta.len());
+    let mut journal = serde_json::json!({
+        "schema_version": 2,
+        "events_len": events_len,
+        "comments_len": comments_len,
+        "envelope_sha256": envelope_sha256,
+        "documents": documents,
+        "target": task_id,
+        "generation": 1,
+        "phase": "prepared",
+        "commit_file": commit_file,
+    });
+    if let Some(manifest_sha256) = manifest_sha256 {
+        journal["manifest_sha256"] = manifest_sha256.into();
+    }
+    if let Some(published_sha256) = published_sha256 {
+        journal["published_sha256"] = published_sha256.into();
+    }
+    std::fs::write(
+        bundle.join(".pending-write.yaml"),
+        serde_yaml::to_string(&journal).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn repair_recovers_task_fields_across_pending_write_states() {
+    if run_isolated_test(
+        "forge_hold_resume::search_recovery::repair_recovers_task_fields_across_pending_write_states",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let id = add_task(&fx);
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    let events = find_task_events_log(fx._root.path(), &id);
+    let bundle = events.parent().unwrap();
+    let pending_path = bundle.join(".pending-write.yaml");
+    let comments_path = bundle.join("comments.jsonl");
+
+    // 1. Unsettled artifact-manifest pending write: task-only fallback succeeds,
+    // indexes without sidecar coverage, and keeps the repair mark pending.
+    stores
+        .task_documents()
+        .update_task_document(
+            &id,
+            TaskDocumentUpdateParams {
+                actor: "test".into(),
+                description: Some("unsettledmanifestbeacon".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    stores
+        .task_coordination()
+        .set_search_repair_pending(&id, true)
+        .unwrap();
+    let envelope_sha = orbit_common::security::release::sha256_hex(
+        std::fs::read(bundle.join("task.yaml")).unwrap(),
+    );
+    plant_pending_write(
+        bundle,
+        &id,
+        "artifact_manifest",
+        envelope_sha.clone(),
+        std::fs::metadata(&comments_path).map_or(0, |meta| meta.len()),
+        Some(&"0".repeat(64)),
+        Some(&"f".repeat(64)),
+    );
+    assert!(stores.tasks().get_task(&id).is_err());
+    assert_eq!(
+        stores
+            .tasks()
+            .get_task_search_fields(&id)
+            .unwrap()
+            .description,
+        "unsettledmanifestbeacon"
+    );
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("unsettledmanifestbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(!index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+    std::fs::remove_file(&pending_path).unwrap();
+
+    // 2. Aborted pre-image pending write alongside damaged comments.jsonl:
+    // ignores comment bounds/parsing, restores pre-image documents, and keeps
+    // the repair mark pending.
+    stores
+        .task_documents()
+        .update_task_document(
+            &id,
+            TaskDocumentUpdateParams {
+                actor: "test".into(),
+                description: Some("preimagependingbeacon".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    stores
+        .task_coordination()
+        .set_search_repair_pending(&id, true)
+        .unwrap();
+    let envelope_sha = orbit_common::security::release::sha256_hex(
+        std::fs::read(bundle.join("task.yaml")).unwrap(),
+    );
+    let original_comments = comments_path
+        .try_exists()
+        .unwrap()
+        .then(|| std::fs::read(&comments_path).unwrap());
+    plant_pending_write(bundle, &id, "envelope", envelope_sha, 64, None, None);
+    std::fs::write(bundle.join("description.md"), "abortedtailbeacon").unwrap();
+    std::fs::write(&comments_path, b"{invalid").unwrap();
+    assert!(stores.tasks().get_task(&id).is_err());
+    assert_eq!(
+        stores
+            .tasks()
+            .get_task_search_fields(&id)
+            .unwrap()
+            .description,
+        "preimagependingbeacon"
+    );
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("preimagependingbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(
+        !index
+            .substring_task_ids("abortedtailbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(!index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+    match original_comments {
+        Some(bytes) => std::fs::write(&comments_path, bytes).unwrap(),
+        None => std::fs::remove_file(&comments_path).unwrap(),
+    }
+    std::fs::write(bundle.join("description.md"), "preimagependingbeacon").unwrap();
+
+    // 3. Unsettled envelope pending write is still refused.
+    plant_pending_write(
+        bundle,
+        &id,
+        "envelope",
+        "0".repeat(64),
+        0,
+        None,
+        Some(&"f".repeat(64)),
+    );
+    assert!(stores.tasks().get_task_search_fields(&id).is_err());
+    fx.tick();
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+}
+
+#[test]
+fn lock_busy_row_read_does_not_drop_sidecar_coverage() {
+    if run_isolated_test(
+        "forge_hold_resume::search_recovery::lock_busy_row_read_does_not_drop_sidecar_coverage",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let id = add_task(&fx);
+    task::update_task_as_human(
+        &fx.runtime,
+        &id,
+        task::TaskUpdateParams {
+            comment: Some("sidecarcommentbeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        index
+            .substring_task_ids("sidecarcommentbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+
+    // Foreground write encountering a transient lock-busy row read keeps
+    // existing sidecar coverage and marks the task for pending repair.
+    let busy = || {
+        Some(orbit_common::OrbitError::StorageLockBusy {
+            layer: orbit_common::StorageLayer::Store,
+            message: "injected lock-busy row read".into(),
+        })
+    };
+    task::with_search_row_read_checkpoint(busy, || {
+        task::update_task_as_human(
+            &fx.runtime,
+            &id,
+            task::TaskUpdateParams {
+                description: Some("busyupdatebeacon".into()),
+                ..Default::default()
+            },
+            "test".into(),
+        )
+        .unwrap()
+    });
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        index
+            .substring_task_ids("sidecarcommentbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+
+    // Repair sweep encountering a transient lock-busy row read also keeps
+    // sidecar coverage and leaves the repair mark pending.
+    task::with_search_row_read_checkpoint(busy, || {
+        task::repair_search_for_test(&fx.runtime, Instant::now() + Duration::from_secs(10)).unwrap()
+    });
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+
+    // A healthy repair pass picks up the updated description and clears the mark.
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("busyupdatebeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn foreground_write_marks_pending_repair_on_sidecar_fallback() {
+    if run_isolated_test(
+        "forge_hold_resume::search_recovery::foreground_write_marks_pending_repair_on_sidecar_fallback",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let id = add_task(&fx);
+    task::update_task_as_human(
+        &fx.runtime,
+        &id,
+        task::TaskUpdateParams {
+            comment: Some("originalcommentbeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+
+    let events = find_task_events_log(fx._root.path(), &id);
+    let comments_path = events.parent().unwrap().join("comments.jsonl");
+    let original_comments = std::fs::read(&comments_path).unwrap();
+    let corrupt_path = comments_path.clone();
+
+    task::with_search_row_read_checkpoint(
+        move || {
+            std::fs::write(&corrupt_path, b"{invalid\n{}\n").unwrap();
+            None
+        },
+        || {
+            task::update_task_as_human(
+                &fx.runtime,
+                &id,
+                task::TaskUpdateParams {
+                    description: Some("foregroundfallbackbeacon".into()),
+                    ..Default::default()
+                },
+                "test".into(),
+            )
+            .unwrap()
+        },
+    );
+    assert!(
+        index
+            .substring_task_ids("foregroundfallbackbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(!index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+
+    std::fs::write(&comments_path, original_comments).unwrap();
+    fx.tick();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        index
+            .substring_task_ids("originalcommentbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+}
