@@ -246,7 +246,7 @@ impl MemberHost for Host<'_> {
         let [task_id] = member.task_ids.as_slice() else {
             return Ok(None);
         };
-        task_pilot_preparation_assessment(self.runtime.host(), task_id).map_err(Into::into)
+        task_pilot_preparation_assessment(self.runtime, task_id).map_err(Into::into)
     }
 
     fn release(&self, attempt: &MemberAttempt) {

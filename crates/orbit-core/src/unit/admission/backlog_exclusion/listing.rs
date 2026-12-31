@@ -236,7 +236,7 @@ fn list_backlog_tasks_impl(
         // Discovery records handoffs inside the admission snapshot. An
         // explicit ship never builds that snapshot, so it records here.
         if !preview {
-            record_backlog_pilot_operator_handoffs(runtime.host()).map_err(|error| {
+            record_backlog_pilot_operator_handoffs(runtime).map_err(|error| {
                 DispatchError::DeterministicActionFailed {
                     action: action.into(),
                     message: format!("record pilot operator handoffs: {error}"),
@@ -423,7 +423,7 @@ fn list_backlog_tasks_impl(
                     continue;
                 }
             }
-            if let Some(exclusion) = pilot_finding_exclusion(runtime.host(), action, &task)? {
+            if let Some(exclusion) = pilot_finding_exclusion(runtime, action, &task)? {
                 excluded.push(exclusion);
                 continue;
             }

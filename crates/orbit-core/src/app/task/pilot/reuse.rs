@@ -2,16 +2,18 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
-use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::TaskRunReadPort;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::legacy_decision;
 use crate::app::task::pilot::get_task_pilot_comments;
-use crate::runtime::{Host, Stored};
+use crate::runtime::{Run, Stored};
 
 const PILOT_REQUIREMENTS_EDITED_EVENT: &str = "pilot_requirements_edited";
 
@@ -76,17 +78,18 @@ pub(crate) fn task_pilot_scheduling_assessment(
     task_id: &str,
     resolved_comments: &[TaskComment],
 ) -> Result<Option<bool>, OrbitError> {
-    task_pilot_assessment_from_comments(rt, task_id, resolved_comments, false)
+    task_pilot_assessment_from_comments(rt, task_id, resolved_comments, None)
 }
 
 /// Reuse applied evidence for preparation unless the task needs another pilot.
 /// The preparation host withholds live execution claims before consulting it.
 pub(crate) fn task_pilot_preparation_assessment(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<bool>, OrbitError> {
     let comments = get_task_pilot_comments(rt.stored(), task_id)?;
-    let assessment = task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, true)?;
+    let assessment =
+        task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, Some(rt))?;
     if assessment.is_none() {
         return Ok(None);
     }
@@ -118,7 +121,7 @@ fn task_pilot_assessment_from_comments(
     rt: &Stored,
     task_id: &str,
     comments: &[TaskComment],
-    allow_reassessment: bool,
+    reassessment: Option<&Run>,
 ) -> Result<Option<bool>, OrbitError> {
     for (_, receipt) in super::pilot_receipts(comments) {
         if !orbit_types::identity::is_sha256_hex(receipt.operation_id) {
@@ -134,27 +137,45 @@ fn task_pilot_assessment_from_comments(
         let Some(assessment) = audit.get("assessment").filter(|value| value.is_object()) else {
             return Ok(None);
         };
-        if allow_reassessment
-            && (!super::feasibility::feasibility_rules_current(&audit)
-                || pilot_requirements_stale(
-                    &task::get_task(rt, task_id)?,
-                    &audit,
-                    receipt.operation_id,
-                    &|| task::get_task_history(rt, task_id),
-                )?)
-        {
-            let history = task::get_task_history(rt, task_id)?;
-            let latest_applied = history
-                .iter()
-                .rev()
-                .find(|entry| entry.event == "task_pilot_applied")
-                .map(|entry| entry.at);
-            let unresolved = history.iter().any(|entry| {
-                entry.event == "task_pilot_unresolved"
-                    && latest_applied.is_none_or(|applied| entry.at > applied)
-            });
-            if !unresolved {
-                return Ok(None);
+        if let Some(run) = reassessment {
+            let task = task::get_task(rt, task_id)?;
+            let feasibility_stale = if super::feasibility::feasibility_rules_current(&audit) {
+                false
+            } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
+                match TaskJob(run).has_published_resume(&task) {
+                    Ok(true) => false,
+                    Ok(false) => true,
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "orbit_core::app::task::pilot::reuse",
+                            task_id,
+                            %error,
+                            "could not read preserved publication; withholding automatic feasibility repilot"
+                        );
+                        false
+                    }
+                }
+            } else {
+                true
+            };
+            if feasibility_stale
+                || pilot_requirements_stale(&task, &audit, receipt.operation_id, &|| {
+                    task::get_task_history(rt, task_id)
+                })?
+            {
+                let history = task::get_task_history(rt, task_id)?;
+                let latest_applied = history
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.event == "task_pilot_applied")
+                    .map(|entry| entry.at);
+                let unresolved = history.iter().any(|entry| {
+                    entry.event == "task_pilot_unresolved"
+                        && latest_applied.is_none_or(|applied| entry.at > applied)
+                });
+                if !unresolved {
+                    return Ok(None);
+                }
             }
         }
         return Ok(Some(super::member_ready(assessment)));
@@ -185,7 +206,7 @@ pub(super) fn pilot_repilot_unresolved(history: &[TaskHistoryEntry]) -> bool {
 
 /// An ordinary selector edit reopens only a holding latest receipt.
 pub(super) fn pilot_held_selector_edit(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     audit: &Value,
     operation_id: &str,

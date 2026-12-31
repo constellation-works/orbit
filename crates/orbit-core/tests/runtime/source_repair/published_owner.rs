@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-fn host(f: &Fixture) -> EngineHost<'_> {
+pub(super) fn host(f: &Fixture) -> EngineHost<'_> {
     EngineHost::new(&f.runtime)
 }
 
@@ -56,7 +56,7 @@ fn write_state(f: &Fixture, id: &str, state: &PipelineState) {
     write_run_state(f.runtime.stored(), id, state).unwrap();
 }
 
-fn get_task(f: &Fixture, id: &str) -> Task {
+pub(super) fn get_task(f: &Fixture, id: &str) -> Task {
     task::get_task(f.runtime.stored(), id).unwrap()
 }
 
@@ -137,7 +137,14 @@ fn resume_input(f: &Fixture, run_id: &str, setup: &Value, with_prior: bool) -> V
     input
 }
 
-fn adopt(f: &Fixture, run_id: &str, setup: &Value, prior: bool, outcome: &str, carried: bool) {
+pub(super) fn adopt(
+    f: &Fixture,
+    run_id: &str,
+    setup: &Value,
+    prior: bool,
+    outcome: &str,
+    carried: bool,
+) {
     let resumed = f.action("candidate_resume", resume_input(f, run_id, setup, prior));
     assert_eq!(resumed["outcome"], outcome, "{resumed}");
     assert_eq!(resumed["source_run_id"], f.source.run_id);
@@ -176,7 +183,7 @@ fn pr_open_step(f: &Fixture, run_id: &str, setup: &Value, base_sha: &Value) -> V
     f.action("pr_open", input)
 }
 
-fn assert_readiness_ready(f: &Fixture) {
+pub(super) fn assert_readiness_ready(f: &Fixture) {
     let r = workspace_auto_readiness(&f.runtime, &[], None, 50, &[]).unwrap();
     let e = r["tasks"]
         .as_array()
@@ -370,7 +377,7 @@ pub(super) fn next_deferred(f: &Fixture) -> (JobRun, Value) {
     )
 }
 
-fn published_requeue(drained: bool) -> (Fixture, PathBuf) {
+pub(super) fn published_requeue(drained: bool) -> (Fixture, PathBuf) {
     let mut f = if drained {
         Fixture::drained()
     } else {
@@ -412,7 +419,7 @@ pub(super) fn finalize_footprint_hold(
     assert_eq!(get_task(f, &f.task).status, TaskStatus::Backlog);
 }
 
-fn commit_push_and_reuse_pr(f: &Fixture, run_id: &str, setup: &Value, validate: bool) {
+pub(super) fn commit_push_and_reuse_pr(f: &Fixture, run_id: &str, setup: &Value, validate: bool) {
     let checkout = checkout_path(setup);
     assert_eq!(commit_step(f, run_id, setup)["committed"], true);
     if validate {

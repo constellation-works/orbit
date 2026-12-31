@@ -68,7 +68,7 @@ impl Host<'_> {
                 // Pending members can be off the observation page when an
                 // explicit pilot settles. Recheck accepted evidence here too,
                 // after the active-holder guard, before creating any run.
-                if task_pilot_preparation_assessment(self.runtime.host(), id)?.is_some() {
+                if task_pilot_preparation_assessment(self.runtime, id)?.is_some() {
                     return Ok(MemberAdmission::Retire("assessment_fresh".into()));
                 }
             }

@@ -101,7 +101,10 @@ orbit run readiness <id> --json             # inspect task holds
 
 Description or criteria edits hold dispatch as `pilot_assessment_stale` until a
 new assessment completes. A change to Orbit's shipped pilot feasibility rules
-also holds dispatch when the latest receipt lacks the current rules digest.
+also holds dispatch when the latest receipt lacks the current rules digest,
+except for a backlog task with a kept publication and no unresolved failed
+pilot (so automatic pilots do not rewrite its selectors or crew and break PR
+adoption; explicit operator re-pilots still run).
 
 Routine preparation, scheduled discovery and an `--approve-proposed` drain
 queue a fresh pilot automatically for that stale receipt when no live claim

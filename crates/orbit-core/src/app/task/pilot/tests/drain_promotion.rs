@@ -1403,7 +1403,7 @@ fn stable_tier_breaking_tag_holds_auto_drain_even_when_pilot_is_clean() {
     .expect("edit text");
     assert!(
         matches!(
-            app::task::pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold check"),
+            app::task::pilot::pilot_admission_hold(runtime, &task.id).expect("hold check"),
             Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "editing description/criteria must not release stable-tier-breaking hold"
@@ -1425,7 +1425,7 @@ fn stable_tier_breaking_tag_holds_auto_drain_even_when_pilot_is_clean() {
     )
     .expect("add backlog task");
     assert!(
-        app::task::pilot::pilot_admission_hold(runtime.host(), &backlog_task.id)
+        app::task::pilot::pilot_admission_hold(runtime, &backlog_task.id)
             .expect("backlog hold check")
             .is_none(),
         "backlog tasks must not be retroactively held"
@@ -1467,8 +1467,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     let task = stable_tier_tagged_proposal(runtime, &[]);
 
     assert!(
-        pilot::has_resolvable_pilot_admission_hold(runtime.host(), &task.id)
-            .expect("resolvable check"),
+        pilot::has_resolvable_pilot_admission_hold(runtime, &task.id).expect("resolvable check"),
         "stable-tier-breaking hold must be resolvable even before pilot runs"
     );
 
@@ -1485,7 +1484,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     .expect("free-text comment");
     assert!(
         matches!(
-            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
             Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "free-text comment must not release the hold"
@@ -1504,7 +1503,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     .expect("evaluated comment");
     assert!(
         matches!(
-            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
             Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "`evaluated` must not release the hold"
@@ -1587,7 +1586,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     }
     assert!(
         matches!(
-            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
             Some(PilotAdmissionHold::StableTierBreaking(_))
         ),
         "agent, system and pilot actors must leave the task held"
@@ -1618,7 +1617,7 @@ fn stable_tier_breaking_hold_resolves_only_via_operator_sign_off_then_drain_prom
     record_pilot_admission_as_human(runtime, &task.id, &sign_off_record, "human:daniel".into())
         .expect("operator sign-off");
     assert!(
-        pilot::pilot_admission_hold(runtime.host(), &task.id)
+        pilot::pilot_admission_hold(runtime, &task.id)
             .expect("hold after sign-off")
             .is_none(),
         "operator typed sign-off must release the hold"
@@ -1685,7 +1684,7 @@ fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behav
     // operator removes it, the hold releases so the next drain promotes it.
     let tagged = stable_tier_tagged_proposal(runtime, &[]);
     assert!(matches!(
-        task::pilot::pilot_admission_hold(runtime.host(), &tagged.id).expect("hold"),
+        task::pilot::pilot_admission_hold(runtime, &tagged.id).expect("hold"),
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
     assert_stable_tier_breaking_tag_removal_requires_operator(runtime);
@@ -1701,7 +1700,7 @@ fn stable_tier_breaking_tag_removal_releases_hold_and_untagged_keeps_pilot_behav
     )
     .expect("remove stable-tier-breaking tag");
     assert!(
-        task::pilot::pilot_admission_hold(runtime.host(), &tagged.id)
+        task::pilot::pilot_admission_hold(runtime, &tagged.id)
             .expect("hold after tag removal")
             .is_none(),
         "removing the tag must release the hold"
@@ -1909,7 +1908,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
 
     let task = stable_tier_tagged_proposal(runtime, &[]);
     assert!(matches!(
-        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
 
@@ -1940,7 +1939,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
         assert_eq!(stored.tags, vec!["stable-tier-breaking"]);
         assert_eq!(stored.priority, task.priority);
         assert!(matches!(
-            pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+            pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
             Some(PilotAdmissionHold::StableTierBreaking(_))
         ));
     }
@@ -1983,7 +1982,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
         "{system_error}"
     );
     assert!(matches!(
-        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
 
@@ -2001,7 +2000,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
     .expect("keeping stable-tier-breaking while adding another tag is allowed");
     assert_eq!(updated.tags, vec!["stable-tier-breaking", "docs"]);
     assert!(matches!(
-        pilot::pilot_admission_hold(runtime.host(), &task.id).expect("hold"),
+        pilot::pilot_admission_hold(runtime, &task.id).expect("hold"),
         Some(PilotAdmissionHold::StableTierBreaking(_))
     ));
 
@@ -2020,7 +2019,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
     .expect("operator CLI update must be able to remove stable-tier-breaking");
     assert_eq!(cli_released.tags, vec!["docs"]);
     assert!(
-        pilot::pilot_admission_hold(runtime.host(), &task.id)
+        pilot::pilot_admission_hold(runtime, &task.id)
             .expect("hold after CLI operator tag removal")
             .is_none()
     );
@@ -2037,7 +2036,7 @@ fn assert_stable_tier_breaking_tag_removal_requires_operator(runtime: &Run) {
     record_pilot_admission_as_human(runtime, &signed_off.id, &sign_off, "human:daniel".into())
         .expect("operator sign-off");
     assert!(
-        pilot::pilot_admission_hold(runtime.host(), &signed_off.id)
+        pilot::pilot_admission_hold(runtime, &signed_off.id)
             .expect("hold after sign-off")
             .is_none()
     );

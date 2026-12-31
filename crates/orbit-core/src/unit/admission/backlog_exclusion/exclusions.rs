@@ -279,7 +279,7 @@ pub(super) fn clears_complexity_gate(task: &Task, pilot: TaskPilotState) -> bool
 }
 
 pub(super) fn pilot_finding_exclusion(
-    runtime: &Host,
+    runtime: &Run,
     action: &str,
     task: &Task,
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {

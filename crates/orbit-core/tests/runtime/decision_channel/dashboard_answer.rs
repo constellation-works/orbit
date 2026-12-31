@@ -42,7 +42,7 @@ const CASES: [Case; 6] = [
             fx.append_req(&task, &request)
         },
         answer: "approve_anyway",
-        applied: |fx, task| !has_resolvable_pilot_admission_hold(fx.runtime.host(), task).unwrap(),
+        applied: |fx, task| !has_resolvable_pilot_admission_hold(&fx.runtime, task).unwrap(),
     },
     Case {
         gate: ProposedApproval,

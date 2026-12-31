@@ -450,8 +450,7 @@ pub(in crate::app::task::update) fn update_task_locked(
         append_history.push(preserved);
     }
     if operator_write
-        && let Some(resolution) =
-            pilot_hold_resolution(rt.host(), &task, &params, &effective_label)?
+        && let Some(resolution) = pilot_hold_resolution(rt, &task, &params, &effective_label)?
     {
         append_history.push(resolution);
     }

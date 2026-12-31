@@ -220,15 +220,14 @@ Analytics › Agents › Pilots reports `pilot_modes`: per-mode assessments, run
 median and total run seconds and tokens, re-checks later followed by a full pilot,
 and the combined re-check-to-full rate.
 
-Dispatch fails closed as `pilot_assessment_stale` when the description or
-acceptance criteria changed, or the latest receipt predates the shipped pilot
-feasibility rules. A new assessment clears the stale hold; an authorized
-operator can also bypass it with `no-pilot`.
+Dispatch fails closed as `pilot_assessment_stale` when description/criteria
+changed or the receipt predates shipped feasibility rules (except backlog tasks
+with a kept publication and no unresolved failed pilot). A fresh pilot or
+operator `no-pilot` clears it.
 
-Routine preparation, scheduled discovery and an `--approve-proposed` drain
-queue a fresh assessment when the feasibility-rule digest is outdated and no
-live claim holds the task. If an explicit re-check finds that outdated digest,
-it runs a full assessment with `mode_reason: feasibility_rules_changed`.
+Routine preparation, scheduled discovery and `--approve-proposed` drains queue
+a fresh pilot for outdated feasibility rules when no claim or kept publication
+holds it. Explicit re-checks run full (`mode_reason: feasibility_rules_changed`).
 
 A held warning keeps one pending decision across routine windows; routine ticks
 add no pilot, triage or decision for it.

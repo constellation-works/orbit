@@ -27,6 +27,7 @@ use crate::app::run::newest_delivery_run;
 use crate::app::run::newest_single_task_delivery_run;
 use crate::app::run::observe_task_delivery;
 use crate::app::run::pr_auto_fix_spent;
+use crate::app::run::published_resume;
 use crate::app::run::read_run_state;
 use crate::app::run::read_run_state_json;
 use crate::app::run::read_run_states_exact;
@@ -234,6 +235,10 @@ impl TaskRunReadPort for TaskPort<'_> {
             digest.update(state.as_bytes());
         }
         Ok(Some(digest.finalize()))
+    }
+
+    fn has_published_resume(&self, task: &Task) -> Result<bool, OrbitError> {
+        Ok(published_resume(self.0, task)?.is_some())
     }
 
     fn task_page_run_reads(&self, rows: &[TaskRow]) -> Result<TaskPageRunReads, OrbitError> {

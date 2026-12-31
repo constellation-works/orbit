@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::exclusion;
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::TaskRunReadPort;
 use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::persist;
 use crate::app::task::pilot::pilot_receipts;
@@ -17,7 +19,7 @@ use crate::app::task::pilot::reuse::pilot_repilot_unresolved;
 use crate::app::task::pilot::reuse::pilot_requirements_stale;
 use crate::app::task::pilot::superseded_outcome;
 use crate::app::task::pilot::task_pilot_scheduling_assessment;
-use crate::runtime::Host;
+use crate::runtime::Run;
 use crate::runtime::Stored;
 
 /// Upper bound on `recheck_max_age_hours`: one year.
@@ -140,13 +142,16 @@ pub(super) fn left_automatic_selection(
 /// no live execution claim holds the task, and no failed repilot holds its
 /// current requirements:
 /// automatic discovery reselects such a task for a fresh pilot instead of
-/// leaving it held for an operator repilot. A failed repilot is the newest
+/// leaving it held for an operator repilot. A backlog task whose kept
+/// publication `published_resume` accepts is not selected for stale
+/// feasibility rules alone, so automatic pilots do not rewrite selectors or
+/// crew and break its preserved digest. A failed repilot is the newest
 /// `task_pilot_unresolved` record after the latest apply; it keeps the task
 /// held until a later description/criteria edit, a newer assessment or an
 /// operator action, matching the drain's unresolved hold.
 /// `None` when the task's pilot assessment cannot be resolved.
 pub(super) fn stale_repilot_candidate(
-    runtime: &Host,
+    runtime: &Run,
     action: &str,
     task_id: &str,
     claimed_tasks: &BTreeSet<String>,
@@ -180,7 +185,26 @@ pub(super) fn stale_repilot_candidate(
         return Ok(Some(false));
     };
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-    if !feasibility_rules_current(&audit)
+    let feasibility_stale = if feasibility_rules_current(&audit) {
+        false
+    } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
+        match TaskJob(runtime).has_published_resume(&task) {
+            Ok(true) => false,
+            Ok(false) => true,
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit_core::app::task::pilot::prepare",
+                    task_id,
+                    %error,
+                    "could not read preserved publication; withholding automatic feasibility repilot"
+                );
+                false
+            }
+        }
+    } else {
+        true
+    };
+    if feasibility_stale
         || pilot_requirements_stale(&task, &audit, receipt.operation_id, &|| Ok(history.clone()))
             .map_err(failed)?
     {

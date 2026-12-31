@@ -72,7 +72,7 @@ pub fn pilot_warning_candidates_json(rt: &Stored) -> Result<Value, OrbitError> {
 /// the held assessment awaits triage: no marker names it and no operator
 /// has decided it.
 pub fn record_pilot_warning_triage(
-    host: &crate::runtime::Host,
+    host: &crate::runtime::Run,
     request: &PilotWarningTriageRequest,
 ) -> Result<Value, OrbitError> {
     let rt = host.stored();

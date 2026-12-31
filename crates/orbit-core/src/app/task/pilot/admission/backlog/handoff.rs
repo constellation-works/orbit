@@ -33,7 +33,6 @@ use crate::app::task::pilot::admission::holds::{
 use crate::app::task::pilot::latest_pilot_operation_id;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::{TaskUpdateParams, positive_validation_tools};
-use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -49,7 +48,7 @@ pub(crate) const OPERATOR_TOOL_CLASSIFICATIONS: &str = "operator_tool_classifica
 /// New pilot audits already committed this evidence atomically. This is
 /// called only by admission, never by read-only readiness projections.
 pub(crate) fn record_operator_validation_hold(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
     hold: &OperatorValidationHold,
 ) -> Result<(), OrbitError> {
@@ -61,7 +60,7 @@ pub(crate) fn record_operator_validation_hold(
 }
 
 pub(crate) fn record_host_operational_hold(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
     hold: &HostOperationalHold,
 ) -> Result<(), OrbitError> {
@@ -73,7 +72,7 @@ pub(crate) fn record_host_operational_hold(
 }
 
 fn record_pilot_operator_handoff(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
     hold: &PilotAdmissionHold,
 ) -> Result<(), OrbitError> {
@@ -133,7 +132,7 @@ fn record_pilot_operator_handoff(
 /// hold is recorded once. Returns the ids that took that path, whose
 /// preloaded rows are stale.
 pub(crate) fn record_pilot_handoffs_from_rows(
-    rt: &Host,
+    rt: &Run,
     rows: &BTreeMap<String, Option<TaskRow>>,
     order: &[String],
 ) -> Result<Vec<String>, OrbitError> {
@@ -176,7 +175,7 @@ pub(crate) fn record_pilot_handoffs_from_rows(
 /// once and a busy task-commit lock still stops the pass at this step.
 /// Ids come from the index or from envelopes, not from bundle hydration.
 pub(crate) fn load_backlog_handoff_rows(
-    rt: &Host,
+    rt: &Run,
 ) -> Result<BTreeMap<String, Option<TaskRow>>, OrbitError> {
     let order = backlog_ids_for_handoff(rt.stored())?;
     let mut rows = BTreeMap::new();
@@ -194,7 +193,7 @@ pub(crate) fn load_backlog_handoff_rows(
 /// [`load_backlog_handoff_rows`] instead of listing the backlog twice.
 /// Discovery that builds an admission snapshot without those rows records
 /// from the snapshot.
-pub(crate) fn record_backlog_pilot_operator_handoffs(rt: &Host) -> Result<(), OrbitError> {
+pub(crate) fn record_backlog_pilot_operator_handoffs(rt: &Run) -> Result<(), OrbitError> {
     load_backlog_handoff_rows(rt).map(|_| ())
 }
 
@@ -207,7 +206,7 @@ pub(crate) fn record_backlog_pilot_operator_handoffs(rt: &Host) -> Result<(), Or
 /// newer assessment raises a fresh request and the earlier one then
 /// reads as superseded. A hold no answer resolves (a stale assessment,
 /// which needs a new pilot) raises nothing. Disabled, nothing is written.
-pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(), OrbitError> {
+pub(crate) fn raise_pilot_decision_request(rt: &Run, task_id: &str) -> Result<(), OrbitError> {
     if !rt.base().decision_channel_enabled() {
         return Ok(());
     }
@@ -267,7 +266,7 @@ pub(crate) fn raise_pilot_decision_request(rt: &Host, task_id: &str) -> Result<(
 /// evidenced operator `clear` or `approve-anyway` decision can resolve.
 /// [`record_pilot_admission_as_human`] checks this before writing,
 /// so a task with no matching hold is refused without a comment.
-pub fn has_resolvable_pilot_admission_hold(rt: &Host, task_id: &str) -> Result<bool, OrbitError> {
+pub fn has_resolvable_pilot_admission_hold(rt: &Run, task_id: &str) -> Result<bool, OrbitError> {
     Ok(pilot_admission_hold(rt, task_id)?.is_some_and(|hold| hold.is_resolvable()))
 }
 
@@ -286,7 +285,7 @@ pub fn record_pilot_admission_as_human(
             actor_label.trim()
         )));
     }
-    if !has_resolvable_pilot_admission_hold(rt.host(), task_id)? {
+    if !has_resolvable_pilot_admission_hold(rt, task_id)? {
         return Err(OrbitError::InvalidInput(format!(
             "task {task_id} has no pilot admission hold to record a decision for"
         )));
@@ -306,7 +305,7 @@ pub fn record_pilot_admission_as_human(
 /// [`PILOT_ADMISSION_DECIDED_EVENT`]. Every event carries the decision as
 /// [`TaskDecision::PilotAdmission`], which is what admission reads.
 pub(crate) fn pilot_hold_resolution(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     params: &TaskUpdateParams,
     actor: &str,
