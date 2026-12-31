@@ -534,6 +534,10 @@ function queueRowNode(entry) {
     text: (isReason && phoneRows.matches && item.reason_full) || text,
   });
 
+  const rowTaskTitle = item.kind === "act_open"
+    ? item.detail?.target_task?.title
+    : item.kind === "act_failed" ? "" : item.task?.title;
+
   // A phone's row starts with what happened; the kind and the task's title are
   // on the opened item.
   const parts = phoneRows.matches
@@ -551,7 +555,7 @@ function queueRowNode(entry) {
       words,
       el("span", { class: "attention-row-meta" }, [
         scopeNode,
-        item.task?.title ? el("span", { class: "attention-task-title", text: item.task.title }) : null,
+        rowTaskTitle ? el("span", { class: "attention-task-title", text: rowTaskTitle }) : null,
         moreNode,
         cueNode,
       ]),

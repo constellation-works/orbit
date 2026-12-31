@@ -21,6 +21,7 @@ import {
   statusPill,
   refusalText,
 } from './common.js';
+import { attentionSentence } from './attention-words.js';
 import { confirmActPress } from './act-press.js';
 import {
   actAnswerEffect,
@@ -319,7 +320,9 @@ async function pressNext(item, alsoIndex, hooks) {
   try {
     shown = await fetchJson(cardEndpoint.url);
   } catch (error) {
-    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    if (visit.isCurrent()) settle({
+      state: "refused", text: refusalText(error), status: hooks.closedStatus?.(error),
+    });
     return;
   }
   if (!visit.isCurrent()) return;
@@ -342,7 +345,9 @@ async function pressNext(item, alsoIndex, hooks) {
       values: confirmed.values,
     });
   } catch (error) {
-    if (visit.isCurrent()) settle({ state: "refused", text: refusalText(error) });
+    if (visit.isCurrent()) settle({
+      state: "refused", text: refusalText(error), status: hooks.closedStatus?.(error),
+    });
     return;
   }
   if (!visit.isCurrent()) return;
@@ -452,7 +457,7 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       request: answered,
       text: (answered && actOutcomeNotice(answered)) || `Answered ${request.id} with ${label ? `“${label}”` : `option ${answerId}`}`,
     });
-    return { applied: true };
+    return { applied: true, request: answered };
   } catch (error) {
     if (!visit.isCurrent()) return { applied: false };
     decisionAnswering.delete(key);
@@ -492,7 +497,9 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
         hooks.redrawDetail();
         return { applied: false, refused: true };
       }
-      const line = staleDecisionLine(error, reloaded?.state || "closed", reloaded?.superseded_reason);
+      const line = (reloaded?.state === "superseded" && reloaded?.superseded_reason)
+        ? staleDecisionLine(error, reloaded.state, reloaded.superseded_reason)
+        : hooks.closedStatus?.(error) || staleDecisionLine(error, reloaded?.state || "closed", reloaded?.superseded_reason);
       decisionLoads.set(
         key,
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },
@@ -504,7 +511,11 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
       return { applied: false };
     }
     decisionLoads.delete(key);
-    decisionOutcomes.set(key, { state: "refused", answer: answerId, text: refusalText(error), lost: error?.unconfirmed === true });
+    const status = hooks.closedStatus?.(error);
+    decisionOutcomes.set(key, {
+      state: "refused", answer: answerId, text: status || refusalText(error),
+      lost: error?.unconfirmed === true, neutral: Boolean(status),
+    });
     hooks.redrawDetail();
     return { applied: false, refused: true };
   }
@@ -737,11 +748,11 @@ function outcomeNode(key, outcome, hooks) {
     pressOutcomes.delete(key);
     hooks.redrawDetail();
   });
-  const node = el("div", { class: `doctor-outcome ${outcome.state}` }, [
-    el("span", { class: "doctor-outcome-text", text: outcome.text }),
+  const node = el("div", { class: `doctor-outcome ${outcome.status ? "neutral" : outcome.state}` }, [
+    el("span", { class: "doctor-outcome-text", text: outcome.status || outcome.text }),
     dismiss,
   ]);
-  node.setAttribute("role", outcome.state === "refused" ? "alert" : "status");
+  node.setAttribute("role", outcome.state === "refused" && !outcome.status ? "alert" : "status");
   return node;
 }
 
@@ -921,6 +932,23 @@ function nextBlock(item, hasDecision, hooks) {
 /// The parts of an item's detail, for a view to place: `head` (severity, kind,
 /// age), `facts`, `reason` (null when the card holds it), `decision` (the live
 /// card, or null) and `next`.
+function attentionReasonText(item, hasDecision) {
+  if (isActItem(item)) {
+    if (hasDecision) return "";
+    return String(item.detail?.question || "").trim() || attentionSentence(item);
+  }
+  const raw = String((typeof item.reason_full === "string" && item.reason_full) || item.reason || "").trim();
+  if (!raw) return "";
+  if (item.kind === "decision_open" && item.detail?.gate === "agent_request") {
+    return `The agent writes: “${raw}”`;
+  }
+  if (item.kind === "decision_open" && item.detail?.gate === "plugin_request") {
+    const plugin = item.detail?.plugin;
+    return `${plugin ? `The ${plugin} plugin` : "The plugin"} writes: “${raw}”`;
+  }
+  return raw;
+}
+
 export function buildAttentionDetailParts(item, hooks) {
   const age = itemAgeText(item);
   const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
@@ -946,7 +974,7 @@ export function buildAttentionDetailParts(item, hooks) {
     factRow("Host", hostLabel, { mono: true }),
     factRow("Workspace", wsLabel),
   ];
-  if (item.task) {
+  if (item.task && !isActItem(item)) {
     const taskNode = el("span", { class: "attention-task-summary" }, [
       statusPill(item.task.status),
       el("span", { text: item.task.title || "" }),
@@ -966,12 +994,14 @@ export function buildAttentionDetailParts(item, hooks) {
   }
 
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
-  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const reasonText = attentionReasonText(item, hasDecision);
   return {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
     // A card that says the exact finding under its Details needs no copy above it.
-    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
+    reason: !reasonText || decision?.querySelector(".decision-details")
+      ? null
+      : el("p", { class: "attention-reason", text: reasonText }),
     decision,
     next: nextBlock(item, hasDecision, hooks),
   };
@@ -1022,10 +1052,10 @@ export function buildSecondaryAttentionDetail(item, primary, headline, hooks) {
 
   const hasDecision = Boolean(item.refs?.decision_id && typeof item.refs.decision_id === "string");
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
-  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const reasonText = attentionReasonText(item, hasDecision);
   const showReason = !decision?.querySelector(".decision-details")
-    && Boolean(reasonText.trim())
-    && reasonText.trim() !== String(headline || "").trim();
+    && Boolean(reasonText)
+    && reasonText !== String(headline || "").trim();
 
   return el("div", { class: "attention-other" }, [
     head,
