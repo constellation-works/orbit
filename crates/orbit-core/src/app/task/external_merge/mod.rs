@@ -127,6 +127,7 @@ mod model;
 mod persistence;
 mod refresh;
 mod refusal;
+mod refusal_log;
 mod rescued;
 mod session_link;
 mod waiting;

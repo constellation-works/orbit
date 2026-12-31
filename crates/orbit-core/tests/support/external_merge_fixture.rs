@@ -316,6 +316,12 @@ impl FakeForge {
         self.0.lock().unwrap().merge_error = error.map(str::to_string);
     }
 
+    /// Forget blocker reads so another pass can judge mergeability. A clock
+    /// tick is a new process; the read cap is not.
+    pub(crate) fn reset_blockers_reads(&self) {
+        self.0.lock().unwrap().reads = 0;
+    }
+
     /// Fail the next `count` merged-pull-request reads, as a forge outage
     /// that recovers would.
     pub(crate) fn fail_merged_reads(&self, count: u32) {

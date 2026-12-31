@@ -10,7 +10,7 @@ pub use completion::{
 };
 pub use cursor::{
     AutoTaskCursor, AutoTaskCursorState, AutoTaskPendingClaim, AutoTaskSkipRecord,
-    InactivePluginWarning,
+    InactivePluginWarning, SettlementRefusalLog,
 };
 pub use definition::{
     AUTO_TASK_SCHEMA_VERSION, AUTO_TASK_TAG_PREFIX, AutoTaskDefinition, AutoTaskSchedule,

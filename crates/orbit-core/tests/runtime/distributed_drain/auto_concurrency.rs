@@ -188,6 +188,24 @@ fn reservations(follower: &Run) -> Vec<AdmissionReservation> {
         .unwrap()
 }
 
+/// The pull the enforcing follower sends must not be warned for `admissible`.
+fn assert_pull_does_not_warn_about_admissible(pair: &Pair) {
+    let answers = pair.wire.answers("orbit.task.pull");
+    assert!(!answers.is_empty(), "the caller reached orbit.task.pull");
+    for answer in answers {
+        let mentions = answer
+            .get("warnings")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|item| {
+                    item.as_str()
+                        .is_some_and(|text| text.contains("`admissible`"))
+                })
+            });
+        assert!(!mentions, "admissible is a known pull field: {answer}");
+    }
+}
+
 /// Forecast records on the follower, in request order.
 fn forecasts(pair: &Pair) -> Vec<AdmissionForecastRecord> {
     pair.follower
@@ -256,6 +274,7 @@ fn an_enforcing_follower_requests_only_work_its_forecast_has_room_for() {
         "{}",
         pulls[0]
     );
+    assert_pull_does_not_warn_about_admissible(&pair);
     let reserved = reservations(&pair.follower);
     assert_eq!(reserved.len(), 1, "{reserved:?}");
     assert_eq!(reserved[0].task_id, pair.tasks[0]);
@@ -359,6 +378,7 @@ fn an_enforcing_follower_claims_a_template_it_has_no_profile_of() {
             .contains(&json!("change")),
         "{admissible}"
     );
+    assert_pull_does_not_warn_about_admissible(&pair);
     assert_eq!(
         pair.leaf_runs().len(),
         1,

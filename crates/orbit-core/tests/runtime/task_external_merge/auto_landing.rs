@@ -52,6 +52,11 @@ crate::scenario_table!(
     landing_refuses_unreported_inconclusive_or_unreadable_checks
 );
 
+crate::scenario_table!(
+    landing_refusal_logging,
+    repeated_land_refusals_log_once_per_reason_across_fresh_passes
+);
+
 /// The land tool merges with no waiting run to answer for the holds, so it asks
 /// them itself: a recorded hold, an open decision, a rule, and the same of
 /// every task the delivery run carried.
@@ -1713,4 +1718,164 @@ fn landing_refuses_unreported_inconclusive_or_unreadable_checks() {
         );
         fx.assert_status(&task, TaskStatus::Review, "gh enforce_admins=false");
     }
+}
+
+fn repeated_land_refusals_log_once_per_reason_across_fresh_passes() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    observe_passed(&fx, &task);
+    forge.fail_merge(Some("forge down"));
+
+    let mut land_lines = 0usize;
+    let mut summaries = Vec::new();
+    for pass in 0..100 {
+        if pass == 1 {
+            rewind_land_summary(&fx);
+        }
+        forge.reset_blockers_reads();
+        let (_, lines) = super::capture_external_merge_warnings(|| {
+            assert!(
+                task::land_completion_authorized_tasks(&fx.runtime)
+                    .expect("land pass")
+                    .is_empty()
+            );
+        });
+        land_lines += land_warnings(&lines).len();
+        summaries.extend(lines.into_iter().filter(|line| {
+            line.message
+                .contains("settlement pass refusals still waiting")
+        }));
+    }
+    assert_eq!(land_lines, 1, "one hundred passes leave one land line");
+    assert_eq!(summaries.len(), 1, "{summaries:?}");
+    assert_eq!(
+        summaries[0].fields.get("pass").map(String::as_str),
+        Some("land")
+    );
+    assert_eq!(
+        summaries[0].fields.get("waiting_tasks").map(String::as_str),
+        Some("1"),
+        "{summaries:?}"
+    );
+    let stored = land_refusal_state(&fx);
+    assert!(
+        stored.open.keys().any(|key| key.contains(&task)),
+        "the open refusal is on disk between ticks: {stored:?}"
+    );
+
+    forge.fail_merge(Some("forge refused the merge"));
+    forge.reset_blockers_reads();
+    let (_, changed) = super::capture_external_merge_warnings(|| {
+        task::land_completion_authorized_tasks(&fx.runtime).expect("changed reason");
+    });
+    assert_eq!(
+        land_warnings(&changed).len(),
+        1,
+        "a changed reason logs at once: {changed:?}"
+    );
+
+    crate::task_hold_fixture::set(&fx.runtime, &task);
+    forge.reset_blockers_reads();
+    let (_, held) = super::capture_external_merge_warnings(|| {
+        task::land_completion_authorized_tasks(&fx.runtime).expect("held pass");
+    });
+    assert!(
+        land_warnings(&held).is_empty(),
+        "a hold is not the land refusal: {held:?}"
+    );
+    assert!(
+        land_refusal_state(&fx)
+            .open
+            .keys()
+            .all(|key| !key.contains(&task)),
+        "a refusal that ended is dropped"
+    );
+
+    crate::task_hold_fixture::release(&fx.runtime, &task);
+    forge.fail_merge(Some("forge refused the merge"));
+    forge.reset_blockers_reads();
+    let (_, returned) = super::capture_external_merge_warnings(|| {
+        task::land_completion_authorized_tasks(&fx.runtime).expect("refusal returned");
+    });
+    assert_eq!(
+        land_warnings(&returned).len(),
+        1,
+        "a refusal that ended and came back logs at once: {returned:?}"
+    );
+
+    let path = land_cursor_path(&fx);
+    std::fs::remove_file(&path).expect("drop cursor state");
+    forge.reset_blockers_reads();
+    let (_, lost) = super::capture_external_merge_warnings(|| {
+        task::land_completion_authorized_tasks(&fx.runtime).expect("missing state");
+    });
+    assert_eq!(
+        land_warnings(&lost).len(),
+        1,
+        "lost state logs the current refusal once: {lost:?}"
+    );
+    forge.reset_blockers_reads();
+    let (_, quiet) = super::capture_external_merge_warnings(|| {
+        task::land_completion_authorized_tasks(&fx.runtime).expect("state rewritten");
+    });
+    assert!(
+        land_warnings(&quiet).is_empty(),
+        "the rewritten state keeps the next pass quiet: {quiet:?}"
+    );
+
+    std::fs::write(&path, b"{not json").expect("corrupt cursor");
+    let before = std::fs::read(&path).expect("read corrupt cursor");
+    forge.reset_blockers_reads();
+    let (_, unreadable) = super::capture_external_merge_warnings(|| {
+        assert!(
+            task::land_completion_authorized_tasks(&fx.runtime)
+                .expect("unreadable state still runs the pass")
+                .is_empty()
+        );
+    });
+    assert_eq!(std::fs::read(&path).expect("cursor bytes"), before);
+    assert_eq!(
+        land_warnings(&unreadable).len(),
+        1,
+        "an unreadable file logs the refusal and hides nothing: {unreadable:?}"
+    );
+}
+
+fn land_warnings(lines: &[super::LoggedWarning]) -> Vec<&super::LoggedWarning> {
+    lines
+        .iter()
+        .filter(|line| {
+            line.message
+                .contains("could not land a task's delivered pull request")
+        })
+        .collect()
+}
+
+fn land_cursor_path(fx: &Fixture) -> std::path::PathBuf {
+    orbit_store::cursor_state_path(&fx.runtime.base().paths().state_dir)
+}
+
+fn land_refusal_state(fx: &Fixture) -> orbit_types::workflow::SettlementRefusalLog {
+    orbit_store::AutoTaskStore::cursor_store(&land_cursor_path(fx))
+        .read()
+        .auto_task()
+        .get()
+        .expect("read cursor")
+        .settlement_refusals
+}
+
+fn rewind_land_summary(fx: &Fixture) {
+    let past = (chrono::Utc::now() - chrono::Duration::minutes(61)).to_rfc3339();
+    orbit_store::AutoTaskStore::cursor_store(&land_cursor_path(fx))
+        .write(|tx| {
+            let mut session = tx.auto_task()?;
+            session
+                .state
+                .settlement_refusals
+                .summary_at
+                .insert("land".to_string(), past);
+            session.put()?;
+            Ok(())
+        })
+        .expect("rewind hourly summary");
 }

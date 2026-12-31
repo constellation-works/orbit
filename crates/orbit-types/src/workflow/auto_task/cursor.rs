@@ -13,6 +13,34 @@ pub struct AutoTaskCursorState {
     /// clock tick is a new process, so the record lives here, not in memory.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub inactive_plugin_warnings: BTreeSet<InactivePluginWarning>,
+    /// Settlement-pass refusals that task history does not already remember,
+    /// and the time of each pass's last hourly summary. Each clock tick is a
+    /// new process, so the record lives here, not in memory.
+    #[serde(default, skip_serializing_if = "SettlementRefusalLog::is_empty")]
+    pub settlement_refusals: SettlementRefusalLog,
+}
+
+/// Open settlement-pass refusals and hourly-summary times.
+///
+/// A coded "could not settle" refusal is remembered in the task's history.
+/// This record is the other refusals (`could not record`, an uncoded settle
+/// error, `could not land`) and when each pass last logged its hourly line.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct SettlementRefusalLog {
+    /// RFC 3339 time of the last hourly summary for a pass (`settle` or `land`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub summary_at: BTreeMap<String, String>,
+    /// Open refusals keyed `pass/kind/task_id` to the full reason string.
+    /// Kinds are `record`, `settle` (uncoded), and `land`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub open: BTreeMap<String, String>,
+}
+
+impl SettlementRefusalLog {
+    /// Whether both maps are empty, so the cursor file can omit the record.
+    pub fn is_empty(&self) -> bool {
+        self.summary_at.is_empty() && self.open.is_empty()
+    }
 }
 
 /// One plugin-inactive auto-task skip that has been warned about once.

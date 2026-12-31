@@ -12,6 +12,7 @@ use super::model::{
 };
 use super::persistence::{record_sweep_refusal, write_settlement_as, write_settlement_checked};
 use super::refusal::SweepMergeError;
+use super::refusal_log::{KIND_RECORD, KIND_SETTLE, PASS_SETTLE, PassNotices};
 use super::{candidate, refusal};
 use crate::app::port::TaskJob;
 use crate::app::port::TaskWorkspaceAuto;
@@ -58,7 +59,9 @@ pub fn settle_externally_merged_tasks(
             }
         }
     }
+    let mut notices = PassNotices::open(&rt.base().paths().state_dir, PASS_SETTLE);
     if candidates.is_empty() {
+        notices.complete();
         return Ok(Vec::new());
     }
 
@@ -78,34 +81,59 @@ pub fn settle_externally_merged_tasks(
             Ok(Some(settlement)) => settled.push(settlement),
             Ok(None) => {}
             Err(SweepMergeError::Refused { refusal, error }) => {
-                if let Err(record_error) =
-                    record_sweep_refusal(rt.stored(), &candidate.task, &refusal)
-                {
+                let task_id = candidate.task.id.as_str();
+                let reason = error.to_string();
+                match record_sweep_refusal(rt.stored(), &candidate.task, &refusal) {
+                    Err(record_error) => {
+                        if notices.admit(KIND_RECORD, task_id, &record_error.to_string()) {
+                            tracing::warn!(
+                                target: "orbit.core.external_merge",
+                                task_id = %candidate.task.id,
+                                error = %record_error,
+                                "could not record external-merge settlement refusal"
+                            );
+                        }
+                        if notices.admit(KIND_SETTLE, task_id, &reason) {
+                            tracing::warn!(
+                                target: "orbit.core.external_merge",
+                                task_id = %candidate.task.id,
+                                pr = refusal.pull_request,
+                                head_sha = %refusal.head_sha,
+                                code = refusal.code.as_str(),
+                                error = %error,
+                                "could not settle a task from its merged delivery pull request"
+                            );
+                        }
+                    }
+                    Ok(recorded) => {
+                        notices.note_coded(task_id, &reason, recorded);
+                        if recorded {
+                            tracing::warn!(
+                                target: "orbit.core.external_merge",
+                                task_id = %candidate.task.id,
+                                pr = refusal.pull_request,
+                                head_sha = %refusal.head_sha,
+                                code = refusal.code.as_str(),
+                                error = %error,
+                                "could not settle a task from its merged delivery pull request"
+                            );
+                        }
+                    }
+                }
+            }
+            Err(SweepMergeError::Other(error)) => {
+                if notices.admit(KIND_SETTLE, candidate.task.id.as_str(), &error.to_string()) {
                     tracing::warn!(
                         target: "orbit.core.external_merge",
                         task_id = %candidate.task.id,
-                        error = %record_error,
-                        "could not record external-merge settlement refusal"
+                        error = %error,
+                        "could not settle a task from its merged delivery pull request"
                     );
                 }
-                tracing::warn!(
-                    target: "orbit.core.external_merge",
-                    task_id = %candidate.task.id,
-                    pr = refusal.pull_request,
-                    head_sha = %refusal.head_sha,
-                    code = refusal.code.as_str(),
-                    error = %error,
-                    "could not settle a task from its merged delivery pull request"
-                );
             }
-            Err(SweepMergeError::Other(error)) => tracing::warn!(
-                target: "orbit.core.external_merge",
-                task_id = %candidate.task.id,
-                error = %error,
-                "could not settle a task from its merged delivery pull request"
-            ),
         }
     }
+    notices.complete();
     Ok(settled)
 }
 

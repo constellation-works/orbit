@@ -34,6 +34,11 @@ const REBUILD_BATCH_TASKS: usize = 64;
 /// pause would let no further waiter in.
 const MAX_REBUILD_PAUSE: Duration = Duration::from_millis(100);
 
+/// Identifiers named in one side of an index mismatch. The rest of a large
+/// registry is a count, so one repair failure cannot write both sets into a
+/// log line.
+const MAX_REPORTED_ID_DIFFS: usize = 10;
+
 /// Snapshot of a workspace's stored SQLite index, tag and relation rows taken
 /// before a read-triggered bundle scan, used inside each rebuild write
 /// transaction to leave concurrently updated tasks untouched without probing
@@ -190,9 +195,10 @@ impl TaskRegistryStore {
                 .map(|envelope| envelope.id.clone())
                 .collect::<BTreeSet<_>>();
             if registered != requested {
-                return Err(OrbitError::Store(format!(
-                    "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
-                    partition_id, registered, requested
+                return Err(OrbitError::Store(format_id_set_mismatch(
+                    &partition_id,
+                    &registered,
+                    &requested,
                 )));
             }
 
@@ -660,9 +666,10 @@ impl TaskRegistryStore {
             .map(|envelope| envelope.id.clone())
             .collect::<BTreeSet<_>>();
         if registered != requested {
-            return Err(OrbitError::Store(format!(
-                "task index rebuild for workspace '{}' expected registered ids {:?}, got {:?}",
-                partition_id, registered, requested
+            return Err(OrbitError::Store(format_id_set_mismatch(
+                partition_id,
+                &registered,
+                &requested,
             )));
         }
 
@@ -892,4 +899,44 @@ fn read_workspace_index_snapshot(
         }
     }
     Ok(WorkspaceIndexSnapshot { tasks })
+}
+
+/// Counts and the two differences, with at most [`MAX_REPORTED_ID_DIFFS`]
+/// identifiers from each. `expected` is the registered set and `got` is the
+/// set the rebuild was asked to write.
+fn format_id_set_mismatch(
+    workspace: &str,
+    expected: &BTreeSet<String>,
+    got: &BTreeSet<String>,
+) -> String {
+    let missing = format_id_difference(expected.difference(got));
+    let unexpected = format_id_difference(got.difference(expected));
+    format!(
+        "task index rebuild for workspace '{workspace}' expected {} registered ids, got {}: missing {missing}; unexpected {unexpected}",
+        expected.len(),
+        got.len(),
+    )
+}
+
+/// `total (id, id, …)` with `(+N more)` once the difference passes
+/// [`MAX_REPORTED_ID_DIFFS`]. An empty difference is `0`.
+fn format_id_difference<'a>(ids: impl Iterator<Item = &'a String>) -> String {
+    let mut shown = Vec::with_capacity(MAX_REPORTED_ID_DIFFS);
+    let mut total = 0usize;
+    for id in ids {
+        if shown.len() < MAX_REPORTED_ID_DIFFS {
+            shown.push(id.as_str());
+        }
+        total += 1;
+    }
+    if total == 0 {
+        return "0".to_string();
+    }
+    let list = shown.join(", ");
+    let extra = total.saturating_sub(MAX_REPORTED_ID_DIFFS);
+    if extra > 0 {
+        format!("{total} ({list}) (+{extra} more)")
+    } else {
+        format!("{total} ({list})")
+    }
 }
