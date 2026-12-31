@@ -392,7 +392,8 @@ impl Watcher {
                 format!("job-runs/all?state=failed&since={FAILED_SINCE}&limit={PAGE}");
             let drains = get(&api_path(host, "fleet/drains"))
                 .and_then(|body| drain_snapshot(&mut get, host, &body));
-            let failed = get(&api_path(host, &failed_route)).map(|body| failed_runs(&body, host));
+            let failed =
+                get(&api_path(host, &failed_route)).and_then(|body| failed_runs(&body, host));
             let review = review_snapshot(&mut get, host);
             reads.push(HostRead {
                 name: host.name.clone(),
@@ -748,14 +749,8 @@ fn remember_holds(
 /// run, including the gate and auto pipeline that echo one leaf, so the tray
 /// does not use it. A body with no `items` array did not parse: the count
 /// stays unavailable instead of becoming zero.
-fn failed_runs(body: &Value, host: &PollHost) -> Listing {
-    let Some(rows) = body["items"].as_array() else {
-        return Listing {
-            items: Vec::new(),
-            total: None,
-            unavailable: unavailable_scopes(body, &host.name),
-        };
-    };
+fn failed_runs(body: &Value, host: &PollHost) -> Option<Listing> {
+    let rows = body["items"].as_array()?;
     // An auto pipeline may have discovered its tasks after submission, so
     // its own API row has no task labels. Keep the task title from a matching
     // leaf or gate even when the unlabeled parent is the newest row.
@@ -794,11 +789,11 @@ fn failed_runs(body: &Value, host: &PollHost) -> Listing {
     }
     let total = Some(items.len() as u64);
     let unavailable = unavailable_scopes(body, &host.name);
-    Listing {
+    Some(Listing {
         items,
         total,
         unavailable,
-    }
+    })
 }
 
 /// One failed run folded into the task and the leaf it actually failed on.
