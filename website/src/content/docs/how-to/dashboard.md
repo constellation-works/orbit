@@ -46,12 +46,12 @@ The server refuses non-loopback addresses such as `--host 0.0.0.0`. To reach ano
 
 ## Change the theme
 
-Choose **Dark**, **Light**, or **System** from the **Theme** picker. Where the picker sits depends on the window width:
+Switch between Dark and Light with the theme button. It is one icon button: a sun shows in Dark and a moon shows in Light. Its name says what a press does, such as **Switch to light theme**. The dashboard has no System choice. Where the button sits depends on the window width:
 
-- **Wider than 760px:** the **Theme** picker is in the dashboard header.
-- **760px or narrower:** choose **More** in the bottom navigation bar; the **Theme** picker is in the dialog footer.
+- **Wider than 760px:** the theme button is in the dashboard header, beside **Notify**.
+- **760px or narrower:** choose **More** in the bottom navigation bar; the theme button is in the dialog footer, under **Theme**.
 
-The dashboard starts in Dark and remembers your choice in this browser. System follows your device's appearance setting as it changes.
+The dashboard starts in Dark and remembers your choice in this browser.
 
 <a id="open-it-over-ssh"></a> [Open it over SSH](/how-to/dashboard/access/#open-it-over-ssh)
 

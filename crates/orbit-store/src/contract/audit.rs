@@ -202,7 +202,7 @@ pub struct AuditActorAggregate {
 /// have to name a field that can only ever be `None` for them.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AuditInvocationFields<'a> {
-    /// Per-invocation correlation ID minted by the accepting process.
+    /// Trace correlation ID minted by the accepting process.
     pub trace_id: Option<&'a str>,
     /// Caller network address observed by the accepting process. Audit
     /// metadata, not caller identity.

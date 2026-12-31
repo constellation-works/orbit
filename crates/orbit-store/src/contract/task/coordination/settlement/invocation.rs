@@ -62,11 +62,14 @@ impl LeafInvocationReport {
         if activity_id.is_empty() || activity_id.len() > MAX_LEAF_INVOCATION_FIELD_BYTES {
             return Some("activity_id");
         }
+        self.has_overlong_crew().then_some("execution.crew")
+    }
+
+    fn has_overlong_crew(&self) -> bool {
         self.execution
             .as_ref()
             .and_then(|execution| execution.crew.as_ref())
-            .filter(|crew| crew.len() > MAX_LEAF_INVOCATION_FIELD_BYTES)
-            .map(|_| "execution.crew")
+            .is_some_and(|crew| crew.len() > MAX_LEAF_INVOCATION_FIELD_BYTES)
     }
 
     /// Sanitize untrusted wire fields: trim bounded strings, drop invalid
@@ -142,12 +145,40 @@ pub struct LeafInvocations {
 
 impl LeafInvocations {
     /// Whether `other` reports the same invocations for the same leaf.
+    ///
+    /// Legacy rows saved before crew names were bounded at 200 bytes may
+    /// retain overlong-crew entries alongside valid ones. A replay sanitized
+    /// under the current rules drops those entries, so compare the stored row's
+    /// non-empty bounded-crew subset against `other` without altering the
+    /// immutable stored row.
     #[must_use]
     pub fn same_fact(&self, other: &Self) -> bool {
-        self.machine_id == other.machine_id
-            && self.run_id == other.run_id
-            && self.task_id == other.task_id
-            && self.invocations == other.invocations
+        if self.machine_id != other.machine_id
+            || self.run_id != other.run_id
+            || self.task_id != other.task_id
+        {
+            return false;
+        }
+        if self.invocations == other.invocations {
+            return true;
+        }
+        if !self
+            .invocations
+            .iter()
+            .any(LeafInvocationReport::has_overlong_crew)
+            || other
+                .invocations
+                .iter()
+                .any(LeafInvocationReport::has_overlong_crew)
+        {
+            return false;
+        }
+        let mut retained = self
+            .invocations
+            .iter()
+            .filter(|report| !report.has_overlong_crew())
+            .peekable();
+        retained.peek().is_some() && retained.eq(other.invocations.iter())
     }
 }
 

@@ -3,9 +3,10 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all_and_home;
 use orbit_types::workflow::{
-    CI_CHECK_RERUN_EVENT, CI_CHECK_RERUN_SEND_FAILED_EVENT, CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT,
-    CiCheckRerunEvent, CiCheckRerunJob, CiCheckRerunRecord, CiCheckRerunSendFailedRecord,
-    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunPlan, CiRerunRefusal,
+    CI_CHECK_RERUN_EVENT, CI_CHECK_RERUN_SECOND_SEND_EVENT, CI_CHECK_RERUN_SEND_FAILED_EVENT,
+    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiCheckRerunEvent, CiCheckRerunJob, CiCheckRerunRecord,
+    CiCheckRerunSendFailedRecord, CiInfrastructureRetryBackoffRecord, CiRerunAdmission,
+    CiRerunPlan, CiRerunRefusal,
 };
 use serde_json::json;
 use std::path::Path;
@@ -284,7 +285,7 @@ pub(super) fn send_reserved_rerun<H: RunLifecycle + ReviewGate + HostEnvironment
                 head = %plan.head_sha,
                 send_attempt,
                 error = %bounded_error,
-                "CI rerun request failed"
+                "CI rerun send attempt failed"
             );
             let note = CiCheckRerunSendFailedRecord {
                 head: Some(plan.head_sha.clone()),
@@ -330,7 +331,7 @@ pub(super) fn observed_send_recovery<H: RunLifecycle + ?Sized>(
             }
             let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
             Ok(ObservedSendRecovery::Wait(format!(
-                "CI retry outcome is unknown for run {} attempt {}; observing for {remaining}s after the last request, without resending",
+                "CI retry outcome is unknown for run {} attempt {}; observing for {remaining}s after the last send attempt, without resending",
                 plan.run_id, plan.run_attempt
             )))
         }
@@ -344,7 +345,7 @@ pub(super) fn observed_send_recovery<H: RunLifecycle + ?Sized>(
             }
             let remaining = (RERUN_SEND_RETRY_WAIT_MS - elapsed).div_ceil(1000);
             Ok(ObservedSendRecovery::Wait(format!(
-                "CI retry was reserved for run {} attempt {} on head {}; the previous rerun request failed ({error}), waiting {remaining}s before confirming whether it started and retrying once if it stays completed",
+                "CI retry was reserved for run {} attempt {} on head {}; the previous rerun send attempt failed ({error}) and may not have sent a request, waiting {remaining}s before confirming whether it started and retrying once if it stays completed",
                 plan.run_id, plan.run_attempt, plan.head_sha
             )))
         }
@@ -362,6 +363,14 @@ pub(super) fn retry_observed_send<H: RunLifecycle + ReviewGate + HostEnvironment
     plan: CiRerunPlan,
     deadline_ms: u64,
 ) -> Result<CiRerunStep, OrbitError> {
+    // Each poll loop is sequential, but separate landing invocations can overlap.
+    // Claim under the owner admission lock before either can attempt the retry.
+    if !host.claim_ci_rerun_second_send(tasks, handoff, &plan, completion_deadline::now_ms()?)? {
+        return Ok(CiRerunStep::ReservedWait(
+            "CI retry is already claimed or its authority changed; observing without resending"
+                .into(),
+        ));
+    }
     map_rerun_send(
         send_reserved_rerun(
             host,
@@ -422,6 +431,44 @@ fn prior_send_state_from_history(
         });
     if answered {
         return PriorSendState::Answered;
+    }
+    // A claim is durable before the second call. A crash (or a refusal before
+    // transport) is indistinguishable from a lost reply, so never resend it.
+    for entry in history
+        .iter()
+        .filter(|entry| entry.event == CI_CHECK_RERUN_SECOND_SEND_EVENT)
+    {
+        let marker = CiCheckRerunSendFailedRecord::from_history_note(entry.note.as_deref());
+        if marker
+            .as_ref()
+            .is_none_or(|record| !record.has_attempt_identity() || record.matches_plan(plan))
+        {
+            let at = u64::try_from(entry.at.timestamp_millis()).unwrap_or(0);
+            let failure = history
+                .iter()
+                .rev()
+                .filter(|entry| entry.event == CI_CHECK_RERUN_SEND_FAILED_EVENT)
+                .filter_map(|entry| {
+                    CiCheckRerunSendFailedRecord::from_history_note(entry.note.as_deref())
+                        .map(|record| (entry, record))
+                })
+                .find(|(_, record)| record.matches_plan(plan) && record.attempt == Some(2));
+            return PriorSendState::Exhausted {
+                failed_at_ms: failure
+                    .as_ref()
+                    .and_then(|(entry, record)| {
+                        record
+                            .failed_at_ms
+                            .or_else(|| u64::try_from(entry.at.timestamp_millis()).ok())
+                    })
+                    .unwrap_or(at),
+                error: failure
+                    .and_then(|(_, record)| record.error)
+                    .unwrap_or_else(|| {
+                        "the second attempt was claimed but its outcome was not recorded".into()
+                    }),
+            };
+        }
     }
     let mut failures = Vec::new();
     for entry in history
@@ -490,8 +537,9 @@ fn bounded_rerun_send_error(raw: &str) -> String {
 pub(super) fn rerun_send_failed_stop(plan: &CiRerunPlan, error: &str) -> String {
     format!(
         "failed-jobs rerun for workflow run {} attempt {} on PR #{} (head {}) has an unknown outcome \
-         after {MAX_RERUN_SEND_ATTEMPTS} requests (last error: {error}); next step: inspect \
-         the workflow run on GitHub before retrying: the last request may have started it",
+         after up to {MAX_RERUN_SEND_ATTEMPTS} attempts to send (last error: {error}); a refusal may have prevented a request; next step: inspect \
+         the workflow run on GitHub, start the failed jobs again if needed, then retry the landing; \
+         the last attempt may have started it",
         plan.run_id, plan.run_attempt, plan.pr_number, plan.head_sha
     )
 }

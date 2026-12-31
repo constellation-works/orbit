@@ -201,6 +201,29 @@ export function registeredHostToken(host) {
   return findRegisteredHost(host.machine_id) === host ? host.machine_id : host.name;
 }
 
+/// The row listed under exactly `name`. Host names are unique, so this finds
+/// the host even when its name is also another host's machine ID.
+export function findRegisteredHostByName(name) {
+  return registeredHosts.find((row) => row.name === name) || null;
+}
+
+/// The API prefix that reaches `host`: the forward by name or, when that name
+/// is also another host's machine ID, by exact machine ID. The serving host
+/// answers either for itself.
+export function hostApiPrefix(host) {
+  return host.machine_id && resolveRegisteredHost(host.name).ambiguous
+    ? `/api/on-id/${encodeURIComponent(host.machine_id)}`
+    : `/api/on/${encodeURIComponent(host.name)}`;
+}
+
+/// The registered name of the selected host (the serving host's when none is
+/// selected), which is what fleet rows carry. A selector that matches no single
+/// host is returned as it is.
+export function selectedHostName() {
+  if (!currentHost) return servingHost?.name || "";
+  return findRegisteredHost(currentHost)?.name || currentHost;
+}
+
 /// Stable host token for the currently selected host, used when binding
 /// host-local identifiers (such as SQLite audit row IDs) into URLs and caches.
 export function currentHostToken() {

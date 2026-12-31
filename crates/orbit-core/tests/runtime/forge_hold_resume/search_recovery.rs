@@ -575,3 +575,182 @@ fn foreground_write_marks_pending_repair_on_sidecar_fallback() {
             .is_empty()
     );
 }
+
+#[test]
+fn repair_keeps_a_pending_mark_when_settled_before_its_shard_lock() {
+    if run_isolated_test(
+        "forge_hold_resume::search_recovery::repair_keeps_a_pending_mark_when_settled_before_its_shard_lock",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let healthy = add_task(&fx);
+    let damaged = add_task(&fx);
+    task::update_task_as_human(
+        &fx.runtime,
+        &damaged,
+        task::TaskUpdateParams {
+            comment: Some("settledcommentbeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    let coordination = stores.task_coordination();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&damaged));
+
+    let events = find_task_events_log(fx._root.path(), &damaged);
+    let comments_path = events.parent().unwrap().join("comments.jsonl");
+    let original_comments = std::fs::read(&comments_path).unwrap();
+    std::fs::write(&comments_path, b"{invalid\n{}\n").unwrap();
+    assert!(stores.tasks().get_task(&damaged).is_err());
+    coordination
+        .set_search_repair_pending(&healthy, true)
+        .unwrap();
+    coordination
+        .set_search_repair_pending(&damaged, true)
+        .unwrap();
+
+    // The sweep snapshots both pending marks. A concurrent writer then settles
+    // them before the damaged task's shard lock is taken, so its repair state
+    // is no longer pending when the sidecar fallback runs.
+    let runtime = fx.runtime.clone();
+    let ids = [healthy.clone(), damaged.clone()];
+    task::with_search_row_read_checkpoint(
+        move || {
+            let coordination = runtime.stored().stores().task_coordination();
+            for id in &ids {
+                coordination.settle_search_repair(id).unwrap();
+            }
+            None
+        },
+        || {
+            task::repair_search_for_test(&fx.runtime, Instant::now() + Duration::from_secs(10))
+                .unwrap()
+        },
+    );
+    assert!(!index.sidecar_indexed_task_ids().unwrap().contains(&damaged));
+    assert!(
+        !index
+            .substring_task_ids("settledcommentbeacon")
+            .unwrap()
+            .contains(&damaged)
+    );
+    assert_eq!(
+        coordination.pending_search_repairs().unwrap(),
+        vec![damaged.clone()]
+    );
+
+    std::fs::write(&comments_path, original_comments).unwrap();
+    fx.tick();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&damaged));
+    assert!(
+        index
+            .substring_task_ids("settledcommentbeacon")
+            .unwrap()
+            .contains(&damaged)
+    );
+    assert!(coordination.pending_search_repairs().unwrap().is_empty());
+}
+
+#[test]
+fn foreground_write_marks_pending_repair_when_fallback_fields_read_is_lock_busy() {
+    if run_isolated_test(
+        "forge_hold_resume::search_recovery::foreground_write_marks_pending_repair_when_fallback_fields_read_is_lock_busy",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let id = add_task(&fx);
+    task::update_task_as_human(
+        &fx.runtime,
+        &id,
+        task::TaskUpdateParams {
+            comment: Some("lockbusycommentbeacon".into()),
+            ..Default::default()
+        },
+        "test".into(),
+    )
+    .unwrap();
+    let stores = fx.runtime.stored().stores();
+    let index = stores.lexical_index().unwrap().store().unwrap();
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+
+    let events = find_task_events_log(fx._root.path(), &id);
+    let comments_path = events.parent().unwrap().join("comments.jsonl");
+    let original_comments = std::fs::read(&comments_path).unwrap();
+    let corrupt_path = comments_path.clone();
+
+    // Sidecars are unreadable, so the row read fails and the fallback fields
+    // read then hits transient lock contention.
+    task::with_search_row_read_checkpoint(
+        move || {
+            std::fs::write(&corrupt_path, b"{invalid\n{}\n").unwrap();
+            None
+        },
+        || {
+            task::with_search_fields_read_checkpoint(
+                || {
+                    Some(orbit_common::OrbitError::StorageLockBusy {
+                        layer: orbit_common::StorageLayer::Store,
+                        message: "injected lock-busy fields read".into(),
+                    })
+                },
+                || {
+                    task::update_task_as_human(
+                        &fx.runtime,
+                        &id,
+                        task::TaskUpdateParams {
+                            description: Some("lockbusyfallbackbeacon".into()),
+                            ..Default::default()
+                        },
+                        "test".into(),
+                    )
+                    .unwrap()
+                },
+            )
+        },
+    );
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .contains(&id)
+    );
+    // The lock-busy result aborted the fallback before any index write, so the
+    // prior coverage survives and the new description is not yet searchable.
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        !index
+            .substring_task_ids("lockbusyfallbackbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+
+    std::fs::write(&comments_path, original_comments).unwrap();
+    fx.tick();
+    assert!(
+        index
+            .substring_task_ids("lockbusyfallbackbeacon")
+            .unwrap()
+            .contains(&id)
+    );
+    assert!(index.sidecar_indexed_task_ids().unwrap().contains(&id));
+    assert!(
+        stores
+            .task_coordination()
+            .pending_search_repairs()
+            .unwrap()
+            .is_empty()
+    );
+}
