@@ -955,6 +955,65 @@ fn notice_invalid_field_refusals_are_expected_but_quoted_codes_stay_unexpected()
 }
 
 #[test]
+fn notice_not_found_refusals_are_expected_but_quoted_codes_stay_unexpected() {
+    // A documented notice-lookup miss renders as `{code}: {message}`
+    // (`NoticeRefusalCode::NotFound`).
+    let notice_not_found = "notice_not_found: no such notice 'ntc_missing'; \
+                            see `orbit notice list --status all` for valid notice IDs";
+    for surface in ["orbit.notice.show", "orbit.notice.close"] {
+        assert_eq!(
+            classify_failure(surface, AuditEventStatus::Failure, Some(notice_not_found)),
+            FailureClass::Expected,
+            "a documented notice-lookup miss is expected: {surface} {notice_not_found}"
+        );
+    }
+
+    // The refusal still leads when the dispatcher wraps the action's error, or
+    // with mixed casing.
+    for wrapped in [
+        format!("execution failed: {notice_not_found}"),
+        format!("v2 job dispatch: {notice_not_found}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `notice_show` \
+             failed: execution failed: {notice_not_found}"
+        ),
+        "Notice_not_found: no such notice 'ntc_missing'".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.notice.show",
+                AuditEventStatus::Failure,
+                Some(&wrapped),
+            ),
+            FailureClass::Expected,
+            "a dispatched notice-lookup miss is expected even when its audit row has failure status: {wrapped}"
+        );
+    }
+
+    // A failure that merely quotes the code inside another failure's text, or
+    // lacks the colon separator, stays unexpected.
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'locks.refresh' exited with 1: \
+             retry after {notice_not_found}; refresh worker failed"
+        ),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{notice_not_found}"),
+        "notice_not_found without colon separator".to_string(),
+        "database unavailable".to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "orbit.notice.show",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a quoted, stderr-tail, missing-colon, or unrelated failure stays unexpected: {quoted}"
+        );
+    }
+}
+
+#[test]
 fn superseded_decision_requests_are_expected_but_quoted_codes_stay_unexpected() {
     // A decision request that was already answered or superseded renders as
     // `{code}: {message}` (`DecisionRefusalCode::RequestSuperseded`).
