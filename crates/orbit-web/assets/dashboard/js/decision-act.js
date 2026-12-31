@@ -386,7 +386,7 @@ function freeFormFields(list, act, card, showLine) {
     list.append(...row("Host", card.host || "this host"));
     list.append(...row("User", card.user || "not known"));
   }
-  list.append(...fixedRow("Directory", act.cwd || ""));
+  list.append(...fixedRow("Directory", act.cwd || "not recorded"));
   if (card?.unavailable) {
     list.append(...refusedRow("Cannot run", `${card.unavailable.code}: ${card.unavailable.message}`));
   }
@@ -619,13 +619,10 @@ export function buildActAccount(request, { linkTask } = {}) {
     title: formatDateTime(value),
     text: relativeTime(value) || formatDateTime(value),
   });
-  const withdrawn = typeof request.superseded_reason === "string" ? request.superseded_reason.trim() : "";
   const meta = [
     "Asked by ", el("bdi", { text: asker }), ", as claimed",
     ...(request.raised_at ? [" · ", time(request.raised_at)] : []),
-    ...(withdrawn
-      ? [" · withdrawn because ", el("bdi", { text: withdrawn })]
-      : request.expires_at ? [" · expires ", time(request.expires_at)] : []),
+    ...(request.expires_at ? [" · expires ", time(request.expires_at)] : []),
   ];
   const council = councilNode(request);
   const exact = [accountNode(request, commandAbove), raiserNode(request)];
