@@ -378,7 +378,13 @@ Orbit runs `gh run rerun <id> --failed`. GitHub retains the original event's `GI
 
 A passing rerun clears the failure. The same signature failing again with the passing base result returns the candidate to the backlog for repair. If that retry's evidence cannot be read or authenticated for `max_base_ci_cycles` consecutive polls, a same-check base pass sends a flaky failure to repair, or requeues it once spent.
 
-`ci_check_rerun_reserved` consumes the shared once-per-head budget before sending. One reservation covers at most two send attempts for the same run and attempt. If no outcome is recorded for the initial attempt, later polls observe without resending. A `ci_check_rerun_send_failed` entry records an error from a send attempt, which may have been refused before any request was sent. Its JSON note carries `head`, `pr_number`, `run_id`, `run_attempt`, the send `attempt`, `failed_at_ms`, and a redacted `error` bounded to 512 bytes. After 60 seconds, a fresh authenticated read of the same completed workflow attempt permits one more send attempt under the same reservation. Orbit atomically records `ci_check_rerun_second_send` before attempting it, so a crash or a lost reply never causes a third send. An accepted reply records `ci_check_rerun`. If the outcome remains unknown, Orbit observes for another 60 seconds and then stops; inspect the run on GitHub, start its failed jobs again if needed, and retry the landing. A higher workflow attempt is observed without another send. `auto_fix=false` retains its manual-repeat hold.
+`ci_check_rerun_reserved` consumes the shared once-per-head budget before sending. One reservation covers at most two send attempts for the same run and attempt. If no outcome is recorded for the initial attempt, later polls observe without resending.
+
+A `ci_check_rerun_send_failed` entry records an error from a send attempt, which may have been refused before any request was sent. Its JSON note carries `head`, `pr_number`, `run_id`, `run_attempt`, the send `attempt`, `failed_at_ms`, and a redacted `error` bounded to 512 bytes.
+
+After 60 seconds, a fresh authenticated read of the same completed workflow attempt permits one more send attempt under the same reservation. Orbit atomically records `ci_check_rerun_second_send` before attempting it, so a crash or a lost reply never causes a third send.
+
+An accepted reply records `ci_check_rerun`. If the outcome remains unknown, Orbit observes for another 60 seconds and then stops; inspect the run on GitHub, start its failed jobs again if needed, and retry the landing. A higher workflow attempt is observed without another send. `auto_fix=false` retains its manual-repeat hold.
 
 #### When base evidence stays incomplete
 

@@ -6581,4 +6581,72 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
         assert_landed(land_now(&forge), "manual GitHub rerun then retry landing");
         forge.assert_sent("ci.rerun_failed", 2, label);
     }
+
+    // A landing deadline expiring during the post-second-send observation
+    // window must hold as a CI rerun wait with unknown outcome and GitHub
+    // inspection guidance, never blaming the base.
+    {
+        let label = "deadline_expires_during_post_second_send_observation";
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.with_state(|s| {
+            s.rerun_replies.push_back(Err(raw_error.clone()));
+            s.rerun_replies
+                .push_back(Err(format!("gh run rerun second failure: Bearer {secret}")));
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        let (outcome, waited) = land_with_logical_clock(&forge, 90, 15, |_| {});
+        let err = outcome.expect_err(label);
+        assert_eq!(waited, 90, "{label}: waited");
+        assert_delivery_refused(&err, DeliveryRefusal::CandidateRerunPending, label);
+        assert_eq!(
+            evidence_of(&forge)["waiting_gate"],
+            "candidate_rerun_pending",
+            "{label}: must wait on the candidate rerun gate"
+        );
+        assert_eq!(
+            forge.history_count(LANDING_WAITING_FOR_BASE_EVENT),
+            0,
+            "{label}: must not record a base wait"
+        );
+        forge.assert_sent("ci.rerun_failed", 2, label);
+        forge.assert_none(NO_MERGE_OR_UPDATE, label);
+        assert_eq!(forge.history_count("ci_check_rerun_reserved"), 1, "{label}");
+        assert_eq!(
+            forge.history_count("ci_check_rerun_second_send"),
+            1,
+            "{label}"
+        );
+        assert_eq!(forge.history_count("ci_check_rerun"), 0, "{label}");
+        assert_eq!(
+            forge.history_count("ci_check_rerun_send_failed"),
+            2,
+            "{label}"
+        );
+        let reason = forge.stop_reason();
+        forge.assert_reason(
+            label,
+            &[
+                "waiting for a requested CI rerun after 90s",
+                "CI retry outcome is unknown",
+                "observing for",
+                "without resending",
+                "GitHub",
+                "start the failed jobs again",
+                "then retry the landing",
+            ],
+        );
+        assert!(
+            !reason.to_ascii_lowercase().contains("base"),
+            "{label}: timeout reason must not mention the base: {reason}"
+        );
+        assert!(
+            !err.to_string().to_ascii_lowercase().contains("base"),
+            "{label}: timeout error must not mention the base: {err}"
+        );
+        assert!(
+            !reason.contains(secret),
+            "{label}: secret leaked in timeout reason: {reason}"
+        );
+    }
 }
