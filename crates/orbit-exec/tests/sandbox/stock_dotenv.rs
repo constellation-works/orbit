@@ -91,6 +91,10 @@ fn linux_post_run_guard_keeps_custom_denies_and_allows_stock_rustdoc_pages() {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(
+    clippy::print_stderr,
+    reason = "Record the native cargo doc command and output"
+)]
 #[test]
 fn macos_worker_makes_rustdoc_env_pages_and_keeps_secret_denials() {
     const TEST: &str = "macos_worker_makes_rustdoc_env_pages_and_keeps_secret_denials";
