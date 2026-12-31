@@ -4,7 +4,7 @@
 // An entry is headed by what it asks of the operator. Attention heads the same
 // item by what happened, so a kind without a sentence here uses Attention's.
 
-import { attentionAsksChoice, attentionSentence, listed } from './attention-words.js';
+import { attentionAsksChoice, attentionSentence, blockingHealthChecks, blockingHealthClause, listed } from './attention-words.js';
 
 export function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -94,23 +94,21 @@ function hostSentence(item, hosts) {
   const many = hosts.length > 1;
   if (detail.sign_in_needed !== true) {
     if (detail.credential_config_needed === true) {
-      const errors = (Array.isArray(detail.checks) ? detail.checks : []).filter((check) => check?.status === "error").length;
-      if (errors) {
-        return `${listed(hosts)} ${many ? "fail" : "fails"} ${plural(errors, "health check")} and ${many ? "need" : "needs"} credential setup`;
+      const blocking = blockingHealthChecks(detail);
+      if (blocking.count) {
+        return `${listed(hosts)} ${blockingHealthClause(blocking, many)} and ${many ? "need" : "needs"} credential setup`;
       }
       return `${listed(hosts)} ${many ? "need" : "needs"} credential setup`;
     }
     return attentionSentence(item, hosts);
   }
   const place = signInPlace(item);
+  const otherBlocking = blockingHealthChecks(detail, { excludeSignIn: true });
+  if (otherBlocking.count) {
+    return `${listed(hosts)} ${blockingHealthClause(otherBlocking, many)} and ${many ? "need" : "needs"} you to sign in${place}`;
+  }
   if (signInStopsWork(item)) {
     return place ? `Nothing is delivered until ${listed(hosts)} can sign in${place}` : `Work stands still until ${listed(hosts)} can sign in`;
-  }
-  const signIns = new Set(signInCheckNames(item));
-  const otherErrors = (Array.isArray(detail.checks) ? detail.checks : [])
-    .filter((check) => check?.status === "error" && (signIns.size ? !signIns.has(check.check) : check.check !== "github-auth" && !String(check.check || "").startsWith("provider-auth:"))).length;
-  if (otherErrors) {
-    return `${listed(hosts)} ${many ? "fail" : "fails"} ${plural(otherErrors, "health check")} and ${many ? "need" : "needs"} you to sign in${place}`;
   }
   return `${listed(hosts)} ${many ? "need" : "needs"} you to sign in${place}`;
 }

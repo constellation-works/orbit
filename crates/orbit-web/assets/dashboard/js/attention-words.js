@@ -150,22 +150,47 @@ function signInChecks(detail) {
     : [];
 }
 
+/// Counts blocking health checks for a doctor `host_unhealthy` item, using
+/// `detail.work_stopping_checks` when present (so work-stopping warnings such
+/// as `pull-protocol` and `pull-settlements` count) and falling back to
+/// `status === "error"` checks for legacy hosts without that field.
+export function blockingHealthChecks(detail, { excludeSignIn = false } = {}) {
+  const checks = Array.isArray(detail?.checks) ? detail.checks : [];
+  const signIns = new Set(signInChecks(detail));
+  const isSignIn = (name) => (signIns.size
+    ? signIns.has(name)
+    : name === "github-auth" || String(name || "").startsWith("provider-auth:"));
+  if (Array.isArray(detail?.work_stopping_checks)) {
+    const names = [...new Set(detail.work_stopping_checks
+      .filter((name) => typeof name === "string" && name && (!excludeSignIn || !isSignIn(name))))];
+    const statusByName = new Map(checks.filter((check) => check?.check).map((check) => [check.check, check.status]));
+    const allErrors = names.length > 0 && names.every((name) => statusByName.get(name) === "error");
+    return { count: names.length, allErrors };
+  }
+  const failing = failingChecks(detail)
+    .filter((check) => !excludeSignIn || !isSignIn(check.check));
+  return { count: failing.length, allErrors: failing.length > 0 };
+}
+
+export function blockingHealthClause(blocking, many) {
+  return blocking.allErrors
+    ? `${many ? "fail" : "fails"} ${counted(blocking.count, "health check")}`
+    : `${many ? "have" : "has"} ${counted(blocking.count, "blocking health check")}`;
+}
+
 function healthSentence(_item, detail, hosts) {
   const many = hosts.length > 1;
   if (detail.cause === "version_skew") return `${listed(hosts)} ${many ? "run" : "runs"} another version of Orbit`;
   if (detail.cause && detail.cause !== "doctor") return `${listed(hosts)} could not be read`;
-  const failing = failingChecks(detail);
   if (detail.sign_in_needed === true) {
-    const signIns = new Set(signInChecks(detail));
-    const otherErrors = signIns.size
-      ? failing.filter((check) => !signIns.has(check.check)).length
-      : failing.filter((check) => check.check !== "github-auth" && !String(check.check || "").startsWith("provider-auth:")).length;
-    if (otherErrors) {
-      return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(otherErrors, "health check")} and ${many ? "need" : "needs"} a sign-in`;
+    const otherBlocking = blockingHealthChecks(detail, { excludeSignIn: true });
+    if (otherBlocking.count) {
+      return `${listed(hosts)} ${blockingHealthClause(otherBlocking, many)} and ${many ? "need" : "needs"} a sign-in`;
     }
     return `${listed(hosts)} ${many ? "need" : "needs"} a sign-in`;
   }
-  if (failing.length) return `${listed(hosts)} ${many ? "fail" : "fails"} ${counted(failing.length, "health check")}`;
+  const blocking = blockingHealthChecks(detail);
+  if (blocking.count) return `${listed(hosts)} ${blockingHealthClause(blocking, many)}`;
   const warnings = Array.isArray(detail.checks) ? detail.checks.length : 0;
   return warnings ? `${listed(hosts)} ${many ? "have" : "has"} ${counted(warnings, "health warning")}` : "";
 }

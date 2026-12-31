@@ -136,7 +136,8 @@ function placePinnedInfoHint(hint) {
   const left = Math.max(gutter, Math.min(icon.left + icon.width / 2 - bubbleWidth / 2, window.innerWidth - bubbleWidth - gutter));
   hint.style.setProperty("--hint-tip-left", `${left}px`);
   const height = bubble.getBoundingClientRect().height;
-  const inset = hint.classList.contains("info-hint") ? 10 : -4;
+  // Center the 14px circle inside the target height and keep a 5px gap.
+  const inset = hint.classList.contains("info-hint") ? (icon.height - 14) / 2 - 5 : -4;
   const below = icon.bottom - inset;
   const top = below + height + gutter > window.innerHeight ? Math.max(gutter, icon.top + inset - height) : below;
   hint.style.setProperty("--hint-tip-top", `${top}px`);
