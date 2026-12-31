@@ -754,7 +754,7 @@ fn unreadable_assessment_degrades_show_and_refuses_admission() {
             std::fs::create_dir(&blob).expect("replace blob with directory");
         }
         let error = orbit_core::app::task::has_resolvable_pilot_admission_hold(
-            workspace.runtime.host(),
+            &workspace.runtime,
             &task.id,
         )
         .expect_err("admission must fail closed on unreadable evidence");
@@ -832,7 +832,7 @@ fn dangling_or_corrupt_pilot_blob_degrades_show() {
         let full_read = task::get_task(workspace.runtime.stored(), &task.id)
             .expect_err("full bundle read must refuse damaged evidence");
         let admission = orbit_core::app::task::has_resolvable_pilot_admission_hold(
-            workspace.runtime.host(),
+            &workspace.runtime,
             &task.id,
         )
         .expect_err("admission must refuse damaged evidence");
@@ -1023,7 +1023,7 @@ fn backlog_open_decisions_degrade_per_task_and_keep_writes_strict() {
         );
 
         let admission_err = orbit_core::app::task::has_resolvable_pilot_admission_hold(
-            workspace.runtime.host(),
+            &workspace.runtime,
             &task.id,
         )
         .expect_err("admission must refuse unreadable pilot evidence");

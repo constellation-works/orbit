@@ -53,19 +53,19 @@ pub(crate) fn ensure_task_can_enter_workflow_honouring_schedule(
     task::ensure_task_not_closing(rt.stored(), id)?;
     let task = task::get_task(rt.stored(), id)?;
     if matches!(task.status, TaskStatus::Backlog | TaskStatus::InProgress) {
-        match pilot_admission_hold(rt.host(), id)? {
+        match pilot_admission_hold(rt, id)? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 return Err(OrbitError::InvalidInput(detail));
             }
             Some(PilotAdmissionHold::HostOperational(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    record_host_operational_hold(rt.host(), id, &hold)?;
+                    record_host_operational_hold(rt, id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }
             Some(PilotAdmissionHold::OperatorValidation(hold)) => {
                 if task.status == TaskStatus::Backlog {
-                    record_operator_validation_hold(rt.host(), id, &hold)?;
+                    record_operator_validation_hold(rt, id, &hold)?;
                 }
                 return Err(OrbitError::InvalidInput(hold.detail()));
             }

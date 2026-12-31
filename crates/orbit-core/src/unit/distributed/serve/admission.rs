@@ -189,16 +189,16 @@ impl AdmissionContext<'_> {
             return Ok(());
         }
         let comments = task::get_task_comments(rt.stored(), &task.id)?;
-        match pilot_admission_hold_in(rt.host(), task, &comments, &load_history)? {
+        match pilot_admission_hold_in(rt, task, &comments, &load_history)? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 admission_holds.insert(task.id.clone(), detail);
             }
             Some(PilotAdmissionHold::HostOperational(hold)) => {
-                record_host_operational_hold(rt.host(), &task.id, &hold)?;
+                record_host_operational_hold(rt, &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-                record_operator_validation_hold(rt.host(), &task.id, &hold)?;
+                record_operator_validation_hold(rt, &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::FootprintUnresolved(detail)) => {
@@ -316,9 +316,7 @@ impl AdmissionContext<'_> {
         {
             return Ok(Some(why));
         }
-        let hold = match pilot_admission_hold_in(rt.host(), task, comments, &|| {
-            Ok(history.to_vec())
-        })? {
+        let hold = match pilot_admission_hold_in(rt, task, comments, &|| Ok(history.to_vec()))? {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
             Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
             Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),

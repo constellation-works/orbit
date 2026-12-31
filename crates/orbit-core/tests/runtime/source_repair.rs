@@ -55,6 +55,8 @@ mod publication;
 mod publication_quota;
 #[path = "source_repair/published_owner.rs"]
 mod published_owner;
+#[path = "source_repair/published_pilot.rs"]
+mod published_pilot;
 #[path = "source_repair/published_pull_hold.rs"]
 mod published_pull_hold;
 #[path = "source_repair/published_settlement.rs"]
@@ -194,6 +196,10 @@ use published_owner::{
     source_repair_hold_blocks_only_an_in_progress_task,
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
     unrecorded_publication_move_is_refused, unsettled_wait_refuses_a_later_head,
+};
+use published_pilot::{
+    kept_delivery_still_holds_or_refuses_every_independent_pilot_and_publication_guard,
+    stale_feasibility_rules_keep_pilots_off_kept_deliveries_and_adopt_pr,
 };
 use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_owner_run;
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
@@ -1264,6 +1270,12 @@ crate::scenario_table!(
 crate::scenario_table!(
     source_repair_decision_hold,
     unbound_published_candidate_resume_holds_the_run,
+);
+
+crate::scenario_table!(
+    published_delivery_pilot_scenarios,
+    stale_feasibility_rules_keep_pilots_off_kept_deliveries_and_adopt_pr,
+    kept_delivery_still_holds_or_refuses_every_independent_pilot_and_publication_guard,
 );
 
 crate::scenario_table!(

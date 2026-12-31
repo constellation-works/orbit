@@ -248,7 +248,7 @@ pub(in crate::app::task::pilot) fn classify_reuse(
     }
     let stable_tier_hold = stable_tier_breaking_hold(runtime.host(), task, &history)?;
     if promotion_policy == PromotionPolicy::ResidentHeld {
-        match pilot_admission_hold_with_audit(runtime.host(), task, &comments, &history, &|_| {
+        match pilot_admission_hold_with_audit(runtime, task, &comments, &history, &|_| {
             Ok(audit.clone())
         })? {
             Some(PilotAdmissionHold::StableTierBreaking(hold)) => {

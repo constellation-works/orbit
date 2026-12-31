@@ -1325,8 +1325,7 @@ fn unreadable_pilot_evidence_does_not_abort_workspace_decision_listings() {
     }
 
     for (id, _) in &damaged {
-        let admission =
-            task::has_resolvable_pilot_admission_hold(fx.runtime.host(), id).unwrap_err();
+        let admission = task::has_resolvable_pilot_admission_hold(&fx.runtime, id).unwrap_err();
         for err in [
             task::get_task_decision_requests(&fx.runtime, id).unwrap_err(),
             task::list_decision_requests(&fx.runtime, None, Some(id), false).unwrap_err(),
@@ -1336,7 +1335,7 @@ fn unreadable_pilot_evidence_does_not_abort_workspace_decision_listings() {
         }
     }
     let admission =
-        task::has_resolvable_pilot_admission_hold(fx.runtime.host(), &damaged[0].0).unwrap_err();
+        task::has_resolvable_pilot_admission_hold(&fx.runtime, &damaged[0].0).unwrap_err();
     let answer = task::answer_decision_request_as_human(
         &fx.human(),
         &dmg_req.id,

@@ -15,7 +15,9 @@ use super::handoff::{
     operator_handoff_record, operator_resolution, operator_resolved,
     operator_validation_requirements, stable_tier_breaking_resolved, validation_material,
 };
+use crate::app::port::TaskJob;
 use crate::app::task;
+use crate::app::task::TaskRunReadPort;
 use crate::app::task::pilot::PilotAuditReadError;
 use crate::app::task::pilot::admission::holds::{
     HOST_OPERATIONAL_HELD, HostOperationalHold, NativeOsHold, OperatorValidationHold,
@@ -31,13 +33,14 @@ use crate::app::task::pilot::is_no_diff_task;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::post_deploy::requirements_from_audit;
 use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
-use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::reuse::{pilot_repilot_unresolved, pilot_requirements_stale};
 use crate::app::task::pilot::skip;
 use crate::app::task::pilot::skip::skips_pilot;
 use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::task_pilot_audit_with;
 use crate::runtime::Base;
 use crate::runtime::Host;
+use crate::runtime::Run;
 
 /// The trusted history events an operator decision on a hold records.
 pub(super) const OPERATOR_VALIDATION_RESOLVED: &str = "operator_validation_resolved";
@@ -222,7 +225,7 @@ fn contains_word(text: &str, word: &str) -> bool {
 }
 
 pub(crate) fn pilot_admission_hold(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     let comments = task::get_task_comments(rt.stored(), task_id)?;
@@ -238,7 +241,7 @@ pub(crate) fn pilot_admission_hold(
 /// this way, from the bundle its exclusive section already read, rather
 /// than reading the store inside that section [ORB-14724].
 pub(crate) fn pilot_admission_hold_in(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     comments: &[TaskComment],
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
@@ -255,7 +258,7 @@ pub(crate) fn pilot_admission_hold_in(
 /// The same hold projection with an aggregate's artifact reader, so a
 /// decision scan does not reopen the bundle for its pilot receipt.
 pub(crate) fn pilot_admission_hold_with_audit(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     comments: &[TaskComment],
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
@@ -263,7 +266,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
 ) -> Result<Option<PilotAdmissionHold>, PilotAuditReadError> {
     // Deterministic stable-tier breaking-change hold on `proposed` tasks.
     // Independent of the pilot's assessment, `no-pilot` and `no-diff-expected`.
-    if let Some(hold) = stable_tier_breaking_hold(rt, task, history)? {
+    if let Some(hold) = stable_tier_breaking_hold(rt.host(), task, history)? {
         return Ok(Some(PilotAdmissionHold::StableTierBreaking(hold)));
     }
     // A no-diff task's result lies outside the repository, so its pilot
@@ -398,7 +401,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
                 event.at > comment.at && matches!(event.event.as_str(), "updated" | "renamed")
             });
             if !edited {
-                let mut registered = rt.allowlist_known_tool_names();
+                let mut registered = rt.host().allowlist_known_tool_names();
                 registered.sort();
                 let requirements = invoked_operator_requirements(
                     assessment,
@@ -427,7 +430,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
             None => None,
         };
         if operator_overrode(&history()?, operation_id) {
-            return Ok(feasibility_rules_hold(task, &audit).or(native_os));
+            return Ok(feasibility_rules_hold(rt, task, &audit, history)?.or(native_os));
         }
         for (field, hold) in [
             ("already_landed", PilotAdmissionHold::AlreadyLanded),
@@ -447,7 +450,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
         }
         // A clear latest assessment supersedes any older finding. Unrelated
         // comments and metadata edits do not release an existing hold.
-        return Ok(feasibility_rules_hold(task, &audit).or(native_os));
+        return Ok(feasibility_rules_hold(rt, task, &audit, history)?.or(native_os));
     }
     Ok(None)
 }
@@ -456,7 +459,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
 /// the caller already read. `None` resolves a receipt through the
 /// canonical bundle read.
 pub(crate) fn pilot_admission_hold_with(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     comments: &[TaskComment],
     history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
@@ -475,7 +478,7 @@ pub(crate) fn pilot_admission_hold_with(
 /// comments, its history and its manifest, with no further bundle read
 /// unless a receipt names an artifact.
 pub(crate) fn pilot_admission_hold_from_row(
-    rt: &Host,
+    rt: &Run,
     row: &TaskRow,
 ) -> Result<Option<PilotAdmissionHold>, OrbitError> {
     let history = &row.history;
@@ -488,15 +491,43 @@ pub(crate) fn pilot_admission_hold_from_row(
     )
 }
 
-fn feasibility_rules_hold(task: &Task, audit: &Value) -> Option<PilotAdmissionHold> {
-    (matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog)
-        && !feasibility_rules_current(audit))
-    .then(|| {
-        PilotAdmissionHold::StaleAssessment(format!(
-            "The latest pilot did not assess the current feasibility rules. Dispatch is held until a new assessment completes. {}",
-            skip::pilot_hold_remedies(task)
-        ))
-    })
+fn feasibility_rules_hold(
+    rt: &Run,
+    task: &Task,
+    audit: &Value,
+    history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+) -> Result<Option<PilotAdmissionHold>, OrbitError> {
+    if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog)
+        || feasibility_rules_current(audit)
+    {
+        return Ok(None);
+    }
+    // While `published_resume` accepts a backlog task's kept publication and
+    // no failed repilot is unresolved, stale feasibility rules alone do not
+    // hold dispatch: repiloting it would rewrite selectors or crew and break
+    // the preserved publication's digest. Unreadable publication records fail
+    // closed and keep the hold.
+    if task.status == TaskStatus::Backlog
+        && task.job_run_id.is_some()
+        && !pilot_repilot_unresolved(&history()?)
+    {
+        match TaskJob(rt).has_published_resume(task) {
+            Ok(true) => return Ok(None),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit_core::app::task::pilot::admission",
+                    task_id = %task.id,
+                    %error,
+                    "could not read preserved publication; keeping stale feasibility hold"
+                );
+            }
+        }
+    }
+    Ok(Some(PilotAdmissionHold::StaleAssessment(format!(
+        "The latest pilot did not assess the current feasibility rules. Dispatch is held until a new assessment completes. {}",
+        skip::pilot_hold_remedies(task)
+    ))))
 }
 
 /// The current native-host hold in `audit`, ignoring the operator's

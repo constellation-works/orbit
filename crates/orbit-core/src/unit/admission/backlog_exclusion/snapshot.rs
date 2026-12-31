@@ -347,11 +347,11 @@ pub(super) fn backlog_snapshot_in_mode(
     let mut kept = Vec::with_capacity(backlog.len());
     for task in backlog {
         let exclusion = if let Some(row) = pass_rows.get(&task.id).and_then(Option::as_ref) {
-            let hold = pilot_admission_hold_from_row(runtime.host(), row)
+            let hold = pilot_admission_hold_from_row(runtime, row)
                 .map_err(|error| PassError::store(action, "read pilot findings", error))?;
             pilot_hold_exclusion(runtime.stored(), task, hold)
         } else {
-            pilot_finding_exclusion(runtime.host(), action, task)?
+            pilot_finding_exclusion(runtime, action, task)?
         };
         if let Some(exclusion) = exclusion {
             excluded.push(exclusion);

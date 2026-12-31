@@ -177,7 +177,7 @@ fn task_record_json_with_pilot(
         false
     } else {
         match pilot_admission_hold_with_audit(
-            rt.host(),
+            rt,
             task,
             &row.comments,
             &|| Ok(row.history.clone()),

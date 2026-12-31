@@ -396,13 +396,7 @@ fn task_decision_requests_with_audit(
     } = reads;
     let mut degraded_pilot_error = None;
     let has_pilot_hold = if task.status == TaskStatus::Backlog {
-        match pilot_admission_hold_with_audit(
-            rt.host(),
-            task,
-            comments,
-            &|| Ok(history.to_vec()),
-            audit,
-        ) {
+        match pilot_admission_hold_with_audit(rt, task, comments, &|| Ok(history.to_vec()), audit) {
             Ok(hold) => hold.is_some(),
             Err(error) => match pilot_evidence {
                 PilotEvidencePolicy::Strict => return Err(error.into()),

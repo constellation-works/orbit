@@ -80,7 +80,7 @@ fn prepare_pilot_admission_comment(
     // Refuse before the comment: a successful apply is what
     // appends `decision_answered`, and these verdicts record no
     // resolution for the hold.
-    if let Some(hold) = pilot_admission_hold(rt.host(), task_id)?
+    if let Some(hold) = pilot_admission_hold(rt, task_id)?
         && !hold.accepts_decision_answer(verdict)
     {
         let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {
@@ -253,7 +253,7 @@ pub(super) fn apply_decision_answer(
             match answer_id {
                 "approve" => {
                     if request.gate == DecisionGate::ProposedApproval {
-                        option::ensure_proposal_admissible(rt.host(), task_id)?;
+                        option::ensure_proposal_admissible(rt, task_id)?;
                     }
                     let (_, effects) = task::approve_task_guarded_deferring_effects(
                         rt,

@@ -732,7 +732,7 @@ fn is_checks_or_conflict_requeue_refusal(error: &OrbitError) -> bool {
 }
 
 fn check_proposal_admissible(rt: &Run, task: &Task) -> AnswerCheck {
-    match ensure_proposal_admissible(rt.host(), &task.id) {
+    match ensure_proposal_admissible(rt, &task.id) {
         Ok(()) => AnswerCheck::Accepted,
         Err(OrbitError::DecisionRefused { .. }) => AnswerCheck::Refused,
         Err(_) => AnswerCheck::NotChecked,
@@ -784,7 +784,7 @@ fn check_proposed_approval_answer(
         return if approves {
             match task::warning_approval::binding(rt.stored(), request, &answer.id) {
                 Ok(Some(binding)) => match binding.resolve(
-                    rt.host(),
+                    rt,
                     request,
                     "human",
                     "Checking whether this approval can be offered.",
@@ -822,7 +822,7 @@ fn check_pilot_admission_answer(rt: &Run, task: &Task, answer_id: &str) -> Answe
             return AnswerCheck::Refused;
         }
     };
-    match pilot_admission_hold(rt.host(), &task.id) {
+    match pilot_admission_hold(rt, &task.id) {
         Ok(hold) => {
             AnswerCheck::refused_if(hold.is_some_and(|hold| !hold.accepts_decision_answer(verdict)))
         }

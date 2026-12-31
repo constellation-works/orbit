@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::app::task;
 use crate::app::task::pilot::{self, HeldPilotWarnings, PilotAdmissionHold};
-use crate::runtime::{Host, Stored};
+use crate::runtime::{Run, Stored};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Binding {
@@ -27,7 +27,7 @@ pub(super) struct Binding {
 impl Binding {
     pub(super) fn resolve(
         &self,
-        rt: &Host,
+        rt: &Run,
         request: &DecisionRequest,
         actor: &str,
         evidence: &str,
@@ -52,7 +52,7 @@ impl Binding {
     // OS and stale feasibility holds can surface only after this override.
     fn preview(
         &self,
-        rt: &Host,
+        rt: &Run,
         task: &Task,
         actor: &str,
         evidence: &str,
@@ -139,7 +139,7 @@ fn reviewed(
 }
 
 pub(super) fn offer(
-    rt: &Host,
+    rt: &Run,
     task: &Task,
     held: &HeldPilotWarnings,
     request: &mut DecisionRequest,
@@ -248,7 +248,7 @@ pub(super) fn binding(
     Ok(None)
 }
 
-fn ensure_prepared(rt: &Host, task: &Task) -> Result<(), OrbitError> {
+fn ensure_prepared(rt: &Run, task: &Task) -> Result<(), OrbitError> {
     if pilot::verified_no_diff(rt.stored(), &task.id, task.status, &task.tags)?.is_some() {
         return Err(refused("the pilot verified that no change is needed"));
     }

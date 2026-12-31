@@ -53,7 +53,7 @@ pub(super) fn prepare_pass_rows(
         observe_backlog_rows(runtime.stored(), &order, &mut rows);
     }
     if admission && !recorded_early {
-        let written = record_pilot_handoffs_from_rows(runtime.host(), &rows, &order)
+        let written = record_pilot_handoffs_from_rows(runtime, &rows, &order)
             .map_err(|error| PassError::store(action, "record pilot operator handoffs", error))?;
         refresh_rows(runtime.stored(), action, &written, &mut rows)?;
     }

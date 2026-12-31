@@ -430,7 +430,7 @@ pub(super) fn answer_decision_request_admitted(
                     &answer.consequence,
                 );
                 let (comment, resolution) =
-                    binding.resolve(rt.host(), &request, &actor_label, &evidence)?;
+                    binding.resolve(rt, &request, &actor_label, &evidence)?;
                 let (_, effects) = task::transition::approve_with_history(
                     rt,
                     &task_id,

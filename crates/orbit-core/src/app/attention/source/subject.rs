@@ -501,8 +501,7 @@ fn derive_pilot_hold(
     if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
         return Ok(None);
     }
-    let Some(hold) =
-        pilot_admission_hold_in(runtime.host(), task, comments, &|| Ok(history.to_vec()))?
+    let Some(hold) = pilot_admission_hold_in(runtime, task, comments, &|| Ok(history.to_vec()))?
     else {
         return Ok(None);
     };

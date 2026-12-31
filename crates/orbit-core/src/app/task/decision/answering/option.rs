@@ -24,7 +24,6 @@ use crate::app::task::{
     OwnerQuestionEvidence, TaskDispatchPort, TaskPublicationPort, TaskRecords, TaskReviewPort,
 };
 use crate::app::task::{TaskAddParams, TaskUpdateParams};
-use crate::runtime::Host;
 use crate::runtime::Run;
 
 /// What a block-triage option answer read from the forge and remote Git before
@@ -222,7 +221,7 @@ pub(super) fn apply_option_answer(
                 | Some(DecisionAction::Split { .. })
         );
     if approves {
-        ensure_proposal_admissible(rt.host(), task_id)?;
+        ensure_proposal_admissible(rt, task_id)?;
     }
 
     // A rewrite that changes the specification a published or kept
@@ -479,7 +478,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
         if pilot_assessable_status(task.status)
             && !rt.host().is_human_crew(task.crew.as_deref())
             && matches!(
-                pilot::pilot_admission_hold(rt.host(), task_id)?,
+                pilot::pilot_admission_hold(rt, task_id)?,
                 Some(PilotAdmissionHold::StaleAssessment(_))
             )
         {
@@ -532,7 +531,7 @@ pub(super) fn request_pilot_after_decision_rewrite(
 /// answer can still land once the pilot prepares the task or a
 /// verdict resolves the hold.
 pub(in crate::app::task::decision) fn ensure_proposal_admissible(
-    rt: &Host,
+    rt: &Run,
     task_id: &str,
 ) -> Result<(), OrbitError> {
     let task = task::get_task(rt.stored(), task_id)?;
