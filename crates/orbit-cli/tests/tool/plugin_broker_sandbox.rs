@@ -1332,6 +1332,7 @@ fn broker_run(
         name: activity.into(),
         read: vec!["/**".into()],
         modify: vec![],
+        skip_rustdoc_env_pages: false,
     };
     PluginBrokerRun {
         envelope: managed_run_envelope(run_id, task_id),

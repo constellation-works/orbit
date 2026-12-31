@@ -66,7 +66,7 @@ The shipped `**/*.env.*` rule skips these exact rustdoc basenames wherever the s
 
 `attr.Env.html`, `derive.Env.html`, `enum.Env.html`, `fn.Env.html`, `macro.Env.html`, `macro.env.html`, `struct.Env.html`, `trait.Env.html`, `type.Env.html` and `union.Env.html`.
 
-A file named `struct.Env.html.bak` is still covered. A workspace-authored deny can also cover a listed basename.
+On macOS, these ten names match without regard to case. A file named `struct.Env.html.bak` is still covered. A workspace-authored deny can also cover a listed basename.
 
 ## Use pseudo-ttys on macOS
 

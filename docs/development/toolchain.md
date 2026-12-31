@@ -23,7 +23,7 @@ Orbit pins its Rust channel in `rust-toolchain.toml`, enforces an MSRV in `Cargo
 
 ## Use workspace-local Rust toolchains
 
-When the active policy still denies `share/doc/rust/html/core/macro.env.html` through a custom `**/*.env.*` rule, `proc.spawn` refuses a workspace-local `rustup` install that would write `rust-docs`. The `default` and `complete` rustup profiles include those docs. Under the [shipped policy](../config/09-sandbox.md#default-environment-file-denials), the rustdoc page is outside that deny.
+When the active policy denies `share/doc/rust/html/core/macro.env.html`, `proc.spawn` refuses a workspace-local `rustup` install that would write `rust-docs` and names the rule that matched. The `default` and `complete` rustup profiles include those docs. Under the [shipped policy](../config/09-sandbox.md#default-environment-file-denials), the rustdoc page is outside the stock `**/*.env.*` deny for write-capable profiles.
 
 The effective root is the child's `RUSTUP_HOME` when set, otherwise the child's `HOME` (or `USERPROFILE`) `/.rustup` fallback. A relative `RUSTUP_HOME` or relative home resolves against the workspace root. The guard sees the child's environment, not the worker's ambient one.
 

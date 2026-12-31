@@ -13,6 +13,7 @@ fn macos_sandbox(allow_fallback: bool) -> ResolvedSandbox {
             name: "test".to_string(),
             read: Vec::new(),
             modify: Vec::new(),
+            skip_rustdoc_env_pages: false,
         },
         workspace_write_scope: None,
         allow_fallback,

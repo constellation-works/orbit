@@ -14,7 +14,7 @@ fn stock_dotenv_policy_upgrades_and_keeps_workspace_denies() {
     let (_root, runtime, repo) = runtime_with_workspace_layout();
     let delivered = runtime.base().policy_engine().def().clone();
     assert!(
-        delivered.deny_env_sidecars,
+        delivered.skip_rustdoc_env_pages,
         "fresh default gets the stock rule"
     );
     let global = runtime.base().global_root().to_path_buf();
@@ -36,7 +36,7 @@ fn stock_dotenv_policy_upgrades_and_keeps_workspace_denies() {
     fs::write(&stamp, "{}").expect("simulate an older release's defaults stamp");
     let runtime = from_roots(&global, &repo.join(".orbit")).expect("open and migrate");
     let migrated = runtime.base().policy_engine().def();
-    assert!(migrated.deny_env_sidecars);
+    assert!(migrated.skip_rustdoc_env_pages);
     let saved = fs::read_to_string(&persisted).expect("upgraded policy");
     let saved = orbit_common::protocol::yaml::parse_policy_resource(&saved, "upgraded policy")
         .expect("same policy resource format");
@@ -103,7 +103,7 @@ fn stock_dotenv_policy_upgrades_and_keeps_workspace_denies() {
     fs::write(&persisted, &customized).expect("install a customized old default");
     fs::write(stamp, "{}").expect("simulate an older release's defaults stamp");
     let runtime = from_roots(&global, &repo.join(".orbit")).expect("open customized default");
-    assert!(!runtime.base().policy_engine().def().deny_env_sidecars);
+    assert!(!runtime.base().policy_engine().def().skip_rustdoc_env_pages);
     assert_eq!(
         fs::read_to_string(&persisted).expect("customized file"),
         customized

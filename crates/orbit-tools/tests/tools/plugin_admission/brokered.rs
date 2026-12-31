@@ -68,6 +68,7 @@ impl Fixture {
                 name: "implementer".to_string(),
                 read: read.iter().map(|rule| (*rule).to_string()).collect(),
                 modify: modify.iter().map(|rule| (*rule).to_string()).collect(),
+                skip_rustdoc_env_pages: false,
             },
             proc_allowed_programs: Vec::new(),
             proc_disallowed_programs: None,
@@ -360,4 +361,30 @@ fn a_worktree_name_no_rule_can_spell_is_refused_before_anything_uses_it() {
     fixture.worktree = named;
     fixture.spec.permissions.fs.write = vec!["{{unknown}}/gen".into()];
     refused(&fixture);
+}
+
+#[test]
+fn brokered_sandbox_profile_keeps_dotenv_sidecar_deny_strict_for_rustdoc_pages() {
+    let fixture = Fixture::new(
+        &["{{workspace}}/target/doc/struct.Env.html"],
+        &["{{workspace}}/target/doc/struct.Env.html"],
+    );
+    std::fs::create_dir_all(fixture.worktree.join("target/doc")).expect("doc dir");
+    let page = fixture.worktree.join("target/doc/struct.Env.html");
+    std::fs::write(&page, "rustdoc").expect("page");
+
+    let mut caller = fixture.caller(&["**", "!**/*.env.*"], &["**", "!**/*.env.*"]);
+    caller.fs_profile.skip_rustdoc_env_pages = true;
+    let profile = fixture
+        .spec
+        .brokered_sandbox_profile(&orbit_common::Env::capture(), &caller)
+        .expect("brokered profile");
+    assert!(
+        !profile.write().contains(&page),
+        "brokered plugin boundary must ignore skip_rustdoc_env_pages and keep **/*.env.* strict"
+    );
+    assert!(
+        !profile.macos_fs_rules().skip_rustdoc_env_pages,
+        "brokered plugin macOS rules must stay strict"
+    );
 }

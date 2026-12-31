@@ -88,41 +88,20 @@ fn prepare_cargo_deny_advisory_db_dir(
 }
 
 /// Whether the resolved sandbox profile allows modifying `path`, under the
-/// same last-match-wins precedence the sandbox compilers apply.
-///
-/// The resolved profile holds workspace-absolute rules, while
-/// [`CompiledFsRules`](orbit_types::policy::CompiledFsRules) only decides
-/// workspace-relative paths, so the decision is replayed here with
-/// [`match_glob`](orbit_types::policy::match_glob) over the absolute
-/// candidate. No matching rule means denied.
+/// same last-match-wins precedence and stock rustdoc `Env` exception the
+/// sandbox compilers apply. No matching rule means denied.
 fn sandbox_profile_allows_modify(
     profile: &orbit_types::policy::ResolvedFsProfile,
     path: &Path,
 ) -> Result<bool, DispatchError> {
-    let candidate = path.display().to_string().replace('\\', "/");
-    let mut allowed = false;
-    for rule in &profile.modify {
-        let (negated, body) = rule
-            .strip_prefix('!')
-            .map(|rest| (true, rest))
-            .unwrap_or((false, rule.as_str()));
-        let mut pattern = body.replace('\\', "/");
-        while let Some(stripped) = pattern.strip_prefix("./") {
-            pattern = stripped.to_string();
-        }
-        if pattern.is_empty() {
-            pattern = ".".to_string();
-        }
-        let matched = orbit_types::policy::match_glob(&pattern, &candidate).map_err(|error| {
+    profile
+        .evaluate_absolute_path(orbit_types::policy::FsOperation::Modify, path)
+        .map(|decision| decision.allowed)
+        .map_err(|error| {
             DispatchError::CliInvocationPermanent(format!(
                 "evaluate sandbox modify rules for the cargo-deny advisory database: {error}"
             ))
-        })?;
-        if matched {
-            allowed = !negated;
-        }
-    }
-    Ok(allowed)
+        })
 }
 
 pub(super) fn prepare_provider_environment<H: HostEnvironment + RunLifecycle + ?Sized>(

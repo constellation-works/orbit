@@ -140,7 +140,7 @@ pub(super) fn enforce_no_workspace_default_rustup_install(
         return Ok(());
     }
 
-    if let Some(policy) = &ctx.policy_engine {
+    let (profile_label, matched_rule) = if let Some(policy) = &ctx.policy_engine {
         let profile = ctx.fs_profile.as_deref().unwrap_or(UNRESTRICTED_FS_PROFILE);
         let decision = policy.check_resolved(
             workspace,
@@ -148,23 +148,31 @@ pub(super) fn enforce_no_workspace_default_rustup_install(
             FsOperation::Modify,
             &home.join(DOCS_RELATIVE),
         )?;
-        if decision.allowed || decision.matched_rule != LEGACY_DOTENV_SIDECAR_GLOB {
+        if decision.allowed {
             return Ok(());
         }
-    }
+        (profile, decision.matched_rule)
+    } else {
+        ("denyModify", LEGACY_DOTENV_SIDECAR_GLOB.to_string())
+    };
 
     tracing::warn!(
         target: "orbit.policy.deny",
         tool = "proc.spawn",
         path = program,
-        profile = "denyModify",
-        matched_rule = LEGACY_DOTENV_SIDECAR_GLOB,
+        profile = profile_label,
+        matched_rule = %matched_rule,
         rustup_home = %home.display(),
         "refusing default-profile rustup toolchain install rooted inside the workspace",
     );
+    let reason = if matched_rule == "[]" || matched_rule == "<no matching rule>" {
+        format!("which fsProfile `{profile_label}` modify rule `{matched_rule}` forbids")
+    } else {
+        format!("which denyModify rule {matched_rule} forbids")
+    };
     Err(OrbitError::PolicyDenied(format!(
         "refusing default-profile rustup toolchain install rooted inside the workspace at {}: \
-         it would write {DOCS_RELATIVE}, which denyModify rule {LEGACY_DOTENV_SIDECAR_GLOB} forbids",
+         it would write {DOCS_RELATIVE}, {reason}",
         home.display()
     )))
 }

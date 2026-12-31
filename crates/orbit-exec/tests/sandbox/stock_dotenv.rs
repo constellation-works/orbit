@@ -1,7 +1,9 @@
 //! Worker sandbox tests of the stock dotenv sidecar deny.
 #![cfg(unix)]
 
-use orbit_exec::LinuxBwrapPostRunGuard;
+#[cfg(target_os = "linux")]
+use orbit_exec::compile_linux_bwrap_argv;
+use orbit_exec::{LinuxBwrapPostRunGuard, linux_bwrap_write_grant_diagnostic};
 #[cfg(target_os = "macos")]
 use orbit_exec::{
     MacosSandboxSpawnRequest, compile_macos_sandbox_profile, macos_sandbox_test_guard,
@@ -10,7 +12,9 @@ use orbit_exec::{
 #[cfg(target_os = "macos")]
 use orbit_types::policy::{FsOperation, RUSTDOC_ENV_PAGES};
 use orbit_types::policy::{LEGACY_DOTENV_SIDECAR_GLOB, PolicyDef, ResolvedFsProfile};
+use std::collections::HashMap;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 #[cfg(target_os = "macos")]
 use std::process::Stdio;
@@ -23,6 +27,20 @@ fn stock_policy() -> PolicyDef {
     let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
         .expect("policy resource");
     PolicyDef::from_resource(resource, true)
+}
+
+fn workspace_custom_dotenv_policy(stock: &PolicyDef) -> PolicyDef {
+    let workspace = PolicyDef {
+        name: stock.name.clone(),
+        description: None,
+        deny_read: Vec::new(),
+        deny_modify: vec![LEGACY_DOTENV_SIDECAR_GLOB.to_string()],
+        skip_rustdoc_env_pages: false,
+        fs_profiles: HashMap::new(),
+        created_at: None,
+        updated_at: None,
+    };
+    PolicyDef::merged(stock, &workspace).expect("merged workspace policy")
 }
 
 fn anchor_profile(policy: &PolicyDef, root: &Path) -> ResolvedFsProfile {
@@ -44,49 +62,206 @@ fn anchor_profile(policy: &PolicyDef, root: &Path) -> ResolvedFsProfile {
         name: profile.name,
         read: anchor(profile.read),
         modify: anchor(profile.modify),
+        skip_rustdoc_env_pages: profile.skip_rustdoc_env_pages,
     }
 }
 
 #[test]
-fn linux_post_run_guard_keeps_custom_denies_and_allows_stock_rustdoc_pages() {
+fn linux_post_run_guard_and_write_grants_enforce_stock_and_strict_rules() {
     let fixture = tempfile::tempdir().expect("fixture root");
     let root = fixture.path().canonicalize().expect("physical root");
     let stock = stock_policy();
-    let stock_guard = LinuxBwrapPostRunGuard::capture(&anchor_profile(&stock, &root))
+    let stock_profile = anchor_profile(&stock, &root);
+    assert!(stock_profile.skip_rustdoc_env_pages);
+    assert!(
+        stock_profile
+            .modify
+            .iter()
+            .all(|rule| !rule.contains(":rustdoc-env")),
+        "resolved rules must stay plain globs without internal sentinels"
+    );
+    let stock_guard = LinuxBwrapPostRunGuard::capture(&stock_profile)
         .expect("stock snapshot")
         .expect("guard");
-    let mut custom = stock;
-    custom
-        .deny_modify
-        .push(LEGACY_DOTENV_SIDECAR_GLOB.to_string());
-    let custom_guard = LinuxBwrapPostRunGuard::capture(&anchor_profile(&custom, &root))
+
+    let custom = workspace_custom_dotenv_policy(&stock);
+    let custom_profile = anchor_profile(&custom, &root);
+    assert!(!custom_profile.skip_rustdoc_env_pages);
+    let custom_guard = LinuxBwrapPostRunGuard::capture(&custom_profile)
         .expect("custom snapshot")
         .expect("guard");
-    fs::write(root.join("macro.env.html"), "rustdoc page").expect("page");
+
+    // Listed regular files pass the stock guard, while a workspace layer with
+    // `**/*.env.*` turns off the exception and denies them.
+    fs::write(root.join("macro.env.html"), "rustdoc page").expect("macro page");
+    fs::write(root.join("struct.Env.html"), "rustdoc page").expect("struct page");
     assert!(
         stock_guard
             .verify(None)
-            .expect("stock allows page")
+            .expect("stock allows listed pages")
             .is_empty()
     );
     assert!(
         custom_guard
             .verify(None)
-            .expect_err("custom denies page")
+            .expect_err("workspace policy denies listed page")
             .to_string()
             .contains("macro.env.html")
     );
-    for denied in [".env", ".env.local", "prod.env.local", "macro.env.html.bak"] {
+
+    // Write-grant diagnostics use Linux case-sensitive matching and report the
+    // plain glob with no internal marker.
+    assert_eq!(
+        linux_bwrap_write_grant_diagnostic(&stock_profile, &root.join("struct.Env.html"))
+            .expect("diagnostic"),
+        None
+    );
+    let lowercase_diag =
+        linux_bwrap_write_grant_diagnostic(&stock_profile, &root.join("struct.env.html"))
+            .expect("diagnostic")
+            .expect("Linux must deny lowercase struct.env.html");
+    assert!(lowercase_diag.contains("**/*.env.*"), "{lowercase_diag}");
+    assert!(!lowercase_diag.contains(":rustdoc-env"), "{lowercase_diag}");
+    assert!(
+        linux_bwrap_write_grant_diagnostic(&custom_profile, &root.join("struct.Env.html"))
+            .expect("diagnostic")
+            .is_some()
+    );
+
+    // Linux keeps lowercase `struct.env.html` and ordinary `.env` files denied.
+    // Remove `struct.Env.html` first so a case-insensitive APFS host creates
+    // the directory entry with literal lowercase `struct.env.html`.
+    fs::remove_file(root.join("struct.Env.html")).expect("remove uppercase struct page");
+    for denied in [
+        ".env",
+        ".env.local",
+        "prod.env.local",
+        "macro.env.html.bak",
+        "struct.env.html",
+    ] {
         let file = root.join(denied);
         fs::write(&file, "fixture").expect("denied entry");
         assert!(
             stock_guard
                 .verify(None)
-                .expect_err("stock denies entry")
+                .expect_err(&format!("stock must deny {denied} on Linux"))
                 .to_string()
                 .contains(denied)
         );
         fs::remove_file(file).expect("remove denied entry");
+    }
+
+    // A symlink with a listed name keeps its target denied (both live and dangling).
+    let target_dir = tempfile::tempdir().expect("outside target");
+    let target_secret = target_dir.path().join("outside.secret");
+    fs::write(&target_secret, "secret").expect("secret");
+    let link = root.join("enum.Env.html");
+    symlink(&target_secret, &link).expect("symlink with listed name");
+    assert!(
+        stock_guard
+            .verify(None)
+            .expect_err("symlink with listed name must stay denied")
+            .to_string()
+            .contains("enum.Env.html")
+    );
+    fs::remove_file(&link).expect("remove symlink");
+
+    let dangling = root.join("trait.Env.html");
+    symlink(target_dir.path().join("missing.secret"), &dangling).expect("dangling symlink");
+    assert!(
+        stock_guard
+            .verify(None)
+            .expect_err("dangling symlink with listed name must stay denied")
+            .to_string()
+            .contains("trait.Env.html")
+    );
+    fs::remove_file(&dangling).expect("remove dangling symlink");
+
+    // A hardlink with a listed name stays denied.
+    let hardlink_target = root.join("ordinary.txt");
+    fs::write(&hardlink_target, "data").expect("hardlink target");
+    let hardlink = root.join("union.Env.html");
+    fs::hard_link(&hardlink_target, &hardlink).expect("hardlink with listed name");
+    assert!(
+        stock_guard
+            .verify(None)
+            .expect_err("hardlink with listed name must stay denied")
+            .to_string()
+            .contains("union.Env.html")
+    );
+    fs::remove_file(&hardlink).expect("remove hardlink");
+
+    // A directory with a listed name (and secret files inside it) stays denied.
+    let listed_dir = root.join("type.Env.html");
+    fs::create_dir(&listed_dir).expect("directory with listed name");
+    assert!(
+        stock_guard
+            .verify(None)
+            .expect_err("directory with listed name must stay denied")
+            .to_string()
+            .contains("type.Env.html")
+    );
+    fs::write(listed_dir.join("prod.env.local"), "secret").expect("secret under listed dir");
+    assert!(
+        stock_guard
+            .verify(None)
+            .expect_err("secret beneath directory with listed name must stay denied")
+            .to_string()
+            .contains("type.Env.html")
+    );
+    fs::remove_dir_all(&listed_dir).expect("remove listed dir");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_bwrap_argv_masks_lowercase_links_and_dirs_but_leaves_plain_listed_pages_writable() {
+    let fixture = tempfile::tempdir().expect("fixture root");
+    let root = fixture.path().canonicalize().expect("physical root");
+    let env = orbit_common::Env::from_vars([("HOME", root.display().to_string())]);
+    let stock = stock_policy();
+    let profile = anchor_profile(&stock, &root);
+
+    let plain_page = root.join("struct.Env.html");
+    let lowercase_page = root.join("struct.env.html");
+    let secret = root.join("prod.env.local");
+    let outside = root.join("target.txt");
+    let linked_page = root.join("enum.Env.html");
+    let listed_dir = root.join("type.Env.html");
+    let nested_secret = listed_dir.join("prod.env.local");
+
+    fs::write(&plain_page, "rustdoc").expect("plain page");
+    fs::write(&lowercase_page, "lowercase").expect("lowercase");
+    fs::write(&secret, "secret").expect("secret");
+    fs::write(&outside, "target").expect("outside");
+    symlink(&outside, &linked_page).expect("symlink");
+    fs::create_dir(&listed_dir).expect("listed dir");
+    fs::write(&nested_secret, "nested").expect("nested secret");
+
+    let plan = compile_linux_bwrap_argv(&env, &profile, "/bin/true", &[], Some(&root), true)
+        .expect("compile linux bwrap plan");
+    let ro_binds: Vec<&str> = plan
+        .args
+        .windows(3)
+        .filter(|window| window[0] == "--ro-bind")
+        .map(|window| window[2].as_str())
+        .collect();
+
+    assert!(
+        !ro_binds.contains(&plain_page.to_str().expect("utf8")),
+        "plain listed rustdoc page must stay writable: {ro_binds:?}"
+    );
+    for denied in [
+        &lowercase_page,
+        &secret,
+        &outside,
+        &listed_dir,
+        &nested_secret,
+    ] {
+        assert!(
+            ro_binds.contains(&denied.to_str().expect("utf8")),
+            "expected --ro-bind mask for {}: {ro_binds:?}",
+            denied.display()
+        );
     }
 }
 
@@ -141,6 +316,10 @@ fn macos_worker_makes_rustdoc_env_pages_and_keeps_secret_denials() {
 cargo="$1"
 shift
 "$cargo" doc --offline --no-deps --target-dir target
+# Directory with a listed name holding a denied secret stays pinned against rename.
+dir_renamed=false
+/bin/mv "dir_case/struct.Env.html" "dir_case/renamed" 2>/dev/null && dir_renamed=true
+printf 'dir_renamed=%s\n' "$dir_renamed"
 for path do
     can_read=false
     can_write=false
@@ -153,27 +332,65 @@ done
         TEST.to_string(),
         env!("CARGO").to_string(),
     ];
-    let expected: Vec<_> = RUSTDOC_ENV_PAGES
-        .iter()
-        .copied()
-        .chain(secrets)
-        .map(|name| {
-            let path = format!("probe/{name}");
-            fs::write(root.join(&path), "test fixture\n").expect("probe path");
-            let read = policy
-                .check_path("implementer", FsOperation::Read, &path)
+    let mut expected = vec!["dir_renamed=false".to_string()];
+    expected.extend(
+        RUSTDOC_ENV_PAGES
+            .iter()
+            .copied()
+            .chain(secrets)
+            .map(|name| {
+                let path = format!("probe/{name}");
+                fs::write(root.join(&path), "test fixture\n").expect("probe path");
+                let read = policy
+                    .check_path("implementer", FsOperation::Read, &path)
+                    .expect("read decision")
+                    .allowed;
+                let write = policy
+                    .check_path("implementer", FsOperation::Modify, &path)
+                    .expect("write decision")
+                    .allowed;
+                assert_eq!(read, RUSTDOC_ENV_PAGES.contains(&name), "{name:?}");
+                assert_eq!(read, write, "{name:?}");
+                args.push(path);
+                format!("{read} {write}")
+            }),
+    );
+
+    // Symlink with a listed name pointing to a denied secret keeps its target denied.
+    fs::create_dir(root.join("link_case")).expect("link case dir");
+    symlink(
+        "../probe/prod.env.local",
+        root.join("link_case/struct.Env.html"),
+    )
+    .expect("symlink with listed name");
+    args.push("link_case/struct.Env.html".to_string());
+    expected.push("false false".to_string());
+
+    // Directory with a listed name keeps secret files beneath it denied.
+    let dir_case = root.join("dir_case/struct.Env.html");
+    fs::create_dir_all(&dir_case).expect("directory with listed name");
+    fs::write(dir_case.join(".env"), "secret\n").expect("nested .env");
+    fs::write(dir_case.join("prod.env.local"), "secret\n").expect("nested prod.env.local");
+    for nested in [
+        "dir_case/struct.Env.html/.env",
+        "dir_case/struct.Env.html/prod.env.local",
+    ] {
+        assert!(
+            !policy
+                .check_path("implementer", FsOperation::Read, nested)
                 .expect("read decision")
-                .allowed;
-            let write = policy
-                .check_path("implementer", FsOperation::Modify, &path)
+                .allowed
+        );
+        assert!(
+            !policy
+                .check_path("implementer", FsOperation::Modify, nested)
                 .expect("write decision")
-                .allowed;
-            assert_eq!(read, RUSTDOC_ENV_PAGES.contains(&name), "{name:?}");
-            assert_eq!(read, write, "{name:?}");
-            args.push(path);
-            format!("{read} {write}")
-        })
-        .collect();
+                .allowed
+        );
+        args.push(nested.to_string());
+        expected.push("false false".to_string());
+    }
+
     let text =
         compile_macos_sandbox_profile(&env, &profile, "codex").expect("compiled worker profile");
     let bin = Path::new(env!("CARGO")).parent().expect("cargo bin dir");

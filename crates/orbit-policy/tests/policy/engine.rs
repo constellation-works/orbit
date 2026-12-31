@@ -8,7 +8,7 @@ fn policy(modify: &[&str], deny_modify: &[&str]) -> PolicyDef {
         description: None,
         deny_read: vec![],
         deny_modify: deny_modify.iter().map(|rule| (*rule).into()).collect(),
-        deny_env_sidecars: false,
+        skip_rustdoc_env_pages: false,
         fs_profiles: HashMap::from([(
             "implementer".into(),
             FsProfile {
@@ -280,7 +280,7 @@ fn shipped_env_denies_reject_dotenv_files_and_rust_docs_under_tmp() {
             } else {
                 vec![]
             },
-            deny_env_sidecars: false,
+            skip_rustdoc_env_pages: false,
             fs_profiles: HashMap::from([(
                 "implementer".into(),
                 FsProfile {
@@ -318,7 +318,7 @@ fn shipped_env_denies_reject_dotenv_files_and_rust_docs_under_tmp() {
         description: None,
         deny_read: deny_read.into_iter().map(str::to_string).collect(),
         deny_modify: deny_modify.into_iter().map(str::to_string).collect(),
-        deny_env_sidecars: false,
+        skip_rustdoc_env_pages: false,
         fs_profiles: profiles,
         created_at: None,
         updated_at: None,
@@ -355,5 +355,183 @@ fn shipped_env_denies_reject_dotenv_files_and_rust_docs_under_tmp() {
     assert_eq!(
         docs_decision.matched_rule, "**/*.env.*",
         "the later env rule must beat the .orbit/tmp exception: {docs_decision:?}"
+    );
+}
+
+#[test]
+fn stock_dotenv_policy_resource_roundtrip_and_workspace_layer_rules() {
+    let yaml = include_str!("../../../orbit-core/assets/policies/default.yaml");
+    let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
+        .expect("shipped default");
+    let stock = PolicyDef::from_resource(resource, true);
+    assert!(stock.skip_rustdoc_env_pages);
+    assert_eq!(
+        stock
+            .deny_read
+            .iter()
+            .filter(|rule| rule.as_str() == "**/*.env.*")
+            .count(),
+        1
+    );
+    assert_eq!(
+        stock
+            .deny_modify
+            .iter()
+            .filter(|rule| rule.as_str() == "**/*.env.*")
+            .count(),
+        1
+    );
+
+    // Host resource round-trip preserves both `**/*.env.*` and the flag without
+    // duplicating the rule.
+    let saved_host = stock.to_resource(true);
+    let reloaded_host = PolicyDef::from_resource(saved_host, true);
+    assert_eq!(reloaded_host, stock);
+
+    // Non-host resource round-trip preserves `**/*.env.*` and disables the flag.
+    let saved_ws = stock.to_resource(false);
+    let reloaded_ws = PolicyDef::from_resource(saved_ws, false);
+    assert!(!reloaded_ws.skip_rustdoc_env_pages);
+    assert_eq!(reloaded_ws.deny_read, stock.deny_read);
+    assert_eq!(reloaded_ws.deny_modify, stock.deny_modify);
+
+    // Explicit positive `**/*.env.*` in a profile is still rejected when the
+    // stock rustdoc exception is active.
+    let mut bad = stock.clone();
+    bad.fs_profiles
+        .get_mut("implementer")
+        .expect("implementer")
+        .read
+        .push("**/*.env.*".to_string());
+    assert!(bad.validate().is_err());
+
+    // Workspace layer adding an unrelated deny keeps the stock exception.
+    let unrelated_ws = PolicyDef {
+        name: "default".into(),
+        description: None,
+        deny_read: vec!["vault/**".into()],
+        deny_modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
+        fs_profiles: HashMap::new(),
+        created_at: None,
+        updated_at: None,
+    };
+    let merged_unrelated = PolicyDef::merged(&stock, &unrelated_ws).expect("merged unrelated");
+    assert!(merged_unrelated.skip_rustdoc_env_pages);
+    assert!(
+        merged_unrelated
+            .check_path(
+                "implementer",
+                FsOperation::Modify,
+                "target/doc/struct.Env.html"
+            )
+            .expect("check")
+            .allowed
+    );
+    assert!(
+        !merged_unrelated
+            .check_path("implementer", FsOperation::Read, "vault/key")
+            .expect("check")
+            .allowed
+    );
+
+    // Workspace layer writing `**/*.env.*` in either list turns the flag off
+    // while keeping `**/*.env.*` active on both read and modify.
+    let ws_read_only = PolicyDef {
+        name: "default".into(),
+        description: None,
+        deny_read: vec!["**/*.env.*".into()],
+        deny_modify: Vec::new(),
+        skip_rustdoc_env_pages: false,
+        fs_profiles: HashMap::new(),
+        created_at: None,
+        updated_at: None,
+    };
+    let merged_strict = PolicyDef::merged(&stock, &ws_read_only).expect("merged strict");
+    assert!(!merged_strict.skip_rustdoc_env_pages);
+    for op in [FsOperation::Read, FsOperation::Modify] {
+        let decision = merged_strict
+            .check_path("implementer", op, "target/doc/struct.Env.html")
+            .expect("strict check");
+        assert!(!decision.allowed, "{op:?}: {decision:?}");
+        assert_eq!(decision.matched_rule, "**/*.env.*");
+    }
+    // Saving a merged policy never duplicates `**/*.env.*`.
+    let saved_merged = merged_strict.to_resource(false);
+    assert_eq!(
+        saved_merged
+            .spec
+            .deny_read
+            .iter()
+            .filter(|rule| rule.as_str() == "**/*.env.*")
+            .count(),
+        1
+    );
+    assert_eq!(
+        saved_merged
+            .spec
+            .deny_modify
+            .iter()
+            .filter(|rule| rule.as_str() == "**/*.env.*")
+            .count(),
+        1
+    );
+
+    // Anchored profile evaluation (used by provider environment checks) obeys
+    // `skip_rustdoc_env_pages` while keeping real `.env.` files denied.
+    let anchored_stock = orbit_types::policy::ResolvedFsProfile {
+        name: "implementer".into(),
+        read: vec!["/ws/**".into(), "!/ws/**/*.env.*".into()],
+        modify: vec!["/ws/**".into(), "!/ws/**/*.env.*".into()],
+        skip_rustdoc_env_pages: true,
+    };
+    assert!(
+        anchored_stock
+            .evaluate_absolute_path(
+                FsOperation::Modify,
+                std::path::Path::new("/ws/.orbit/tmp/cargo-deny-advisory-db"),
+            )
+            .expect("scratch allowed")
+            .allowed
+    );
+    assert!(
+        anchored_stock
+            .evaluate_absolute_path(
+                FsOperation::Modify,
+                std::path::Path::new("/ws/target/doc/struct.Env.html"),
+            )
+            .expect("listed page allowed")
+            .allowed
+    );
+    assert!(
+        !anchored_stock
+            .evaluate_absolute_path(
+                FsOperation::Modify,
+                std::path::Path::new("/ws/prod.env.local"),
+            )
+            .expect("secret denied")
+            .allowed
+    );
+    assert!(
+        !anchored_stock
+            .evaluate_absolute_path(
+                FsOperation::Modify,
+                std::path::Path::new("/ws/target/doc/struct.Env.html.bak"),
+            )
+            .expect("near miss denied")
+            .allowed
+    );
+    let anchored_strict = orbit_types::policy::ResolvedFsProfile {
+        skip_rustdoc_env_pages: false,
+        ..anchored_stock
+    };
+    assert!(
+        !anchored_strict
+            .evaluate_absolute_path(
+                FsOperation::Modify,
+                std::path::Path::new("/ws/target/doc/struct.Env.html"),
+            )
+            .expect("strict denies listed page")
+            .allowed
     );
 }

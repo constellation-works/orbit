@@ -77,6 +77,7 @@ fn check_primary_move(confined: bool, task_selector: Option<&str>, primary_path:
             name: "implementer".to_string(),
             read: vec!["/**".to_string()],
             modify: vec![format!("{}/**", checkout.path.display())],
+            skip_rustdoc_env_pages: false,
         },
         workspace_write_scope: None,
         allow_fallback: false,

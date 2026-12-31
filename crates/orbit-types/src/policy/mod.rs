@@ -9,7 +9,8 @@ mod role;
 mod timestamp;
 
 pub use dotenv::{
-    LEGACY_DOTENV_SIDECAR_GLOB, RUSTDOC_ENV_PAGES, dotenv_sidecar_glob, is_rustdoc_env_page,
+    LEGACY_DOTENV_SIDECAR_GLOB, RUSTDOC_ENV_PAGES, is_dotenv_sidecar_glob, is_rustdoc_env_page,
+    is_rustdoc_env_page_matching,
 };
 pub use error::PolicyError;
 pub use fs_rules::CompiledFsRules;

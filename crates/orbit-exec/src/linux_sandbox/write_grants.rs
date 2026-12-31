@@ -1,10 +1,10 @@
 use cw_sandbox::rule::Glob;
 use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, dotenv_sidecar_glob};
+use orbit_types::policy::{ResolvedFsProfile, render_glob_path};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-use super::rules::{exact_or_subtree_root, is_narrow_reallow, rustdoc_env_page};
+use super::rules::{exact_or_subtree_root, is_narrow_reallow};
 
 /// The filesystem shape a granted write anchor must have for Bubblewrap to
 /// bind it. Derived from the granting rule, never from a table of known paths.
@@ -58,7 +58,8 @@ pub struct PreparedWriteGrants {
 /// last-match-wins lookup a compile makes shares these globs instead of
 /// compiling one per rule per lookup.
 pub(super) struct CompiledModifyRules<'a> {
-    rules: Vec<(&'a str, Glob, bool)>,
+    profile: &'a ResolvedFsProfile,
+    rules: Vec<(&'a str, Glob)>,
 }
 
 impl<'a> CompiledModifyRules<'a> {
@@ -66,23 +67,26 @@ impl<'a> CompiledModifyRules<'a> {
         let rules = profile
             .modify
             .iter()
-            .map(|rule| {
-                let stock_glob = rule.strip_prefix('!').and_then(dotenv_sidecar_glob);
-                Glob::new(stock_glob.unwrap_or(rule))
-                    .map(|glob| (rule.as_str(), glob, stock_glob.is_some()))
-            })
+            .map(|rule| Glob::new(rule).map(|glob| (rule.as_str(), glob)))
             .collect::<Result<_, _>>()
             .map_err(crate::sandbox_error::sandbox_error)?;
-        Ok(Self { rules })
+        Ok(Self { profile, rules })
     }
 
     /// The rule that decides `path` under last-match-wins, if any matches.
     fn deciding_rule(&self, path: &Path) -> Option<&'a str> {
+        let rendered = render_glob_path(path);
         self.rules
             .iter()
             .rev()
-            .find(|(_, glob, stock)| glob.matches(path) && !(*stock && rustdoc_env_page(path)))
-            .map(|(rule, _, _)| *rule)
+            .find(|(rule, glob)| {
+                glob.matches(path)
+                    && match rule.strip_prefix('!') {
+                        Some(body) => self.profile.deny_rule_matches_path(body, &rendered, false),
+                        None => true,
+                    }
+            })
+            .map(|(rule, _)| *rule)
     }
 
     pub(super) fn grants_write(&self, path: &Path) -> bool {

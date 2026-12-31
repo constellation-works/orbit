@@ -78,6 +78,7 @@ fn runtime_sockets_are_hidden_from_workers_and_descendants() {
         name: "runtime-ipc".into(),
         read: vec!["/**".into()],
         modify: vec![format!("{}/**", root.display())],
+        skip_rustdoc_env_pages: false,
     };
     let script = r#"
 import errno, os, socket, subprocess, sys

@@ -60,6 +60,7 @@ fn declared_bwrap_sandbox(root: &Path, allow_fallback: bool) -> ResolvedSandbox 
             name: "implementer".to_string(),
             read: vec!["/**".to_string()],
             modify: vec![format!("{}/**", root.display())],
+            skip_rustdoc_env_pages: false,
         },
         workspace_write_scope: None,
         allow_fallback,

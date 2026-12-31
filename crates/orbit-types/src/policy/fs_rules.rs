@@ -5,10 +5,12 @@
 //! explanation without recompiling each rule for every path.
 
 use regex::Regex;
+use std::path::Path;
 
-use crate::policy::glob::{compile_glob_regex, normalize_glob_path};
+use crate::policy::PolicyError;
+use crate::policy::dotenv::{is_dotenv_sidecar_glob, is_rustdoc_env_page, path_basename};
+use crate::policy::glob::{compile_glob_regex, normalize_glob_path, render_glob_path};
 use crate::policy::policy_def::FsCheckResult;
-use crate::policy::{PolicyError, dotenv_sidecar_glob, is_rustdoc_env_page};
 
 /// `matched_rule` reported when rules exist but none matched the path.
 const NO_MATCHING_RULE: &str = "<no matching rule>";
@@ -24,13 +26,23 @@ pub struct CompiledFsRules {
 
 impl CompiledFsRules {
     /// Compile `rules` as produced by
-    /// [`PolicyDef::effective_profile`](crate::policy::PolicyDef::effective_profile).
+    /// [`PolicyDef::effective_profile`](crate::policy::PolicyDef::effective_profile),
+    /// strictly enforcing every rule without the stock rustdoc `Env` exception.
     ///
     /// `label` names the rule set in error messages.
     pub fn compile(rules: &[String], label: &str) -> Result<Self, PolicyError> {
+        Self::compile_with_rustdoc_env(rules, label, false)
+    }
+
+    /// Compile `rules` with `skip_rustdoc_env_pages` from [`ResolvedFsProfile`].
+    pub(crate) fn compile_with_rustdoc_env(
+        rules: &[String],
+        label: &str,
+        skip_rustdoc_env_pages: bool,
+    ) -> Result<Self, PolicyError> {
         let compiled = rules
             .iter()
-            .map(|rule| CompiledFsRule::compile(rule, label))
+            .map(|rule| CompiledFsRule::compile(rule, label, skip_rustdoc_env_pages))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { rules: compiled })
     }
@@ -62,6 +74,18 @@ impl CompiledFsRules {
     pub fn evaluate(&self, path: &str) -> Result<FsCheckResult, PolicyError> {
         let normalized = normalize_glob_path(path)?;
         Ok(self.evaluate_normalized(&normalized))
+    }
+
+    /// Decide an already-anchored `path` against compiled absolute rules,
+    /// without workspace-relative containment rejection.
+    pub fn evaluate_absolute(&self, path: &Path) -> FsCheckResult {
+        let rendered = render_glob_path(path);
+        let normalized = if rendered.len() > 1 {
+            rendered.trim_end_matches('/')
+        } else {
+            rendered.as_str()
+        };
+        self.evaluate_normalized(normalized)
     }
 
     /// Decide `path`, discarding the explanation.
@@ -97,16 +121,20 @@ struct CompiledFsRule {
     /// bare pattern while the allow form reports the rule itself.
     pattern: String,
     matcher: Regex,
-    dotenv_sidecars: bool,
+    skip_rustdoc_env_pages: bool,
 }
 
 impl CompiledFsRule {
-    fn compile(rule: &str, label: &str) -> Result<Self, PolicyError> {
+    fn compile(rule: &str, label: &str, skip_rustdoc_env_pages: bool) -> Result<Self, PolicyError> {
         let (negated, body) = rule
             .strip_prefix('!')
             .map(|rest| (true, rest))
             .unwrap_or((false, rule));
-        let mut pattern = body.replace('\\', "/");
+        let mut pattern = if body.starts_with('/') && !cfg!(windows) {
+            body.to_string()
+        } else {
+            body.replace('\\', "/")
+        };
         while let Some(stripped) = pattern.strip_prefix("./") {
             pattern = stripped.to_string();
         }
@@ -114,11 +142,8 @@ impl CompiledFsRule {
             pattern = ".".to_string();
         }
 
-        let stock_glob = negated.then(|| dotenv_sidecar_glob(&pattern)).flatten();
-        let dotenv_sidecars = stock_glob.is_some();
-        if let Some(glob) = stock_glob {
-            pattern.truncate(glob.len());
-        }
+        let skip_rustdoc_env_pages =
+            negated && skip_rustdoc_env_pages && is_dotenv_sidecar_glob(&pattern);
         let matcher = compile_glob_regex(&pattern).map_err(|error| {
             PolicyError::Invalid(format!(
                 "{label} rule `{rule}` is not a valid filesystem glob: {error}"
@@ -128,14 +153,13 @@ impl CompiledFsRule {
             negated,
             pattern,
             matcher,
-            dotenv_sidecars,
+            skip_rustdoc_env_pages,
         })
     }
 
     fn matches(&self, path: &str) -> bool {
         self.matcher.is_match(path)
-            && !(self.dotenv_sidecars
-                && is_rustdoc_env_page(path.rsplit('/').next().unwrap_or(path)))
+            && !(self.skip_rustdoc_env_pages && is_rustdoc_env_page(path_basename(path)))
     }
 
     fn decision(&self) -> FsCheckResult {

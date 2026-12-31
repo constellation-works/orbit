@@ -15,5 +15,6 @@ pub(super) fn profile(modify: Vec<String>) -> ResolvedFsProfile {
         name: "test".to_string(),
         read: vec!["/**".to_string()],
         modify,
+        skip_rustdoc_env_pages: false,
     }
 }

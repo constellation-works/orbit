@@ -390,6 +390,7 @@ fn launch(
                 name: "claimed-recovery-launch".into(),
                 read: vec!["/**".into()],
                 modify: vec![format!("{}/**", root.display())],
+                skip_rustdoc_env_pages: false,
             },
             workspace_write_scope: None,
             allow_fallback: false,

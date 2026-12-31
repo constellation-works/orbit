@@ -38,7 +38,7 @@ fn baseline_def(name: &str) -> PolicyDef {
         description: Some("test policy".to_string()),
         deny_read: Vec::new(),
         deny_modify: Vec::new(),
-        deny_env_sidecars: false,
+        skip_rustdoc_env_pages: false,
         fs_profiles: HashMap::new(),
         created_at: Some(now),
         updated_at: Some(now),

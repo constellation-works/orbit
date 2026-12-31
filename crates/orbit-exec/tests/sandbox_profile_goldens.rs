@@ -868,6 +868,7 @@ fn profile(name: &str, read: Vec<String>, modify: Vec<String>) -> ResolvedFsProf
         name: name.to_string(),
         read,
         modify,
+        skip_rustdoc_env_pages: false,
     }
 }
 

@@ -41,9 +41,6 @@ pub struct GithubApp {
     pub global_dir: std::path::PathBuf,
 }
 
-/// Former name of the immutable environment snapshot.
-pub type EnvSnapshot = Env;
-
 /// An immutable snapshot of the process environment.
 ///
 /// Cloning shares the snapshot. Nothing changes it after construction, so a
