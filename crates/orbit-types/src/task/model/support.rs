@@ -531,15 +531,17 @@ impl<'de> Deserialize<'de> for ExternalRef {
 }
 
 /// Whether `actor` names a human/operator writer rather than Orbit automation,
-/// an unattributed caller (`unidentified`, `unknown`, …), a precedent/model
-/// decision actor, or a reserved `application` label. The `application` label
-/// belongs to the removed application-consent feature; the exclusion stays so
-/// no caller can claim human attribution under it.
+/// an unattributed caller (`unidentified`, `unknown`, …), a bare fallback or
+/// incomplete label (`agent`, `workflow`, or `human:` with nothing after it),
+/// a precedent/model decision actor, or a reserved `application` label. The
+/// `application` label belongs to the removed application-consent feature; the
+/// exclusion stays so no caller can claim human attribution under it.
 pub fn is_human_attributed_task_actor(actor: &str) -> bool {
     let actor = actor.trim();
     !actor.is_empty()
         && !crate::identity::is_automation_actor(actor)
         && !crate::identity::is_unattributed_actor(actor)
+        && !matches!(actor, "agent" | "workflow" | "human:")
         && actor != crate::task::PRECEDENT_ACTOR
         && actor != "application"
         && !actor.starts_with("application:")

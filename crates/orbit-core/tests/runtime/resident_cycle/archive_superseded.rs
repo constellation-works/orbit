@@ -297,6 +297,31 @@ fn archiving_is_refused_for_operator_work_tags_holds_and_open_pull_requests() {
         archive(&fx, &run, &named, evidence.clone()),
         "it was created by `program:nightly`",
     );
+    // Ambiguous bare labels are no longer read as a person's, yet a resident
+    // must still leave archiving them to the operator.
+    for ambiguous in ["agent", "workflow", "human:"] {
+        let task_id = task::add_task(
+            &with_actor(fx.runtime.clone(), ActorIdentity::human(ambiguous)),
+            TaskAddParams {
+                title: format!("A repair filed under `{ambiguous}`"),
+                plan: "Fix it.".into(),
+                status: Some(TaskStatus::Backlog),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
+        let creator = task::get_task(fx.runtime.stored(), &task_id)
+            .unwrap()
+            .created_by;
+        assert_eq!(creator.as_deref(), Some(ambiguous));
+        assert_refused(
+            archive(&fx, &run, &task_id, evidence.clone()),
+            &format!("it was created by `{ambiguous}`"),
+        );
+        assert_eq!(status(&fx, &task_id), TaskStatus::Backlog, "{ambiguous}");
+    }
     let requested = agent_task(
         &fx,
         TaskAddParams {
