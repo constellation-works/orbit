@@ -256,7 +256,94 @@ fn unregister_pgid(slot: Option<usize>) {
     }
 }
 
+/// This thread's `errno` cell, or null on Unix targets whose libc bindings
+/// expose no errno accessor. The accessors are plain TLS pointer reads with
+/// no locks or allocation, so calling this from a signal handler is safe.
+fn thread_errno() -> *mut libc::c_int {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "emscripten",
+        target_os = "hurd",
+        target_os = "redox"
+    ))]
+    // SAFETY: libc returns this thread's errno storage.
+    unsafe {
+        libc::__errno_location()
+    }
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "visionos",
+        target_os = "freebsd"
+    ))]
+    // SAFETY: libc returns this thread's errno storage.
+    unsafe {
+        libc::__error()
+    }
+    #[cfg(any(
+        target_os = "android",
+        target_os = "cygwin",
+        target_os = "netbsd",
+        target_os = "nuttx"
+    ))]
+    // SAFETY: libc returns this thread's errno storage.
+    unsafe {
+        libc::__errno()
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "emscripten",
+        target_os = "hurd",
+        target_os = "redox",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "visionos",
+        target_os = "freebsd",
+        target_os = "android",
+        target_os = "cygwin",
+        target_os = "netbsd",
+        target_os = "nuttx"
+    )))]
+    {
+        std::ptr::null_mut()
+    }
+}
+
+/// Read this thread's `errno` so a signal handler can restore it before
+/// returning; `0` when the platform exposes no errno cell.
+fn save_errno() -> libc::c_int {
+    let errno = thread_errno();
+    if errno.is_null() {
+        0
+    } else {
+        // SAFETY: libc returns this thread's live errno cell.
+        unsafe { *errno }
+    }
+}
+
+/// Write back an `errno` captured by [`save_errno`]; no-op when null.
+fn restore_errno(saved: libc::c_int) {
+    let errno = thread_errno();
+    if !errno.is_null() {
+        // SAFETY: libc returns this thread's live errno cell.
+        unsafe {
+            *errno = saved;
+        }
+    }
+}
+
 unsafe extern "C" fn termination_signal_handler(signal: libc::c_int) {
+    // Preserve the interrupted thread's `errno` across the fan-out below:
+    // `getpgid`/`killpg` fail with `ESRCH` for a group that already exited,
+    // and clobbering the cell would make the interrupted thread observe
+    // `ESRCH` instead of its own error via `last_os_error()`.
+    let saved_errno = save_errno();
     PENDING_FORWARD.store(signal, Ordering::SeqCst);
     // Safety: `getpgrp` is async-signal-safe.
     let own_pgid = unsafe { libc::getpgrp() };
@@ -283,6 +370,7 @@ unsafe extern "C" fn termination_signal_handler(signal: libc::c_int) {
             libc::killpg(pgid, signal);
         }
     }
+    restore_errno(saved_errno);
 }
 
 fn install_signal_handler(signal: libc::c_int) -> Result<libc::sigaction, OrbitError> {
