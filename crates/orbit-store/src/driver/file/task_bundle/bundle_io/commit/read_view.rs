@@ -8,7 +8,9 @@ use orbit_types::task::{
 };
 use std::path::Path;
 
-use super::record::{CommitFile, PendingPhase, PendingWrite, read_pending, validate_log_bounds};
+use super::record::{
+    CommitFile, PendingPhase, read_pending, validate_log_bound, validate_log_bounds,
+};
 use super::recovery::{EnvelopeSettlement, PendingWriteInspection, inspect_pending_write};
 use crate::driver::file::task_bundle::bundle_io::{
     TaskBundleV2, jsonl, read_required_bytes, scan_jsonl_records,
@@ -23,17 +25,6 @@ fn pending_write_recovery_error(bundle_dir: &Path, commit_file: CommitFile) -> O
         "pending-write recovery required for {} before reading the changed {changed}",
         bundle_dir.display()
     ))
-}
-
-/// The pending record whose pre-image a reader shows, if any.
-fn active_pending_write(bundle_dir: &Path) -> Result<Option<PendingWrite>, OrbitError> {
-    match inspect_pending_write(bundle_dir)? {
-        PendingWriteInspection::None | PendingWriteInspection::CommittedInPlace => Ok(None),
-        PendingWriteInspection::PreImage(pending) => Ok(Some(pending)),
-        PendingWriteInspection::Unsettled(commit_file) => {
-            Err(pending_write_recovery_error(bundle_dir, commit_file))
-        }
-    }
 }
 
 /// Check whether `bundle_dir`'s `.pending-write.yaml` leaves `task.yaml`
@@ -112,15 +103,50 @@ pub(crate) fn apply_pending_read_view(
     bundle_dir: &Path,
     bundle: &mut TaskBundleV2,
 ) -> Result<(), OrbitError> {
-    let Some(pending) = active_pending_write(bundle_dir)? else {
-        return Ok(());
+    apply_pending_read_view_for(bundle_dir, bundle, true)
+}
+
+/// In-memory abort view for task-field-only reads: ignores unsettled
+/// artifact-manifest publications (which leave the envelope, markdown bodies
+/// and `events.jsonl` untouched) and never reads or validates `comments.jsonl`.
+pub(crate) fn apply_pending_task_fields_view(
+    bundle_dir: &Path,
+    bundle: &mut TaskBundleV2,
+) -> Result<(), OrbitError> {
+    apply_pending_read_view_for(bundle_dir, bundle, false)
+}
+
+fn apply_pending_read_view_for(
+    bundle_dir: &Path,
+    bundle: &mut TaskBundleV2,
+    include_sidecars: bool,
+) -> Result<(), OrbitError> {
+    let pending = match inspect_pending_write(bundle_dir)? {
+        PendingWriteInspection::None | PendingWriteInspection::CommittedInPlace => return Ok(()),
+        PendingWriteInspection::Unsettled(CommitFile::ArtifactManifest) if !include_sidecars => {
+            return Ok(());
+        }
+        PendingWriteInspection::PreImage(pending) => pending,
+        PendingWriteInspection::Unsettled(commit_file) => {
+            return Err(pending_write_recovery_error(bundle_dir, commit_file));
+        }
     };
-    validate_log_bounds(bundle_dir, &pending)?;
+    if include_sidecars {
+        validate_log_bounds(bundle_dir, &pending)?;
+    } else {
+        validate_log_bound(
+            &bundle_dir.join(TASK_EVENTS_FILE_NAME),
+            pending.events_len,
+            "pending-write record",
+        )?;
+    }
     bundle.events = read_jsonl_prefix(&bundle_dir.join(TASK_EVENTS_FILE_NAME), pending.events_len)?;
-    bundle.comments = read_jsonl_prefix(
-        &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
-        pending.comments_len,
-    )?;
+    if include_sidecars {
+        bundle.comments = read_jsonl_prefix(
+            &bundle_dir.join(TASK_COMMENTS_FILE_NAME),
+            pending.comments_len,
+        )?;
+    }
     if let Some(value) = pending.documents.get(TASK_DESCRIPTION_FILE_NAME) {
         bundle.description = value.clone();
     }

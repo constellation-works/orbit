@@ -266,12 +266,13 @@ pub(super) fn read_bundle_for_id(
 }
 
 /// Search repair may use the task documents without claiming sidecar coverage.
-/// Keep the same identity, pending-write view and event/status checks as a
-/// normal read. The caller holds the shared bundle lock.
+/// Keep the same identity, envelope pending-write refusal and event/status
+/// checks as a normal read, while ignoring artifact-manifest and comment
+/// pending-write state. The caller holds the shared bundle lock.
 pub(crate) fn read_task_search_fields_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
     let id = task_id_from_bundle_dir(bundle_dir)?;
     let mut bundle = read_task_fields_for_id(bundle_dir, &id)?;
-    commit::apply_pending_read_view(bundle_dir, &mut bundle)?;
+    commit::apply_pending_task_fields_view(bundle_dir, &mut bundle)?;
     validate_bundle(&bundle)?;
     Ok(bundle)
 }

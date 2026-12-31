@@ -4,13 +4,22 @@
 /// clock-manager health probe contention regressions.
 #[cfg(feature = "test-support")]
 pub(crate) mod search_index_checkpoint {
+    use orbit_common::OrbitError;
     use std::cell::RefCell;
+
+    type RowReadHook = Box<dyn FnOnce() -> Option<OrbitError>>;
 
     thread_local! {
         static BEFORE_INDEX_WRITE: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
         static BEFORE_CLOCK_PROBE: RefCell<Option<Box<dyn FnOnce()>>> =
             const { RefCell::new(None) };
+        static BEFORE_ROW_READ: RefCell<Option<RowReadHook>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn notify_before_row_read() -> Option<OrbitError> {
+        let hook = BEFORE_ROW_READ.with(|slot| slot.borrow_mut().take());
+        hook.and_then(|hook| hook())
     }
 
     pub(super) fn notify_before_index_write() {
@@ -57,6 +66,24 @@ pub(crate) mod search_index_checkpoint {
             }
         }
         BEFORE_CLOCK_PROBE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        let _clear = Clear;
+        operation()
+    }
+
+    /// Run `operation` with `hook` invoked once, on this thread, immediately
+    /// before reading the task bundle row during lexical indexing. Returning
+    /// `Some(error)` substitutes that error for the row read.
+    pub fn with_search_row_read_checkpoint<T>(
+        hook: impl FnOnce() -> Option<OrbitError> + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                BEFORE_ROW_READ.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        BEFORE_ROW_READ.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
         let _clear = Clear;
         operation()
     }
@@ -151,6 +178,7 @@ impl TaskRecordService<'_> {
                 &id,
                 index,
                 deadline.is_some(),
+                false,
                 &mut database_busy,
             );
             if let Err(error) = result {
@@ -174,7 +202,7 @@ impl TaskRecordService<'_> {
         if index.is_read_only() {
             return Ok(false);
         }
-        self.index_current_task_with_index(id, index, false, &mut false)
+        self.index_current_task_with_index(id, index, false, true, &mut false)
     }
 
     fn index_current_task_with_index(
@@ -182,6 +210,7 @@ impl TaskRecordService<'_> {
         id: &str,
         index: &orbit_search::LexicalIndex,
         skip_contended_shard: bool,
+        mark_fallback_pending: bool,
         database_busy: &mut bool,
     ) -> Result<bool, OrbitError> {
         if TaskCommitBoundary::actions_deferred() {
@@ -202,7 +231,7 @@ impl TaskRecordService<'_> {
             ..FileLockOptions::default()
         };
         with_exclusive_file_lock_options(&lock_target, "task search index", options, || {
-            self.index_current_task_locked(id, index, database_busy)
+            self.index_current_task_locked(id, index, mark_fallback_pending, database_busy)
         })
     }
 
@@ -210,6 +239,7 @@ impl TaskRecordService<'_> {
         &self,
         id: &str,
         index: &orbit_search::LexicalIndex,
+        mark_fallback_pending: bool,
         database_busy: &mut bool,
     ) -> Result<bool, OrbitError> {
         const MAX_RETRIES: usize = 3;
@@ -217,7 +247,14 @@ impl TaskRecordService<'_> {
             // Observe the repair token before reading the bundle so a newer
             // pending mark written concurrently can never be cleared below.
             let repair_state = self.stores.task_coordination().search_repair_state(id)?;
-            let write = match self.store.get_task_row_uncached(id) {
+            #[cfg(feature = "test-support")]
+            let row_read = match search_index_checkpoint::notify_before_row_read() {
+                Some(error) => Err(error),
+                None => self.store.get_task_row_uncached(id),
+            };
+            #[cfg(not(feature = "test-support"))]
+            let row_read = self.store.get_task_row_uncached(id);
+            let write = match row_read {
                 Ok(Some(row)) => {
                     let sidecars = TaskSidecarSearchText {
                         comments: row.comments.into_iter().map(|c| c.message).collect(),
@@ -234,6 +271,7 @@ impl TaskRecordService<'_> {
                 // earlier snapshot must finish under this shard before we retract
                 // its chunks and coverage, including on a retry after contention.
                 Ok(None) => index.store()?.delete_source("task", id),
+                Err(row_error) if row_error.is_lock_busy() => return Err(row_error),
                 Err(row_error) => {
                     let Ok(task) = self.store.get_task_search_fields(id) else {
                         return Err(row_error);
@@ -241,6 +279,19 @@ impl TaskRecordService<'_> {
                     index.store()?.index_task(&task).inspect_err(|error| {
                         *database_busy = error.is_lock_busy();
                     })?;
+                    if mark_fallback_pending
+                        && let Err(mark_error) = self
+                            .stores
+                            .task_coordination()
+                            .set_search_repair_pending(id, true)
+                    {
+                        orbit_common::tracing::warn!(
+                            task_id = %id, error = %row_error, %mark_error,
+                            "search indexed task fields only but could not record a pending repair mark; \
+                             run orbit search reindex to repair"
+                        );
+                        return Ok(false);
+                    }
                     orbit_common::tracing::warn!(
                         task_id = %id, error = %row_error,
                         "search repair indexed task fields only; sidecars unreadable, retrying on the next pass"
