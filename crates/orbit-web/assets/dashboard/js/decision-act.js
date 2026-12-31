@@ -590,8 +590,18 @@ function recordedOptions(request) {
   return result;
 }
 
-function recordedRow(recorded, asker) {
+function recordedQuestionOf(request) {
+  return typeof request?.recorded_question === "string" ? request.recorded_question : "";
+}
+
+function recordedRow(recordedQuestion, recorded, asker) {
   return el("div", {}, row("Recorded as", el("div", { class: "act-summary-recorded" }, [
+    recordedQuestion
+      ? el("div", { class: "act-recorded-line" }, [
+        el("span", { class: "act-recorded-button", text: "Question: " }),
+        el("q", {}, [el("bdi", { text: recordedQuestion })]),
+      ])
+      : null,
     ...recorded.map((item) => el("div", { class: "act-recorded-line" }, [
       el("span", { class: "act-recorded-button", text: `${item.button}: ` }),
       item.label ? el("q", {}, [el("bdi", { text: item.label })]) : null,
@@ -616,7 +626,7 @@ function summaryTask(task, linkTask) {
   ]);
 }
 
-function summaryRows(act, answer, asker, linkTask, { hideWhyAttribution = false, recorded = null } = {}) {
+function summaryRows(act, answer, asker, linkTask, { hideWhyAttribution = false, recordedQuestion = "", recorded = null } = {}) {
   const list = el("dl", { class: "act-summary-rows" });
   const append = (label, value) => list.append(el("div", {}, row(label, value)));
   append("What happens", el("span", {}, taskIdText(actEffect(act))));
@@ -635,7 +645,7 @@ function summaryRows(act, answer, asker, linkTask, { hideWhyAttribution = false,
       instructions ? el("small", { text: "Includes repair instructions." }) : null,
     ]));
   }
-  if (recorded?.length) list.append(recordedRow(recorded, asker));
+  if (recordedQuestion || recorded?.length) list.append(recordedRow(recordedQuestion, recorded || [], asker));
   return list;
 }
 
@@ -645,7 +655,9 @@ export function buildActAccount(request, { linkTask } = {}) {
   const single = oneAct(request);
   const commandAbove = isFreeForm(single) ? single : null;
   const entries = answers(request).filter((answer) => actsOf(answer).length);
+  const recordedQuestion = recordedQuestionOf(request);
   const recorded = recordedOptions(request);
+  const hasRecorded = Boolean(recordedQuestion) || recorded.length > 0;
   const question = single?.summary?.question
     || (commandAbove ? "Run this command?" : entries.length > 1 ? "Which option should run?"
       : single ? "Approve this call?" : "Approve these calls?");
@@ -671,7 +683,7 @@ export function buildActAccount(request, { linkTask } = {}) {
   const account = foldable
     ? buildActDetails(request, exact, instructions)
     : el("div", { class: "act-exact-account" }, exact);
-  const inlineRecorded = Boolean(single) && recorded.length > 0;
+  const inlineRecorded = Boolean(single) && hasRecorded;
   return el("div", { class: "act-card" }, [
     el("header", { class: "act-summary-head" }, [
       el("h3", { text: question }), el("p", {}, meta),
@@ -686,14 +698,15 @@ export function buildActAccount(request, { linkTask } = {}) {
             class: "act-summary-call-heading", text: "Call " + (index + 1),
           }) : null,
           summaryRows(act, answer, asker, linkTask, {
-            hideWhyAttribution: recorded.length > 0,
+            hideWhyAttribution: hasRecorded,
+            recordedQuestion: inlineRecorded ? recordedQuestion : "",
             recorded: inlineRecorded ? recorded : null,
           }),
         ]),
       ]);
     }),
-    !inlineRecorded && recorded.length
-      ? el("dl", { class: "act-summary-rows" }, [recordedRow(recorded, asker)])
+    !inlineRecorded && hasRecorded
+      ? el("dl", { class: "act-summary-rows" }, [recordedRow(recordedQuestion, recorded, asker)])
       : null,
     account,
     council,

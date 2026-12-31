@@ -120,7 +120,7 @@ impl LandingAttempt {
         self.attempt.saturating_sub(self.held_attempts)
     }
 
-    /// Whether the owner opens no further attempt after this one by itself.
+    /// Whether ordinary automatic retries are spent. Task holds bypass this limit.
     pub fn automatic_retries_spent(&self) -> bool {
         self.counted_attempt() >= MAX_AUTOMATIC_LANDING_ATTEMPTS
     }

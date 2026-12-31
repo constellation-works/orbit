@@ -49,6 +49,6 @@ pub(in crate::app::codebase) use locks::{lock_rows, lock_tally};
 pub(in crate::app::codebase) use regressions::{regressed_fields, regression_rows, site_entries};
 pub(in crate::app::codebase) use rejected::rejected_rows;
 pub(in crate::app::codebase) use rollup::{
-    BELOW_SUPPORT, LARGE_FOOTPRINT_CAP, Params, ROW_LIMIT, ROW_LIMIT_CUT, Rollup, Tally,
-    all_sections, merge, rank, rate_fields,
+    BELOW_SUPPORT, LARGE_FOOTPRINT_CAP, Params, ROW_LIMIT, ROW_LIMIT_CUT, Rollup, RowEvidence,
+    Tally, all_sections, merge, rank, rate_fields,
 };

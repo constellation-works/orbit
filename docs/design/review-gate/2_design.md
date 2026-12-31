@@ -91,7 +91,10 @@ after-landing consumer is enabled the view adds its health: whether it is
 present, whether this host owns it, whether it is wedged on a closed action
 or stalled, whether its branch and review crew resolve, its scheduling state,
 and when its last batch was minted or covered. Anything short of healthy — the
-definition missing, owned by another machine or by none, wedged, stalled, held
+definition missing, owned by another machine (except on a replica whose
+configured owner and registered workspace owner both match
+`delivery-code-review`'s resolved owner, where `review` treats the owner-run
+review as expected) or by none, wedged, stalled, held
 for an operator (`definition_changed` for an edit the evaluator would not adopt
 automatically, which the row names; `needs_attention`;
 `retry_deadline_expired`), on a branch that does not resolve, or naming a crew

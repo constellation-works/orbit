@@ -285,7 +285,7 @@ The pinned toolchain is installed once per host, not once per run. It goes into 
 
 The script points `RUSTUP_HOME` at it. `CARGO_HOME`, `TMPDIR` and Cargo output stay per run. Installation uses `--profile minimal --component rust-src --no-self-update` and never writes to the user's `~/.rustup`.
 
-The minimal profile is required. A default-profile install writes rust-docs, and `macro.env.html` matches denyModify `**/*.env.*`.
+The minimal profile is required. A default-profile install writes rust-docs this script does not need, so `--profile minimal` avoids downloading them; it also avoids refusal under a customized or strict policy that still denies `macro.env.html`. Under the shipped policy the page is outside the stock `**/*.env.*` deny for write-capable profiles (see [default environment file denials](../config/09-sandbox.md#default-environment-file-denials)).
 
 ### Know how the cache is verified
 

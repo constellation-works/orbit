@@ -1013,6 +1013,83 @@ fn workspace_rustup_docs_follow_the_stock_or_custom_deny() {
     assert!(docs_marker(&home).is_file());
 }
 
+/// A refusal from an fsProfile modify negation or from workspace
+/// containment must say so, not blame a `denyModify` rule. DenyModify
+/// refusals keep naming the matched rule (see
+/// `workspace_rustup_docs_follow_the_stock_or_custom_deny`).
+#[cfg(unix)]
+#[test]
+fn workspace_rustup_refusal_attributes_profile_negation_and_outside_workspace() {
+    let fixture = tempdir().expect("workspace");
+    let workspace = fixture.path().canonicalize().expect("canonical workspace");
+    let bin = workspace.join("bin");
+    let rustup = install_fake_rustup(&bin);
+    let yaml = include_str!("../../../orbit-core/assets/policies/default.yaml");
+    let resource = orbit_common::protocol::yaml::parse_policy_resource(yaml, "shipped default")
+        .expect("shipped resource");
+    let stock = PolicyDef::from_resource(resource, true);
+    let input = json!({
+        "program": rustup.display().to_string(),
+        "args": ["toolchain", "install", "1.96.0"],
+        "timeout_ms": 5000,
+    });
+
+    // `docs_writer` allows `docs/**` except `!docs/drafts/**`; a home under
+    // the negation is refused by that fsProfile modify rule.
+    let drafts_home = workspace.join("docs/drafts/rustup");
+    fs::create_dir_all(&drafts_home).expect("drafts rustup home");
+    let mut ctx = rustup_context(&workspace, &rustup, rustup_env(&drafts_home, &bin));
+    ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    ctx.fs_profile = Some("docs_writer".to_string());
+    let refusal = registry()
+        .execute("proc.spawn", &ctx, input.clone())
+        .expect_err("docs_writer negation refuses before spawn")
+        .to_string();
+    assert!(
+        refusal.contains("fsProfile `docs_writer`") && refusal.contains("docs/drafts/**"),
+        "error must name the fsProfile modify negation: {refusal}"
+    );
+    assert!(
+        !refusal.contains("denyModify"),
+        "error must not mislabel the negation as denyModify: {refusal}"
+    );
+    assert!(!docs_marker(&drafts_home).exists());
+    assert!(!drafts_home.join("invoked-args").exists());
+
+    // The home itself is inside the workspace, but `share/` symlinks
+    // outside it, so the resolved docs path escapes containment even
+    // under the write-capable `implementer` profile.
+    let outside = tempdir().expect("outside");
+    let outside_share = outside.path().join("outside-share");
+    fs::create_dir_all(&outside_share).expect("outside share");
+    let linked_home = workspace.join("rustup-linked-home");
+    fs::create_dir_all(&linked_home).expect("linked rustup home");
+    std::os::unix::fs::symlink(&outside_share, linked_home.join("share")).expect("share symlink");
+    let mut linked_ctx = rustup_context(&workspace, &rustup, rustup_env(&linked_home, &bin));
+    linked_ctx.policy_engine = Some(Arc::new(
+        PolicyEngine::from_def(&stock).expect("stock policy"),
+    ));
+    linked_ctx.fs_profile = Some("implementer".to_string());
+    let containment_refusal = registry()
+        .execute("proc.spawn", &linked_ctx, input)
+        .expect_err("outside-workspace resolution refuses before spawn")
+        .to_string();
+    assert!(
+        containment_refusal.contains("<outside workspace>")
+            && containment_refusal.contains("containment"),
+        "error must name workspace containment: {containment_refusal}"
+    );
+    assert!(
+        !containment_refusal.contains("denyModify"),
+        "error must not mislabel containment as denyModify: {containment_refusal}"
+    );
+    assert!(!docs_marker(&linked_home).exists());
+    assert!(!docs_marker(&outside_share).exists());
+    assert!(!linked_home.join("invoked-args").exists());
+}
+
 /// The CodeQL scratch install stays allowed: absolute `RUSTUP_HOME` under the
 /// workspace, `--profile minimal`, and no rust-docs component.
 #[cfg(unix)]

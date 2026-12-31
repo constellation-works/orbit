@@ -117,13 +117,14 @@ fn list(value: Value, filter: StateFilter) -> CommandOut {
         })
         .collect();
 
+    // SCHEDULE is optional under width pressure; NAME and STATE stay whole.
     let mut table = Table::new(vec![
         Column::new("NAME").fixed(),
         Column::new("STATE")
             .fixed()
             .keep_when_uniform(true)
             .filtered(filter.enabled_only || filter.disabled_only),
-        Column::new("SCHEDULE").fixed(),
+        Column::new("SCHEDULE").fixed().optional(),
         Column::new("TITLE"),
     ])
     .empty_message("no auto-task definitions");

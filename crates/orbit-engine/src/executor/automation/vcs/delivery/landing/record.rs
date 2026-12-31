@@ -214,7 +214,13 @@ fn record_refusal<H: ReviewGate + ?Sized>(
 ) -> Result<OrbitError, OrbitError> {
     let requeue = matches!(step, HandoffLandingStep::StopForRequeue);
     let repairable = requeue || matches!(step, HandoffLandingStep::Stop { repairable: true });
-    let reason = if waiting_gate.is_some() && context.automatic_retries_spent {
+    let reason = if waiting_gate == Some(LandingWaitGate::TaskHeld) {
+        format!(
+            "{reason}. Restore task access if the read failed. Once the owner reads the task \
+             without a hold, the next eligible sweep can retry without backoff even after ordinary \
+             retries run out. A base-update reservation can still block the retry."
+        )
+    } else if waiting_gate.is_some() && context.automatic_retries_spent {
         format!("{reason}; {AUTOMATIC_RETRIES_SPENT}")
     } else {
         reason.to_string()

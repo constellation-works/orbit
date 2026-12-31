@@ -363,7 +363,7 @@ function detailView(experiment, view) {
     ] : [readoutPlaceholder("Result", view)]),
     detailTabPanel("trust", readout ? [
       readout && view.error ? readoutNotice(view) : null,
-      healthCard(readout),
+      healthCard(readout, experiment.id),
       el("div", { class: "mx-row" }, [
         armEvidenceCard(readout),
         crewCard(readout, color, experiment.id),
@@ -761,16 +761,44 @@ function healthLink(readout) {
   return link;
 }
 
-// A named chip per warning, its message behind the icon.
-function healthCard(readout) {
+// One chip per warning kind. A kind covering several warnings shows its
+// count once; expanding it lists every warning's message, each naming its
+// task. A kind with one warning keeps its chip, message behind the icon.
+function warningChip(kind, group, experimentId) {
+  const label = warningLabel(group[0]);
+  if (group.length === 1) {
+    return el("li", { class: `ex-warning ex-warning-${kind}` }, [
+      el("span", { class: "ex-warning-icon", "aria-hidden": "true", text: "!" }),
+      el("span", { class: "ex-warning-kind", text: label }),
+      pinnedInfoHint(group[0].message),
+    ]);
+  }
+  const panel = detailsPanel(`experiment-health:${experimentId || "unknown"}:${kind}`, { class: "ex-warning-details" });
+  panel.append(
+    el("summary", {
+      class: `ex-warning ex-warning-${kind} ex-warning-toggle`,
+      "aria-label": `${label}, ${pluralCount(group.length, "warning")}`,
+    }, [
+      el("span", { class: "ex-warning-icon", "aria-hidden": "true", text: "!" }),
+      el("span", { class: "ex-warning-kind", text: label }),
+      el("span", { class: "ex-warning-count", "aria-hidden": "true", text: `×${group.length}` }),
+    ]),
+    el("ul", { class: "ex-warning-messages" }, group.map((warning) =>
+      el("li", { class: "ex-warning-message", text: warning.message || label }))),
+  );
+  return el("li", { class: "ex-warning-group" }, [panel]);
+}
+
+function healthCard(readout, experimentId) {
   const warnings = healthWarnings(readout);
   const lagging = readout.lagging || {};
+  const groups = new Map();
+  for (const warning of warnings) {
+    if (!groups.has(warning.kind)) groups.set(warning.kind, []);
+    groups.get(warning.kind).push(warning);
+  }
   const chips = warnings.length
-    ? warnings.map((warning) => el("li", { class: `ex-warning ex-warning-${warning.kind}` }, [
-      el("span", { class: "ex-warning-icon", "aria-hidden": "true", text: "!" }),
-      el("span", { class: "ex-warning-kind", text: warningLabel(warning) }),
-      pinnedInfoHint(warning.message),
-    ]))
+    ? [...groups.entries()].map(([kind, group]) => warningChip(kind, group, experimentId))
     : [el("li", { class: "ex-healthy" }, [
       "Healthy",
       pinnedInfoHint("No warnings: arm counts match the weights, no drift, no open outcomes."),

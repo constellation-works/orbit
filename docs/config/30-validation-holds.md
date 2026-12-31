@@ -4,7 +4,7 @@ summary: "What happens when validation fails, flakes, or hits a hold: missing to
 reader: "an operator or contributor diagnosing a validation failure or delivery hold"
 question: "what happens when validation fails, flakes, or hits a hold?"
 created_date: 2026-12-11
-updated_date: 2026-12-30
+updated_date: 2026-12-31
 ---
 
 # Validation holds and failure handling
@@ -113,9 +113,9 @@ Completion found the pull request's branch in merge conflict and no authorized r
 
 An owner landing under `workflow.distributed_completion = "done"` matched a `[[completion.hold]]` rule against the accepted candidate's diff or task before merging or landing anything. Orbit records the `completion_held` history entry, system comment and non-repairable landing stop, leaves the pull request open and unmerged (or the local branch unlanded) and the task in `review`, and ends the landing run `held` rather than `failed`.
 
-For a held pull request from a follower or a single-task delivery published by the owner, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Only the dashboard operator can approve the displayed hold. The approval pins the pull request, its repository, the head commit, the source branch, the base branch name and the displayed hold, and records the base commit it was built on; it stays valid if the base branch moves on. Orbit waits for required checks, checks the rules against the approved head’s change since its recorded base commit, rereads the base right before the merge request, and never updates the approved branch. A changed head or base branch name needs a new approval. Before sending the merge request, Orbit reads the task again for tags, type, complexity, open decisions and task holds, and rechecks the `completion.hold` rules loaded when the landing attempt (or owner sweep pass) started; a change to the task in the short moment between that check and GitHub’s merge is no longer seen, and a `completion.hold` rule changed while a landing attempt is already waiting for checks (up to one hour by default) counts only from the next attempt. An open decision or any other match, even a second path or tag under the same rule, stops delivery. Until Orbit sends the request, choose **Withdraw approval** in **Delivery** to cancel permission to land this delivery.
+For a held pull request from a follower or a single-task delivery published by the owner, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Only the dashboard operator can approve the displayed hold. The approval pins the pull request, its repository, the head commit, the source branch, the base branch name and the displayed hold, and records the base commit it was built on. It stays valid if the base branch moves on, as long as the head commit and base branch name stay the same, required checks are green, there is no conflict and no other rule, open decision or task hold stops it; Orbit still checks the rules against the approved head’s change since the commit it was built on, rereads the base right before the merge request, and never updates the approved branch. A changed head or base branch name needs a new approval. Before sending the merge request, Orbit reads the task again for tags, type, complexity, open decisions and task holds, and rechecks the `completion.hold` rules loaded when the landing attempt (or owner sweep pass) started; a change to the task in the short moment between that check and GitHub’s merge is no longer seen, and a `completion.hold` rule changed while a landing attempt is already waiting for checks (up to one hour by default) counts only from the next attempt. An open decision or any other match, even a second path or tag under the same rule, stops delivery. Until Orbit sends the request, choose **Withdraw approval** in **Delivery** to cancel permission to land this delivery.
 
-For an owner delivery, the run must already carry completion authority and Orbit verifies one open pull request against the publication record. The owner sweep picks up pending approvals across restarts, keeps the approval usable when a merge is provably not sent (such as a task hold or local merge quota refusal) or when the final base read sees a concurrent base move, directs you to merge on GitHub if GitHub refuses the merge, and waits for merge confirmation if a send reply is lost.
+For an owner delivery, the run must already carry completion authority and Orbit verifies one open pull request against the publication record. The owner sweep picks up pending approvals across restarts, keeps the approval usable when a merge is provably not sent (such as a task hold, local merge quota refusal, or a concurrent base move detected by the final base read or GitHub’s base-modified refusal), directs you to merge on GitHub if GitHub refuses the merge for another reason, and waits for merge confirmation if a send reply is lost.
 
 The open claim prevents task approval with `--approve`. A retry reason cannot answer a hold. Orbit refuses the retry before reserving another attempt unless the operator has approved the exact match. The held run stays held. For a local candidate, review and land it yourself.
 
@@ -125,14 +125,12 @@ A landing is a landing record in the task's history, a linked pull request merge
 
 ### `delivery_task_held`
 
-A task of the delivery carries a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs), so Orbit did not merge. The work, the pull request and the review are kept, and the task stays in `review`, or where it was for a local delivery.
-
-Release the hold with `orbit task update <task-id> --release-hold`. What happens then depends on the delivery:
+Orbit found a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-already-runs) or could not read a task before merging. It keeps the work and review. Restore access if the read failed. If a hold still stands, release it when its conditions are met with `orbit task update <task-id> --release-hold`. Under a claim, an operator runs that command alone on the owner. What happens then depends on the delivery:
 
 | Delivery | After the release |
 | --- | --- |
 | One task through a pull request, with completion authority | The owner's next pass merges it. |
-| An accepted handoff that the owner lands | The owner's next pass opens a new landing attempt, without a backoff. |
+| An accepted handoff that the owner lands | The next eligible sweep opens a new attempt without backoff, subject to the [reservation guard](#retry-a-stopped-owner-landing). |
 | Several tasks in one pull request | Nothing carries it on. Review and merge the pull request yourself, run `git fetch`, then `orbit task update <task-id> --approve` for each task. |
 | A local delivery | Nothing carries it on. Review the run's branch and merge it into the base yourself, move the task to `review`, then run `orbit task update <task-id> --approve`. Moved to `backlog` instead, the task is implemented again from the start. |
 | An operator source repair | It cannot be resumed. Submit a new source-repair request, or review and merge the pull request yourself. |
@@ -344,11 +342,27 @@ Local runs hold without blocking the task; claimed leaves release under an opera
 
 ### Retry a stopped owner landing
 
-**Stopped owner landing retries.** The owner clock sweep also consumes pending landing requests. A stopped handoff with typed waiting-gate evidence resumes when no expired bounding persisted base-update reservation parks the pull request and a fresh observation shows its base's required checks green, or its PR's required and owner-owed checks satisfied and the PR mergeable. It uses the same guarded reservation and fresh candidate/authority checks as `retry-handoff`.
+The forge gates are `base_checks_pending`, `candidate_rerun_pending`,
+`required_checks_pending`, `job_logs_unavailable` and
+`forge_observation_unavailable`. The sixth gate, `task_held`
+(`delivery_task_held`), waits for a fresh task read showing no hold.
+Restore access if the read failed. For a claimed task, only the operator
+can release a recorded hold from the owner shell with
+`orbit task update <task-id> --release-hold` alone.
 
-Before probing the waiting gate or reserving another attempt, the sweep checks the latest persisted base-update reservation for the repository and pull request. When reservation history is unreadable, or when a reservation that bounds later attempts (such as `absent_emission`; `base_inherited_refresh`, `inherited` and `auto_fix_landed` manage their own retries) has passed its original absolute deadline, the sweep skips the automatic retry regardless of which `waiting_gate` the stop recorded. The one exception is a pull request whose readable forge status shows it merged at a head past the reserved head: the sweep may still open a readback attempt to verify and settle that delivery. While parked (unmerged, or merged at the unchanged reserved head), the attempt and automatic retry budget stay intact; inspect the pull request and reservation before explicit recovery with `orbit task recover-claim`.
+The owner sweep opens a fresh attempt when the recorded gate clears, subject to the same reservation, candidate and authority checks as `retry-handoff`.
 
-There are at most three automatic retries per handoff, opening landing attempts 2–4 with minimum backoffs of 60, 120 and 240 seconds from the preceding durable stop. Prior explicit retries count toward that ceiling; explicit retry remains available after automatic retries are exhausted. Restarts, repeated ticks and changing gate reasons do not reset that budget. The `landing_retry_reserved` history event records the stop code, retry number and landing attempt.
+Before probing the waiting gate or reserving another attempt, the sweep checks the latest persisted base-update reservation for the repository and pull request. When reservation history is unreadable, or when a reservation that bounds later attempts (such as `absent_emission`; `base_inherited_refresh`, `inherited` and `auto_fix_landed` manage their own retries) has passed its original absolute deadline, the sweep skips the automatic retry regardless of which `waiting_gate` the stop recorded. Only with readable reservation history can the owner make an exception for a pull request merged past the expired reservation’s head. The sweep may then still open a readback attempt to verify and settle that delivery. While parked (unmerged, or merged at the unchanged reserved head), the attempt and automatic retry budget stay intact; inspect the pull request and reservation before explicit recovery with `orbit task recover-claim`.
+
+The owner counts the landing attempt number minus earlier attempts stopped
+on `task_held`. Ordinary retries, including explicit retries, count toward
+the automatic limit of three retries after the first counted attempt.
+The sweep waits at least 60, 120 and 240 seconds after counted attempts
+1, 2 and 3. A task hold spends no retry. Once clear, it can open a new
+attempt on the next sweep without backoff, even at or beyond counted
+attempt 4. The reservation guard still applies.
+
+Explicit retry remains available after the ordinary ceiling. Restarts, repeated ticks and changing gate reasons do not reset that budget. The `landing_retry_reserved` history event records the stop code, retry number and landing attempt.
 
 Live jobs, withdrawn handoffs, expired bounding base-update reservations (except a readable merge past the reserved head), candidate failures, conflicts and review refusals are left alone; legacy stops without typed waiting evidence still need explicit retry. Dry-run sweeps and shutdown admission holds start no landing work. Transient-failure and unknown-mergeability policies can use this same reservation mechanism; they do not by themselves grant waiting-gate eligibility.
 

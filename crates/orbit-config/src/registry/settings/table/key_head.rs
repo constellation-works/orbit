@@ -395,7 +395,7 @@ macro_rules! assemble_config_settings {
         key: "review.timing", value_type: "string",
         description: "When a fresh reviewer runs before landing.",
         section: ConfigSection::Review, order: 10,
-        allowed: one_of(operation::ReviewTimingSetting::CHOICES),
+        allowed: one_of(operation::ReviewTimingSetting::CANONICAL_CHOICES),
         detail: "before_landing is recommended. before_pr is deprecated but still holds PR creation for a reviewer.",
         resolve: |raw: Option<String>|
             operation::ReviewTimingSetting::parse(raw.as_deref().unwrap_or("off")),

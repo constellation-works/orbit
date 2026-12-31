@@ -2,8 +2,8 @@
 title: Distributed Drain — Decisions
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-12-29
-last_validated: 2026-12-29
+updated_date: 2026-12-31
+last_validated: 2026-12-31
 status: Draft
 feature: distributed-drain
 doc_role: decisions
@@ -895,11 +895,32 @@ On 2026-12-30 the operator was asked, “Should ‘Approve and merge’ on a hel
 
 On an accepted follower handoff, a dashboard operator can answer the displayed completion hold. Keep the workspace authorization unchanged. Record the operator, handoff, pull request, candidate, base, stopped attempt and hold together with the reservation for its successor. Replaying the request cannot reserve another attempt. Withdrawing the workspace authorization also invalidates this approval.
 
-An owner publication has no handoff or landing attempt; the same operator decision applies. Keep the original hold and existing completion authority. Record the operator's approval in the task journal with request ID, timestamp, workspace, owner machine, run, task, repository URL, pull request number, branch, head, target branch, publication base commit and exact hold. Per the moved-base decision in [ORB-44557], the base commit is recorded for audit and diffing and is not compared against the live base tip, while the final base read immediately before the send still guards concurrent changes and leaves the approval usable on refusal. Only the owner sweep consumes the approval; withdrawal and write-ahead merge intent serialize under the task lock, pending approvals survive restart, proven unsent refusals (`TaskHeld`, `LocalMergeQuotaRefused`, pre-send `NotSent`) settle the intent and keep the approval usable, GitHub refusals end final with guidance to merge on GitHub, and an unconfirmed send waits for merge readback.
+An owner publication has no handoff or landing attempt; the same operator decision applies. Keep the original hold and existing completion authority. Record the operator's approval in the task journal with request ID, timestamp, workspace, owner machine, run, task, repository URL, pull request number, branch, head, target branch, publication base commit and exact hold (see [An approved held pull request survives a moved base branch](#an-approved-held-pull-request-survives-a-moved-base-branch) for how base commits are checked). Only the owner sweep consumes the approval; withdrawal and write-ahead merge intent serialize under the task lock, pending approvals survive restart, proven unsent refusals (`TaskHeld`, `LocalMergeQuotaRefused`, pre-send `NotSent`, and HTTP 405 `BaseModified`) settle the intent and keep the approval usable, GitHub refusals end final with guidance to merge on GitHub, and an unconfirmed send waits for merge readback.
 
 ### Consequences
 
 An older owner that cannot read the additional record still enforces the hold. The landing checks the approved head and base, open decisions, required checks, review and other rules. It never updates the approved branch. After a verified merge, normal task settlement applies. A pull request already merged elsewhere follows external settlement.
+
+## An approved held pull request survives a moved base branch
+
+**Recorded:** 2026-12-31 · [ORB-44557]
+**Code anchors:** `crates/orbit-engine/src/executor/automation/vcs/delivery/landing/pull_request/merge.rs`, `crates/orbit-engine/src/executor/automation/vcs/delivery/gate/base_guard.rs`
+
+### Context
+
+On 2026-12-31 the operator was asked, “May your approval of a pull request stay valid when the main branch has moved on?” and answered, “Yes, keep it valid”. They were told that Orbit still merges only the exact version they saw, and only with green required checks, no conflict and no other rule in the way, and that the pull request may not fit something merged meanwhile, as with Orbit’s normal merges. Previously, `handoff_land` compared the live base tip against the candidate’s recorded base commit before merging, which refused almost every approval on an active base branch.
+
+### Decision
+
+An **Approve and merge** decision on a held pull request — for both a follower handoff and an owner’s own delivery — stays valid when the base branch moves forward. The approval pins the pull request, its repository, the head commit, the source branch, the base branch name and the exact hold. The base commit the candidate was built on is still recorded for audit and diffing, and is no longer compared against the live base tip at the press or before the send.
+
+`completion.hold` rules continue to check the change of the approved head since the commit it was built on. Required checks, review, open decisions, task holds, every other matching rule, merge conflicts and the final base read immediately before the merge request all remain in force. Orbit never updates the approved branch.
+
+### Consequences
+
+- Approvals no longer expire every time another change lands on the base branch while checks run or before the sweep merges.
+- Orbit still merges only the exact reviewed head commit into the pinned base branch name, with every remaining gate enforced.
+- Cost: an approved pull request can merge onto a newer base commit than the one the operator saw at approval time, so it may not fit an unrelated change merged meanwhile, as with Orbit’s normal merges.
 
 ## Task References
 
@@ -926,5 +947,7 @@ An older owner that cannot read the additional record still enforces the hold. T
 - [ORB-23809] — handed held delivery leaves back to the auto-fix drain pass ([Held delivery leaves are handed back to the auto-fix drain pass](#held-delivery-leaves-are-handed-back-to-the-auto-fix-drain-pass)).
 - [ORB-22808] — retired the configurable admission-affinity reach cited by the census decision.
 - [ORB-23737] — held in-review landing stops instead of marking the run failed.
+- [ORB-44474] — extended **Approve and merge** to an owner's own held single-task pull request ([Approve one held pull request version](#approve-one-held-pull-request-version)).
+- [ORB-44557] — kept an approved held pull request valid when the base branch moves on ([An approved held pull request survives a moved base branch](#an-approved-held-pull-request-survives-a-moved-base-branch)).
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

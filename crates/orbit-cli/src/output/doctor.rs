@@ -193,6 +193,16 @@ pub(crate) fn report_output(
         })
     };
     let mut blocks = vec![summary_block];
+    // A quota record this process could not update (a read-only sandbox is
+    // the usual cause) is stated once here in plain words; the store warns
+    // about it only in the JSONL log, once per process.
+    if let Some(notice) = orbit_core::app::doctor::quota_record_problem_notice() {
+        blocks.push(Block::custom(move |sink| {
+            if matches!(sink.mode(), OutputMode::Table | OutputMode::Plain) {
+                eprintln!("{}", sink.wrap_prose(notice));
+            }
+        }));
+    }
 
     results.sort_by_key(|row| match row.status {
         WorkspaceDoctorStatus::Error => 0,
@@ -261,6 +271,8 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
     } = providers;
     let mut values = Vec::with_capacity(executors.len());
     let mut telemetry_notes: Vec<String> = Vec::new();
+    // BWRAP, LIMITS and TOOLS are optional under width pressure; EXECUTOR,
+    // TYPE, CLI, FOUND, SANDBOX and READY stay whole.
     let mut table = Table::new(vec![
         Column::new("EXECUTOR").fixed(),
         Column::new("TYPE").fixed(),
@@ -268,9 +280,9 @@ pub(crate) fn providers_payload(providers: Providers) -> Payload {
         Column::new("FOUND").fixed(),
         Column::new("SANDBOX").fixed(),
         Column::new("READY").fixed(),
-        Column::new("BWRAP").fixed(),
-        Column::new("LIMITS").fixed(),
-        Column::new("TOOLS").fixed(),
+        Column::new("BWRAP").fixed().optional(),
+        Column::new("LIMITS").fixed().optional(),
+        Column::new("TOOLS").fixed().optional(),
         Column::new("LAUNCHER").path(),
     ])
     .empty_message("no executors defined");

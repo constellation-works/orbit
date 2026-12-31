@@ -703,7 +703,9 @@ fn derive_review_hold(
     if hold.task_held {
         state["task_held"] = json!(true);
     }
-    if let Some(claim) = &hold.handed_off_claim {
+    if let Some(id) = &hold.task_hold_claim_id {
+        state["claim_id"] = json!(id);
+    } else if let Some(claim) = &hold.handed_off_claim {
         state["claim_id"] = json!(claim.claim_id);
         if claim.local_candidate {
             state["local_candidate"] = json!(true);

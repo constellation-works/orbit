@@ -157,12 +157,15 @@ pub(crate) fn run_history_payload(
     let show_errors = errors.iter().any(Option::is_some);
 
     use crate::output::common::table::{Column, Table};
+    // ROLE, ATTEMPT and the timestamps/duration are optional: at terminal
+    // width the fitter hides them (rightmost first, named on stderr) before
+    // any required column, so RUN_ID, JOB_ID, TASK and STATE stay whole.
     let mut columns = vec![
         Column::new("RUN_ID").fixed(),
         // Sibling top-level runs and one run's children share a minute stem, so
         // the id's own role marker is what keeps a listing from reading as a
         // single run tree when it is several [ORB-12111].
-        Column::new("ROLE").fixed(),
+        Column::new("ROLE").fixed().optional(),
     ];
     // JOB_ID stays in place under a `-j` filter, like TASK and STATE: plain
     // output is read positionally, so a filtered column must not vanish.
@@ -174,14 +177,17 @@ pub(crate) fn run_history_payload(
             .fixed()
             .keep_when_uniform(true)
             .filtered(task_filtered),
-        Column::new("ATTEMPT").number(),
+        Column::new("ATTEMPT").number().optional(),
         Column::new("STATE").fixed().filtered(state_filtered),
-        Column::new("STARTED_AT").fixed(),
-        Column::new("FINISHED_AT").fixed(),
-        Column::new("DURATION").fixed().keep_when_uniform(true),
+        Column::new("STARTED_AT").fixed().optional(),
+        Column::new("FINISHED_AT").fixed().optional(),
+        Column::new("DURATION")
+            .fixed()
+            .optional()
+            .keep_when_uniform(true),
     ]);
     if incidents {
-        columns.push(Column::new("CASCADED").number());
+        columns.push(Column::new("CASCADED").number().optional());
     }
     // Appended last, so the columns before it keep their positions for `cut`.
     // Kept even when every row repeats one error: a shared root cause is the finding.
@@ -259,13 +265,15 @@ fn failure_history_payload(rows: &[FailureRow], paused: usize) -> CommandOut {
     let mut doc = json!({ "failures": values });
 
     use crate::output::common::table::{Column, Table};
+    // STEP, CREW and SHOW are optional under width pressure; TASK and
+    // RUN_ID (the identifiers) never hide.
     let columns = vec![
         Column::new("TASK").fixed(),
         Column::new("RUN_ID").fixed(),
-        Column::new("STEP").fixed(),
-        Column::new("CREW").fixed(),
+        Column::new("STEP").fixed().optional(),
+        Column::new("CREW").fixed().optional(),
         Column::new("CAUSE"),
-        Column::new("SHOW").fixed(),
+        Column::new("SHOW").fixed().optional(),
     ];
     let mut table = Table::new(columns)
         .empty_message("no failures recorded")

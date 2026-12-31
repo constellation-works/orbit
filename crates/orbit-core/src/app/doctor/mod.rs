@@ -410,5 +410,12 @@ pub fn exec(core: &Core, command: Command<'_>) -> Result<Outcome, crate::Error> 
     exec::run::<DoctorApp<'_>>(core, command)
 }
 
+/// The plain notice for this process's first GitHub quota record problem,
+/// if the checks above hit one: `orbit doctor` states it once in words
+/// instead of the store warning once per GitHub read.
+pub fn quota_record_problem_notice() -> Option<&'static str> {
+    orbit_tools::github_quota::host_record_problem_notice()
+}
+
 #[cfg(test)]
 mod tests;

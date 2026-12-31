@@ -281,3 +281,35 @@ fn deprecated_spellings_that_cannot_merge_are_refused_with_the_keys_named() {
     .expect("config loads");
     assert_eq!(config.operation.review_crew.value, ["sol"]);
 }
+
+/// Settings lists one spelling per `review.timing` value, while every older
+/// spelling still loads from a file and shows its canonical current value.
+#[test]
+fn review_timing_settings_list_each_value_once_and_older_spellings_still_load() {
+    assert_eq!(
+        orbit_config::config_key_options("review.timing"),
+        ["off", "before_pr", "before_landing"],
+    );
+    for spelling in orbit_config::ReviewTimingSetting::CHOICES {
+        let canonical = orbit_config::ReviewTimingSetting::parse(spelling)
+            .unwrap_or_else(|error| panic!("{spelling} is accepted: {error}"))
+            .as_str();
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        review_layers_write_config(
+            global.path(),
+            &format!("[review]\ntiming = \"{spelling}\"\n"),
+        );
+        let config = load_effective_config(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .unwrap_or_else(|error| panic!("{spelling} loads from a file: {error}"));
+        let row = config
+            .values()
+            .iter()
+            .find(|row| row.key == "review.timing")
+            .expect("review.timing is reported");
+        assert_eq!(row.value, serde_json::json!(canonical), "{spelling}");
+    }
+}
