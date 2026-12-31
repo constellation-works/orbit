@@ -4,8 +4,9 @@
 //! `orbit config keys`, `orbit config show`, the config API and the
 //! dashboard's Settings rows show it, and the shared resolvers
 //! (`resolve_bounded_range`, `resolve_choice` and their wrappers) read their
-//! bounds and choices from it by key. The values a view shows are therefore
-//! the values config load and `orbit config set` accept.
+//! bounds and choices from it by key. The values a view shows are accepted by
+//! config load and `orbit config set`. A key may still read older spellings
+//! that its row no longer lists (`review.timing`), so each value is shown once.
 
 use serde_json::{Value as JsonValue, json};
 
