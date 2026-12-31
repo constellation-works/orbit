@@ -175,15 +175,7 @@ pub(crate) fn attention_summary(
     if let [single] = acts.as_slice() {
         let resolved = target_of(single);
         let question = match single {
-            DecisionAct::Orbit(orbit_act) => {
-                let repair_pr = resolved
-                    .as_ref()
-                    .and_then(|(_, task)| task.as_ref())
-                    .and_then(|task| task.github_pr_number())
-                    .and_then(|number| number.parse::<u64>().ok())
-                    .filter(|&number| number > 0);
-                orbit_question(rt, orbit_act, repair_pr)
-            }
+            DecisionAct::Orbit(orbit_act) => orbit_question(rt, orbit_act),
             DecisionAct::Script(_) => "Run this script?".to_string(),
             DecisionAct::FreeForm(_) => "Run this command?".to_string(),
         };
@@ -214,20 +206,20 @@ pub(crate) fn attention_summary(
     (question, shared)
 }
 
-fn orbit_question(rt: &Host, act: &OrbitAct, repair_pr: Option<u64>) -> String {
+/// Orbit's own question for an `act_open` attention row.
+///
+/// For `orbit.task.resume_delivery`, resolving which pull request a call's
+/// `run_id` published requires loading run records and publication proofs (as
+/// the approval card does), so attention rows never guess from the task's
+/// newest `github-pr` ref and fall back to `"Start a repair?"`.
+fn orbit_question(rt: &Host, act: &OrbitAct) -> String {
     let Ok((operation, input)) = rt
         .tool_registry()
         .resolve_tool_call(&act.tool, act.input.clone())
     else {
         return "Allow this call?".to_string();
     };
-    let mut words = orbit_words_for_operation(&operation, &input, false);
-    if operation == "orbit.task.resume_delivery"
-        && let Some(number) = repair_pr
-    {
-        words.question = format!("Start a repair of pull request #{number}?");
-    }
-    words.question
+    orbit_words_for_operation(&operation, &input, false).question
 }
 
 fn orbit_words(rt: &Host, act: &OrbitAct, card: &Value, effect: &str) -> Words {

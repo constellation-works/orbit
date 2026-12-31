@@ -6,8 +6,9 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
-use orbit_types::task::TaskStatus;
-use orbit_types::task::{ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT};
+use orbit_types::task::{
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_BALLOT_EVENT, ACT_COUNCIL_SEATED_EVENT, ExternalRef, TaskStatus,
+};
 use std::path::Path;
 
 use crate::confined_answer::defer_confined_answer;
@@ -627,6 +628,79 @@ fn orbit_attention_lists_open_act_requests_as_act_open_and_drops_them_once_answe
         .clone();
     let after: serde_json::Value = serde_json::from_slice(&after_bytes).unwrap();
     assert_eq!(after["counts"]["returned"], 0, "{after}");
+
+    // A `resume_delivery` act whose `run_id` is not the task's newest
+    // publication must not guess a pull request number from `github_pr_number`.
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let published = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::runtime::with_actor(
+            orbit_core::composition::from_roots(&fixture.root, workspace_root).unwrap(),
+            ActorIdentity::human("decision-fixture"),
+        );
+        task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Published task".into(),
+                status: Some(TaskStatus::Review),
+                external_refs: vec![ExternalRef::github_pr("94").unwrap()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string()
+    };
+    let repair_raise = serde_json::json!({
+        "action": "raise",
+        "model": "codex",
+        "question": "Repair old run?",
+        "options": [
+            {
+                "label": "Start repair",
+                "consequence": "Starts repair on the older run.",
+                "acts": [
+                    {
+                        "kind": "orbit",
+                        "tool": "orbit.task.recover",
+                        "input": {
+                            "action": "resume_delivery",
+                            "id": published,
+                            "run_id": "jrun-older",
+                            "diagnosis": "Recheck the changes.",
+                        },
+                        "reason": "The older run stopped.",
+                    }
+                ]
+            }
+        ],
+    })
+    .to_string();
+    let repair_raised = fixture.json(&["tool", "run", "orbit.decision", "--input", &repair_raise]);
+    let repair_id = repair_raised["id"].as_str().unwrap().to_string();
+    let repair_bytes = fixture
+        .command(&["attention", "--kind", "act_open", "--json"])
+        .env("ORBIT_OPERATOR", "1")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let repair_attention: serde_json::Value = serde_json::from_slice(&repair_bytes).unwrap();
+    let repair_items = repair_attention["items"].as_array().unwrap();
+    assert_eq!(repair_items.len(), 1, "{repair_attention}");
+    assert_eq!(repair_items[0]["refs"]["decision_id"], repair_id);
+    assert_eq!(repair_items[0]["detail"]["question"], "Start a repair?");
+    assert_eq!(repair_items[0]["detail"]["target_task"]["id"], published);
+    assert_eq!(
+        repair_items[0]["detail"]["target_task"]["title"],
+        "Published task"
+    );
 }
 
 fn assert_card_terminal_safe(card: &str) {
