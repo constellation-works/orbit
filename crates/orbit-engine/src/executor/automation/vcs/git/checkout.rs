@@ -30,6 +30,19 @@ pub(in crate::executor::automation::vcs) fn scratch_checkout_path(
     worktree_directory(process_env, primary, dir_name)
 }
 
+/// The directory holding managed worktrees for `repo_root`:
+/// `$ORBIT_WORKTREE_ROOT/<repo_name>` when configured, otherwise
+/// `<repo_root>/.orbit/state/worktrees`.
+pub(in crate::executor::automation::vcs) fn worktree_directory_root(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+) -> Result<PathBuf, OrbitError> {
+    match worktree_root(process_env) {
+        Some(root) => Ok(root.join(repo_name(repo_root)?)),
+        None => Ok(repo_root.join(".orbit").join("state").join("worktrees")),
+    }
+}
+
 /// Join `dir_name` as one child of the worktree root. A name that is not a
 /// single normal component, or a join that does not stay under that root,
 /// is rejected.
@@ -38,10 +51,7 @@ pub(in crate::executor::automation::vcs) fn worktree_directory(
     repo_root: &Path,
     dir_name: &str,
 ) -> Result<PathBuf, OrbitError> {
-    let parent = match worktree_root(process_env) {
-        Some(root) => root.join(repo_name(repo_root)?),
-        None => repo_root.join(".orbit").join("state").join("worktrees"),
-    };
+    let parent = worktree_directory_root(process_env, repo_root)?;
     if !is_single_worktree_component(dir_name) {
         return Err(OrbitError::InvalidInput(format!(
             "worktree directory '{dir_name}' must be a single component under '{}'",

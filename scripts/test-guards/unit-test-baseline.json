@@ -648,6 +648,8 @@
         "executor/automation/vcs/worktree/tests/cleanup.rs::forced_pipeline_cleanup_removes_a_worktree_holding_a_read_only_directory",
         "executor/automation/vcs/worktree/tests/cleanup.rs::removal_without_force_fails_closed_on_a_dirty_worktree",
         "executor/automation/vcs/worktree/tests/cleanup.rs::repair_never_follows_a_symlink_out_of_the_worktree",
+        "executor/automation/vcs/worktree/tests/setup.rs::non_empty_unregistered_dir_outside_worktree_root_is_refused",
+        "executor/automation/vcs/worktree/tests/setup.rs::non_empty_unregistered_dir_under_worktree_root_is_quarantined_and_worktree_added",
         "tests/condition.rs::a_rendered_value_is_compared_not_parsed",
         "tests/condition.rs::test_precedence_and_binds_tighter",
         "tests/sandbox_spawn.rs::post_run_guard_seam_restores_outer_scope_on_nested_drop",

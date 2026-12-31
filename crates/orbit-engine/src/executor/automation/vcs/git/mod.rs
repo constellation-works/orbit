@@ -18,7 +18,7 @@ pub use crate::context::git::{
 };
 pub use checkout::revision;
 pub(in crate::executor::automation::vcs) use checkout::{
-    in_detached_worktree, scratch_checkout_path, worktree_directory,
+    in_detached_worktree, scratch_checkout_path, worktree_directory, worktree_directory_root,
 };
 pub use command::BaseSyncMode;
 pub(in crate::executor::automation) use command::base_sync_mode_from_input;

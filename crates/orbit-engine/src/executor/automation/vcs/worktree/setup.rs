@@ -4,6 +4,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{ConventionTemplate, DeliveryRefusal};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::cleanup::{remove_unregistered_directory, remove_worktree};
 use super::gc::prune_worktrees;
@@ -14,7 +15,7 @@ use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git::{
     BaseSyncMode, GitOutcome, commit_sha, git_command_success, git_failure_error, git_output,
     git_run, git_timeout_error, normalize_base_branch, resolve_worktree_start_point_for_admission,
-    timeout_recovery_error,
+    timeout_recovery_error, worktree_directory_root,
 };
 
 pub(in crate::executor::automation::vcs) struct PinnedBase {
@@ -136,7 +137,7 @@ struct WorktreeAddAttempt<'a> {
     path_absent_before_add: bool,
 }
 
-fn ensure_worktree(
+pub(super) fn ensure_worktree(
     process_env: &dyn VcsEnvironment,
     repo_root: &Path,
     worktree_path: &Path,
@@ -181,6 +182,13 @@ fn ensure_worktree(
                     worktree_path.display()
                 ))
             })?;
+        } else if is_real_dir_under_worktree_root(process_env, repo_root, worktree_path)? {
+            let quarantined = quarantine_unregistered_directory(worktree_path)?;
+            tracing::warn!(
+                worktree_path = %worktree_path.display(),
+                quarantined_path = %quarantined.display(),
+                "quarantined unregistered non-empty directory under worktree root before creating worktree"
+            );
         } else {
             return Err(OrbitError::Execution(format!(
                 "worktree path '{}' exists but is not a worktree of this repository; move it aside or remove it before retrying",
@@ -654,4 +662,80 @@ fn is_empty_dir(path: &Path) -> Result<bool, OrbitError> {
         ))
     })?;
     Ok(entries.next().is_none())
+}
+
+/// Whether `worktree_path` is a real directory (not a symlink or file) placed
+/// directly under the repository's managed worktree root.
+fn is_real_dir_under_worktree_root(
+    process_env: &dyn VcsEnvironment,
+    repo_root: &Path,
+    worktree_path: &Path,
+) -> Result<bool, OrbitError> {
+    let metadata = std::fs::symlink_metadata(worktree_path).map_err(|error| {
+        OrbitError::Execution(format!(
+            "failed to inspect worktree path '{}': {error}",
+            worktree_path.display()
+        ))
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Ok(false);
+    }
+    let Some(parent) = worktree_path.parent() else {
+        return Ok(false);
+    };
+    let Some(name) = worktree_path.file_name() else {
+        return Ok(false);
+    };
+    if name == "." || name == ".." {
+        return Ok(false);
+    }
+    let Ok(root) = worktree_directory_root(process_env, repo_root) else {
+        return Ok(false);
+    };
+    let (Ok(canonical_parent), Ok(canonical_root)) =
+        (std::fs::canonicalize(parent), std::fs::canonicalize(&root))
+    else {
+        return Ok(false);
+    };
+    Ok(canonical_parent == canonical_root)
+}
+
+/// Move an unregistered non-empty run directory aside as a `.quarantine-*`
+/// sibling under the same parent directory so its contents remain intact and
+/// worktree GC treats it as unrecognized rather than `.trash-*`.
+fn quarantine_unregistered_directory(worktree_path: &Path) -> Result<PathBuf, OrbitError> {
+    let parent = worktree_path.parent().ok_or_else(|| {
+        OrbitError::Execution(format!(
+            "worktree path '{}' has no parent directory to quarantine into",
+            worktree_path.display()
+        ))
+    })?;
+    let name = worktree_path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "worktree path '{}' has no usable file name to quarantine",
+                worktree_path.display()
+            ))
+        })?;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let mut candidate = parent.join(format!(".quarantine-{name}-{pid}-{nanos}"));
+    let mut attempt = 1u64;
+    while path_exists_without_following(&candidate)? {
+        candidate = parent.join(format!(".quarantine-{name}-{pid}-{nanos}-{attempt}"));
+        attempt = attempt.saturating_add(1);
+    }
+    std::fs::rename(worktree_path, &candidate).map_err(|error| {
+        OrbitError::Execution(format!(
+            "failed to quarantine unregistered worktree directory '{}' to '{}': {error}",
+            worktree_path.display(),
+            candidate.display()
+        ))
+    })?;
+    Ok(candidate)
 }

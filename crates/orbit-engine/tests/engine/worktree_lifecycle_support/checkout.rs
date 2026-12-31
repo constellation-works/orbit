@@ -656,8 +656,10 @@ exec "{real_git}" "$@"
         assert_eq!(read(outside_dir.join("keep.txt")), "keep\n");
     }
 
-    // Pre-existing non-empty unregistered path and pre-existing symlinks
-    // (to an unregistered directory and dangling) remain refused and untouched.
+    // A pre-existing non-empty unregistered directory under the worktree root
+    // is quarantined with its contents intact so setup succeeds; pre-existing
+    // symlinks (to an unregistered directory and dangling) remain refused and
+    // untouched.
     fs::write(&mode_file, "real").unwrap();
     {
         let admitted_before = host.admitted();
@@ -666,20 +668,37 @@ exec "{real_git}" "$@"
         let dir = worktrees_dir.join(format!("orbit-{run_id}"));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("keep.txt"), "preexisting\n").unwrap();
-        let error = action(
+        let setup = action(
             &host,
             "worktree_setup",
             &setup_input(&["T-PREEXISTING-DIR"], run_id),
         )
-        .expect_err("pre-existing non-empty unregistered path must be refused");
-        assert!(
-            matches!(error, OrbitError::Execution(_))
-                && error
-                    .to_string()
-                    .contains("exists but is not a worktree of this repository"),
-            "unexpected refusal: {error}"
+        .expect("pre-existing non-empty unregistered directory under worktree root is quarantined");
+        let checkout = Checkout::from_setup(&setup);
+        assert_eq!(checkout.path, dir);
+        assert_eq!(head(&checkout.path), head(&fixture.repo));
+        assert!(!checkout.path.join("keep.txt").exists());
+        let quarantined: Vec<_> = fs::read_dir(&worktrees_dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&format!(".quarantine-orbit-{run_id}-")))
+            })
+            .collect();
+        assert_eq!(
+            quarantined.len(),
+            1,
+            "expected one quarantined sibling for {run_id}: {quarantined:?}"
         );
-        assert_eq!(read(dir.join("keep.txt")), "preexisting\n");
+        assert_eq!(read(quarantined[0].join("keep.txt")), "preexisting\n");
+        let admitted_after_quarantine = host.admitted();
+        assert_eq!(admitted_after_quarantine.len(), admitted_before.len() + 1);
+        assert_eq!(
+            admitted_after_quarantine.last().map(String::as_str),
+            Some("T-PREEXISTING-DIR")
+        );
 
         for (task_id, run_id, target) in [
             (
@@ -714,7 +733,7 @@ exec "{real_git}" "$@"
             );
         }
         assert_eq!(read(outside_dir.join("keep.txt")), "keep\n");
-        assert_eq!(host.admitted(), admitted_before);
+        assert_eq!(host.admitted(), admitted_after_quarantine);
     }
 }
 
