@@ -722,10 +722,9 @@ fn the_owner_landing_asks_its_holds_on_every_path() {
     );
 }
 
-/// A landing that finds the delivery already made by somebody, under a
-/// recorded hold, an open decision or a matching rule, stops and leaves the
-/// task open. An operator's approval answers the hold and the rule, never the
-/// decision.
+/// Under the operator's December 30, 2026 rule, an exact merged PR answers
+/// the hold and rule. An open decision still stops it, and a local branch
+/// move keeps all existing holds.
 #[test]
 fn a_delivery_made_by_somebody_else_keeps_the_holds() {
     use orbit_types::workflow::{CompletionHoldRule, DeliveryRefusal};
@@ -734,10 +733,10 @@ fn a_delivery_made_by_somebody_else_keeps_the_holds() {
         "accepted_landing::a_delivery_made_by_somebody_else_keeps_the_holds",
         |sandbox| {
             for (case, approved, refused) in [
-                ("merged, recorded hold", false, Some("release-freeze")),
+                ("merged, recorded hold", false, None),
                 ("merged, approved hold", true, None),
                 ("merged, open decision", true, Some("operator decision")),
-                ("merged, matching rule", false, Some("protected-feature")),
+                ("merged, matching rule", false, None),
                 ("merged, approved rule", true, None),
                 (
                     "branch moved, matching rule",

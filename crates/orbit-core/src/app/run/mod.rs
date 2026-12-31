@@ -256,15 +256,16 @@ pub(crate) use resume::{
     DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
     desktop_native_publication_proof, escalated_publication_local_gate,
     escalated_publication_local_gate_with, escalated_publication_requeue_record_with,
-    failure_handoff_local_gate, failure_handoff_requeue_record_with, footprint_held_adopted_source,
-    held_forge_observation_source, observe_job_run_resumable,
+    failure_handoff_local_gate, failure_handoff_requeue_record_with,
+    footprint_held_settlement_source, held_forge_observation_source, observe_job_run_resumable,
     observe_job_run_resumable_for_final_recovery, owner_publication_binding,
     owner_published_candidate, pipeline_conflict_source_repair_route, plan_job_run_resume,
     preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
-    published_owner_requeue_refusal, published_resume, read_owner_publication_binding,
-    reconcile_resume_task_ownership, record_completion_core_quota_hold, recorded_push,
-    source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
-    submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
+    published_owner_requeue_refusal, published_resume, published_resume_for_settlement,
+    read_owner_publication_binding, reconcile_resume_task_ownership,
+    record_completion_core_quota_hold, recorded_push, source_repair_request,
+    source_repair_retained_patch, stopped_native_settlement_proof, submit_delivery_recovery,
+    unbound_publication_on_record_with, validate_source_repair_admission,
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};

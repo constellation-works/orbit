@@ -723,7 +723,10 @@ fn a_blocked_task_triage_decision_does_not_hold_an_operator_link() {
         merge(&fx, merged_pr(REVIEW_PR, REVIEW_HEAD, &fx.base));
         checks(&fx, REVIEW_PR, REVIEW_HEAD, |_| {});
         assert_eq!(route.settle(&fx, &task).len(), 1, "{route:?}");
-        fx.assert_done(&task, "triage question does not hold an operator link");
+        fx.assert_done(
+            &task,
+            "triage question is answered by the verified delivery",
+        );
     }
 
     let fx = Fixture::new();
@@ -746,7 +749,7 @@ fn a_blocked_task_triage_decision_does_not_hold_an_operator_link() {
     }
     let recorded = refusals(&fx, &task);
     let last = recorded.last().expect("the sweep records the refusal");
-    assert_eq!(last["code"], "settlement_refused", "{last}");
+    assert_eq!(last["code"], "open_operator_decision", "{last}");
     fx.assert_status(&task, TaskStatus::Blocked, "non-triage decision holds task");
 }
 
@@ -1174,24 +1177,10 @@ spec:
 fn a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement() {
     for route in Route::ALL {
         let (fx, task) = blocked_replacement_fixture(false);
-        let settled = match route {
-            Route::Sweep => fx.settle_all(),
-            Route::Targeted => vec![fx.settle_one(&task)],
-        };
-        if settled.len() != 1 {
-            panic!(
-                "{route:?}: refusals={:?}, targeted={:?}",
-                refusals(&fx, &task),
-                task::settle_externally_merged_task(&fx.runtime, &task)
-            );
-        }
-        assert!(
-            fx.forge.0.lock().unwrap().merged_check_reads > 0,
-            "{route:?}: replacement route must verify checks via merged_landing_evidence"
-        );
+        assert_eq!(route.settle(&fx, &task).len(), 1, "{route:?}");
         fx.assert_done(
             &task,
-            "triage question does not hold an authenticated replacement",
+            "triage question is answered by the verified delivery",
         );
     }
 
@@ -1211,7 +1200,7 @@ fn a_blocked_task_triage_decision_does_not_hold_an_authenticated_replacement() {
     }
     let recorded = refusals(&fx, &task);
     let last = recorded.last().expect("the sweep records the refusal");
-    assert_eq!(last["code"], "settlement_refused", "{last}");
+    assert_eq!(last["code"], "open_operator_decision", "{last}");
     fx.assert_status(&task, TaskStatus::Blocked, "non-triage decision holds task");
 }
 
@@ -1366,9 +1355,7 @@ fn held_handed_off_claim_recommends_recover_claim_and_awaits_operator() {
     };
 
     let record_claim_refusal = |fx: &Fixture, task_id: &str, pr: u64, reason: String| {
-        // The owner sweep cannot yet write `merge_settlement_refused` while a
-        // `handed_off` claim protects the task (tracked separately), so append
-        // the exact refusal reason the settlement path returned.
+        // A live workspace may still have refusals written before verified-head settlement.
         let refusal = MergeSettlementRefusal {
             code: MergeSettlementRefusalCode::SettlementRefused,
             pull_request: pr,
@@ -1403,12 +1390,12 @@ fn held_handed_off_claim_recommends_recover_claim_and_awaits_operator() {
             TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
                 .with_decision(Some(TaskDecision::CompletionHeld(hold.clone()))),
         );
-        let reason = fx.settle_err(&handoff.task, "recorded hold on handoff");
-        assert!(
-            reason.contains(&hold.summary()) && reason.contains("recover-claim"),
-            "{reason}"
+        record_claim_refusal(
+            &fx,
+            &handoff.task,
+            831,
+            format!("{}; recover-claim", hold.summary()),
         );
-        record_claim_refusal(&fx, &handoff.task, 831, reason);
         let item = single_refusal_item(&fx, &handoff.task);
         assert_recover_claim_next(&item, &handoff.claim_id, &handoff.task, "completion_hold");
 
@@ -1431,12 +1418,12 @@ fn held_handed_off_claim_recommends_recover_claim_and_awaits_operator() {
         let fx = Fixture::with_config(&format!("{LANDS_ON_BASE}{GUARDED}"));
         let handoff = fx.handed_off(832, authority);
         merge_outside_at(&fx, &handoff, authority, 832, false);
-        let reason = fx.settle_err(&handoff.task, "rule hold on handoff");
-        assert!(
-            reason.contains("guarded") && reason.contains("recover-claim"),
-            "{reason}"
+        record_claim_refusal(
+            &fx,
+            &handoff.task,
+            832,
+            "held for review: guarded; recover-claim".into(),
         );
-        record_claim_refusal(&fx, &handoff.task, 832, reason);
         let item = single_refusal_item(&fx, &handoff.task);
         assert_recover_claim_next(&item, &handoff.claim_id, &handoff.task, "recover_claim");
 

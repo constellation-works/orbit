@@ -86,6 +86,10 @@ pub(crate) mod unit;
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]
 pub mod test_support {
+    thread_local! {
+        static MERGE_CLOSE_PREFLIGHT: MergeCloseHook = const { std::cell::RefCell::new(None) };
+    }
+
     /// Review ledger operations for delivery fixtures that drive a reviewer directly.
     pub mod review_ledger {
         pub use crate::app::review::ledger::{
@@ -324,6 +328,19 @@ pub mod test_support {
     /// The workspace handle a fixture seeds and inspects directly, beneath
     /// the `Core` its server is given.
     pub type FixtureRuntime = crate::runtime::Run;
+
+    type MergeCloseHook = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+    /// Run a single fixture mutation between verified merge preflight and admission.
+    pub fn on_merge_close_preflight(action: impl FnOnce() + 'static) {
+        MERGE_CLOSE_PREFLIGHT.with(|slot| *slot.borrow_mut() = Some(Box::new(action)));
+    }
+
+    pub(crate) fn after_merge_close_preflight() {
+        if let Some(action) = MERGE_CLOSE_PREFLIGHT.with(|slot| slot.borrow_mut().take()) {
+            action();
+        }
+    }
 
     /// Whether a persisted CI sweep provides resolution evidence.
     pub fn has_ci_sweep_resolution(

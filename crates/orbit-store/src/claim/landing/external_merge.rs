@@ -77,6 +77,38 @@ impl TaskCoordination {
                 ClaimRefusalKind::HandoffIdentityMismatch,
             ));
         }
+        let candidate = &accepted.handoff.candidate;
+        if candidate.delivery
+            != (HandoffDelivery::PullRequest {
+                number: pull_request,
+            })
+            || candidate.landing_branch != base_branch
+        {
+            return Err(invalid(
+                "the merged pull request is not this handoff's candidate on its landing branch",
+            ));
+        }
+        if let Some(close) = &auth.verified_merge_close {
+            if auth
+                .handoff_observation
+                .as_ref()
+                .map(|proof| &proof.candidate)
+                != Some(candidate)
+                || close.evidence.pr_number != pull_request
+                || close.evidence.base_branch != base_branch
+                || close.evidence.merge_commit != merge_commit
+                || !verified_candidate_head.is_some_and(is_full_commit_id)
+            {
+                return Err(invalid("verified merge proof differs from the settlement"));
+            }
+            if let Some(raw) = self.attempt_row(handoff_id)?
+                && decode::<LandingAttempt>(&raw.payload_json)?.state
+                    == LandingAttemptState::Dispatched
+            {
+                return Err(invalid("an owner landing job still carries this handoff"));
+            }
+            return Ok(None);
+        }
         let revoked = self.handoff_authority_revoked(handoff_id)?;
         if revoked && !observed.is_empty() {
             return Err(invalid(
@@ -100,17 +132,6 @@ impl TaskCoordination {
             && decode::<LandingAttempt>(&raw.payload_json)?.state == LandingAttemptState::Dispatched
         {
             return Err(invalid("an owner landing job still carries this handoff"));
-        }
-        let candidate = &accepted.handoff.candidate;
-        if candidate.delivery
-            != (HandoffDelivery::PullRequest {
-                number: pull_request,
-            })
-            || candidate.landing_branch != base_branch
-        {
-            return Err(invalid(
-                "the merged pull request is not this handoff's candidate on its landing branch",
-            ));
         }
         if PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty()) {
             return Err(invalid("the task owes acceptance criteria after deploy"));

@@ -133,8 +133,7 @@ show that the approved head is what landed.
 ## 3. Who approves
 
 An approval is one record: task and the digest of its description and criteria, repository, base
-branch, head commit, who approved, with what authority, and when. The task closes when an
-approval and a merge exist and both comparisons hold.
+branch, head commit, who approved, with what authority, and when. This record authorizes an Orbit landing. A verified merge observed by the owner follows the close rule below.
 
 **An approval after the merge is the operator's alone.** An approval written after the merge
 names the merged head, so the comparisons hold by construction and prove nothing by themselves.
@@ -166,21 +165,13 @@ A pull request built by hand has none, so the owner answers the same question el
 this design the rules are decided on the diff of the pull request that closes the task, as
 `pr_complete` decides them for a run.
 
-**A merge by hand releases no hold.** A merge made outside Orbit is not an approval. The task
-stays open after it while an operator decision is open, while a completion hold is recorded, or
-while a `completion.hold` rule matches the merged diff, whether a run delivered the pull request,
-a claim since released or recovered did, or nothing Orbit ran did. A blocked task's triage
-question is the one decision that does not count: it asks how to get the task going again, which
-the merge answers. The write that closes the task
-asks all three, so no route without a handoff passes them by. A follower's stopped or revoked
-handoff is held the same way on its accepted diff, whether or not its report owes anything. The
-operator's standing approval of the handoff releases the recorded hold and the rules, except that
-a rule still holds an approved handoff that owes something. An approval given or withdrawn while
-the merge is read refuses that pass. The owner landing job asks the same before it completes a
-delivery somebody else merged or landed, and asks the decision and the recorded hold again right
-before a merge or fast-forward of its own. The land tool and owner auto-landing ask all three
-before they send a merge, for every task the delivery run carried
-([review settings](../../config/11-review.md#holds-on-other-routes)).
+**An already merged delivery closes after verification.** The operator decided this on December 30, 2026.
+
+> I approved ORB-43704 and retried the landing but still failing. I think this is a pointless ceremony. if the PR is already merged, then the task should just close automatically. security tagged tasks are already excluded from auto merge. so merged PR indicates it was approved and landed.
+
+The owner verifies the delivered version, pull request and target branch. It closes the task whoever merged the pull request, even when a completion hold was recorded or a hold rule matched. An unanswered operator decision or a different merged version keeps the task open with a typed reason. A merge past a standing hold adds one history entry with the pull request number, merged head, merge commit and hold. The owner releases a leftover claim or handoff in the close write, with the merge as the reason. It files one follow-up for outstanding criteria, including post-deploy criteria, under an idempotent task-and-merge key before writing the close. A filing failure retries the same operation on the next pass.
+
+Every merge Orbit sends still meets its original hold, decision, review and check gates. The rule above applies once the owner has proved the merge. Historical deliveries identified only by branch or author keep their earlier settlement behavior.
 
 **What the linked route asks.** A link the operator makes themself, in their own name, names a
 head and is their approval of it, written before or after the merge. So it answers a matching
@@ -378,7 +369,7 @@ Shortest first. Each step works without the next.
 
 | # | Step | Removes | Changes |
 |---|---|---|---|
-| 1 | **A hand-built pull request is named once.** The session that hands the task over links the open pull request and the head it read, before the merge. The link has room for where the reading stands, a comment or a report on the task: named, not verified. The existing settlement of a linked delivery closes the task when that head has merged. The hold rules are decided on the linked diff. | 24 of the 30 listed tasks; four of the nine to ten writes for each hand-built task | Who links: today the operator only. A host setting, off by default, lets identified agent sessions link. The link records who and with what authority. Deciding the hold rules on the linked diff is new code. Until step 3 a match is ended by the operator's own link |
+| 1 | **A hand-built pull request is named once.** The session that hands the task over links the open pull request and the head it read, before the merge. The link has room for where the reading stands, a comment or a report on the task: named, not verified. The existing settlement of a linked delivery closes the task when that head has merged. The hold rules are decided on the linked diff. | 24 of the 30 listed tasks; four of the nine to ten writes for each hand-built task | Who links: today the operator only. A host setting, off by default, lets identified agent sessions link. The link records who and with what authority. Deciding the hold rules on the linked diff is new code. A verified merge is recorded with any standing hold it passed |
 | 2 | **What is not met no longer holds the close** ([§5](#5-what-is-not-met)). Orbit reads owed evidence itself, a person's act becomes a question, an unmet criterion becomes a follow-up, and a limit is judged after the close. | 2 of the 30; the hold on a criterion, recorded on 99 tasks in two weeks | [ORB-37981] as decided for `unmet`; the other kinds by what can end them |
 | 3 | **An approval names a head.** A held landing raises one decision request for the pull request and head, also for a hand-built one. The operator's answer is the approval. Orbit then merges and closes; if that head already merged, it closes. The operator's approval after the merge names the merged head and closes on the comparison. | 4 of the 30; the second act on every held task; the approval given in a chat | The approval becomes a record. A decision request for a landing exists today only for a handoff Orbit delivered |
 | 4 | **One comparison in every route.** Every route that closes a task with a pull request on record uses the comparisons of [§2](#2-the-facts-and-the-comparison) and the reasons of [§4](#4-when-a-fact-is-missing). | no further class of hand work | removes the parts of [§7](#7-what-can-go). A merged head that is not the approved one leaves the task open, also when the operator repaired and merged it himself: he approves the merged head, one act. A task whose run was told to stop at review closes on his approval, not on the publication ([§10](#10-choices-for-the-operator), choice 4) |
