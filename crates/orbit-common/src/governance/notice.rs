@@ -119,7 +119,7 @@ const POST_PARAMS: &[ParamSpec] = &[
     both(
         "linked_task",
         ParamType::String,
-        "Task ID; PR warns close on done; others unless `close_on_linked_done: false`.",
+        "Task ID; matching workspace PR warns close when done, archived or rejected.",
         CliArgKind::flag("link"),
         "Task the notice is about, usually its fix",
         Redaction::None,
