@@ -63,6 +63,21 @@ impl WorkspaceInitArgs {
 
         let init_result =
             self.execute_at_path(&cwd, &orbit_dir, &global_root, preset.clone(), env)?;
+        // First-run creation of the host scheduler store ensures `orbit doctor`
+        // can open the runtime right after `workspace init`, even before
+        // `orbit init` runs (matches `orbit init`).
+        let canonical_global_root = std::fs::canonicalize(&global_root).map_err(|error| {
+            OrbitError::Io(format!(
+                "canonicalize global Orbit root '{}': {error}",
+                global_root.display()
+            ))
+        })?;
+        orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root: &canonical_global_root,
+        }
+        .ensure()?;
         let preset = preset
             .map(|preset| apply_preset_definitions(env, &global_root, &init_result, preset))
             .transpose()?;

@@ -44,6 +44,157 @@ fn run(work: &Path, home: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn workspace_init_before_init_warns_creates_host_store_blocks_task_add_and_allows_init_prefix() {
+    let temp = tempdir().expect("fixture tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    crate::git_repo::init(&work);
+
+    let init = run(
+        &work,
+        &home,
+        &[
+            "workspace",
+            "init",
+            "--base-branch",
+            "agent-main",
+            "--ship-mode",
+            "local",
+            "--name",
+            "pre-init",
+        ],
+    );
+    assert!(init.status.success(), "workspace init: {init:?}");
+    let stdout = String::from_utf8_lossy(&init.stdout);
+    assert!(
+        stdout.contains("warning:")
+            && stdout.contains("[machine]")
+            && stdout.contains("routine seeding")
+            && stdout.contains("orbit init"),
+        "workspace init must visibly warn about absent identity and skipped routines: {stdout}"
+    );
+    assert!(
+        home.join(".orbit").join("orbit.db").is_file(),
+        "workspace init must ensure orbit.db exists for doctor"
+    );
+
+    let doctor = run(&work, &home, &["doctor", "--problems"]);
+    let doctor_out = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&doctor.stdout),
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    assert!(
+        !doctor_out.contains("orbit.db"),
+        "orbit doctor right after workspace init must not fail on missing orbit.db: {doctor_out}"
+    );
+
+    let refused_add = run(
+        &work,
+        &home,
+        &["task", "add", "--title", "first", "--complexity", "low"],
+    );
+    assert!(
+        !refused_add.status.success(),
+        "task add before orbit init must refuse: {refused_add:?}"
+    );
+    let add_stderr = String::from_utf8_lossy(&refused_add.stderr);
+    assert!(
+        add_stderr.contains("orbit init") && add_stderr.contains("ORB"),
+        "refusal explains why and points to orbit init: {add_stderr}"
+    );
+
+    let created = run(
+        &work,
+        &home,
+        &[
+            "init",
+            "--task-prefix",
+            "SEC",
+            "--machine-name",
+            "second",
+            "--non-interactive",
+        ],
+    );
+    assert!(
+        created.status.success(),
+        "orbit init --task-prefix SEC must succeed after refused task add: {created:?}"
+    );
+    let add = run(
+        &work,
+        &home,
+        &["task", "add", "--title", "first", "--complexity", "low"],
+    );
+    assert!(add.status.success(), "task add after init: {add:?}");
+    assert!(
+        String::from_utf8_lossy(&add.stdout).contains("SEC-"),
+        "ids mint under the chosen prefix: {add:?}"
+    );
+}
+
+#[test]
+fn workspace_init_json_warns_only_when_machine_identity_is_absent() {
+    let temp = tempdir().expect("fixture tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    crate::git_repo::init(&work);
+
+    let before = run(
+        &work,
+        &home,
+        &["workspace", "init", "--name", "json-warn", "--json"],
+    );
+    assert!(before.status.success(), "workspace init --json: {before:?}");
+    let before_json: serde_json::Value =
+        serde_json::from_slice(&before.stdout).expect("workspace init json");
+    let warnings = before_json["warnings"]
+        .as_array()
+        .expect("warnings array when identity is absent");
+    assert!(
+        warnings.iter().any(|warning| warning
+            .as_str()
+            .is_some_and(|text| text.contains("orbit init") && text.contains("routine seeding"))),
+        "missing warning in JSON: {before_json}"
+    );
+
+    let created = run(
+        &work,
+        &home,
+        &[
+            "init",
+            "--task-prefix",
+            "JW",
+            "--machine-name",
+            "box",
+            "--non-interactive",
+        ],
+    );
+    assert!(created.status.success(), "init: {created:?}");
+
+    let after = run(
+        &work,
+        &home,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "json-warn",
+            "--force",
+            "--json",
+        ],
+    );
+    assert!(after.status.success(), "workspace init --force: {after:?}");
+    let after_json: serde_json::Value =
+        serde_json::from_slice(&after.stdout).expect("workspace init json after init");
+    assert!(
+        after_json.get("warnings").is_none(),
+        "no missing-identity warning once initialized: {after_json}"
+    );
+}
+
+#[test]
 fn init_refuses_a_prefix_that_contradicts_minted_ids_and_writes_no_identity() {
     let temp = tempdir().expect("fixture tempdir");
     let home = temp.path().join("home");
@@ -53,12 +204,16 @@ fn init_refuses_a_prefix_that_contradicts_minted_ids_and_writes_no_identity() {
 
     let init = run(&work, &home, &["workspace", "init", "--name", "minted"]);
     assert!(init.status.success(), "workspace init: {init:?}");
-    let add = run(
-        &work,
-        &home,
-        &["task", "add", "--title", "first", "--complexity", "low"],
-    );
-    assert!(add.status.success(), "task add: {add:?}");
+    // Simulate a task store that already minted under the historical ORB
+    // default before this guard existed.
+    let registry_path = home.join(".orbit").join("tasks").join("index.sqlite");
+    let conn = rusqlite::Connection::open(&registry_path).expect("open task registry");
+    conn.execute(
+        "UPDATE allocator_state SET next_number = 1 WHERE authority = 'local'",
+        [],
+    )
+    .expect("seed minted allocator state");
+    drop(conn);
 
     let refused = run(
         &work,

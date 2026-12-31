@@ -98,6 +98,23 @@ fn prepare(
     let env = context.env();
     match verb {
         TaskVerb::Add => {
+            let binding = orbit_core::app::tool::exec(
+                context.core()?,
+                orbit_core::app::tool::Command::CliWorkspaceBinding,
+            )?
+            .into_cli_workspace_binding()?;
+            if matches!(
+                orbit_registry::inspect_machine_identity(&binding.global_root)?,
+                orbit_registry::MachineIdentityState::Absent
+            ) {
+                return Err(OrbitError::InvalidInput(
+                    "cannot add a task before machine identity is initialized: creating a task \
+                     without a [machine] identity would mint under the reserved 'ORB' default and \
+                     permanently lock out `orbit init --task-prefix <PREFIX>`. Run `orbit init` \
+                     first."
+                        .to_string(),
+                ));
+            }
             let mut options = Map::new();
             for (flag, option) in ADD_CLI_OPTIONS {
                 if let Some(value) = input.shift_remove(flag) {
