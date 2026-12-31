@@ -28,7 +28,9 @@ listed through `orbit.notice.post`, `orbit.notice.close`, `orbit.notice.list` an
 `orbit.notice.show` (CLI `orbit notice …`), advertised on MCP only with the opt-in
 `--toolset notice`. Open notices in scope are quoted into managed agents' activity briefs as
 untrusted data, shown on the dashboard and listed by `orbit attention`. Every notice expires;
-one with a linked task closes when that task is done unless `close_on_linked_done` is false.
+one with a linked task closes when that task is done unless `close_on_linked_done` is false. A
+workspace warn with pull-request evidence instead closes when its task is done, archived or
+rejected and the evidence matches the task's pull request, whatever `close_on_linked_done` says.
 Open notices are deduplicated by subject. A notice informs; it never grants authority, changes a
 task's mandate or holds dispatch in v1.
 

@@ -119,7 +119,7 @@ const POST_PARAMS: &[ParamSpec] = &[
     both(
         "linked_task",
         ParamType::String,
-        "Owner task ID; closes notice on done unless `close_on_linked_done: false`.",
+        "Task ID; PR warns close on done; others unless `close_on_linked_done: false`.",
         CliArgKind::flag("link"),
         "Task the notice is about, usually its fix",
         Redaction::None,
@@ -134,7 +134,7 @@ const POST_PARAMS: &[ParamSpec] = &[
         "keep_after_done",
         ParamType::Switch,
         CliArgKind::flag("keep-after-done"),
-        "Keep the notice in force after the linked task is done",
+        "Keep in force after the linked task is done, except matching PR warns",
         Redaction::None,
     ),
     mcp_only(

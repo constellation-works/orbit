@@ -35,8 +35,11 @@ Run these from the workspace the notice concerns.
    orbit notice close <notice-id> --reason "Build cache restored"
    ```
 
-A notice also ends when it expires, or when its linked task is done. Closed
-and expired notices stay listable for 30 days:
+A notice also ends when it expires, or when its linked task is done. A
+workspace `warn` with `pull_request` evidence is the exception: it ends once its
+task is done, archived or rejected and the evidence matches the task's pull
+request, even with `--keep-after-done`, unless it expires within two hours.
+Closed and expired notices stay listable for 30 days:
 
 ```bash
 orbit notice list --status all   # or closed, expired
@@ -51,8 +54,8 @@ orbit notice list --status all   # or closed, expired
 | `--body`, `--body-file` | Plain text, at most 4096 UTF-8 bytes, inline or read from a file. |
 | `--scope` | `workspace` (default) reaches the workspace you post from. `global` reaches every workspace whose readers can reach the same owner, not every independent owner. |
 | `--expires-in`, `--expires-at` | Hours from now, or an RFC 3339 instant at least five minutes ahead. Give one, not both. Defaults: 72 hours for a warn or incident, 12 for maintenance, 168 for info. A request over [your cap](#who-can-post-and-close) is refused. |
-| `--link <task-id>` | The task the notice is about, usually its fix. The task must belong to the same owner. The notice closes when the task is done, unless you pass `--keep-after-done`. |
-| `--evidence TYPE=VALUE` | A reference of type `task`, `run`, `friction`, `pull_request`, `decision`, `url` or `commit`. Repeatable. References are stored and shown, never followed. |
+| `--link <task-id>` | The task the notice is about, usually its fix. The task must belong to the same owner. The notice closes when the task is done, unless you pass `--keep-after-done`. A `warn` with matching `pull_request` evidence instead closes when the task is done, archived or rejected, even with `--keep-after-done`. |
+| `--evidence TYPE=VALUE` | A reference of type `task`, `run`, `friction`, `pull_request`, `decision`, `url` or `commit`. Repeatable. References are stored and shown, never fetched. A `pull_request` reference is compared with the linked task's recorded pull request. |
 | `--host` | Machine ID that a maintenance notice concerns. Repeatable. |
 | `--dedupe-key` | Names the subject: 1–128 characters of lowercase letters, digits, `.`, `_`, `:`, `/` and `-`. Defaults to `task:<linked_task>` when linked, else a slug of the kind and title. |
 
