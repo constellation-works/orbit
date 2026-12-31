@@ -184,13 +184,18 @@
 .ex-cum-tip { top: 4px; max-width: 100%; transform: none; }
 .ex-cum-tip .mx-tip-name, .ex-cum-tip .mx-tip-name > span { min-width: 0; overflow-wrap: anywhere; }
 .ex-cum-tip .mx-tip-n, .ex-cum-tip .mx-tip-value { flex-shrink: 0; white-space: nowrap; }
-.ex-cum-x { position: relative; height: 18px; margin-left: 58px; }
+/* A tick is only as wide as its longest word. Its date is one nowrap run
+   (.ex-cum-date), so a date-and-time label prints the date over its clock:
+   about 70px, not 112px, which keeps the first and last ticks apart on a
+   narrow card. The axis reserves two lines for that. */
+.ex-cum-x { position: relative; height: calc(2 * 1.4 * var(--text-xs)); margin-left: 58px; }
 .ex-cum-xtick {
-  position: absolute; transform: translateX(-50%);
-  color: var(--fg-mute); font: var(--text-xs) var(--font-mono); white-space: nowrap;
+  position: absolute; transform: translateX(-50%); width: min-content; text-align: center;
+  color: var(--fg-mute); font: var(--text-xs) var(--font-mono); line-height: 1.4;
 }
-.ex-cum-xtick:first-child { transform: none; }
-.ex-cum-xtick:last-child:not(:first-child) { transform: translateX(-100%); }
+.ex-cum-xtick:first-child { transform: none; text-align: left; }
+.ex-cum-xtick:last-child:not(:first-child) { transform: translateX(-100%); text-align: right; }
+.ex-cum-date { white-space: nowrap; }
 
 /* Crew mix. */
 .ex-crew-rows { display: flex; flex-direction: column; gap: var(--space-10); }
