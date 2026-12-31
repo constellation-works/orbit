@@ -21,6 +21,7 @@ import {
   statusPill,
   refusalText,
 } from './common.js';
+import { attentionSentence } from './attention-words.js';
 import { confirmActPress } from './act-press.js';
 import {
   actAnswerEffect,
@@ -931,6 +932,23 @@ function nextBlock(item, hasDecision, hooks) {
 /// The parts of an item's detail, for a view to place: `head` (severity, kind,
 /// age), `facts`, `reason` (null when the card holds it), `decision` (the live
 /// card, or null) and `next`.
+function attentionReasonText(item, hasDecision) {
+  if (isActItem(item)) {
+    if (hasDecision) return "";
+    return String(item.detail?.question || "").trim() || attentionSentence(item);
+  }
+  const raw = String((typeof item.reason_full === "string" && item.reason_full) || item.reason || "").trim();
+  if (!raw) return "";
+  if (item.kind === "decision_open" && item.detail?.gate === "agent_request") {
+    return `The agent writes: “${raw}”`;
+  }
+  if (item.kind === "decision_open" && item.detail?.gate === "plugin_request") {
+    const plugin = item.detail?.plugin;
+    return `${plugin ? `The ${plugin} plugin` : "The plugin"} writes: “${raw}”`;
+  }
+  return raw;
+}
+
 export function buildAttentionDetailParts(item, hooks) {
   const age = itemAgeText(item);
   const wsLabel = item.workspace?.name && item.workspace?.id && item.workspace.name !== item.workspace.id
@@ -956,7 +974,7 @@ export function buildAttentionDetailParts(item, hooks) {
     factRow("Host", hostLabel, { mono: true }),
     factRow("Workspace", wsLabel),
   ];
-  if (item.task) {
+  if (item.task && !isActItem(item)) {
     const taskNode = el("span", { class: "attention-task-summary" }, [
       statusPill(item.task.status),
       el("span", { text: item.task.title || "" }),
@@ -976,12 +994,14 @@ export function buildAttentionDetailParts(item, hooks) {
   }
 
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
-  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const reasonText = attentionReasonText(item, hasDecision);
   return {
     head,
     facts: el("dl", { class: "attention-facts" }, facts),
     // A card that says the exact finding under its Details needs no copy above it.
-    reason: decision?.querySelector(".decision-details") ? null : el("p", { class: "attention-reason", text: reasonText }),
+    reason: !reasonText || decision?.querySelector(".decision-details")
+      ? null
+      : el("p", { class: "attention-reason", text: reasonText }),
     decision,
     next: nextBlock(item, hasDecision, hooks),
   };
@@ -1032,10 +1052,10 @@ export function buildSecondaryAttentionDetail(item, primary, headline, hooks) {
 
   const hasDecision = Boolean(item.refs?.decision_id && typeof item.refs.decision_id === "string");
   const decision = hasDecision ? decisionCardSection(item, item.refs.decision_id, hooks) : null;
-  const reasonText = (typeof item.reason_full === "string" && item.reason_full) || item.reason || "";
+  const reasonText = attentionReasonText(item, hasDecision);
   const showReason = !decision?.querySelector(".decision-details")
-    && Boolean(reasonText.trim())
-    && reasonText.trim() !== String(headline || "").trim();
+    && Boolean(reasonText)
+    && reasonText !== String(headline || "").trim();
 
   return el("div", { class: "attention-other" }, [
     head,
