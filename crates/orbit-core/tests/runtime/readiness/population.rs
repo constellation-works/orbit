@@ -594,3 +594,78 @@ crate::scenario_table!(
     readiness_finished_drain_ceiling_scenarios,
     a_finished_drain_reports_its_submitted_ceiling,
 );
+
+/// A task named outside the backlog keeps the `not_backlog` reason and gains
+/// a detail naming its status and the next step: approval for a proposed
+/// task, nothing for a finished one (ORB-44565).
+fn readiness_names_status_and_next_step_for_tasks_outside_the_backlog() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("global");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let cases: [(TaskStatus, &str, &str); 8] = [
+        (TaskStatus::Proposed, "proposed", "--approve"),
+        (
+            TaskStatus::InProgress,
+            "in-progress",
+            "already being worked on",
+        ),
+        (TaskStatus::Review, "review", "awaits review or landing"),
+        (TaskStatus::Done, "done", "needs nothing"),
+        (TaskStatus::Blocked, "blocked", "paused"),
+        (TaskStatus::Archived, "archived", "needs nothing"),
+        (TaskStatus::Rejected, "rejected", "declined"),
+        (TaskStatus::Someday, "someday", "not yet actionable"),
+    ];
+    let mut ids = Vec::new();
+    for (status, _, _) in &cases {
+        // Archived cannot be set at creation; archive a backlog task instead.
+        let initial = if *status == TaskStatus::Archived {
+            TaskStatus::Backlog
+        } else {
+            *status
+        };
+        let id = add(
+            &runtime,
+            &format!("{status} task"),
+            initial,
+            None,
+            &[],
+            &["file:README.md"],
+        );
+        if *status == TaskStatus::Archived {
+            task::archive_task_as_operator(&runtime, &id, false).unwrap();
+        }
+        ids.push(id);
+    }
+    let report = readiness(&runtime, &ids).unwrap();
+    for ((_, status_name, fragment), id) in cases.iter().zip(&ids) {
+        let named = entry(&report, id);
+        assert_eq!(named["status"], *status_name, "{report}");
+        assert_eq!(named["eligible"], false, "{report}");
+        assert_eq!(named["reason"], "not_backlog", "{report}");
+        let detail = named["detail"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a {status_name} task must carry a detail: {named}"));
+        assert!(
+            detail.contains(status_name),
+            "detail for a {status_name} task must name its status: {detail}"
+        );
+        assert!(
+            detail.contains(fragment),
+            "detail for a {status_name} task must say its next step ({fragment}): {detail}"
+        );
+        if *status_name == "proposed" {
+            assert!(
+                detail.contains(&format!("orbit task update {id} --approve")),
+                "a proposed task's detail must name the approve command: {detail}"
+            );
+        }
+    }
+}
+
+crate::scenario_table!(
+    readiness_not_backlog_detail_scenarios,
+    readiness_names_status_and_next_step_for_tasks_outside_the_backlog,
+);

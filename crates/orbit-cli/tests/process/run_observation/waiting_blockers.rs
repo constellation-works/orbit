@@ -247,3 +247,115 @@ fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {
         );
     }
 }
+
+/// A task named outside the backlog is reported under its status with the
+/// next step that moves it on, never as waiting: a proposed task names the
+/// approve command, a finished one needs nothing, and in-progress, review
+/// and blocked tasks name their status (ORB-44565).
+#[test]
+fn readiness_names_status_and_next_step_for_tasks_outside_the_backlog() {
+    if !isolated_run_observation(
+        "run_observation::waiting_blockers::readiness_names_status_and_next_step_for_tasks_outside_the_backlog",
+    ) {
+        return;
+    }
+    let fixture = Fixture::terminal();
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        &fixture.work.join(".orbit"),
+    )
+    .unwrap();
+    fs::write(fixture.work.join("fixture.rs"), "fixture\n").unwrap();
+    let add = |title: &str, status: TaskStatus| {
+        // Archived cannot be set at creation; archive a backlog task instead.
+        let initial = if status == TaskStatus::Archived {
+            TaskStatus::Backlog
+        } else {
+            status
+        };
+        let id = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: title.into(),
+                description: "Outside-backlog readiness fixture".into(),
+                acceptance_criteria: vec!["Status is observable".into()],
+                plan: "Fixture plan".into(),
+                status: Some(initial),
+                task_type: Some(TaskType::Feature),
+                complexity: TaskComplexity::Medium,
+                context_files: vec!["file:fixture.rs".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        if status == TaskStatus::Archived {
+            task::archive_task_as_operator(&runtime, &id.to_string(), false).unwrap();
+        }
+        id
+    };
+    let cases: [(TaskStatus, &str); 7] = [
+        (TaskStatus::Proposed, "proposed"),
+        (TaskStatus::InProgress, "in-progress"),
+        (TaskStatus::Review, "review"),
+        (TaskStatus::Done, "done"),
+        (TaskStatus::Blocked, "blocked"),
+        (TaskStatus::Archived, "archived"),
+        (TaskStatus::Rejected, "rejected"),
+    ];
+    let mut ids: Vec<String> = Vec::new();
+    for (status, name) in &cases {
+        ids.push(add(&format!("{name} fixture"), *status).to_string());
+    }
+    // One explicit readiness read names every task outside the backlog.
+    let mut json_args: Vec<&str> = vec!["run", "readiness"];
+    json_args.extend(ids.iter().map(String::as_str));
+    json_args.push("--json");
+    let report = fixture.json(&json_args);
+    let mut text_args: Vec<&str> = vec!["run", "readiness"];
+    text_args.extend(ids.iter().map(String::as_str));
+    let output = fixture.orbit().args(&text_args).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    for ((_, name), id) in cases.iter().zip(&ids) {
+        let entry = report["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["task_id"] == id.as_str())
+            .unwrap_or_else(|| panic!("{id} missing from readiness JSON: {report}"));
+        assert_eq!(entry["status"], *name, "{report}");
+        assert_eq!(entry["reason"], "not_backlog", "{report}");
+        let detail = entry["detail"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{id} must carry a detail: {report}"));
+        assert!(
+            detail.contains(name),
+            "detail for a {name} task must name its status: {detail}"
+        );
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(&format!("{id}:")))
+            .unwrap_or_else(|| panic!("{id} missing from readiness text: {text}"));
+        assert!(
+            line.contains(&format!("{name} (not_backlog)")),
+            "text for a {name} task must name its status: {line}"
+        );
+        assert!(
+            !line.contains("waiting"),
+            "a {name} task outside the backlog must not be called waiting: {line}"
+        );
+        assert!(
+            line.contains(detail),
+            "text for a {name} task must show its detail inline: {line}"
+        );
+    }
+    let proposed_line = text
+        .lines()
+        .find(|line| line.starts_with(&format!("{}:", ids[0])))
+        .unwrap();
+    assert!(
+        proposed_line.contains(&format!("orbit task update {} --approve", ids[0])),
+        "a proposed task's line must name the approve command: {proposed_line}"
+    );
+}
