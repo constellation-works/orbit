@@ -40,6 +40,7 @@ impl Args for SearchCommand {
     fn augment_args(cmd: Command) -> Command {
         let cmd = augment_operation_args(cmd.next_display_order(Some(1)), SearchVerb::Query.spec())
             .subcommand_precedence_over_arg(true)
+            .arg_required_else_help(true)
             .mut_arg("query", |arg| arg.value_name("query"));
         SearchSubcommand::augment_subcommands(cmd)
     }
