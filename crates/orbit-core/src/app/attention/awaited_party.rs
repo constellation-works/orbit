@@ -113,17 +113,17 @@ fn rule(kind: AttentionKind) -> Rule {
         }),
         K::MergeSettlementRefused => ByDetail(|detail| {
             match serde_json::from_value::<MergeSettlementRefusalCode>(detail["code"].clone()) {
-                Ok(MergeSettlementRefusalCode::SettlementRefused)
-                    if detail[OPERATOR_ACT].is_null() =>
-                {
-                    Agent
-                }
+                Ok(
+                    MergeSettlementRefusalCode::SettlementRefused
+                    | MergeSettlementRefusalCode::OpenOperatorDecision,
+                ) if detail[OPERATOR_ACT].is_null() => Agent,
                 Ok(
                     MergeSettlementRefusalCode::SettlementRefused
                     | MergeSettlementRefusalCode::UnmetCriteriaHeld
                     | MergeSettlementRefusalCode::UnverifiedMergedHead
                     | MergeSettlementRefusalCode::NotApproved
-                    | MergeSettlementRefusalCode::ApprovalInsufficient,
+                    | MergeSettlementRefusalCode::ApprovalInsufficient
+                    | MergeSettlementRefusalCode::OpenOperatorDecision,
                 )
                 | Err(_) => Operator,
             }

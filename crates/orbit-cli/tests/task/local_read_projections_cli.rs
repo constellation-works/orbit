@@ -580,15 +580,17 @@ fn block_with_final_recovery(runtime: &Run, repo: &Path, id: &str, run_id: &str)
     assert_eq!(outcome, FinalRecoveryOutcome::Escalated { reason: None });
 }
 
-fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
+fn guidance_lines(id: &str, run_id: &str, at: &str, now: DateTime<Utc>) -> (String, String) {
+    use chrono::Datelike;
     let at = DateTime::parse_from_rfc3339(at)
         .unwrap()
         .with_timezone(&Utc);
-    // The fixture recorded the decision moments ago, so it is today (UTC).
-    let formatted = if at.date_naive() == Utc::now().date_naive() {
+    let formatted = if at.date_naive() == now.date_naive() {
         at.format("%H:%M").to_string()
-    } else {
+    } else if at.year() == now.year() {
         at.format("%m-%d %H:%M").to_string()
+    } else {
+        at.format("%Y-%m-%d %H:%M").to_string()
     };
     (
         format!(
@@ -678,6 +680,7 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
         );
     }
 
+    let before = Utc::now();
     let human = fixture
         .command(&["task", "show", &blocked])
         .env("NO_COLOR", "1")
@@ -686,18 +689,19 @@ fn task_show_prints_blocked_guidance_on_cli_and_tool() {
         .get_output()
         .stdout
         .clone();
+    let after = Utc::now();
     let human = String::from_utf8(human).unwrap();
-    let (next_line, recovery_line) = guidance_lines(
-        &blocked,
-        run_id,
-        cli["final_recovery"]["at"].as_str().unwrap(),
-    );
+    let raw_at = cli["final_recovery"]["at"].as_str().unwrap();
+    let (next_line, recovery_before) = guidance_lines(&blocked, run_id, raw_at, before);
+    let (_, recovery_after) = guidance_lines(&blocked, run_id, raw_at, after);
     assert!(
         human.lines().any(|line| line == next_line),
         "local show Next: line:\n{human}"
     );
     assert!(
-        human.lines().any(|line| line == recovery_line),
+        human
+            .lines()
+            .any(|line| line == recovery_before || line == recovery_after),
         "local show Final Recovery: line:\n{human}"
     );
 

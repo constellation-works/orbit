@@ -21,14 +21,18 @@ const READER_TOOLS: [&str; 9] = [
     "orbit_workspace_list",
 ];
 
-/// The operator role's default advertised surface (17 tools; the opt-in tools
+/// The operator role's default advertised surface (20 tools; the opt-in tools
 /// in `OPERATOR_OPT_IN_TOOLS` and the other opt-in toolsets are enabled via
-/// `--toolset` / `machine.mcp.toolsets`).
-const OPERATOR_DEFAULT_TOOLS: [&str; 17] = [
+/// `--toolset` / `machine.mcp.toolsets`). The notice list, show and close tools
+/// are the role's per-tool grants, not the notice toolset, so post stays opt-in.
+const OPERATOR_DEFAULT_TOOLS: [&str; 20] = [
     "orbit_attention",
     "orbit_command_exec",
     "orbit_decision",
     "orbit_friction",
+    "orbit_notice_close",
+    "orbit_notice_list",
+    "orbit_notice_show",
     "orbit_resident_control",
     "orbit_routine_control",
     "orbit_run",
@@ -566,6 +570,97 @@ fn all_workspace_attention_lists_a_global_notice_once() {
         .collect::<Vec<_>>();
     assert_eq!(global_items.len(), 1, "{attention}");
     assert_eq!(global_items[0]["severity"], "medium", "{attention}");
+}
+
+/// An operator-served session clears an outdated notice from its default
+/// surface with a reason, and the notice records the operator as its closer.
+#[test]
+fn an_operator_session_closes_a_notice_and_the_notice_records_the_closer() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::roles::an_operator_session_closes_a_notice_and_the_notice_records_the_closer",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let mut poster = workspace.serve_with_args(&["--operator", "--toolset", "notice"]);
+    let posted = poster.call_tool_ok(
+        "orbit_notice_post",
+        json!({"kind": "info", "title": "Outdated fixture notice"}),
+    );
+    let id = posted["notice"]["id"].clone();
+    drop(poster);
+
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let listed = operator.tools_list();
+    let names = tool_names(&listed);
+    for tool in [
+        "orbit_notice_close",
+        "orbit_notice_list",
+        "orbit_notice_show",
+    ] {
+        assert!(names.contains(&tool), "{tool} missing from {names:?}");
+    }
+    assert!(!names.contains(&"orbit_notice_post"), "{names:?}");
+
+    let listed = operator.call_tool_ok("orbit_notice_list", json!({}));
+    assert!(
+        listed["notices"]
+            .as_array()
+            .expect("notices")
+            .iter()
+            .any(|notice| notice["id"] == id),
+        "{listed}"
+    );
+
+    let reason = "Outdated fixture notice; the work it named is done";
+    let closed = operator.call_tool_ok("orbit_notice_close", json!({"id": id, "reason": reason}));
+    assert_eq!(closed["notice"]["status"], "closed", "{closed}");
+    assert_eq!(
+        closed["notice"]["closed"]["by"]["class"], "operator",
+        "{closed}"
+    );
+    assert_eq!(closed["notice"]["closed"]["reason"], reason, "{closed}");
+
+    let shown = operator.call_tool_ok("orbit_notice_show", json!({"id": id}));
+    let history = shown["history"].as_array().expect("operator history");
+    assert!(
+        history.iter().any(|entry| {
+            entry["action"] == "closed"
+                && entry["poster_class"] == "operator"
+                && entry["detail"]["reason"] == reason
+        }),
+        "{shown}"
+    );
+}
+
+/// A role grants the tool, never the authority: a session without operator
+/// capability is refused as an unidentified poster, and the notice stays open.
+#[test]
+fn a_session_without_operator_authority_cannot_close_an_operator_notice() {
+    if crate::isolated_test::run_in_child(
+        "mcp_roundtrip::roles::a_session_without_operator_authority_cannot_close_an_operator_notice",
+    ) {
+        return;
+    }
+    let workspace = McpWorkspace::init();
+    let mut poster = workspace.serve_with_args(&["--operator", "--toolset", "notice"]);
+    let posted = poster.call_tool_ok(
+        "orbit_notice_post",
+        json!({"kind": "info", "title": "Operator-only fixture notice"}),
+    );
+    let id = posted["notice"]["id"].clone();
+    drop(poster);
+
+    let mut agent = workspace.serve_with_args(&["--role", "operator"]);
+    agent.assert_tool_error(
+        "orbit_notice_close",
+        json!({"id": id, "reason": "No operator authority"}),
+        "notice_poster_unidentified",
+    );
+
+    let mut operator = workspace.serve_with_args(&["--operator"]);
+    let shown = operator.call_tool_ok("orbit_notice_show", json!({"id": id}));
+    assert_eq!(shown["notice"]["status"], "open", "{shown}");
 }
 
 #[test]

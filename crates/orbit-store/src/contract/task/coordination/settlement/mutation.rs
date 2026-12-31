@@ -114,6 +114,13 @@ pub enum ClaimMutation {
         handoff_id: String,
         candidate: orbit_types::workflow::handoff::HandoffCandidate,
     },
+    /// Constructed only after dashboard operator admission, never by a worker payload.
+    #[serde(skip_deserializing)]
+    ApproveHeldPullRequest {
+        handoff_id: String,
+        candidate: orbit_types::workflow::handoff::HandoffCandidate,
+        shown: Box<orbit_types::workflow::handoff::HeldPullRequest>,
+    },
     RevokeHandoff {
         handoff_id: String,
         reason: String,

@@ -16,7 +16,7 @@ use crate::app::run::active_cancellation_request;
 use crate::app::run::delivery_attention;
 use crate::app::run::delivery_attention_map;
 use crate::app::run::escalation_triage_eligibility_json;
-use crate::app::run::footprint_held_adopted_source;
+use crate::app::run::footprint_held_settlement_source;
 use crate::app::run::get_job_run_backend;
 use crate::app::run::handed_back_hold;
 use crate::app::run::held_refusal;
@@ -182,7 +182,7 @@ impl TaskRunReadPort for TaskPort<'_> {
             return Ok(None);
         };
         let footprint_adopted = publisher.filter(|id| *id != run_id).is_some_and(|pub_id| {
-            footprint_held_adopted_source(self.0.host(), &run)
+            footprint_held_settlement_source(self.0.host(), &run)
                 .ok()
                 .flatten()
                 .as_deref()

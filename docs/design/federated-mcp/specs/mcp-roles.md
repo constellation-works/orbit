@@ -60,9 +60,10 @@ Roles are defined in one place, `McpRole::toolsets`:
 their own allowlists, which still decide what a managed run may call. The
 `resident` toolset (every `orbit.resident.*` tool,
 including `orbit.resident.grant`, `show` and `list` from [ORB-21242] and
-`relay` and `control` from [ORB-21245]) is in `manager` and `resident`; `operator` serves `orbit.resident.control` alone
-([ORB-34191], `McpRole::tools`), so an operator-authorized session can pause,
-resume, stop or wake a mandate.
+`relay` and `control` from [ORB-21245]) is in `manager` and `resident`; `operator` serves `orbit.resident.control` and the notice `list`, `show` and
+`close` tools alone ([ORB-34191], [ORB-43891], `McpRole::tools`), so an
+operator-authorized session can pause, resume, stop or wake a mandate and clear
+an outdated notice.
 The `notice` toolset ([ORB-21211]) is in `manager`, `resident` and `agent`.
 The roles, not another add-on toolset, are how those surfaces are served.
 

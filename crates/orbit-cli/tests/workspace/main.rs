@@ -67,12 +67,9 @@ mod run_profiles;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod scratch_gc;
 /// The CLI's short UTC time form, so expected human text follows the clock.
-#[cfg_attr(
-    not(unix),
-    expect(
-        dead_code,
-        reason = "host_routing, the only short_utc_str caller, is Unix-only"
-    )
+#[expect(
+    dead_code,
+    reason = "short_utc_str is unused now that host_routing brackets clocks with short_utc_str_at"
 )]
 #[path = "../../src/output/common/timestamp.rs"]
 mod short_time;

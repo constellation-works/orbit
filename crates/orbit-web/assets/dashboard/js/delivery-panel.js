@@ -27,7 +27,7 @@ const REQUESTS = {
 
 function outcomeText(key, claim, body) {
   const result = body?.result || {};
-  if (key === "approve") return "Approved.";
+  if (key === "approve") return claim.held_pull_request ? "Approved. Orbit is merging this version." : "Approved.";
   if (key === "withdraw") return "Approval withdrawn.";
   if (key === "retry") {
     return result.attempt ? `Landing try ${result.attempt} started${result.run_id ? `, run ${result.run_id}` : ""}.` : "Landing started again.";

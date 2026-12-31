@@ -7,20 +7,15 @@ Contents:
 - [Approval and what it records](#approval-and-what-it-records)
 - [Council approval](#council-approval)
 
-An act is one Orbit tool call, one run of a workspace script, or one command
-line, that an option of a decision request carries. The operator approves the
-option once and Orbit makes its calls. Use one for an Orbit write you may not
-make, a script only the operator may let run, or a command line, instead of
-asking the operator to copy and run a command.
+Attach an act to ask the operator to approve an Orbit write you cannot make,
+a workspace script only the operator can let run, or a command line. Orbit
+binds the targets and previews the exact calls. The operator approves once
+for the option.
 
-When the denied tool and targets are known at first escalation (such as
-rejecting `pilot_already_landed` proposals with `orbit.task.update`, or
-requeuing/repiloting a task), attach concrete `acts` on the **first**
-`orbit.decision` action `raise`, rather than opening a plain question first
-and a second act request later.
-
-Orbit binds the targets a call routes by, previews the exact call, and
-preserves the human approval gate.
+Attach concrete `acts` on the **first** `orbit.decision` action `raise` when
+the denied tool and targets are known. This includes rejecting
+`pilot_already_landed` proposals with `orbit.task.update`, requeuing and
+repiloting.
 
 ## Raising
 
@@ -109,48 +104,48 @@ takes the highest tier among its options, with `unknown` ranking above
 It counts toward the per-workspace, per-filer and per-MCP-session caps, and needs
 an identified filer.
 
-A raise returns the open request only when the filer, the ordered act digests
-and the target bindings all match. Acts are compared answer by answer, in answer
-order; the question wording and `topic` are ignored.
+A raise reuses an open request when filer, ordered act digests and bindings
+match. Comparison follows option order and ignores the question and `topic`.
 
 The bindings record, at the raise:
 
 - For `orbit.task.update`, `orbit.task.repilot`, `orbit.task.reject`,
   `orbit.task.delete`, `orbit.task.artifact.put`, `orbit.task.review_reset`,
   `orbit.task.reconcile_review`, `orbit.task.requeue` and
-  `orbit.task.resume_delivery`: the target task, by a revision covering its
-  description and acceptance criteria and by its status, which Orbit compares
-  as well.
-- The target is the call's `id`, or `task_id` when `id` is absent; a call with
-  both `id` and `task_id` is refused. `orbit.task.block_triage`,
-  `orbit.workflow.land` and `orbit.workflow.refresh` take a task ID but record
-  no task binding.
-- For `orbit.config.set`, the setting's `key` and the value it replaces. Other
-  task IDs in the input, such as `dependencies` on `orbit.task.add`, are not
-  bound. With `task_id` on the raise, the match is limited to that holder.
-
-Without `task_id`, Orbit returns a current match before stale
-requests; a stale request with the same filer and ordered act digests
-stays open when Orbit reuses the current exact match.
+  `orbit.task.resume_delivery`: the task's status and a revision covering
+  its description and acceptance criteria.
+- Use either `id` or `task_id` to name a target. Calls with both are refused.
+  `orbit.task.block_triage`, `orbit.workflow.land` and
+  `orbit.workflow.refresh` record no task binding.
+- For `orbit.config.set`, the setting's `key` and old value. Other IDs, such as
+  `dependencies` on `orbit.task.add`, stay unbound.
 
 When the filer and act digests match an open request but its bindings have moved:
 
-- With `task_id` naming its holder, the new request replaces it on that holder,
-  only when every open agent-raised request there is a stale act request from
-  the same filer with the same ordered act digests.
-- Without `task_id`, Orbit supersedes stale requests on holders it filed
-  itself, archives each holder whose requests are all superseded or expired,
-  then checks admission for a new holder. Caps and the human-crew requirement
-  can refuse that holder after the stale requests were superseded. A stale
-  request on any other task stays open.
+- With `task_id`, matching stays on that holder. Replacement requires every
+  open agent request there to be a stale act request with matching filer and
+  ordered digests.
+- Without `task_id`, a current exact match leaves stale requests open. If no
+  exact match exists, Orbit supersedes only matching requests on auto-filed
+  holders. It archives holders with only superseded or expired requests
+  before applying the caps and human-crew requirement for the new holder.
 
-Otherwise, a supplied `task_id` holding a different open `agent_request` or
-`act_request` refuses the raise until answered. An open digest approval
-(`proposed_approval` or `review_approval`) there does not refuse it.
+On a supplied `task_id`, a different open `agent_request` or `act_request`
+blocks the raise until answered. `proposed_approval` and `review_approval`
+can coexist with it.
 
-Open act requests appear in `orbit attention` as `act_open` on every host,
-naming the request id and linking to `orbit decision show <id>`; they drop
-once answered.
+Find open act requests across hosts in `orbit attention` as `act_open`.
+Use `orbit decision show <id>` for a closed request's outcome.
+
+The owner's pass supersedes an open request when each act-bearing option
+has a call refused because its bound task changed to `done`, `archived` or
+`rejected` after the raise. An option that can still apply keeps it open.
+Unreadable targets, moves between open states, and transient refusals due
+to a busy host, held lock or running worker leave it open too.
+
+Read the task and status that caused withdrawal in `orbit decision show <id>`.
+The request leaves For you, Attention and the open decision list. Withdrawal
+runs no calls and records no answer.
 
 A `free_form` line matching a live host `[[acts.allow]]` entry settles at the
 raise with no press: the raise returns it `answered` by `act:allow`, with

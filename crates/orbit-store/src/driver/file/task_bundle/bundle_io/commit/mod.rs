@@ -55,8 +55,8 @@ pub(crate) use guard::{BundleWriteLedger, PendingWriteGuard, publish_envelope};
 #[cfg(test)]
 pub(crate) use guard::{drop_fault, finish_checkpoint};
 pub(crate) use read_view::{
-    apply_pending_read_view, check_envelope_pending_write, check_manifest_pending_write,
-    pending_committed_events_len, read_pending_events_prefix,
+    apply_pending_read_view, apply_pending_task_fields_view, check_envelope_pending_write,
+    check_manifest_pending_write, pending_committed_events_len, read_pending_events_prefix,
 };
 pub(crate) use record::{PENDING_WRITE_FILE_NAME, has_pending_write, validate_log_bound};
 pub(crate) use recovery::{

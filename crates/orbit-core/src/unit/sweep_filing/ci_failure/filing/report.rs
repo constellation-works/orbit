@@ -15,13 +15,14 @@ use super::{
 use crate::unit::sweep_filing::ci_failure::branch_observation::BranchRetention;
 use crate::unit::sweep_filing::ci_failure::cluster::FailureCluster;
 use crate::unit::sweep_filing::ci_failure::dependency_fold;
-use crate::unit::sweep_filing::ci_failure::dependency_fold::{
-    IncompleteWaiter, sibling_cluster_for,
-};
+use crate::unit::sweep_filing::ci_failure::dependency_fold::{HeldWaiter, sibling_cluster_for};
 use crate::unit::sweep_filing::ci_failure::evidence::{
     deferral_is_bounded, deferred_errors, filing_audit, pending_audit, retryable_pipeline_error,
 };
 use crate::unit::sweep_filing::ci_failure::fields::{text, value_string};
+
+const NO_DIAGNOSTIC_DETAIL: &str =
+    "investigated failures with no concrete diagnostic are listed in no_diagnostic";
 
 /// No cluster is complete enough to file.
 pub(super) fn empty_clusters_outcome(
@@ -33,6 +34,7 @@ pub(super) fn empty_clusters_outcome(
         audit,
         deferred,
         incomplete_waiters,
+        no_diagnostic_waiters,
         evidence_incomplete,
         inconclusive,
         infrastructure,
@@ -61,7 +63,12 @@ pub(super) fn empty_clusters_outcome(
                 .collect(),
         ));
     }
-    let folded = incomplete_waiter_folded_entries(&incomplete_waiters, &evidence_incomplete);
+    let folded = held_waiter_folded_entries(
+        &incomplete_waiters,
+        &evidence_incomplete,
+        &no_diagnostic_waiters,
+    )
+    .collect::<Vec<_>>();
     let outcome = if !deferred.is_empty() {
         OUTCOME_DEFERRED
     } else if retention.attributed.is_empty()
@@ -77,22 +84,16 @@ pub(super) fn empty_clusters_outcome(
     } else {
         OUTCOME_CURRENT_FAILURES
     };
-    let detail = if !infrastructure.is_empty() && deferred.is_empty() {
+    let detail = if !no_diagnostic.is_empty() {
+        if deferred.is_empty() {
+            NO_DIAGNOSTIC_DETAIL
+        } else {
+            "investigated failures with no concrete diagnostic are listed in no_diagnostic. \
+             Other failures with incomplete evidence are deferred to a later sweep"
+        }
+    } else if !infrastructure.is_empty() && deferred.is_empty() {
         "the current failures carry a declared infrastructure signature, so no task is \
          filed for them; nothing here is a CI pass"
-    } else if deferred.is_empty()
-        && !no_diagnostic.is_empty()
-        && infrastructure.is_empty()
-        && evidence_incomplete.is_empty()
-        && incomplete_waiters.is_empty()
-        && inconclusive.is_empty()
-        && retention.deferred_attribution.is_empty()
-        && retention.attributed.is_empty()
-        && excluded_branch_failures.is_empty()
-    {
-        "the current failure(s) were investigated with valid evidence binding, but selected \
-         evidence contains no concrete diagnostic, so no task is filed for them; nothing here \
-         is a CI pass"
     } else if deferred.is_empty()
         && evidence_incomplete.is_empty()
         && !incomplete_waiters.is_empty()
@@ -184,6 +185,7 @@ pub(super) fn current_failures_outcome(
         audit,
         deferred,
         incomplete_waiters,
+        no_diagnostic_waiters,
         evidence_incomplete,
         inconclusive,
         infrastructure,
@@ -279,9 +281,10 @@ pub(super) fn current_failures_outcome(
             })
         })
         .collect();
-    folded.extend(incomplete_waiter_folded_entries(
+    folded.extend(held_waiter_folded_entries(
         &incomplete_waiters,
         &evidence_incomplete,
+        &no_diagnostic_waiters,
     ));
     let mut final_audit = pending_audit(
         filing_audit(audit, &filed, &skipped_existing),
@@ -292,46 +295,63 @@ pub(super) fn current_failures_outcome(
     final_audit["deferred_attribution"] = json!(deferred_attribution);
     final_audit["folded_count"] = json!(folded.len());
     final_audit["folded"] = json!(folded);
+    let mut report = json!({
+        "outcome": OUTCOME_CURRENT_FAILURES,
+        "capability": capability,
+        "clusters": clusters.len(),
+        "filed_count": filed.len(),
+        "filed": filed,
+        "pilot_candidate_count": pilot_candidates.len(),
+        "pilot_candidates": pilot_candidates,
+        "skipped_existing": skipped_existing,
+        "withheld": withheld,
+        "folded_count": folded.len(),
+        "folded": folded,
+        "repair_assessments": repair_assessments,
+        "attributed": attributed,
+        "deferred_attribution": deferred_attribution,
+        "excluded_branch_failures": excluded_branch_failures,
+        "skipped_over_cap": skipped_over_cap,
+        "deferred_count": deferred.len(),
+        "deferred": deferred,
+        "evidence_incomplete": evidence_incomplete,
+        "inconclusive": inconclusive,
+        "infrastructure": infrastructure,
+        "no_diagnostic": no_diagnostic,
+        "already_repaired": already_repaired,
+        "pending_supersession": pending_supersession,
+        "max_tasks": max_tasks,
+        "audit": final_audit,
+    });
+    if filed.is_empty() && !no_diagnostic.is_empty() {
+        report["detail"] = json!(NO_DIAGNOSTIC_DETAIL);
+    }
     Ok(FilingOutcome {
-        report: json!({
-            "outcome": OUTCOME_CURRENT_FAILURES,
-            "capability": capability,
-            "clusters": clusters.len(),
-            "filed_count": filed.len(),
-            "filed": filed,
-            "pilot_candidate_count": pilot_candidates.len(),
-            "pilot_candidates": pilot_candidates,
-            "skipped_existing": skipped_existing,
-            "withheld": withheld,
-            "folded_count": folded.len(),
-            "folded": folded,
-            "repair_assessments": repair_assessments,
-            "attributed": attributed,
-            "deferred_attribution": deferred_attribution,
-            "excluded_branch_failures": excluded_branch_failures,
-            "skipped_over_cap": skipped_over_cap,
-            "deferred_count": deferred.len(),
-            "deferred": deferred,
-            "evidence_incomplete": evidence_incomplete,
-            "inconclusive": inconclusive,
-            "infrastructure": infrastructure,
-            "no_diagnostic": no_diagnostic,
-            "already_repaired": already_repaired,
-            "pending_supersession": pending_supersession,
-            "max_tasks": max_tasks,
-            "audit": final_audit,
-        }),
+        report,
         deferral: None,
     })
 }
 
-fn incomplete_waiter_folded_entries(
-    incomplete_waiters: &[IncompleteWaiter],
-    evidence_incomplete: &[Value],
-) -> Vec<Value> {
+fn held_waiter_folded_entries<'a>(
+    incomplete_waiters: &'a [HeldWaiter],
+    evidence_incomplete: &'a [Value],
+    no_diagnostic_waiters: &'a [HeldWaiter],
+) -> impl Iterator<Item = Value> + 'a {
     incomplete_waiters
         .iter()
-        .map(|item| {
+        .map(move |item| {
+            (
+                item,
+                "dependency_leaf_evidence_incomplete",
+                evidence_incomplete,
+            )
+        })
+        .chain(
+            no_diagnostic_waiters
+                .iter()
+                .map(|item| (item, "dependency_leaf_no_diagnostic", &[][..])),
+        )
+        .map(|(item, reason, owners)| {
             let waiter = &item.failure;
             let workflow = text(waiter.run.workflow.as_deref());
             let head_branch = text(waiter.run.head_branch.as_deref());
@@ -341,7 +361,7 @@ fn incomplete_waiter_folded_entries(
                 .and_then(|jobs| jobs.first())
                 .map(|job| text(job.name.as_deref()))
                 .unwrap_or_default();
-            let owner = evidence_incomplete.iter().find(|entry| {
+            let owner = owners.iter().find(|entry| {
                 value_string(entry, "workflow") == workflow
                     && value_string(entry, "head_branch") == head_branch
             });
@@ -355,7 +375,7 @@ fn incomplete_waiter_folded_entries(
                 .unwrap_or_default();
             json!({
                 "outcome": "folded",
-                "reason": "dependency_leaf_evidence_incomplete",
+                "reason": reason,
                 "match_kind": "dependency_fold",
                 "workflow": workflow,
                 "job": job,
@@ -363,11 +383,10 @@ fn incomplete_waiter_folded_entries(
                 "run_ids": waiter.run.run_id.present().into_iter().collect::<Vec<_>>(),
                 "run_urls": waiter.run.url.present().into_iter().collect::<Vec<_>>(),
                 "dependency_jobs": item.dependency_jobs,
-                "folded_into_jobs": item.leaf_jobs,
+                "folded_into_jobs": item.folded_into_jobs,
                 "folded_into_failure_keys": folded_into_failure_keys,
                 "task_id": covered_by_task_id,
                 "covered_by_task_id": covered_by_task_id,
             })
         })
-        .collect()
 }

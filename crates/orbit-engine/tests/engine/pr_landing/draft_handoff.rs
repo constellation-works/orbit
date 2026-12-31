@@ -87,6 +87,7 @@ fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftL
             automatic_repair_spent: spent,
             automatic_retries_spent: false,
             operator_approved: false,
+            approved_hold: None,
             owner_distributed_completion_done: false,
             earlier_recorded_pull_requests: Vec::new(),
             candidate: follower.handoffs().last().unwrap().candidate.clone(),

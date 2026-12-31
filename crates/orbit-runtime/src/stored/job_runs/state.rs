@@ -6,7 +6,8 @@ use orbit_common::process::identity::process_start_identity_token;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::{JobRunRepository, Tx};
 use orbit_types::workflow::{
-    AUTO_TASK_CHECKPOINT_VERSION, JobRunState, PipelineState, RunStateUpdate,
+    AUTO_TASK_CHECKPOINT_VERSION, JobRun, JobRunState, PipelineState, PrOpenGraphqlQuotaHold,
+    RunStateUpdate,
 };
 
 use super::JobRuns;
@@ -185,6 +186,37 @@ fn serialize(state: &PipelineState) -> Result<String, OrbitError> {
 fn parse(raw: &str) -> Result<PipelineState, OrbitError> {
     serde_json::from_str(raw)
         .map_err(|e| OrbitError::Store(format!("invalid pipeline_state_json: {e}")))
+}
+
+/// Record the quota hold in the same transaction that set the run to held.
+pub(super) fn write_pr_open_quota_hold(
+    runs: &JobRunRepository<'_, Tx<'_>>,
+    workspace_id: &str,
+    run: &JobRun,
+    hold: &PrOpenGraphqlQuotaHold,
+) -> Result<(), OrbitError> {
+    let mut state = match runs.get_pipeline_state_json(workspace_id, &run.run_id)? {
+        Some(raw) => {
+            refuse_unsupported_stored_checkpoint(&raw)?;
+            parse(&raw)?
+        }
+        None => PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap_or_else(|| serde_json::json!({})),
+        ),
+    };
+    state.pull_drain.pr_open_graphql_quota_hold = Some(hold.clone());
+    state
+        .checkpoint_write_supported()
+        .map_err(OrbitError::Store)?;
+    if !runs.put_pipeline_state_json(workspace_id, &run.run_id, &serialize(&state)?)? {
+        return Err(OrbitError::not_found(
+            NotFoundKind::JobRun,
+            run.run_id.clone(),
+        ));
+    }
+    Ok(())
 }
 
 /// [ORB-14587] Drop the resume-only maps of a run that just finished

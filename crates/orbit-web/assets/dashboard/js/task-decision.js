@@ -225,7 +225,7 @@ function deferredOptionsState(task, request, load, context) {
         ]),
       };
     }
-    return { node: closedDecisionNode(task, request.id, closedDecisionLine(load.request.state), context) };
+    return { node: closedDecisionNode(task, request.id, closedDecisionLine(load.request.state, load.request.superseded_reason), context) };
   }
   if (load.state === "loading") {
     return { node: el("div", { class: "decision-pending", role: "status", text: "Loading answers…" }) };

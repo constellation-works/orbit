@@ -178,6 +178,9 @@ fn ended_label(notice: &Notice) -> Option<String> {
                 orbit_types::record::NoticeCloseCause::LinkedTaskDone => {
                     Some("linked task done".to_string())
                 }
+                orbit_types::record::NoticeCloseCause::LinkedPullRequestTaskFinished => {
+                    Some("pull request task finished".to_string())
+                }
                 orbit_types::record::NoticeCloseCause::ResidentMandateEnded => {
                     Some("resident mandate ended".to_string())
                 }

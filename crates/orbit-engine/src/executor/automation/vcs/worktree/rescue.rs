@@ -30,8 +30,7 @@ use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::git::CANDIDATE_REF_PREFIX;
 use crate::executor::automation::vcs::git::{
-    git_output, git_output_with_env, git_run_bytes, git_success, with_scratch_index,
-    working_tree_snapshot,
+    git_output, git_run_bytes, git_success, with_scratch_index, working_tree_snapshot,
 };
 
 /// The store's directory under the owning checkout.
@@ -498,19 +497,9 @@ fn verify_patch(
 ) -> Result<(), OrbitError> {
     let file = file.to_string_lossy().into_owned();
     let tree = with_scratch_index(process_env, worktree, |scratch| {
-        git_output_with_env(
-            process_env,
-            worktree,
-            &["read-tree", &snapshot.head],
-            scratch,
-        )?;
-        git_output_with_env(
-            process_env,
-            worktree,
-            &["apply", "--cached", "--binary", &file],
-            scratch,
-        )?;
-        git_output_with_env(process_env, worktree, &["write-tree"], scratch)
+        scratch.git_index_output(&["read-tree", &snapshot.head], None)?;
+        scratch.git_index_output(&["apply", "--cached", "--binary", &file], None)?;
+        scratch.git_index_output(&["write-tree"], None)
     })?;
     if tree == snapshot.tree {
         Ok(())

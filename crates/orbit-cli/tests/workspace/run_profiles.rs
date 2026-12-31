@@ -345,9 +345,9 @@ fn accuracy_selects_a_cohort_and_rejects_invalid_selectors_without_mutation() {
         return;
     }
     let fixture = Fixture::new();
-    let since = (Utc::now() - chrono::Duration::hours(3))
-        .duration_trunc(chrono::Duration::minutes(1))
-        .unwrap();
+    let since = DateTime::parse_from_rfc3339("2020-03-04T05:06:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
     let selected_at = since + chrono::Duration::seconds(20);
     for (run, mode, at, cpu) in [
         (

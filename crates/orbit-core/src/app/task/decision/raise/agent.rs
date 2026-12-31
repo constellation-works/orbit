@@ -730,6 +730,21 @@ fn is_auto_act_request_holder(task: &Task) -> bool {
         && task.tags.iter().any(|tag| tag == ACT_REQUEST_DECISION_TAG)
 }
 
+pub(in crate::app::task::decision) fn can_archive_act_request_holder(
+    task: &Task,
+    requests: &[DecisionRequest],
+) -> bool {
+    !task.status.is_terminal()
+        && is_auto_act_request_holder(task)
+        && !requests.is_empty()
+        && requests.iter().all(|request| {
+            matches!(
+                request.state,
+                DecisionRequestState::Expired | DecisionRequestState::Superseded
+            )
+        })
+}
+
 /// Archive auto-filed `act-request` holder tasks whose requests have all ended
 /// without an applied answer (`Expired` or `Superseded`).
 pub(crate) fn archive_ended_act_request_holders<'a>(
@@ -764,14 +779,7 @@ fn archive_ended_act_request_holder(rt: &Stored, id: &str) -> Result<Option<Task
             let history = task::get_task_history(rt, id)?;
             let requests =
                 decision_requests_from_history(&holder, &history, None, chrono::Utc::now());
-            if requests.is_empty()
-                || !requests.iter().all(|request| {
-                    matches!(
-                        request.state,
-                        DecisionRequestState::Expired | DecisionRequestState::Superseded
-                    )
-                })
-            {
+            if !can_archive_act_request_holder(&holder, &requests) {
                 return Ok(());
             }
             archived = Some(rt.stores().task_records().update(

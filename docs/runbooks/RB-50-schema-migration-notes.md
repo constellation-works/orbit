@@ -60,7 +60,7 @@ The search database keeps its `state/semantic.db` filename, so existing backup a
 
 On the first writable open, Orbit keeps `chunks` and `corpus_fts`, and migrates older inline FTS tables, which held their own copy of the text. It creates `source_index_coverage` and the trigram `corpus_substring_fts` index; tasks without current coverage still use the bundle matcher until a reindex or task write covers them. It drops the obsolete `embeddings` table and its indexes, plus `id_allocations`. It runs `VACUUM` to reclaim disk space only when one of those two obsolete tables existed before the open. Read-only opens do not migrate.
 
-Task create, update and delete maintain chunks synchronously. `orbit doctor` reports `search-index` counts.
+Task create, update and delete refresh chunks after releasing task and admission locks; when indexing is busy or sidecars are unreadable, Orbit keeps the task change and marks it for pending repair so the next sweep or write retries. `orbit doctor` reports `search-index` counts.
 
 ### Before the first writable open
 

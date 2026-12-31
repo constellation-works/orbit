@@ -257,7 +257,8 @@ supersedes the request as before.
 ## 8. What this leaves alone
 
 - The `landing_follow_up` entry, its codes and its once-per-code-and-head rule.
-- The `review_delivery_stalled` item. A stop is listed there whether or not it has asked.
+- The `review_delivery_stalled` item. A stop that qualifies for that item is
+  listed independently of the request.
 - The repair act uses the existing `resume_delivery` route and its guards. It is offered for a
   conflict or failed checks with a repair left on the owner's own delivery run (held or succeeded),
   not a claimed follower's, and the task has an execution plan (§3). If that run succeeded, the

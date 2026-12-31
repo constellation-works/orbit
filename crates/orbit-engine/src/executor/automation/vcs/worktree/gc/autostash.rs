@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use super::state_file::{self, OBJECT_ID_LIMIT};
 use super::sweep::WorktreeGcReport;
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{git_output_bytes, git_output_with_env, git_success};
+use crate::executor::automation::vcs::git::{git_output_with_env, git_rev_parse_path, git_success};
 use crate::executor::automation::vcs::worktree::rescue::WorktreeGcRecovery;
 
 /// The action of a worktree kept because such edits are not proven saved.
@@ -29,36 +29,7 @@ const NO_LAZY_FETCH: [(&str, &str); 1] = [("GIT_NO_LAZY_FETCH", "1")];
 
 /// The Git directory of the worktree at `path`.
 pub(super) fn admin_dir(env: &dyn VcsEnvironment, path: &Path) -> Result<PathBuf, OrbitError> {
-    git_directory(env, path, "--absolute-git-dir")
-}
-
-/// The directory `git rev-parse <query>` names in `path`, byte for byte: a
-/// path need not be UTF-8 and may end in a space, and one taken as trimmed
-/// text can name a directory that is not there, which reads as holding
-/// nothing.
-pub(super) fn git_directory(
-    env: &dyn VcsEnvironment,
-    path: &Path,
-    query: &str,
-) -> Result<PathBuf, OrbitError> {
-    let mut printed = git_output_bytes(env, path, &["rev-parse", query])?;
-    if printed.last() == Some(&b'\n') {
-        printed.pop();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt;
-
-        Ok(PathBuf::from(std::ffi::OsString::from_vec(printed)))
-    }
-    #[cfg(not(unix))]
-    {
-        String::from_utf8(printed)
-            .map(PathBuf::from)
-            .map_err(|error| {
-                OrbitError::Execution(format!("git rev-parse {query} is not UTF-8: {error}"))
-            })
-    }
+    git_rev_parse_path(env, path, &["--absolute-git-dir"])
 }
 
 /// Whether `admin` holds the state file `name`. Anything but a plain absence

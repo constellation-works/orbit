@@ -25,8 +25,8 @@ optionally `body`, `scope` (`workspace`, the default, or `global`),
 `pull_request`, `decision`, `url` or `commit`), `hosts` (maintenance only), and
 `expires_in_hours` or `expires_at`.
 
-The notice closes when its linked task is
-done and is deduplicated by `dedupe_key`. It returns `{notice, outcome}`, and a
+Ordinary linked notices close when their task is `done` if `close_on_linked_done`
+is enabled. The post is deduplicated by `dedupe_key` and returns `{notice, outcome}`. A
 lost reply is safe to retry:
 
 - **created** when no open notice of the workspace holds the dedupe key. An
@@ -115,8 +115,23 @@ orchestrator- or agent-authored notice, and a managed agent (a resident cycle
 included) may close only its own task's notices. A notice that is already closed
 or expired comes back unchanged with `already_inactive: true`.
 
-A notice whose linked task reaches `done` closes itself. `orbit.notice.list`
-filters by `status` (`open` by default, `closed`, `expired` or `all`),
+An operator-authorized MCP session serves `orbit_notice_list`, `orbit_notice_show`
+and `orbit_notice_close` by default; `orbit_notice_post` stays in the `notice`
+toolset. The close is recorded with the operator as its closer, and `show`
+returns it in the history with that poster class.
+
+On the owner's next sweep, a workspace `warn` with `pull_request` evidence
+matching its linked task's current PR closes with cause
+`linked_pull_request_task_finished` when the task is `done`, `archived` or
+`rejected`. The close records the task and its state. This rule applies even
+when `close_on_linked_done` is false.
+
+Supply the linked task and typed PR evidence such as `#335`, `owner/repo#335`
+or the PR URL. A task link used as background can stay open with
+`close_on_linked_done: false` and no matching PR evidence. The PR rule leaves
+incidents and warnings within two hours of expiry alone.
+
+`orbit.notice.list` filters by `status` (`open` by default, `closed`, `expired` or `all`),
 `include_global`, `scope`, `kind`, `linked_task`, `author_class`, `host` and
 `limit` (1–200, default 50), and orders warn, incident, maintenance, info,
 newest first.

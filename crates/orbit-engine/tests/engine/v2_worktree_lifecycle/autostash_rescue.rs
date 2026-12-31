@@ -2,6 +2,9 @@
 //! only in a file under the worktree's Git directory, so collection must save
 //! them first or keep that directory. State files there are untrusted.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+
 use super::dirty_rescue::{expire_unreachable_objects, git_ok};
 use super::*;
 
@@ -43,7 +46,7 @@ impl Stopped {
             fs::read_to_string(path.join("notes.txt")).unwrap(),
             "committed\n"
         );
-        let admin = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"]));
+        let admin = worktree_admin_path(path);
         let autostash = admin.join(match backend {
             "--merge" => "rebase-merge/autostash",
             "--apply" => "rebase-apply/autostash",
@@ -93,6 +96,18 @@ impl Stopped {
     }
 }
 
+fn worktree_admin_path(path: &Path) -> PathBuf {
+    let output = crate::git_test_support::command()
+        .args(["rev-parse", "--absolute-git-dir"])
+        .current_dir(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    PathBuf::from(OsStr::from_bytes(
+        output.stdout.strip_suffix(b"\n").unwrap(),
+    ))
+}
+
 fn the_edits_put_aside_outlive_the_collected_worktree() {
     for backend in ["--merge", "--apply"] {
         let stopped = Stopped::new(backend);
@@ -125,6 +140,48 @@ fn the_edits_put_aside_outlive_the_collected_worktree() {
             "{backend}"
         );
     }
+}
+
+// Git on macOS rejects the non-UTF-8 directory at repository setup.
+#[cfg(target_os = "linux")]
+fn a_non_utf8_git_directory_allows_rebase_collection() {
+    let stopped = Stopped::new("--merge");
+    let repo = &stopped.fixture.repo;
+    let store = repo.with_file_name(OsStr::from_bytes(b"store-\xff"));
+    let moved = crate::git_test_support::command()
+        .args(["init", "--quiet", "--separate-git-dir"])
+        .arg(&store)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(moved.status.success(), "{moved:?}");
+
+    let checkout = &stopped.checkout.path;
+    let admin = worktree_admin_path(checkout);
+    assert!(admin.starts_with(&store), "{admin:?}");
+    let index = admin.join("index");
+    let original_index = fs::read(&index).unwrap();
+    fs::write(checkout.join("base.txt"), "working resolution\n").unwrap();
+
+    let dry = stopped.collect(false);
+    assert_eq!(dry.reports[0].action, "would_remove", "{dry:?}");
+    assert_eq!(fs::read(&index).unwrap(), original_index);
+
+    let result = stopped.collect(true);
+    let report = &result.reports[0];
+    assert_eq!(report.action, "removed", "{report:?}");
+    assert!(!checkout.exists());
+    let recovery = report.recovery.as_ref().unwrap();
+    assert_eq!(recovery.source, "rebase_ref");
+    let reference = &recovery.location;
+    assert_eq!(
+        git(repo, &["show", &format!("{reference}:base.txt")]),
+        "working resolution",
+    );
+    assert_eq!(
+        git(repo, &["show", &format!("{reference}^6:base.txt")]),
+        "branch version",
+    );
 }
 
 fn an_autostash_that_cannot_be_proven_saved_keeps_the_worktree() {
@@ -383,8 +440,6 @@ fn a_newline_in_a_checkout_path_is_preserved() {
 // macOS refuses a path that is not UTF-8.
 #[cfg(target_os = "linux")]
 fn a_non_utf8_checkout_path_is_preserved() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     use std::process::Command;
 
     let stopped = Stopped::new("merge");
@@ -401,17 +456,7 @@ fn a_non_utf8_checkout_path_is_preserved() {
         .status()
         .unwrap();
     assert!(added.success(), "{added}");
-    let admin_out = Command::new("git")
-        .args(["rev-parse", "--absolute-git-dir"])
-        .current_dir(&checkout)
-        .output()
-        .unwrap();
-    assert!(admin_out.status.success(), "{admin_out:?}");
-    let mut admin_bytes = admin_out.stdout;
-    while admin_bytes.last() == Some(&b'\n') {
-        admin_bytes.pop();
-    }
-    let admin = PathBuf::from(OsStr::from_bytes(&admin_bytes));
+    let admin = worktree_admin_path(&checkout);
     fs::copy(&stopped.autostash, admin.join("MERGE_AUTOSTASH")).unwrap();
 
     let prune_present = Command::new("git")
@@ -497,8 +542,6 @@ fn a_non_utf8_checkout_path_is_preserved() {
 /// Git names a separate Git directory in bytes: taken as trimmed text, or
 /// decoded lossily, it is a directory that is not there.
 fn a_separate_git_directory_is_read_under_its_own_name() {
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     use std::process::Command;
 
     let mut names: Vec<&[u8]> = vec![b"store "];
@@ -918,6 +961,11 @@ fn autostash_gc_contracts() {
             (
                 "the_edits_put_aside_outlive_the_collected_worktree",
                 the_edits_put_aside_outlive_the_collected_worktree,
+            ),
+            #[cfg(target_os = "linux")]
+            (
+                "a_non_utf8_git_directory_allows_rebase_collection",
+                a_non_utf8_git_directory_allows_rebase_collection,
             ),
             (
                 "an_autostash_that_cannot_be_proven_saved_keeps_the_worktree",

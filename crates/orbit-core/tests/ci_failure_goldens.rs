@@ -60,6 +60,9 @@ const ENTRY_NIX: &str = "crates/orbit-core/src/application/distributed/entry.rs"
 
 const SANDBOX_MSG: &str = "cannot find `git_sandbox` in `runtime`";
 
+const NO_DIAGNOSTIC_LOG: &str =
+    "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+
 fn orbit_dirs() -> (TempDir, PathBuf, PathBuf) {
     let root = TempDir::new().unwrap();
     let (g, ws) = (
@@ -2710,12 +2713,62 @@ fn no_diagnostic_evidence_input(runs: Vec<Value>, checkout: &str) -> Value {
 }
 
 #[test]
+fn ci_no_diagnostic_detail_survives_other_nonfiling_failures() {
+    if !isolated("ci_no_diagnostic_detail_survives_other_nonfiling_failures") {
+        return;
+    }
+    let (_root, rt, c) = operator_commits(
+        "[workflow]\nci_infrastructure_signatures = [\"infra-probe:\"]\n",
+        1,
+    );
+    let no_diagnostic = dispatch_no_diagnostic_run(
+        62_001,
+        72_001,
+        &c[0],
+        NO_DIAGNOSTIC_LOG,
+        "Windows compile",
+        "Compile probe",
+    );
+    let mut cancelled = failure("", 0, &c[0]);
+    cancelled["conclusion"] = json!("cancelled");
+    cancelled["failed_jobs"][0]["conclusion"] = json!("cancelled");
+    cancelled["failed_jobs"][0]["failed_steps"] = json!([]);
+    let infrastructure = failure("infra-probe: transient\n", 1, &c[0]);
+    let owner = add_titled(&rt, "Own the task branch");
+    let attributed = pr_for(&owner.id, "error: branch failure", 2, '3');
+    let excluded = pull_request("error: other branch failure", 3, "feature", &sha('4'));
+
+    for (category, sibling) in [
+        ("inconclusive", cancelled),
+        ("infrastructure", infrastructure),
+        ("attributed", attributed),
+        ("excluded_branch_failures", excluded),
+    ] {
+        let out = file_input(
+            &rt,
+            no_diagnostic_evidence_input(vec![no_diagnostic.clone(), sibling], &c[0]),
+        )
+        .expect("nonfiling failures must still produce a report");
+        assert_str(&out, "outcome", "current_failures");
+        assert_filed(&out, 0, category);
+        assert_len(&out, category, 1);
+        assert_len(&out, "no_diagnostic", 1);
+        let detail = out["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("no concrete diagnostic"),
+            "{category}: {detail}"
+        );
+        assert!(!detail.contains("no current"), "{category}: {detail}");
+    }
+}
+
+#[test]
 fn ci_no_diagnostic_lone_run_and_repeated_sweeps_do_not_fail_or_defer() {
     if !isolated("ci_no_diagnostic_lone_run_and_repeated_sweeps_do_not_fail_or_defer") {
         return;
     }
     let (_root, rt, c) = operator_fixture("");
-    let log = "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+    let log = NO_DIAGNOSTIC_LOG;
     let run_id = 52_655_970_698_u64;
     let job_id = 162_952_384_576_u64;
     let run = dispatch_no_diagnostic_run(
@@ -2861,13 +2914,11 @@ fn ci_no_diagnostic_mixed_snapshot_files_and_dedupes_eligible_failures() {
         return;
     }
     let (_root, rt, c) = operator_fixture("");
-    let no_diag_log =
-        "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
     let no_diag = dispatch_no_diagnostic_run(
         52_655_970_698,
         162_952_384_576,
         &c[0],
-        no_diag_log,
+        NO_DIAGNOSTIC_LOG,
         "Windows compile",
         "Compile probe",
     );
@@ -2924,6 +2975,12 @@ fn ci_no_diagnostic_mixed_snapshot_files_and_dedupes_eligible_failures() {
     assert_len(&second, "skipped_existing", 2);
     assert_len(&second, "no_diagnostic", 1);
     assert_eq!(second["audit"]["no_diagnostic"], 1, "{second}");
+    assert!(
+        second["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("no concrete diagnostic")),
+        "{second}"
+    );
     for e in arr(&second, "skipped_existing") {
         assert!(
             first_task_ids.contains(&e["task_id"].as_str().unwrap()),
@@ -2939,7 +2996,7 @@ fn ci_no_diagnostic_preserves_identity_completeness_and_region_protections() {
         return;
     }
     let (_root, rt, c) = operator_fixture("");
-    let log = "##[group]Run probe\n##[endgroup]\n✗\n##[error]Process completed with exit code 1.\n";
+    let log = NO_DIAGNOSTIC_LOG;
     let base = |run_id: u64, job_id: u64| {
         dispatch_no_diagnostic_run(
             run_id,

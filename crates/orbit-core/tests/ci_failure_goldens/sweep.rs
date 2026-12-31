@@ -27,10 +27,11 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::{
-    CI_FAILURE_KEY_TAG_PREFIX, CiFailureIdentity, CiFailureSource, TaskAddParams, TaskDecision,
-    add_task, add_titled, assert_filed, comments, evidence_input, failure, file, file_input,
-    file_one, filed_id, filed_key, get_task, history, isolated, operator_commits, patch_task,
-    record_landing, sandbox_at, set_status, sha, task_status, with_job,
+    CI_FAILURE_KEY_TAG_PREFIX, CiFailureIdentity, CiFailureSource, NO_DIAGNOSTIC_LOG,
+    TaskAddParams, TaskDecision, add_task, add_titled, assert_filed, comments, evidence_input,
+    failure, file, file_input, file_one, filed_id, filed_key, get_task, history, isolated,
+    operator_commits, patch_task, record_landing, sandbox_at, set_status, sha, task_status,
+    with_job,
 };
 
 /// Re-run the enclosing test, named `name`, in an isolated child and return
@@ -1315,6 +1316,124 @@ fn file_waiter_beside_shard(runtime: &Run, fixture: &Value) -> Value {
     let runs = fixture["runs"].as_array().unwrap().clone();
     let extra = json!({"retryable_errors": fixture["retryable_errors"].clone()});
     file_input(runtime, evidence_input(runs, extra)).expect("file CI")
+}
+
+fn bind_runner_command(job: &mut Value) {
+    let log = job["log_excerpt"].as_str().unwrap();
+    job["diagnostic_unit"] = json!({
+        "kind": "runner_command",
+        "complete": true,
+        "text": log,
+        "returned_bytes": log.len(),
+        "step_attribution": "unattributed",
+        "job_id": job["job_id"],
+        "step": job["failed_jobs"][0]["failed_steps"][0]["name"],
+    });
+}
+
+fn no_diagnostic_shard(runs: &mut [Value]) {
+    let shard = runs.iter_mut().find(|job| job["job_id"] == 9_300).unwrap();
+    shard["log_excerpt"] = json!(NO_DIAGNOSTIC_LOG);
+    bind_runner_command(shard);
+}
+
+#[test]
+fn dependency_waiters_fold_when_their_leaf_has_no_diagnostic() {
+    isolate!("dependency_waiters_fold_when_their_leaf_has_no_diagnostic");
+    let (_root, runtime, commits) = operator_commits("", 1);
+    for (chain, bound_waiter) in [(false, false), (false, true), (true, true)] {
+        let mut fixture = waiters_beside_shard(&commits[0], chain, true);
+        let runs = fixture["runs"].as_array_mut().unwrap();
+        no_diagnostic_shard(runs);
+        if bound_waiter {
+            for waiter in runs.iter_mut().filter(|job| job["job_id"] != 9_300) {
+                bind_runner_command(waiter);
+            }
+        }
+        let filed = file_waiter_beside_shard(&runtime, &fixture);
+        assert_fields!(
+            "no-diagnostic leaf", &filed,
+            "outcome" => "current_failures", "filed_count" => 0, "pilot_candidate_count" => 0,
+            "deferred_count" => 0, "no_diagnostic.0.job_id" => 9_300,
+            "audit.no_diagnostic" => 1, "folded_count" => 1 + usize::from(chain),
+        );
+        let folded = filed["folded"].as_array().unwrap();
+        for waiter in fixture["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|job| job["job_id"] != 9_300)
+        {
+            let job_name = &waiter["failed_jobs"][0]["name"];
+            let dependency = if waiter["job_id"] == 9_302 {
+                fixture["runs"][1]["failed_jobs"][0]["name"]
+                    .as_str()
+                    .unwrap()
+            } else {
+                "Test partition 9"
+            };
+            let entry = folded
+                .iter()
+                .find(|entry| entry["job"] == *job_name)
+                .unwrap();
+            assert_eq!(entry["dependency_jobs"], json!([dependency]), "{filed}");
+            assert_eq!(entry["folded_into_jobs"], json!([dependency]), "{filed}");
+            assert_eq!(entry["reason"], "dependency_leaf_no_diagnostic", "{filed}");
+            assert_eq!(entry["covered_by_task_id"], "", "{filed}");
+        }
+        expect_open_tasks("no-diagnostic leaf", &runtime, 0, &filed);
+    }
+}
+
+#[test]
+fn dependency_waiters_keep_actionable_evidence_beside_a_no_diagnostic_leaf() {
+    isolate!("dependency_waiters_keep_actionable_evidence_beside_a_no_diagnostic_leaf");
+    let (_root, runtime, commits) = operator_commits("", 1);
+    let mut fixture = waiters_beside_shard(&commits[0], false, true);
+    let runs = fixture["runs"].as_array_mut().unwrap();
+    no_diagnostic_shard(runs);
+    let mut own_failure = awaiting_job(
+        &commits[0],
+        9_302,
+        (9_300, "Test partition 9"),
+        "Own failure waiter",
+        "Await shard",
+    );
+    own_failure["log_excerpt"] = json!(format!(
+        "{}\n##[error]The waiter's local validation failed\n",
+        own_failure["log_excerpt"].as_str().unwrap(),
+    ));
+    bind_runner_command(&mut own_failure);
+    let waiter = &mut runs[1];
+    waiter["log_excerpt"] = json!(format!(
+        "{}\n{}\n",
+        waiter["log_excerpt"].as_str().unwrap(),
+        dependency_evidence(8_200, 9_303, "Concrete failure"),
+    ));
+    bind_runner_command(waiter);
+    runs.push(own_failure);
+    runs.push(with_job(
+        crafted_job_run(&commits[0], 9_303, "error: concrete sibling failure\n"),
+        "Concrete failure",
+    ));
+    let filed = file_waiter_beside_shard(&runtime, &fixture);
+    assert_fields!(
+        "actionable siblings", &filed,
+        "filed_count" => 3, "pilot_candidate_count" => 3, "deferred_count" => 0,
+        "no_diagnostic.0.job_id" => 9_300,
+    );
+    let candidates = filed["pilot_candidates"].as_array().unwrap();
+    for job in [
+        "Check / Clippy / Test",
+        "Own failure waiter",
+        "Concrete failure",
+    ] {
+        assert!(
+            candidates.iter().any(|candidate| candidate["job"] == job),
+            "{filed}"
+        );
+    }
+    expect_open_tasks("actionable siblings", &runtime, 3, &filed);
 }
 
 #[test]

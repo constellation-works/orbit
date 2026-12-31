@@ -64,6 +64,11 @@ needed: every crate below already depends on the ones it would call.
 | Dashboard banner and view | `crates/orbit-web` (`assets/dashboard/js/notices.js`, `css/notices.css`) |
 | Attention kind `notice_open` | `crates/orbit-core/src/app/attention/notice_source.rs` |
 
+The owner sweep also uses the shared revision-checked notice writer to record
+`linked_pull_request_task_finished` for workspace warnings whose PR evidence matches a finished
+linked task's delivery. The closure stores the task ID and state. See the
+[notice record](specs/notice-record.md#materializing-closure) for the conditions and evidence forms.
+
 The core service is one set of functions over a runtime handle. The tool handlers, the CLI, the
 dashboard, the brief builder and the attention adapter all call it, so they cannot disagree about
 which notices are open.

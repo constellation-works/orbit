@@ -1148,9 +1148,9 @@ function initPhoneNavigation() {
   const sheet = $("phone-more");
   const entries = $("phone-more-entries");
   const themeHome = document.querySelector(".phone-more-theme");
-  const themePicker = $("dashboard-theme");
-  const themeMarker = document.createComment("Theme picker position");
-  themePicker.before(themeMarker);
+  const themeToggle = $("dashboard-theme");
+  const themeMarker = document.createComment("Theme toggle position");
+  themeToggle.before(themeMarker);
   const more = $("phone-more-open");
   const popover = $("rail-views-popover");
   const popoverTitle = $("rail-views-popover-title");
@@ -1280,10 +1280,10 @@ function initPhoneNavigation() {
       if (scopeInHeader) scope.append(node);
       else marker.after(node);
     }
-    // The sheet owns the theme choice on phones: three 44px targets would
-    // leave the header's host and workspace names too narrow to read.
-    if (phone.matches) themeHome.append(themePicker);
-    else themeMarker.after(themePicker);
+    // The sheet owns the theme toggle on phones, so the header's width goes to
+    // the host and workspace names.
+    if (phone.matches) themeHome.append(themeToggle);
+    else themeMarker.after(themeToggle);
     for (const { node, target, marker } of navPlacements) {
       if (phone.matches) {
         if (target === bar) more.before(node);

@@ -4,6 +4,8 @@
 //! blocks the run's in-progress task for a human, whose resume re-admits it.
 //! Expiry acts once and leaves tasks admitted under an unrelated run alone.
 
+mod search_recovery;
+
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
@@ -262,12 +264,7 @@ impl Fixture {
 
     fn hold_run(&self, run_id: &str, held_since: Option<DateTime<Utc>>) {
         let run = self.jobs.get_job_run(run_id).unwrap().unwrap();
-        // Its worker has exited, as a finished run's has.
-        let mut worker = Command::new("true").spawn().unwrap();
-        worker.wait().unwrap();
-        self.jobs
-            .mark_job_run_running(&run.run_id, Utc::now(), worker.id())
-            .unwrap();
+        record_run_without_live_worker(&self.jobs, run_id);
 
         let mut state = self
             .jobs
@@ -404,11 +401,7 @@ impl Fixture {
             )
             .unwrap();
 
-        let mut worker = Command::new("true").spawn().unwrap();
-        worker.wait().unwrap();
-        self.jobs
-            .mark_job_run_running(&run.run_id, Utc::now(), worker.id())
-            .unwrap();
+        record_run_without_live_worker(&self.jobs, &run.run_id);
 
         let mut state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), input);
         state.record_step(
@@ -457,6 +450,23 @@ impl Fixture {
     fn status(&self, task: &str) -> TaskStatus {
         task::get_task(self.runtime.stored(), task).unwrap().status
     }
+}
+
+fn record_run_without_live_worker(jobs: &JobRuns, run_id: &str) {
+    jobs.store()
+        .write(|tx| {
+            let runs = tx.job_run();
+            let mut run = runs.get(jobs.workspace_id(), run_id)?.unwrap();
+            // An absent owner is classified as stopped without probing a PID.
+            run.state = run
+                .state
+                .try_transition(orbit_types::workflow::RunEvent::Start)?;
+            run.started_at = Some(Utc::now());
+            run.pid = None;
+            run.pid_start_time = None;
+            runs.put(jobs.workspace_id(), &run, None)
+        })
+        .unwrap();
 }
 
 /// Keep `orbit_clock::clock_status` probes off the real host service
@@ -2120,6 +2130,57 @@ fn the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_befor
 }
 
 #[test]
+fn the_quota_clock_skips_a_source_retried_after_its_eligibility_checks() {
+    if run_isolated_test(
+        "forge_hold_resume::the_quota_clock_skips_a_source_retried_after_its_eligibility_checks",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now() - Duration::minutes(2);
+    let reset_at = held_at + Duration::minutes(1);
+    let (_, source) = fx.held_pr_open_quota_delivery(
+        Default::default(),
+        Some(PrOpenGraphqlQuotaHold {
+            reset_epoch_seconds: u64::try_from(reset_at.timestamp()).unwrap(),
+            held_at,
+            delivery_task_ids: Vec::new(),
+        }),
+        DeliveryRefusal::ForgeObservationUnavailable,
+    );
+
+    let (runtime, jobs, held_run) = (fx.runtime.clone(), fx.jobs.clone(), source.clone());
+    orbit_core::test_support::with_before_quota_resume_hook(
+        move |eligible_run| {
+            assert_eq!(eligible_run, held_run);
+            let manual = orbit_core::app::run::submit_resume_run(
+                &runtime,
+                &held_run,
+                Some("operator"),
+                None,
+            )
+            .expect("operator admits the first retry");
+            record_run_without_live_worker(&jobs, &manual.run_id);
+            jobs.finalize_job_run(&manual.run_id, JobRunState::Held, Utc::now(), None)
+                .unwrap();
+        },
+        || fx.tick_at(reset_at),
+    );
+
+    assert_eq!(fx.retries(&source), 1);
+    let retry = &fx.jobs.job_run_retries(&source, 1).unwrap()[0];
+    assert_eq!(
+        retry.state,
+        JobRunState::Held,
+        "only the manual retry was admitted"
+    );
+
+    orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+        .expect("an explicit retry can follow a terminal retry of the same source");
+    assert_eq!(fx.retries(&source), 2);
+}
+
+#[test]
 fn split_delivery_task_survives_two_quota_windows_and_respects_takeover() {
     if run_isolated_test(
         "forge_hold_resume::split_delivery_task_survives_two_quota_windows_and_respects_takeover",
@@ -2163,11 +2224,7 @@ fn split_delivery_task_survives_two_quota_windows_and_respects_takeover() {
         let child = fx.jobs.job_run_retries(&source, 1).unwrap()[0]
             .run_id
             .clone();
-        let mut worker = Command::new("true").spawn().unwrap();
-        worker.wait().unwrap();
-        fx.jobs
-            .mark_job_run_running(&child, Utc::now(), worker.id())
-            .unwrap();
+        record_run_without_live_worker(&fx.jobs, &child);
         let mut state = fx.jobs.read_run_state(&child).unwrap().unwrap();
         state.pull_drain.pr_open_graphql_quota_hold = Some(PrOpenGraphqlQuotaHold {
             reset_epoch_seconds: u64::try_from(second_reset.timestamp()).unwrap(),

@@ -13,7 +13,7 @@ use super::*;
 
 crate::scenario_table!(
     close_refusal,
-    settling_a_stopped_handoff_with_an_older_base_ci_report_answers_scope_missing,
+    settling_a_stopped_handoff_with_an_older_base_ci_report_creates_a_follow_up,
     closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_proof,
     closing_a_merged_handoff_with_nothing_owed_names_the_settlement_that_completes_it,
     closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_records_it,
@@ -25,7 +25,7 @@ crate::scenario_table!(
 );
 
 /// The workspace base is the handoff's landing branch, as a follower's is.
-pub(super) const LANDS_ON_BASE: &str =
+pub(crate) const LANDS_ON_BASE: &str =
     "[workflow]\nbase_branch = \"release-landing\"\ndistributed_completion = \"done\"\n";
 
 /// Phrases that send the operator to stop work.
@@ -117,24 +117,23 @@ fn merge_outside(fx: &Fixture, handoff: &Handoff, authority: Authority, number: 
 
 /// [`merge_outside`], with a commit nobody accepted on top of the candidate
 /// when `extra_commit` is set.
-pub(super) fn merge_outside_at(
+pub(crate) fn merge_outside_at(
     fx: &Fixture,
     handoff: &Handoff,
-    authority: Authority,
+    _authority: Authority,
     number: u64,
     extra_commit: bool,
 ) {
     fx.merge(number, &handoff.task, "alice", LANDING);
-    if !authority.stopped() {
+    let repo = fx.runtime.base().paths().repo_root.clone();
+    if !repo.join(".git").exists() {
         return;
     }
-    let mut head = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
+    let accepted = accepted_task_handoff(fx.runtime.stored(), &handoff.claim_id)
         .unwrap()
         .handoff
-        .candidate
-        .candidate
-        .commit;
-    let repo = fx.runtime.base().paths().repo_root.clone();
+        .candidate;
+    let mut head = accepted.candidate.commit;
     let remote = fx._root.path().join("remote.git");
     let origin = remote.to_str().unwrap();
     settlement_git(&repo, &["clone", "-q", "--bare", ".", origin]);
@@ -156,12 +155,13 @@ pub(super) fn merge_outside_at(
     update_ref(&remote, &format!("refs/heads/{LANDING}"), &merge);
     update_ref(&remote, &format!("refs/pull/{number}/head"), &head);
     let mut forge = fx.forge.0.lock().unwrap();
+    forge.recent[0].url = format!("https://github.com/{}/pull/{number}", accepted.repository);
     (forge.recent[0].head_sha, forge.recent[0].merge_commit) = (head, merge);
 }
 
 /// The base CI of a stopped handoff's merge is shown only once the merged head
 /// is verified as the accepted work.
-fn settling_a_stopped_handoff_with_an_older_base_ci_report_answers_scope_missing() {
+fn settling_a_stopped_handoff_with_an_older_base_ci_report_creates_a_follow_up() {
     for (number, extra_commit) in [(4980, false), (4981, true)] {
         let case = format!("extra commit: {extra_commit}");
         let fx = Fixture::with_config(LANDS_ON_BASE);
@@ -178,29 +178,28 @@ fn settling_a_stopped_handoff_with_an_older_base_ci_report_answers_scope_missing
         fx.forge.0.lock().unwrap().base_ci =
             vec![super::owed_evidence::base_ci_run("macOS", 52, "failure")];
 
-        let error = fx.settle_err(&handoff.task, &case);
-        let reads = fx.forge.0.lock().unwrap().base_ci_reads.len();
         if extra_commit {
-            assert!(error.contains("unverified_merged_head"), "{case}: {error}");
+            let error = fx.settle_err(&handoff.task, &case);
+            assert!(
+                error.contains("does not verify the accepted handoff"),
+                "{case}: {error}"
+            );
             has_none(&error, &["scope_missing", "recover-claim"], &case);
-            assert_eq!(reads, 0, "{case}");
+            review_handed_off(&fx, &handoff, &case);
         } else {
-            let recover = format!(
-                "orbit task recover-claim {} --phase handed_off --status done",
-                handoff.claim_id
+            fx.settle_one(&handoff.task);
+            fx.assert_done(&handoff.task, &case);
+            let history = task::get_task_history(fx.runtime.stored(), &handoff.task).unwrap();
+            assert!(
+                history
+                    .iter()
+                    .any(|entry| entry.event == "merged_delivery_follow_up")
             );
-            has_all(
-                &error,
-                &[
-                    "scope_missing",
-                    "macOS failure (run 52 attempt 1, push)",
-                    &recover,
-                ],
-                &case,
-            );
-            assert_eq!(reads, 1, "{case}");
         }
-        review_handed_off(&fx, &handoff, &case);
+        assert!(
+            fx.forge.0.lock().unwrap().base_ci_reads.is_empty(),
+            "{case}"
+        );
     }
 }
 
@@ -222,7 +221,6 @@ fn closing_a_merged_handoff_owing_a_criterion_names_the_hold_and_its_missing_pro
     has_none(&unmerged, &["--status done"], "stopped, not merged");
 
     merge_outside(&fx, &handoff, Authority::Stopped, 4970);
-    assert!(fx.settle_all().is_empty(), "the owed criterion holds");
 
     let case = "stopped, merged, criterion owed";
     let message = refused(&fx, task, Done, case);
@@ -437,18 +435,7 @@ fn closing_a_merged_handoff_owing_a_measurement_names_it_and_a_route_that_record
             fx.assert_done(task, &case);
         } else {
             has_all(&after_refusal, &["--status done"], &case);
-            let settle_err = fx.settle_err(task, &format!("{case}: remaining hold"));
-            has_none(&settle_err, &["post-deploy"], &case);
-            recover_claim_as_operator(
-                &fx.runtime,
-                &handoff.claim_id,
-                "handed_off",
-                Done,
-                "operator",
-                "accepted after measurement",
-                ("operator-recover", "close-refusal-after-measure"),
-            )
-            .expect("the named recovery succeeds");
+            assert_eq!(fx.settle_one(task).pr_number, number, "{case}");
             fx.assert_status(task, Done, &case);
         }
     }
@@ -941,7 +928,7 @@ fn closing_a_handoff_merged_at_an_unproven_head_never_offers_to_accept_the_short
     has_none(&message, &["--status done", "accept the shortfall"], case);
     has_none(&message, &["settle-merged"], case);
     let error = fx.settle_err(task, "settlement refuses that head");
-    has_all(&error, &["held for review"], case);
+    has_all(&error, &["does not verify the accepted handoff"], case);
     review_handed_off(&fx, &handoff, case);
 }
 

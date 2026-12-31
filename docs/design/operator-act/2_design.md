@@ -660,6 +660,20 @@ operator's terminal reaches the owning host as it does today.
 **How the session hears.** The raise returns the request id. The session reads the request's
 apply state when it next looks. Nothing wakes an interactive session.
 
+**Withdrawal when the task finishes.** After settling and landing deliveries, the workspace
+owner's regular pass checks open act requests. Every option that carries calls must have at least
+one call refused because its bound task changed to `done`, `archived` or `rejected` since the raise.
+For example, the task may already be complete or its delivery may have landed while a repair was
+pending. An option that can still apply keeps the request open. Unreadable targets, moves between
+open states, and temporary refusals such as a held lock leave the request open. A write still valid
+on the finished task, such as reconsidering a rejection, supplies no reason to withdraw.
+
+The owner commits the supersession and its reason under the holder's write lock, which also
+guards answers. An answer recorded first wins. When all requests on an auto-filed holder are
+superseded or expired, the same write archives it. The pass records no answer and runs no call.
+On the next read the request leaves For you, Attention and the default `orbit decision list`.
+`orbit decision show` reports the recorded reason, including the task and the status it reached.
+
 ## 8. What happens to the typed options Orbit has
 
 | Existing | Rule |

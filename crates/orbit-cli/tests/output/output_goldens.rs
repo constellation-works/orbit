@@ -115,7 +115,8 @@ const GOVERNED_TOOL_PLACEMENT: &[(&str, Placement)] = &[
     ("orbit.experiment.reweight", Placement::Advertised),
     ("orbit.experiment.start", Placement::Advertised),
     ("orbit.experiment.update", Placement::Advertised),
-    // Listed only by a server that enables the opt-in `notice` toolset.
+    // Listed by a server that enables the opt-in `notice` toolset, and by the
+    // operator role's own close grant (`McpRole::tools`).
     ("orbit.notice.close", Placement::Advertised),
     ("orbit.notice.post", Placement::Advertised),
     ("orbit.pipeline.cancel", Placement::Advertised),

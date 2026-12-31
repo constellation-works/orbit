@@ -38,6 +38,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
     if let Some(actor) = record_actor::read_actor(&value["actor"]) {
         let _ = write!(out, "\nrequester: {}", safe_str(&actor.to_string()));
     }
+    if let Some(reason) = value["superseded_reason"].as_str() {
+        let _ = write!(out, "\nwithdrawn because {}", safe_str(reason));
+    }
     for (index, answer) in value["answers"]
         .as_array()
         .into_iter()
