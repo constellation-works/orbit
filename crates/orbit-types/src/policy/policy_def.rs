@@ -17,7 +17,7 @@ pub const DEFAULT_POLICY_NAME: &str = "default";
 
 pub const UNRESTRICTED_FS_PROFILE: &str = "unrestricted";
 
-const STOCK_DOTENV_SIDECAR_ANNOTATION: &str = "orbit.stock-dotenv-sidecars";
+pub const STOCK_DOTENV_SIDECAR_ANNOTATION: &str = "orbit.stock-dotenv-sidecars";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyDef {
