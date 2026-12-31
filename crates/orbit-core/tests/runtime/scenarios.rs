@@ -226,15 +226,6 @@ impl Drop for RowHome {
     }
 }
 
-/// Opt in only when a fixture tests persisted/public outcomes rather than
-/// polling cadence. The real monotonic deadline and all process work remain.
-pub(super) fn with_prompt_pipeline_polls<T>(operation: impl FnOnce() -> T) -> T {
-    orbit_core::test_support::with_pipeline_poll_wait(
-        |duration| std::thread::sleep(duration.min(std::time::Duration::from_millis(10))),
-        operation,
-    )
-}
-
 /// Skip only the sampling delay for fixtures whose proc readings never change.
 /// The public forecast/admission path still reads those files, derives CPU
 /// unknown from zero tick deltas, and executes real reservation transitions.
