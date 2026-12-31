@@ -64,27 +64,39 @@
   most 20 candidate regression tasks, recording the rest in
   `pending_remedy_counts` (remedy ID, reason, cursor, recurring IDs and count).
 
-  The next run finishes unsettled counts first. A `count_settled` row stays
+  The next run finishes unsettled counts first. Every follow-up row records
+  `inspected_through`, including a `count_settled` row. That row stays
   uninspected unless the current bounds
-  `[L, min(L + 30 days, current_scan_time))` contain a link sharing its
-  nature, escape and layer, or an unclassified, absent or
-  `pending_classification` link.
+  `[L, min(L + 30 days, current_scan_time))` contain a classified link
+  sharing its nature, escape and layer strictly after `inspected_through`.
 
-  A nature, escape and layer link reopens the row for inspection, and
-  mechanism is matched during that inspection. An unclassified, absent or
-  `pending_classification` link in those bounds clears `count_settled` and
-  withholds any verdict.
+  It also reopens for a link the previous artifact listed in
+  `pending_classification` that this run classified to that triple. A link
+  at or before the cursor does not reopen it, including one already
+  inspected and rejected because the mechanism differed.
+
+  A link past the cursor reopens the row for that link only, and mechanism
+  is matched during the inspection. An actionable hold (still in
+  `pending_classification` or in this run's classification queue) clears
+  `count_settled`, holds the cursor strictly before that link, and
+  withholds any verdict. A terminal gap does not.
+
+  That gap is an in-bounds `unclassified` or `absent` link that aged out of
+  the 30-day classification window, was already evaluated as `unclassified`,
+  or will not be queued again. Record it in `terminal_classification_gaps`,
+  leave `verdict` null, and do not pin the cursor or keep the remedy in
+  `pending_remedy_counts`.
 
   Candidates are oldest regression `created_at` first, tie-broken by
-  regression task ID. `inspected_through` stays before an earlier in-bounds
-  link still pending classification. A link the previous artifact listed in
-  `pending_classification` is inspected once classified even when its key is
-  at or before the cursor, so it is not skipped. A partial count gets no
-  verdict.
+  regression task ID. A link the previous artifact listed in
+  `pending_classification` is inspected once classified to this triple even
+  when its key is at or before the cursor. A partial count gets no
+  verdict, and neither does a settled count that records a terminal gap.
 
-  A settled count is `observing` until 30 days after verified delivery, then
-  `effective` for zero recurrences, `partial` for fewer than at filing (kept),
-  or `ineffective` for the same or more in the first 30 days.
+  A settled count with no terminal gap is `observing` until 30 days after
+  verified delivery, then `effective` for zero recurrences, `partial` for
+  fewer than at filing (kept), or `ineffective` for the same or more in
+  the first 30 days.
 
   Ineffective guards compete for strengthening under the normal cap; ineffective
   instructions get deduplicated retirement proposals, at most 3 separately per
@@ -98,7 +110,8 @@
   schema-version-3 `escape-to-guard.json` (`pending_classification`,
   `pending_clustering`, `pending_remedy_counts`, cluster partial and
   read-settled flags, rungs, rejection reasons, classification counts, landing
-  dates, filing and post-landing counts, verdicts and retirement IDs).
+  dates, filing and post-landing counts, `inspected_through`, terminal
+  classification gaps, verdicts and retirement IDs).
 
   The version-1 and version-2 artifacts remain comparable (marking missing
   fields unavailable, never zero).
