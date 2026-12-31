@@ -341,6 +341,9 @@ fn distributed_claim_console_filtered_at(
             DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED,
         // `review` asks an operator to approve every handoff; `done` lands it.
         "distributed_completion": rt.stored().base().workflow_distributed_completion(),
+        "owner_delivery": task_id
+            .filter(|_| detail && !rows.iter().any(|row| row["current"] == true))
+            .and_then(|id| task::owner_approval::card(rt, id)),
         "claims": rows,
     }))
 }

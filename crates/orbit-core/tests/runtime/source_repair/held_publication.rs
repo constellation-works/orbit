@@ -37,7 +37,7 @@ fn held_completion_fixture_with_policy(code: DeliveryRefusal, timing: &str) -> F
     fixture
 }
 
-fn hold_completion(fixture: &mut Fixture, code: DeliveryRefusal) {
+pub(super) fn hold_completion(fixture: &mut Fixture, code: DeliveryRefusal) {
     fixture.source.state = JobRunState::Held;
     fixture
         .runtime

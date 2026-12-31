@@ -83,15 +83,11 @@ A held claimed leaf (an owner landing under
 (`delivery_completion_held`), not `failed`. The open claim prevents task approval with
 `--approve`.
 
-For a held follower pull request, the operator can choose
-**Approve and merge** in **Delivery** or **For you**. This answers only the
-shown hold on that head and base. Required checks, review, open decisions
-and every other match still apply, even within the same rule. A changed
-version needs a new approval. You can withdraw approval in **Delivery**
-until Orbit sends the merge request.
+For a held pull request from a follower or the owner's own single-task delivery authorized to finish, the operator can choose **Approve and merge** in **Delivery** or **For you**. This answers only the shown hold on that head and base; required checks, review, open decisions and every other match still apply, even within the same rule.
 
-After a manual merge, run `orbit task settle-merged <id>`. For a local candidate, or if that
-refuses, run:
+A changed version needs a new approval. You can withdraw approval in **Delivery** until Orbit sends the merge request. The owner sweep picks up approved owner deliveries across restarts and waits for confirmation if a merge reply is lost.
+
+After a manual merge, run `orbit task settle-merged <id>`. For a claimed local candidate, or if settlement refuses, run:
 
 ```bash
 orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>

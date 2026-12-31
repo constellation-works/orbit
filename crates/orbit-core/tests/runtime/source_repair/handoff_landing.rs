@@ -1,6 +1,9 @@
 //! Regression for the owner sign-off failure handoff that required requeue,
 //! a hand merge and a forced completion (the published handoff incident).
 
+#[path = "handoff_landing/owner_approval.rs"]
+mod owner_approval;
+
 use orbit_common::OrbitError;
 use orbit_core::app::task::{
     self, Command, DashboardAction, DashboardWrite, DecisionListProfile, DecisionListQuery,
@@ -71,6 +74,8 @@ impl Forge {
             merged_list_reads: 0,
             check_reads: 0,
             coverage: None,
+            lost_merge_reply: false,
+            sends: 0,
             merge_refusal: None,
             merge_commit: MERGE.into(),
             merges: 0,
@@ -110,6 +115,22 @@ impl Forge {
 }
 
 impl TaskPrForge for Forge {
+    fn pull_request_identity(
+        &self,
+        _: &Path,
+        _: u64,
+    ) -> Result<Option<orbit_core::runtime::task_pr_forge::PullRequestIdentity>, OrbitError> {
+        use orbit_core::runtime::task_pr_forge::PullRequestIdentity as Id;
+        Ok(self.state().pull.as_ref().map(|p| Id {
+            number: p.blockers.pull.number,
+            url: "https://github.com/owner/repository/pull/17".into(),
+            head_branch: p.blockers.pull.head_branch.clone(),
+            head_sha: p.blockers.head_sha.clone(),
+            base_branch: p.base_branch.clone(),
+            merged: false,
+        }))
+    }
+
     fn open_pull_requests(&self, _: &Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
         Ok(self
             .state()
@@ -209,6 +230,12 @@ impl TaskPrForge for Forge {
                 head, pull.blockers.head_sha,
                 "merge uses the receipt's exact candidate lease"
             );
+            drop(state);
+            let mut state = self.state();
+            state.sends += 1;
+            if state.lost_merge_reply {
+                return Err(OrbitError::Execution("lost merge reply".into()));
+            }
             if let Some(reason) = &state.merge_refusal {
                 return Ok(PullRequestMergeOutcome::Refused {
                     reason: reason.clone(),
@@ -242,6 +269,8 @@ struct ForgeState {
     merged_list_reads: usize,
     check_reads: usize,
     coverage: Option<(String, String)>,
+    lost_merge_reply: bool,
+    sends: usize,
     merge_refusal: Option<String>,
     /// The commit the next merge reports.
     merge_commit: String,

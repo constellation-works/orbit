@@ -211,6 +211,10 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
             post(distributed::retry_handoff_action),
         )
         .route(
+            "/distributed/owner/{id}/approval",
+            post(distributed::owner_approval),
+        )
+        .route(
             "/distributed/handoffs/{id}/approve",
             post(distributed::approve_handoff_action),
         )

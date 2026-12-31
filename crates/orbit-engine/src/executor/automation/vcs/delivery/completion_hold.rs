@@ -416,3 +416,17 @@ pub fn candidate_commit_completion_hold(
     let changed = candidate_commit_changed_paths(&checkout, base_commit, candidate_commit);
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
+
+/// Recheck every rule against a pinned owner publication after a dashboard approval.
+pub fn approved_candidate_hold(
+    env: &dyn VcsEnvironment,
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    workspace: &Path,
+    base: &str,
+    head: &str,
+    approved: &CompletionHold,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let changed = candidate_commit_changed_paths(&Checkout::local(env, workspace), base, head);
+    remaining_hold(rules, task, &changed, &approved.run_id, Some(approved))
+}

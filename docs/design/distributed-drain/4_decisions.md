@@ -895,6 +895,8 @@ On 2026-12-30 the operator was asked, “Should ‘Approve and merge’ on a hel
 
 On an accepted follower handoff, a dashboard operator can answer the displayed completion hold. Keep the workspace authorization unchanged. Record the operator, handoff, pull request, candidate, base, stopped attempt and hold together with the reservation for its successor. Replaying the request cannot reserve another attempt. Withdrawing the workspace authorization also invalidates this approval.
 
+An owner publication has no handoff or landing attempt; the same operator decision applies. Keep the original hold and existing completion authority. Record the operator's approval in the task journal with request ID, timestamp, workspace, owner machine, run, task, repository URL, pull request number, branch, head, target branch, base commit and exact hold. Only the owner sweep consumes it; withdrawal and write-ahead merge intent serialize under the task lock, pending approvals survive restart, and an unconfirmed send waits for merge readback.
+
 ### Consequences
 
 An older owner that cannot read the additional record still enforces the hold. The landing checks the approved head and base, open decisions, required checks, review and other rules. It never updates the approved branch. After a verified merge, normal task settlement applies. A pull request already merged elsewhere follows external settlement.
