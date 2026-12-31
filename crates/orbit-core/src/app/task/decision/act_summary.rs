@@ -53,18 +53,12 @@ pub(super) fn is_core_leave_it(answer: &DecisionAnswer) -> bool {
         && matches!(answer.consequence.trim(), "" | "Nothing changes.")
 }
 
-/// Clean full asker-written text without cutting it: line breaks become one
-/// space, double quotation marks of any form become single quotes, and hidden
-/// or text-reordering characters become U+FFFD like task titles.
+/// Clean full asker-written text without cutting it: every run of whitespace
+/// becomes one space, double quotation marks, look-alike quote marks and
+/// consecutive single quotes become one single quote, and hidden or
+/// text-reordering characters become U+FFFD like task titles.
 pub(super) fn clean_full_text(text: &str) -> String {
-    text.split(['\n', '\r', '\u{2028}', '\u{2029}'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .map(|ch| clean_char(ch, true))
-        .collect()
+    clean_text(text, true)
 }
 
 pub(super) fn call(rt: &Host, act: &DecisionAct, task: Option<&Task>, card: &Value) -> Value {
@@ -193,18 +187,113 @@ fn command_time_limit(seconds: u64) -> String {
 fn is_double_quote(ch: char) -> bool {
     matches!(
         ch,
-        '"' | '“' | '”' | '„' | '‟' | '«' | '»' | '＂' | '″' | '〝' | '〞' | '〟'
+        '"' | '“'
+            | '”'
+            | '„'
+            | '‟'
+            | '«'
+            | '»'
+            | '＂'
+            | '″'
+            | '‶'
+            | '‴'
+            | '‷'
+            | '⁗'
+            | '〝'
+            | '〞'
+            | '〟'
+            | '\u{00a8}'
+            | '\u{02ba}'
+            | '\u{02dd}'
+            | '\u{02ee}'
+            | '\u{02f5}'
+            | '\u{02f6}'
+            | '\u{05f4}'
+            | '\u{275d}'
+            | '\u{275e}'
+            | '\u{2760}'
+            | '\u{3003}'
+            | '\u{1f676}'..='\u{1f678}'
     )
 }
 
-fn clean_char(ch: char, replace_double_quotes: bool) -> char {
-    if replace_double_quotes && is_double_quote(ch) {
-        '\''
-    } else if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+fn is_single_quote_like(ch: char) -> bool {
+    matches!(
+        ch,
+        '\'' | '‘'
+            | '’'
+            | '‚'
+            | '‛'
+            | '`'
+            | '´'
+            | 'ʹ'
+            | 'ʻ'
+            | 'ʼ'
+            | 'ʽ'
+            | 'ʾ'
+            | 'ʿ'
+            | 'ˈ'
+            | 'ˊ'
+            | 'ˋ'
+            | '′'
+            | '‵'
+            | '׳'
+            | '❛'
+            | '❜'
+            | '＇'
+            | '‹'
+            | '›'
+    )
+}
+
+fn clean_char(ch: char) -> char {
+    if orbit_types::plugin::is_unsafe_terminal_char(ch) {
         '\u{fffd}'
     } else {
         ch
     }
+}
+
+fn clean_text(text: &str, replace_double_quotes: bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_space = true;
+    let mut prev_quote = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() || matches!(ch, '\u{2028}' | '\u{2029}') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+            prev_quote = false;
+            continue;
+        }
+        prev_space = false;
+        if replace_double_quotes && is_double_quote(ch) {
+            if !prev_quote {
+                out.push('\'');
+                prev_quote = true;
+            }
+            continue;
+        }
+        if replace_double_quotes && is_single_quote_like(ch) {
+            if prev_quote {
+                if out.ends_with(is_single_quote_like) {
+                    out.pop();
+                    out.push('\'');
+                }
+            } else {
+                out.push(ch);
+                prev_quote = true;
+            }
+            continue;
+        }
+        prev_quote = false;
+        out.push(clean_char(ch));
+    }
+    if out.ends_with(' ') {
+        out.pop();
+    }
+    out
 }
 
 fn short_line(text: &str) -> Option<String> {
@@ -218,12 +307,12 @@ fn short_quoted_line(text: &str) -> Option<String> {
 fn short_line_bounded(text: &str, max_chars: usize, replace_double_quotes: bool) -> Option<String> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let line = lines.next()?;
-    let mut chars = line.chars();
-    let mut summary: String = chars
-        .by_ref()
-        .take(max_chars)
-        .map(|ch| clean_char(ch, replace_double_quotes))
-        .collect();
+    let cleaned = clean_text(line, replace_double_quotes);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let mut chars = cleaned.chars();
+    let mut summary: String = chars.by_ref().take(max_chars).collect();
     if chars.next().is_some() || lines.next().is_some() {
         summary.push('…');
     }
