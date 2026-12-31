@@ -430,14 +430,22 @@ List a tag here, and no drain, CI sweep, resident or act council approves a prop
 
 ```toml
 [workflow]
-approval_hold_tags = ["security", "security-review"]
+approval_hold_tags = ["security", "security-review", "breaking-change"]
 ```
 
 | Key | Default | What it does |
 |---|---|---|
-| `workflow.approval_hold_tags` | `["security", "security-review"]` | Tags whose `proposed` tasks no `--approve-proposed` drain, CI sweep, resident or act council approves, however clean the pilot's assessment. `[]` holds no tag |
+| `workflow.approval_hold_tags` | `["security", "security-review", "breaking-change"]` | Tags whose `proposed` tasks no `--approve-proposed` drain, CI sweep, resident or act council approves, however clean the pilot's assessment. `[]` holds no tag |
 
-The shipped review jobs file their security findings with `security-review`, so the default holds both tags. To let a drain approve those findings, set `["security"]`. The weekly security review itself is no proposal: its task is created in the backlog and starts on its own.
+The shipped review jobs file their security findings with `security-review`, and breaking changes carry `breaking-change`, so the default holds all three tags. To let a drain approve `security-review` findings while keeping the other holds, set `["security", "breaking-change"]`. The weekly security review itself is no proposal: its task is created in the backlog and starts on its own.
+
+`workflow.approval_hold_tags` holds only `proposed` tasks. If a worker adds `breaking-change` during a run (after the proposal was already approved), the proposal hold never saw it. To keep that change in `review` before merge, add a [`[[completion.hold]]`](11-review.md#completionhold--keep-risky-completions-in-review) rule:
+
+```toml
+[[completion.hold]]
+name = "breaking-change"
+tags = ["breaking-change"]
+```
 
 Tags match trimmed and ignoring case. A blank entry is a config error.
 
@@ -469,7 +477,7 @@ Only an operator can remove a listed tag from a `proposed` task, with an operato
 
 The list decides who may approve work, so it is the operator's.
 
-- A workspace list replaces the global one whole. A workspace can add tags, and it can also drop `security` or `security-review`.
+- A workspace list replaces the global one whole. A workspace can add tags, and it can also drop `security`, `security-review` or `breaking-change`.
 - No resident and no act can set it. Use `orbit config set`, or edit `config.toml`.
 
 <a id="the-no-drain-task-tag"></a>

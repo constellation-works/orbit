@@ -235,8 +235,8 @@ including tasks filed after it starts. A task qualifies when it has
 its pilot reports no duplicate, already-landed, conflict, or warning finding.
 Tasks tagged `no-pilot`, `no-auto-approve`, or `no-drain` stay `proposed`, as do
 tasks with a tag listed in
-[`workflow.approval_hold_tags`](/reference/config/) (default `security` and
-`security-review`).
+[`workflow.approval_hold_tags`](/reference/config/) (default `security`,
+`security-review` and `breaking-change`).
 
 - Tasks tagged `no-auto-approve` or `no-drain`, or with a listed tag, stay
   `proposed` until a human approves them.

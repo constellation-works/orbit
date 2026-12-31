@@ -121,8 +121,9 @@ workspace can map its own tag to a review-only skip — see
 ## Approval-hold tags
 
 A tag listed in `workflow.approval_hold_tags` holds a `proposed` task for a
-person. By default the list is `security` and `security-review`: no drain,
-CI sweep, resident or act council approves a proposal carrying either tag,
+person. By default the list is `security`, `security-review` and
+`breaking-change`: no drain,
+CI sweep, resident or act council approves a proposal carrying any of them,
 however clean its assessment.
 
 A non-operator cannot remove an approval-hold tag from a `proposed` task.
