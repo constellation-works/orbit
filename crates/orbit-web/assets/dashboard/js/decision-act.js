@@ -1,23 +1,9 @@
-// Orbit dashboard act cards: a decision request whose options carry Orbit
-// calls. Orbit's own account of each call comes first, in the order the
-// operator-act design gives (§3.1): the call field by field, what the
-// registry declares about its tool, its targets as they read now, a preview,
-// and whether a dry run would admit it. The raiser's question, labels,
-// consequences and reasons come last, marked as the raiser's. Nothing is cut
-// or folded. A `script` act shows the script, its grant's state, the input
-// field by field and the rendered arguments; when its grant is missing,
-// stale or short it also shows the diff and the requested against the
-// granted capabilities, and the press reads "Grant and run". A `free_form`
-// act shows its line whole in a fixed-width face, then the host, the user,
-// the directory with its workspace, branch and head, the environment names,
-// the timeout and what it runs with (§4.2); Orbit adds no description of the
-// line. Each call also shows who approves it and why (the card's `approval`).
-// An act council, when one sat, follows the calls: its members by name, the
-// ballots cast and where it stands; its tally shows only when the request
-// carries one, and a ballot is never shown. After the press, each act's row says how its call ended, with a
-// script act's run and output and a line's exit code, the run linked.
-
-import { bindRunLink, copyWithFeedback, el, pinnedInfoHint } from './common.js';
+// Approval cards show Orbit's summary first. A complete preview can fold
+// exact calls, but a command, unfamiliar call, or current refusal stays open.
+// The detailed account keeps the stored inputs, digest and raiser's words.
+import {
+  bindRunLink, bindTaskLink, copyWithFeedback, el, formatDateTime, pinnedInfoHint, relativeTime, statusPill,
+} from './common.js';
 
 function answers(request) {
   return Array.isArray(request?.answers) ? request.answers : [];
@@ -49,7 +35,7 @@ export function isStaleDecisionRefusal(error) {
 }
 
 // One plain line describing why an answer to a closed request was refused.
-export function staleDecisionLine(error, requestState = "") {
+export function staleDecisionLine(error, requestState = "", supersededReason = "") {
   if (requestState === "answered" || /already answered/i.test(error?.message || "")) {
     return "This decision was already answered — nothing was applied.";
   }
@@ -57,16 +43,24 @@ export function staleDecisionLine(error, requestState = "") {
     return "This decision expired — nothing was applied.";
   }
   if (requestState === "superseded" || error?.code === "request_superseded") {
-    return "This decision was superseded — nothing was applied.";
+    const reason = typeof supersededReason === "string" ? supersededReason.trim() : "";
+    return reason
+      ? `This decision was withdrawn because ${reason} — nothing was applied.`
+      : "This decision was superseded — nothing was applied.";
   }
   return "This decision is no longer open — nothing was applied.";
 }
 
 // One plain line for a decision card whose request is no longer open.
-export function closedDecisionLine(state) {
+export function closedDecisionLine(state, supersededReason = "") {
   if (state === "answered") return "This decision was already answered.";
   if (state === "expired") return "This decision expired.";
-  if (state === "superseded") return "This decision was superseded.";
+  if (state === "superseded") {
+    const reason = typeof supersededReason === "string" ? supersededReason.trim() : "";
+    return reason
+      ? `This decision was withdrawn because ${reason}.`
+      : "This decision was superseded.";
+  }
   return "This decision is no longer open.";
 }
 
@@ -382,15 +376,17 @@ function fixedRow(label, value) {
   return fixed;
 }
 
-function freeFormFields(list, act, card) {
-  const line = fixedRow("Line", act.command || "");
-  line[1].classList.add("act-line");
-  list.append(...line);
+function freeFormFields(list, act, card, showLine) {
+  if (showLine) {
+    const line = fixedRow("Line", act.command || "");
+    line[1].classList.add("act-line");
+    list.append(...line);
+  }
   if (card) {
     list.append(...row("Host", card.host || "this host"));
     list.append(...row("User", card.user || "not known"));
   }
-  list.append(...fixedRow("Directory", act.cwd || ""));
+  list.append(...fixedRow("Directory", act.cwd || "not recorded"));
   if (card?.unavailable) {
     list.append(...refusedRow("Cannot run", `${card.unavailable.code}: ${card.unavailable.message}`));
   }
@@ -416,11 +412,11 @@ function freeFormFields(list, act, card) {
 
 // One call as Orbit reads it. An answered request's acts carry no card, so
 // they show the call alone.
-function callNode(act, position, count) {
+function callNode(act, position, count, commandAbove = null) {
   const card = act.card && typeof act.card === "object" ? act.card : null;
   const list = el("dl", { class: "act-call-fields" });
   if (isFreeForm(act)) {
-    freeFormFields(list, act, card);
+    freeFormFields(list, act, card, act !== commandAbove);
     list.append(...approvalRows(card));
     list.append(...row("Digest", act.digest || "", { mono: true }));
     return el("div", { class: "act-call" }, [
@@ -440,6 +436,9 @@ function callNode(act, position, count) {
   list.append(...row("Tool", act.tool || "", { mono: true }));
   if (card?.command) list.append(...row("Command", card.command, { mono: true }));
   list.append(...inputRow(act));
+  if (Array.isArray(act.bindings) && act.bindings.length) {
+    list.append(...row("Bindings", jsonText(act.bindings), { mono: true }));
+  }
   if (card) {
     const registry = card.registry || {};
     list.append(...row("Tool declares", registryLine(registry)));
@@ -477,12 +476,12 @@ function optionHead(index, acts) {
 }
 
 // Orbit's account of every option's calls.
-function accountNode(request) {
+function accountNode(request, commandAbove) {
   return el("div", { class: "act-account" }, answers(request).map((answer, index) => {
     const acts = actsOf(answer);
     return el("div", { class: "act-option" }, [
       optionHead(index, acts),
-      ...acts.map((act, position) => callNode(act, position + 1, acts.length)),
+      ...acts.map((act, position) => callNode(act, position + 1, acts.length, commandAbove)),
     ]);
   }));
 }
@@ -525,7 +524,7 @@ function councilNode(request) {
 
 // The raiser's own words, marked as theirs. A session's label is its claim.
 function raiserNode(request) {
-  const raiser = request.filer || request.actor?.label || "an unnamed raiser";
+  const raiser = actAsker(request);
   const list = el("dl", { class: "act-raiser-fields" });
   if (request.summary) list.append(...row("Question", request.summary));
   if (request.topic) list.append(...row("Topic", request.topic));
@@ -541,25 +540,203 @@ function raiserNode(request) {
   return el("div", { class: "act-raiser" }, [
     el("div", { class: "act-raiser-head" }, [
       el("span", { class: "act-raiser-title", text: "The raiser's words" }),
-      el("span", { class: "act-raiser-meta", text: `${raiser}, as claimed · Orbit did not write or check these` }),
+      el("span", { class: "act-raiser-meta" }, [
+        el("bdi", { text: raiser }), ", as claimed · Orbit did not write or check these",
+      ]),
     ]),
     list,
   ]);
 }
 
-// Orbit's account above the raiser's words: everything the press decides on.
-export function buildActAccount(request) {
-  const council = councilNode(request);
-  return el("div", { class: "act-card" }, [accountNode(request), ...(council ? [council] : []), raiserNode(request)]);
+function oneAct(request) {
+  const acts = answers(request).flatMap(actsOf);
+  return acts.length === 1 ? acts[0] : null;
 }
 
-// The press control's label: Orbit's words, never the raiser's label.
+function actEffect(act) {
+  if (act.summary?.effect) return act.summary.effect;
+  if (isFreeForm(act)) return "Orbit can’t say what this command does. Read the line.";
+  return act.card?.previewed === true && act.card.preview
+    ? act.card.preview : "Orbit can’t say what this call does. Read the exact call.";
+}
+
+export function actAnswerEffect(request, answer) {
+  const stored = answers(request).find((candidate) => String(candidate.id) === String(answer.id));
+  return actsOf(stored).map(actEffect).join(" ");
+}
+
+function actAsker(request) {
+  return request.act_asker || "an unnamed raiser";
+}
+
+function quotedWordsAttribution(asker) {
+  if (!asker || asker === "an unnamed raiser" || asker.startsWith("“")) {
+    return el("small", { text: "Quoted words are the asker’s, as claimed, not checked by Orbit" });
+  }
+  return el("small", {}, [
+    "Quoted words are ", el("bdi", { text: asker }), "’s, as claimed, not checked by Orbit",
+  ]);
+}
+
+function recordedOptions(request) {
+  const result = [];
+  for (const answer of answers(request)) {
+    if (!answer.recorded_as || typeof answer.recorded_as !== "object") continue;
+    const label = typeof answer.recorded_as.label === "string" ? answer.recorded_as.label : "";
+    const consequence = typeof answer.recorded_as.consequence === "string" ? answer.recorded_as.consequence : "";
+    if (!label && !consequence) continue;
+    result.push({ button: actAnswerLabel(request, answer), label, consequence });
+  }
+  return result;
+}
+
+function recordedRow(recorded, asker) {
+  return el("div", {}, row("Recorded as", el("div", { class: "act-summary-recorded" }, [
+    ...recorded.map((item) => el("div", { class: "act-recorded-line" }, [
+      el("span", { class: "act-recorded-button", text: `${item.button}: ` }),
+      item.label ? el("q", {}, [el("bdi", { text: item.label })]) : null,
+      item.label && item.consequence ? " " : null,
+      item.consequence ? el("q", {}, [el("bdi", { text: item.consequence })]) : null,
+    ])),
+    quotedWordsAttribution(asker),
+  ])));
+}
+
+function taskIdText(text) {
+  return text.split(/\b([A-Z][A-Z0-9]{0,19}-[0-9]+)\b/).map((part, index) =>
+    index % 2 ? el("span", { class: "act-task-id", text: part }) : part);
+}
+
+function summaryTask(task, linkTask) {
+  if (!task?.id) return null;
+  const link = el("a", { class: "act-summary-task-link", text: task.id });
+  return el("div", { class: "act-summary-task" }, [
+    el("div", {}, [linkTask ? linkTask(link, task.id) : bindTaskLink(link, task.id), task.status ? statusPill(task.status) : null]),
+    task.title ? el("bdi", {}, taskIdText(task.title)) : null,
+  ]);
+}
+
+function summaryRows(act, answer, asker, linkTask, { hideWhyAttribution = false, recorded = null } = {}) {
+  const list = el("dl", { class: "act-summary-rows" });
+  const append = (label, value) => list.append(el("div", {}, row(label, value)));
+  append("What happens", el("span", {}, taskIdText(actEffect(act))));
+  const target = summaryTask(act.summary?.task, linkTask);
+  if (target) append("Task", target);
+  const command = act.summary?.command;
+  if (command?.where) append("Where", command.where);
+  if (command?.time_limit) append("Time limit", command.time_limit);
+  append("Undo", answer.undo?.sentence || "Orbit can’t tell.");
+  const why = act.summary?.why;
+  const instructions = act.summary?.repair_instructions === true;
+  if (why || instructions) {
+    append("Why", el("div", { class: "act-summary-why" }, [
+      why ? el("q", {}, taskIdText(why)) : null,
+      why && !hideWhyAttribution ? quotedWordsAttribution(asker) : null,
+      instructions ? el("small", { text: "Includes repair instructions." }) : null,
+    ]));
+  }
+  if (recorded?.length) list.append(recordedRow(recorded, asker));
+  return list;
+}
+
+/// Orbit's summary and the exact account used by the dashboard decision views.
+export function buildActAccount(request, { linkTask } = {}) {
+  const asker = actAsker(request);
+  const single = oneAct(request);
+  const commandAbove = isFreeForm(single) ? single : null;
+  const entries = answers(request).filter((answer) => actsOf(answer).length);
+  const recorded = recordedOptions(request);
+  const question = single?.summary?.question
+    || (commandAbove ? "Run this command?" : entries.length > 1 ? "Which option should run?"
+      : single ? "Approve this call?" : "Approve these calls?");
+  const time = (value) => el("time", {
+    datetime: value,
+    title: formatDateTime(value),
+    text: relativeTime(value) || formatDateTime(value),
+  });
+  const open = !request.state || request.state === "open";
+  const meta = [
+    "Asked by ", el("bdi", { text: asker }), ", as claimed",
+    ...(request.raised_at ? [" · ", time(request.raised_at)] : []),
+    ...(open && request.expires_at ? [" · expires ", time(request.expires_at)] : []),
+  ];
+  const council = councilNode(request);
+  const exact = [accountNode(request, commandAbove), raiserNode(request)];
+  // An older owner, a current refusal, or a mixed option can leave part of the
+  // effect unaccounted for. Keep every call visible in those requests.
+  const foldable = entries.length > 0 && entries.every((answer) =>
+    !answerIsRefused(answer) && actsOf(answer).every((act) =>
+      act.kind === "orbit" && act.card?.complete === true && act.card.admission?.allowed === true));
+  const instructions = entries.some((answer) => actsOf(answer).some((act) => act.summary?.repair_instructions === true));
+  const account = foldable
+    ? buildActDetails(request, exact, instructions)
+    : el("div", { class: "act-exact-account" }, exact);
+  const inlineRecorded = Boolean(single) && recorded.length > 0;
+  return el("div", { class: "act-card" }, [
+    el("header", { class: "act-summary-head" }, [
+      el("h3", { text: question }), el("p", {}, meta),
+    ]),
+    commandAbove ? el("pre", { class: "act-summary-command mono", text: commandAbove.command || "" }) : null,
+    ...entries.map((answer) => {
+      const calls = actsOf(answer);
+      return el("div", { class: "act-summary-option" }, [
+        entries.length > 1 ? el("h4", { text: actAnswerLabel(request, answer) }) : null,
+        ...calls.flatMap((act, index) => [
+          calls.length > 1 ? el(entries.length > 1 ? "h5" : "h4", {
+            class: "act-summary-call-heading", text: "Call " + (index + 1),
+          }) : null,
+          summaryRows(act, answer, asker, linkTask, {
+            hideWhyAttribution: recorded.length > 0,
+            recorded: inlineRecorded ? recorded : null,
+          }),
+        ]),
+      ]);
+    }),
+    !inlineRecorded && recorded.length
+      ? el("dl", { class: "act-summary-rows" }, [recordedRow(recorded, asker)])
+      : null,
+    account,
+    council,
+  ]);
+}
+
+function buildActDetails(request, exact, instructions) {
+  const details = el("details", { class: "act-exact-account" }, [
+    el("summary", { text: instructions ? "Exact call and repair instructions" : "Exact call and instructions" }),
+    el("div", { class: "act-exact-details" }, exact),
+  ]);
+  const key = `act-account:${request.id}`;
+  details.open = openDetails.has(key);
+  details.addEventListener("toggle", () => {
+    if (details.open) openDetails.add(key);
+    else openDetails.delete(key);
+  });
+  return details;
+}
+
+// The press control's label comes from Orbit's summary or the call kind.
 export function actAnswerLabel(request, answer) {
-  const index = answers(request).findIndex((candidate) => candidate.id === answer.id);
+  const options = answers(request);
+  const index = options.findIndex((candidate) => String(candidate.id) === String(answer.id));
+  const selected = options[index];
+  const acts = actsOf(selected);
+  const single = oneAct(request);
+  if (single && acts.length) {
+    if (single.summary?.label) return single.summary.label;
+    if (isFreeForm(single)) return "Run command";
+  }
+  if (single && !acts.length && options.length === 2 && selected && !selected.option) {
+    return single.summary?.decline || (isFreeForm(single) ? "Don’t run" : "Don’t allow");
+  }
   const name = `option ${index + 1}`;
-  const acts = actsOf(answers(request)[index]);
   if (acts.some((act) => isScript(act) && act.card?.grant_and_run)) return `Grant and run ${name}`;
   return acts.length ? `Approve ${name}` : `Choose ${name}`;
+}
+
+export function confirmActAnswer(request, answer) {
+  const effect = actAnswerEffect(request, answer);
+  if (!effect || typeof window.confirm !== "function") return true;
+  return window.confirm(`${actAnswerLabel(request, answer)}?\n\n${effect}`);
 }
 
 const ROW_TEXT = {

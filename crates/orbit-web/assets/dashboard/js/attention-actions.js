@@ -23,6 +23,7 @@ import {
 } from './common.js';
 import { confirmActPress } from './act-press.js';
 import {
+  actAnswerEffect,
   actAnswerLabel,
   actOutcomeNotice,
   answerReadOnlyNote,
@@ -31,6 +32,7 @@ import {
   buildActRows,
   buildDecisionDetails,
   buildDecisionResumeHint,
+  confirmActAnswer,
   closedDecisionLine,
   effectiveRecommended,
   isStaleDecisionRefusal,
@@ -490,7 +492,7 @@ export async function submitDecisionAnswer(item, request, answerId, noteText, ho
         hooks.redrawDetail();
         return { applied: false, refused: true };
       }
-      const line = staleDecisionLine(error, reloaded?.state || "closed");
+      const line = staleDecisionLine(error, reloaded?.state || "closed", reloaded?.superseded_reason);
       decisionLoads.set(
         key,
         reloaded ? { state: "loaded", request: reloaded } : { state: "closed", message: line },
@@ -591,7 +593,7 @@ function decisionCardSection(item, decisionId, hooks) {
   if (!request) return section;
 
   if (request.state !== "open") {
-    section.appendChild(closedDecisionNode(item, closedDecisionLine(request.state), hooks));
+    section.appendChild(closedDecisionNode(item, closedDecisionLine(request.state, request.superseded_reason), hooks));
     const rows = buildActRows(request);
     if (rows && !outcome?.request) section.appendChild(rows);
     return section;
@@ -624,7 +626,9 @@ function decisionCardSection(item, decisionId, hooks) {
     }));
   }
   if (hasActs) {
-    card.appendChild(buildActAccount(request));
+    card.appendChild(buildActAccount(request, {
+      linkTask: (link, id) => bindItemNavLink(link, `#tasks?open=${encodeURIComponent(id)}`, item),
+    }));
   }
 
   const rawAnswers = Array.isArray(request.answers) ? request.answers : [];
@@ -677,7 +681,8 @@ function decisionCardSection(item, decisionId, hooks) {
   if (hasActs) {
     for (const answer of options) {
       const btn = el("button", {
-        class: "action decision-answer",
+        class: actAnswerEffect(request, answer)
+          ? "action decision-answer act-approval" : "action decision-answer",
         type: "button",
         text: decisionAnswering.has(key) ? "Applying…" : actAnswerLabel(request, answer),
         "aria-description": refusal
@@ -686,6 +691,7 @@ function decisionCardSection(item, decisionId, hooks) {
       });
       btn.disabled = disabled;
       btn.addEventListener("click", () => {
+        if (!confirmActAnswer(request, answer)) return;
         void submit(String(answer.id));
       });
       list.appendChild(btn);

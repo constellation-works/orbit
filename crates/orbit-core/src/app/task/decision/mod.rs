@@ -25,6 +25,7 @@
 
 mod act;
 mod act_preview;
+mod act_summary;
 mod admissibility;
 mod allow_check;
 mod allow_settle;

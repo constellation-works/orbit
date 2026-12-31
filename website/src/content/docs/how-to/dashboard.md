@@ -123,7 +123,7 @@ The open card says why the entry is here. Beside each answer stands what it does
 | A change that needs your approval | **Approve for landing**, or **Send it back…**. |
 | A merged task that is still open | **Close it as it is**, or **Send it back…**. After closing it, **Reopen it** takes the close back. |
 | Several proposals whose checks passed | Untick those you do not want and start the rest with one press. |
-| An agent that asks to act in your name | **Allow it…** or **Refuse**. **See exactly what would run** shows the whole call. |
+| An agent that asks to act in your name | Read **What happens** and **Recorded as** (the asker’s option words that get recorded for each button), then use the button named for the act. **Exact call and instructions** shows the complete call when it folds. Commands and calls Orbit cannot summarize stay visible. |
 | A host that must sign in | Run the command the card shows on that host, then **Check again**. |
 
 Other entries link to where they are settled. “Nothing needs you” appears only over a complete read. If a host or workspace could not be read whole, the gaps are named above the list with **Read it again**. After a failed read the page keeps the last entries, with nothing to press.

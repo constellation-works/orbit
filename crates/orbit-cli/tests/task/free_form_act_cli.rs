@@ -163,7 +163,19 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         .clone();
     let card = String::from_utf8(output).unwrap();
     let parts = [
+        "Run this command?".to_string(),
+        "Asked by codex, as claimed".to_string(),
         format!("line: {command}"),
+        "What happens: Orbit can’t say what this command does. Read the line.".to_string(),
+        "Where: audit-qa, as ".to_string(),
+        "Time limit: 15 min".to_string(),
+        "Undo: Orbit cannot say whether this can be undone.".to_string(),
+        "Why: “Settle the design from the host.”".to_string(),
+        "Recorded as:".to_string(),
+        "  Run command: “Run it” “It runs once.”".to_string(),
+        "  Don’t run: “Leave it” “Nothing runs.”".to_string(),
+        "  Quoted words are codex’s, as claimed, not checked by Orbit".to_string(),
+        "Exact call and instructions".to_string(),
         "host: audit-qa · user: ".to_string(),
         format!("directory: {}", cwd.display()),
         "read now: workspace ".to_string(),
@@ -171,7 +183,11 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
         "timeout: 900s".to_string(),
         "runs with: the `host` capability, for this one run".to_string(),
         "digest: sha256:v2:".to_string(),
-        "The raiser's words (raised by codex). Orbit did not write or check these:".to_string(),
+        concat!(
+            "The raiser's words (raised by codex, as claimed). ",
+            "Orbit did not write or check these:",
+        )
+        .to_string(),
         "label: Run it".to_string(),
         "reason for call 1: Settle the design from the host.".to_string(),
     ];
@@ -185,12 +201,8 @@ fn the_card_shows_the_line_whole_then_where_it_runs_then_the_raisers_words() {
     // Orbit describes none of the line, and a first approval says nothing
     // of earlier ones.
     let heading = card.find("The raiser's words").unwrap();
-    for words in [
-        "preview:",
-        "dry run:",
-        "approved before",
-        "Settle the design",
-    ] {
+    assert_eq!(card.matches(&format!("line: {command}")).count(), 1);
+    for words in ["preview:", "dry run:", "approved before"] {
         assert!(!card[..heading].contains(words), "`{words}` in:\n{card}");
     }
 }
