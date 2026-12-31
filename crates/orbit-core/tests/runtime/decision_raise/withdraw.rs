@@ -595,10 +595,52 @@ fn the_owner_withdraws_delivery_links_and_guarded_verdicts_when_the_target_finis
     }
 }
 
+/// Task bundle reads on this thread, from the store's read counters.
+fn bundle_reads() -> u64 {
+    orbit_store::test_support::canonical_bundle_reads()
+        + orbit_store::test_support::lightweight_bundle_reads()
+        + orbit_store::test_support::listing_bundle_reads()
+}
+
+/// Bundle reads of one owner sweep that withdraws an open act whose target
+/// finished, beside `finished` other finished tasks.
+fn withdrawal_sweep_bundle_reads(finished: usize) -> u64 {
+    let fx = Fixture::new();
+    let target = fx.task("Delivery in review", "sol");
+    change_status(&fx, &target, TaskStatus::Review);
+    let (request, holder) = raise(&fx, &[vec![update(&target, "done")]]);
+    change_status(&fx, &target, TaskStatus::Done);
+    for index in 0..finished {
+        let other = fx.task(&format!("Finished {index}"), "sol");
+        change_status(&fx, &other, TaskStatus::Done);
+    }
+    let before = bundle_reads();
+    sweep(&fx, false);
+    let reads = bundle_reads() - before;
+    assert_eq!(
+        decision(&fx, DecisionVerb::Show, json!({"id": request}))["state"],
+        "superseded",
+        "{finished} finished tasks"
+    );
+    assert_eq!(status(&fx, &holder), TaskStatus::Archived);
+    reads
+}
+
+/// A finished task costs the owner's act withdrawal no bundle read: the sweep
+/// reads the same bundles with 40 finished tasks as with 3.
+fn an_owner_sweep_reads_no_more_bundles_for_finished_tasks_than_for_a_few() {
+    assert_eq!(
+        withdrawal_sweep_bundle_reads(40),
+        withdrawal_sweep_bundle_reads(3),
+        "withdrawal reads a finished task's bundle on every owner sweep"
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     the_owner_withdraws_completion_and_repair_when_the_target_finishes,
     the_owner_withdraws_delivery_links_and_guarded_verdicts_when_the_target_finishes,
     the_owner_keeps_requests_with_no_terminal_refusal_in_every_act_option,
     the_first_settlement_wins_when_the_owner_pass_and_an_answer_overlap,
+    an_owner_sweep_reads_no_more_bundles_for_finished_tasks_than_for_a_few,
 );
