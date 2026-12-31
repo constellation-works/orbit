@@ -57,14 +57,6 @@ const COMMAND_HELP_ALLOWLIST: &[(&str, &str)] = &[
         "The table shows each row's units, score and term counts; --json carries every rate per 100 units and the term definitions. Follow a row to its tasks with `orbit agent show --role <role> --crew <crew> --model <model> --effort <effort> --window <window>`, using the row's model and effort and this scorecard's window.",
     ),
     (
-        "orbit agent ci-failures",
-        "Classes: code (the failure cites a file the head changed, or the same head failed the same check again on a rerun), flaky (the same head later passed the same check), infrastructure (a declared infrastructure signature, the runner or network, a provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the whole failed set, or a base that fails the same check) and unknown.",
-    ),
-    (
-        "orbit codebase analytics",
-        "\"Touched\" means a task's declared footprint, not the landed diff. Regressions count against the paths their links record as sites, not the whole footprint. Follow a ranked path to its tasks with `orbit codebase show <path>`. Files absent from the checkout are marked; use --rollup dir for directory history.",
-    ),
-    (
         "orbit clock tick",
         "Evaluates due routines and auto-tasks on this host. Due routines dispatch normal runs; due auto-tasks mint tasks in-process. The OS clock invokes this pass. By default only noteworthy rows print; `--verbose` prints every row. `--dry-run` dispatches nothing, but it still persists checkout validation and opens the scheduler store. Pass the global `--workspace` to evaluate one workspace.",
     ),

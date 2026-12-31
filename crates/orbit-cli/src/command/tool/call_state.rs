@@ -8,26 +8,13 @@ use crate::output::common::table::{Cell, Column, Table};
 
 /// Read what this run's host recorded for the run's keyed calls.
 ///
-/// Every tool call made inside an agent's run carries a key of its own, and
-/// the host records it with the call before the call runs.
+/// With `--key`, it shows that one call (pending, completed, unsettled, or
+/// unresolved); without it, the run's newest keyed calls: key, tool, state,
+/// claim time, execution (`--json` also includes `input_digest`).
 ///
-/// When a call's answer is lost, its error names the key: pass it here to see
-/// what the host recorded (pending, completed with its status, unsettled
-/// while a step it began has no receipt, or unresolved) instead of calling
-/// again.
-///
-/// A claimed worker's call to its task's owner carries the key on to that
-/// owner; when the owner's reply was lost, the owner is asked too, and its
-/// answer follows the host's own.
-///
-/// Without `--key` this lists the run's newest keyed calls with their key,
-/// tool, state, claim time and execution id (`--json` also includes
-/// `input_digest`); more than one call like yours means it cannot be told
-/// which was yours.
-///
-/// A key the host holds no record of means the outcome is unknown: check the
-/// call's effect before repeating it. Works only inside a run, through the
-/// run's broker, and shows no other run's calls.
+/// No record for a key means that call's outcome is unknown: check its effect
+/// before repeating it. Details: the installed orbit skill reference
+/// `cli-command-help-details.md`, section `orbit tool call-state`.
 #[derive(Args)]
 pub struct ToolCallStateArgs {
     /// The key a lost answer named

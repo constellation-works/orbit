@@ -71,7 +71,8 @@ Classes: code (the failure cites a file the head changed, or the same head faile
 same check again on a rerun), flaky (the same head later passed the same check),
 infrastructure (a declared infrastructure signature, the runner or network, a
 provider-stopped job (cancelled or timed_out), a dependency-handoff step failure of the
-whole failed set, or a base that fails the same check) and unknown. --json carries each
+whole failed set, or a base that fails the same check) and unknown (no cause established).
+--json carries each
 record's evidence and its audited class changes.
 
 A dependency-handoff step failure is `infrastructure` only when every failed check is
