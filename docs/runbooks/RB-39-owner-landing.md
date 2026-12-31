@@ -298,9 +298,9 @@ After the reservation, inspect the task history (`orbit task show <task> --field
 
 If the bounded retry also fails, a second `ci_check_rerun_send_failed` entry (`attempt: 2`) exhausts the reservation. Later polls send nothing further under that reservation.
 
-Landing holds for the same 60-second window, measured from that failure or from the claim, then stops on a later poll. The stop names the run, attempt, pull request, and head, with the last recorded error and its next step.
+Landing holds for the same 60-second observation window, measured from that failure or from the claim. If the workflow starts a new attempt during that window, Orbit observes it and settles without stopping or resending.
 
-If the outcome stays unknown, inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing.
+If the outcome stays unknown after 60 seconds, a later poll stops and reports the unknown outcome, naming the run, attempt, pull request, and head with the last recorded error. Inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing.
 
 - The complete failed set must contain only independently eligible roots and authenticated dependency-only waiters; a genuine candidate sibling keeps its repair route and vetoes the workflow-wide retry.
 - Unreadable or truncated jobs, steps, or logs, pending or unknown outcomes, foreign events or identities, policy/source/lease changes, and ambiguous dependencies hold explicitly.
