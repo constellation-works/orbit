@@ -83,6 +83,10 @@ pub(super) const ESCAPED_REGRESSIONS: &str = "escaped_regressions";
 /// Minimum fleet row-task observations before a tier supplies reference evidence.
 pub(super) const MIN_TIER_TASKS: usize = 30;
 
+/// Measured-attempt coverage at which the covered-cohort cost per landed
+/// task is reported, matching Agents Rank's `min_cost_coverage`.
+pub(super) const MIN_COST_COVERAGE: f64 = 0.80;
+
 pub(super) type Key = ModelEffortKey;
 
 /// One implemented task's expected count per scored term, as its row's
@@ -668,31 +672,42 @@ fn row_input<'a>(
         .count();
     let mut tiers: BTreeMap<&str, usize> = BTreeMap::new();
     let mut durations = Vec::new();
-    let mut run_ids = BTreeSet::new();
-    let mut missing_runs = false;
+    let mut covered_run_ids = BTreeSet::new();
     let mut runs_without_model = 0;
     // Cost coverage over the same counted attempts the cost calculation
     // walks, attempt by attempt rather than by distinct run: a run shared
-    // by two attempts covers both, and one attempt without a priced run
-    // suppresses the complete-cohort average below. Display only; it
-    // never enters tallies, denominators or scores. Cost and run time count
-    // managed tasks only, whatever the scope: an interactive session
-    // records neither, so its tasks would only read as missing runs.
+    // by two attempts covers both. Display only; it never enters tallies,
+    // denominators or scores. Cost and run time count managed tasks only,
+    // whatever the scope: an interactive session records neither, so its
+    // tasks would only read as missing runs.
+    //
+    // `cost_per_weighted_landed` is reported over the covered cohort when
+    // measured attempts reach `MIN_COST_COVERAGE` (0.80, matching Agents
+    // Rank's `min_cost_coverage`): the spend of fully covered tasks
+    // (landed or not, so rework by this row still counts) divided by the
+    // covered landed tasks among them. A task is covered when it has at
+    // least one counted attempt in this row and every such attempt has a
+    // priced run. Dividing covered spend by covered landed tasks keeps
+    // unmeasured landed tasks out of the denominator, so their missing
+    // spend cannot understate the average; below the threshold, or with
+    // no covered landed task, the cost stays null while `cost_coverage`
+    // still reports the attempt counts.
     let mut cost_attempts = 0usize;
     let mut cost_measured_attempts = 0usize;
     let mut cost_unpriced_attempts = 0usize;
     let mut cost_missing_run_attempts = 0usize;
-    let mut managed_landed = 0usize;
+    let mut covered_landed = 0usize;
     for &task in tasks {
         *tiers.entry(tier(task)).or_default() += 1;
         if task.execution != ExecutionMode::Managed {
             continue;
         }
-        managed_landed += usize::from(
-            tallies
-                .get("weighted_landed")
-                .is_some_and(|tally| tally.task_counts().any(|(landed, _)| landed.id == task.id)),
-        );
+        let landed = tallies
+            .get("weighted_landed")
+            .is_some_and(|tally| tally.task_counts().any(|(landed, _)| landed.id == task.id));
+        let mut task_attempts = 0usize;
+        let mut task_measured = true;
+        let mut task_run_ids = BTreeSet::new();
         for attempt in task
             .attempts
             .iter()
@@ -702,35 +717,45 @@ fn row_input<'a>(
             if let Some(end) = attempt.end {
                 durations.push((end - attempt.start).num_milliseconds().max(0) as f64 / 1000.0);
             }
+            task_attempts += 1;
             cost_attempts += 1;
             match attempt.runner.accounting_run_id() {
                 Some(id) => {
-                    run_ids.insert(id);
+                    task_run_ids.insert(id);
                     match facts.run_costs.get(id) {
                         Some(Some(_)) => cost_measured_attempts += 1,
-                        Some(None) => cost_unpriced_attempts += 1,
-                        None => cost_missing_run_attempts += 1,
+                        Some(None) => {
+                            cost_unpriced_attempts += 1;
+                            task_measured = false;
+                        }
+                        None => {
+                            cost_missing_run_attempts += 1;
+                            task_measured = false;
+                        }
                     }
                 }
                 None => {
-                    missing_runs = true;
                     cost_missing_run_attempts += 1;
+                    task_measured = false;
                 }
             }
         }
+        if task_attempts > 0 && task_measured {
+            covered_run_ids.extend(task_run_ids);
+            covered_landed += usize::from(landed);
+        }
     }
-    let cost = if missing_runs || run_ids.is_empty() {
-        None
-    } else {
-        run_ids.iter().try_fold(0.0, |total, id| {
-            facts
-                .run_costs
-                .get(*id)
-                .copied()
-                .flatten()
-                .map(|cost| total + cost)
-        })
-    };
+    let coverage_meets_threshold = cost_attempts > 0
+        && cost_measured_attempts as f64 / cost_attempts as f64 >= MIN_COST_COVERAGE;
+    let cost = (coverage_meets_threshold && covered_landed > 0).then(|| {
+        // Every covered run is priced by construction; a missing entry
+        // contributes nothing rather than suppressing the cohort average.
+        let covered_spend: f64 = covered_run_ids
+            .iter()
+            .filter_map(|id| facts.run_costs.get(*id).copied().flatten())
+            .sum();
+        covered_spend / covered_landed as f64
+    });
     let median = statistics::median(&mut durations);
     let denominators = REVIEW_TERM_UNITS
         .iter()
@@ -773,9 +798,7 @@ fn row_input<'a>(
             stat(
                 "cost_per_weighted_landed",
                 "Cost per landed task (USD)",
-                cost.filter(|_| managed_landed > 0)
-                    .map(|cost| json!(cost / managed_landed as f64))
-                    .unwrap_or(Value::Null),
+                cost.map(|cost| json!(cost)).unwrap_or(Value::Null),
             ),
             stat(
                 "cost_coverage",
