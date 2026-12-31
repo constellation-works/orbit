@@ -167,26 +167,25 @@ fn readiness_lists_queued_drains_with_their_window_and_credential_gap() {
     assert_eq!(claude["blocking_run_id"], LIVE);
     assert!(claude["wait_seconds"].as_u64().unwrap() >= 120);
 
+    let before = chrono::Utc::now();
     let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
+    let after = chrono::Utc::now();
     assert!(text.status.success(), "{text:?}");
     let text = String::from_utf8(text.stdout).unwrap();
     // The readiness text prints the deadline in the short UTC form (the JSON
     // above keeps the full RFC 3339 `deadline`): same-day stamps are `HH:MM`.
     let deadline_at: chrono::DateTime<chrono::Utc> = deadline.parse().unwrap();
-    let now = chrono::Utc::now();
-    let deadline_short =
-        if deadline_at.format("%Y-%m-%d").to_string() == now.format("%Y-%m-%d").to_string() {
-            deadline_at.format("%H:%M").to_string()
-        } else if deadline_at.format("%Y").to_string() == now.format("%Y").to_string() {
-            deadline_at.format("%m-%d %H:%M").to_string()
-        } else {
-            deadline_at.format("%Y-%m-%d %H:%M").to_string()
-        };
+    let deadline_shorts = [before, after]
+        .iter()
+        .map(|now| crate::short_time::short_utc_at(deadline_at, *now))
+        .collect::<Vec<_>>();
     assert!(
-        text.contains(&format!(
-            "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); waiting behind {LIVE} (window closes {deadline_short}); wait age:"
+        deadline_shorts.iter().any(|deadline_short| text.contains(
+            &format!(
+                "Queued drain: {QUEUED_CLAUDE} (completion: done; ceiling: 3; crews: opus; window: 8h 0m 0s); waiting behind {LIVE} (window closes {deadline_short}); wait age:"
+            )
         )),
-        "{text}"
+        "{text} (expected one of {deadline_shorts:?})"
     );
     assert!(
         text.contains("  Unset env: CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY."),

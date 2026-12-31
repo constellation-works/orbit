@@ -246,7 +246,9 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
     );
 
     // Readiness text: a line per gated provider, and the task's detail.
+    let before = Utc::now();
     let text = fixture.orbit().args(["run", "readiness"]).output().unwrap();
+    let after = Utc::now();
     assert!(text.status.success(), "{text:?}");
     let text = String::from_utf8_lossy(&text.stdout);
     let line = text
@@ -279,21 +281,17 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         normalized.replace_range(10..11, "T");
         normalized.parse().unwrap()
     });
-    let now = Utc::now();
-    let reset_short =
-        if reset_at.format("%Y-%m-%d").to_string() == now.format("%Y-%m-%d").to_string() {
-            reset_at.format("%H:%M").to_string()
-        } else if reset_at.format("%Y").to_string() == now.format("%Y").to_string() {
-            reset_at.format("%m-%d %H:%M").to_string()
-        } else {
-            reset_at.format("%Y-%m-%d %H:%M").to_string()
-        };
-    let detail_short = detail.replace(stamp, &reset_short);
+    let detail_shorts = [before, after]
+        .iter()
+        .map(|now| detail.replace(stamp, &crate::short_time::short_utc_at(reset_at, *now)))
+        .collect::<Vec<_>>();
     assert!(
         task_line.contains("waiting (provider_limit)")
-            && task_line.contains(&detail_short)
+            && detail_shorts
+                .iter()
+                .any(|detail_short| task_line.contains(detail_short))
             && !task_line.contains(stamp),
-        "{task_line}"
+        "{task_line} (expected one of {detail_shorts:?})"
     );
 
     // A pull drain's crew window excludes the limited crew until its reset.
