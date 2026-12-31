@@ -1816,3 +1816,92 @@ fn attention_wire_refusals_are_denied_but_other_remote_errors_and_quotes_stay_un
         );
     }
 }
+
+#[test]
+fn no_publication_binding_refusals_are_expected_but_quotes_stay_unexpected() {
+    let owner = "workspace error: workspace 'ws_orbit' has no publication binding; \
+                 run `orbit workspace publication bind` first";
+    let replica = "workspace error: workspace 'ws_replica' has no publication binding on this \
+                   replica checkout; publication bindings are owner-local: run \
+                   `orbit task publication status` or `orbit workspace publication bind` \
+                   on the owner checkout (owner machine 'hm_9ca6004473492f06')";
+    let replica_unknown_owner = concat!(
+        "workspace error: workspace 'ws_replica' has no publication binding on this replica ",
+        "checkout; publication bindings are owner-local: run `orbit task publication status` ",
+        "or `orbit workspace publication bind` on the owner checkout (owner machine '(unknown)')",
+    );
+
+    for refusal in [owner, replica, replica_unknown_owner] {
+        for surface in ["task publication-status", "workspace publication-rebind"] {
+            assert_eq!(
+                classify_failure(surface, AuditEventStatus::Failure, Some(refusal)),
+                FailureClass::Expected,
+                "a no-publication-binding refusal is expected: {surface} {refusal}"
+            );
+        }
+        for wrapped in [
+            format!("execution failed: {refusal}"),
+            format!("v2 job dispatch: {refusal}"),
+            format!(
+                "execution failed: v2 job dispatch: deterministic action `publication_status` \
+                 failed: execution failed: {refusal}"
+            ),
+            format!("Workspace error{}", &refusal["workspace error".len()..]),
+            format!("{refusal}\n"),
+        ] {
+            assert_eq!(
+                classify_failure(
+                    "task publication-status",
+                    AuditEventStatus::Failure,
+                    Some(&wrapped),
+                ),
+                FailureClass::Expected,
+                "a wrapped, mixed-case, or trailing-newline no-binding refusal is expected: {wrapped}"
+            );
+        }
+        assert_eq!(
+            classify_failure(
+                "task publication-status",
+                AuditEventStatus::Denied,
+                Some(refusal),
+            ),
+            FailureClass::Denied,
+            "explicit denied status remains higher priority than a no-binding refusal"
+        );
+    }
+
+    for unexpected in [
+        "workspace error: workspace 'ws_orbit' is not registered".to_string(),
+        "workspace error: workspace 'ws_orbit' has no local checkout".to_string(),
+        "workspace error: invalid registry: publication binding for workspace 'ws_orbit': bad remote"
+            .to_string(),
+        "workspace error: workspace 'ws_orbit' has no publication binding".to_string(),
+        format!("{owner}; extra detail"),
+        format!("{replica}; extra detail"),
+        format!("workspace error: upstream lookup failed: {owner}"),
+        format!("execution failed: plugin tool 'pub.check' exited with 1: {owner}"),
+        format!("execution failed: plugin tool 'pub.check' exited with 1: {replica}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{owner}"),
+        format!("cli subprocess exited with code 1\nstderr tail:\n{replica}"),
+        "workspace error: workspace 'ws_a' failed; workspace 'ws_b' has no publication binding; \
+         run `orbit workspace publication bind` first"
+            .to_string(),
+        "workspace error: workspace '' has no publication binding; \
+         run `orbit workspace publication bind` first"
+            .to_string(),
+        "workspace error: workspace 'ws_replica' has no publication binding on this replica \
+         checkout; publication bindings are owner-local: run `orbit task publication status` \
+         or `orbit workspace publication bind` on the owner checkout (owner machine '')"
+            .to_string(),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "task publication-status",
+                AuditEventStatus::Failure,
+                Some(&unexpected),
+            ),
+            FailureClass::Unexpected,
+            "another workspace error, suffixed text, quoted copy, or malformed token stays unexpected: {unexpected}"
+        );
+    }
+}

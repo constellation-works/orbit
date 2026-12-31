@@ -92,6 +92,23 @@ const NOTICE_INVALID_FIELD_CODES: &[&str] = &["notice_invalid_field"];
 /// documented notice-lookup miss.
 const NOTICE_LOOKUP_NOT_FOUND_CODES: &[&str] = &["notice_not_found"];
 
+/// Prefix and suffixes of the owner and replica no-publication-binding refusals
+/// rendered by `OrbitError::WorkspaceError` in `orbit-core`
+/// (`no_publication_binding_error`) and `orbit-registry`
+/// (`rebind_publication_by_id`). Match only at the start of the failure text
+/// (past dispatch wrappers): other `workspace error:` messages and refusals
+/// quoted inside another failure's text stay unexpected.
+const NO_PUBLICATION_BINDING_PREFIX: &str = "workspace error: workspace '";
+
+const NO_PUBLICATION_BINDING_OWNER_SUFFIX: &str =
+    "has no publication binding; run `orbit workspace publication bind` first";
+
+const NO_PUBLICATION_BINDING_REPLICA_MIDDLE: &str = concat!(
+    "has no publication binding on this replica checkout; publication bindings are ",
+    "owner-local: run `orbit task publication status` or `orbit workspace publication bind` ",
+    "on the owner checkout (owner machine '",
+);
+
 /// Reporting surface of a bare `orbit doctor` audit row (no tool name).
 const DOCTOR_SURFACE: &str = "doctor";
 
@@ -218,6 +235,7 @@ pub fn classify_failure(
         || is_decision_superseded_refusal(&message)
         || is_notice_invalid_field_refusal(&message)
         || is_notice_lookup_miss(&message)
+        || is_no_publication_binding_refusal(&message)
         || not_applicable.is_some()
     {
         return FailureClass::Expected;
@@ -396,6 +414,43 @@ fn is_notice_lookup_miss(message: &str) -> bool {
         };
         rest = tail.trim_start();
     }
+}
+
+/// True when the failure is the owner or replica no-publication-binding refusal
+/// as the primary error: it begins with `workspace error: workspace '<id>' `
+/// followed by the exact owner or replica sentence (past dispatch wrappers
+/// only), so other `workspace error:` failures and quoted copies stay
+/// unexpected.
+fn is_no_publication_binding_refusal(message: &str) -> bool {
+    let mut rest = message.trim_start();
+    loop {
+        if let Some(after_prefix) = rest.strip_prefix(NO_PUBLICATION_BINDING_PREFIX)
+            && let Some((workspace_id, tail)) = after_prefix.split_once("' ")
+            && is_single_token(workspace_id)
+        {
+            let tail = tail.trim_end();
+            if tail == NO_PUBLICATION_BINDING_OWNER_SUFFIX {
+                return true;
+            }
+            if let Some(owner) = tail
+                .strip_prefix(NO_PUBLICATION_BINDING_REPLICA_MIDDLE)
+                .and_then(|rest| rest.strip_suffix("')"))
+                && is_single_token(owner)
+            {
+                return true;
+            }
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when `value` is non-empty and contains neither single quotes nor
+/// whitespace, preventing a multi-clause message from bridging into a suffix.
+fn is_single_token(value: &str) -> bool {
+    !value.is_empty() && !value.chars().any(|ch| ch == '\'' || ch.is_whitespace())
 }
 
 // Audit rows retain the action and message, but not the typed refusal. Match
