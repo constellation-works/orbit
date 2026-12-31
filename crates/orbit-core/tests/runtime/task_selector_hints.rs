@@ -168,6 +168,10 @@ fn task_tool_unknown_selectors_give_specific_recovery_hints() {
             "`crew_source` is not a projection field; it is returned when `fields` is omitted and records the task's crew assignment provenance. For projected crew data, select `crew`, `resolved_crew` or `crew_model`.",
         ),
         (
+            "resolvable_pilot_admission_hold",
+            "`resolvable_pilot_admission_hold` is not a projection field; it is returned when `fields` is omitted. It is derived independently of `pilot_warnings`.",
+        ),
+        (
             "finding_fingerprint",
             "Read `finding_fingerprint` from the injected task context for an invalid-review-finding task; it is not a projection field.",
         ),
