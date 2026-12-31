@@ -177,7 +177,6 @@ enum KnownMergeBlockers {
 }
 
 pub(super) struct DeliveryMergePin<'a> {
-    pub(super) approved_base: Option<&'a str>,
     pub(super) head: Option<&'a str>,
     pub(super) head_branch: Option<&'a str>,
     pub(super) url: Option<&'a str>,
@@ -302,7 +301,6 @@ pub fn land_task_pull_request(
         id,
         number,
         DeliveryMergePin {
-            approved_base: None,
             // The stopped publication is judged in `merge_delivery_pull_request`:
             // the published head, or its verified clean base refresh, is accepted
             // there and the merge names the head it read. Pinning the published
@@ -622,14 +620,6 @@ pub(super) fn merge_delivery_pull_request(
         Ok(fresh) => fresh,
         Err(reason) => return Ok(DeliveryMergeOutcome::TargetBranchChanged { reason }),
     };
-    if pin
-        .approved_base
-        .is_some_and(|sha| fresh.merge_base.as_ref().is_none_or(|b| b.base_sha != sha))
-    {
-        return Ok(DeliveryMergeOutcome::TargetBranchChanged {
-            reason: "The approved base changed.".into(),
-        });
-    }
     if fresh.head_sha != blockers.head_sha || fresh.pull.head_branch != blockers.pull.head_branch {
         return Ok(DeliveryMergeOutcome::HeadChanged);
     }

@@ -213,6 +213,20 @@ function stoppedLanding(claim, evidence, hold) {
 /// `landing` is how the strip's landing step reads. `completion` is the owner's
 /// `distributed_completion` setting and `hold` the task's completion hold.
 export function deliveryState(claim, { completion = null, hold = null } = {}) {
+  if (claim.owner?.refused) {
+    return {
+      kind: "stopped", tone: "danger", needs: "person",
+      title: ["GitHub refused to merge ", SUBJECT],
+      why: [claim.owner.reason], landing: "failed",
+    };
+  }
+  if (claim.owner?.withdrawn) {
+    return {
+      kind: "withdrawn", tone: "warn", needs: "person",
+      title: ["Approval of ", SUBJECT, " withdrawn"], next: "Orbit will not land it.",
+      why: [claim.owner.reason], landing: "held",
+    };
+  }
   if (claim.owner?.reason) {
     return { kind: "held", tone: "warn", title: ["Landing paused"], why: [claim.owner.reason], landing: "held" };
   }
@@ -284,7 +298,7 @@ export function deliverySteps(claim, state) {
   let approved = step("Approved", "pending");
   if (state.kind === "withdrawn" || authority === "revoked") approved = step("Withdrawn", "failed");
   else if (claim.held_pull_request || state.kind === "approval") approved = step("Approval", "awaiting");
-  else if (claim.hold_approved || authority === "authorized" || landed) approved = step("Approved", "done");
+  else if (claim.hold_approved || claim.owner?.refused || authority === "authorized" || landed) approved = step("Approved", "done");
   const landing = {
     done: step("Landing", "done"),
     active: step("Landing", "active"),

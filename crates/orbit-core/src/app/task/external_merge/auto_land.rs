@@ -422,7 +422,6 @@ fn auto_land_one(
         &id,
         number,
         DeliveryMergePin {
-            approved_base: approved.map(|v| v.base.as_str()),
             head: Some(&head),
             head_branch: approved
                 .map(|v| v.branch.as_str())
@@ -447,13 +446,48 @@ fn auto_land_one(
             }
             None => super::land::refuse_held_delivery(rt, &id, &expected_base, head, None),
         },
-    )?;
-    if let (Some(a), Some(intent)) = (&approval, intent)
-        && let DeliveryMergeOutcome::NotSent { reason }
-        | DeliveryMergeOutcome::ForgeRefused { reason } = &outcome
-    {
-        a.refused(rt, intent, reason)?;
+    );
+    if let (Some(a), Some(intent)) = (&approval, intent) {
+        match &outcome {
+            Ok(DeliveryMergeOutcome::ForgeRefused { reason }) => {
+                a.refused(rt, intent, reason)?;
+            }
+            Ok(DeliveryMergeOutcome::NotSent { reason }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!("The merge was not sent ({reason}). Orbit will try again."),
+                )?;
+            }
+            Err(OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::TaskHeld,
+                ..
+            }) => {
+                a.not_sent(
+                    rt,
+                    intent,
+                    "The merge was not sent because the task is held. Release the hold so Orbit can try again.",
+                )?;
+            }
+            Err(error)
+                if error.private_vcs_failure().is_some_and(|failure| {
+                    failure.class == orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused
+                }) =>
+            {
+                a.not_sent(
+                    rt,
+                    intent,
+                    &format!(
+                        "The merge was not sent because GitHub quota was exhausted ({error}). Orbit will try again."
+                    ),
+                )?;
+            }
+            // Any other error may have reached the forge: keep the intent open
+            // until the merge outcome is confirmed.
+            _ => {}
+        }
     }
+    let outcome = outcome?;
     match outcome {
         DeliveryMergeOutcome::Merged {
             head_sha,

@@ -151,15 +151,21 @@ export function mergeCard(item, redraw) {
     const read = readDelivery(item, redraw);
     if (read.busy) return { pending: "Reading the held version…", choices: [] };
     const owner = read.value?.owner;
-    if (owner?.owner.reason || owner?.hold_approved) {
-      return { why: [[owner.owner.reason || "Orbit is merging this version."]], choices: [] };
+    if (owner?.owner.refused || owner?.owner.withdrawn || owner?.owner.reason || owner?.hold_approved) {
+      const openUrl = url || (isHttpUrl(owner.owner.version?.url) ? owner.owner.version.url : "");
+      const prNum = number || owner.owner.version?.number;
+      const open = prNum && openUrl && (owner.owner.refused || owner.owner.withdrawn)
+        ? [{ id: "open", label: `Open #${prNum}`, href: openUrl, does: REVIEW_AND_MERGE }]
+        : [];
+      return { why: [[owner.owner.reason || "Orbit is merging this version."]], choices: open };
     }
     const claim = owner || currentClaim(read.value?.claims);
     const matched = owner ? !item.refs.claim_id && (!url || owner.owner.version?.url === url) : claim?.claim_id === item.refs.claim_id;
     if (claim && matched && number && String(claim.held_pull_request?.number) === String(number) &&
         claim.held_pull_request.hold.run_id === item.refs.run_id) {
       const card = approvalCard(item, redraw, claim);
-      card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], [checkedText(claim.handoff)]];
+      const checked = checkedText(claim.handoff);
+      card.why = [ruleParts({ detail: claim.held_pull_request.hold }), [heldVersion(claim)], ...(checked ? [[checked]] : [])];
       if (url) card.choices.splice(1, 0, { id: "open", label: `Open #${number}`, href: url, does: "Review this version." });
       return card;
     }

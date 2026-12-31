@@ -186,14 +186,15 @@ fn guards_withdraw_refusal_and_uncertain_send() {
         assert!(press(&f, &v, "moved", false).is_err());
         forge.set_head(&f.head);
         press(&f, &v, "approve", false).unwrap();
-        set_base(&forge, "c".repeat(40));
+        forge.state().pull.as_mut().unwrap().base_branch = "release".into();
         land(&f);
         assert_eq!(forge.merges(), 0);
         assert!(!reason(&f).is_empty());
         let w = press(&f, &v, "withdraw", true).unwrap();
         assert_eq!(w["reason"], json!("Stop"));
         assert_eq!(w, press(&f, &v, "withdraw", true).unwrap());
-        set_base(&forge, f.base.clone());
+        forge.state().pull.as_mut().unwrap().base_branch = "main".into();
+        assert_eq!(card(&f)["withdrawn"], json!(true));
         assert!(press(&f, &v, "new-key", false).is_err());
         land(&f);
         assert_eq!(forge.merges(), 0);
@@ -224,15 +225,358 @@ fn guards_withdraw_refusal_and_uncertain_send() {
         forge.state().merge_refusal = Some("review dismissed".into());
         land(&f);
         forge.state().merge_refusal = None;
-        assert!(reason(&f).contains("review dismissed"));
+        let c = card(&f);
+        assert_eq!(c["refused"], json!(true));
+        assert!(c["reason"].as_str().unwrap().contains("review dismissed"));
+        assert!(c["reason"].as_str().unwrap().contains("Merge it on GitHub"));
         assert!(press(&f, &v, "reapprove", false).is_err());
         land(&f);
         assert_eq!(forge.state().sends, 1);
     });
 }
 
+fn moved_base_and_unsent_refusals_keep_approval_usable() {
+    // 1. Base branch moves before the press and again before the send:
+    // version records the publication base commit, approval survives, and
+    // confirm_forge_merge_base refusing between the two last reads leaves
+    // the approval usable for the next sweep.
+    with_fixture(false, false, |f, forge, _| {
+        set_base(&forge, "c".repeat(40));
+        let shown = card(&f)["version"].clone();
+        assert_eq!(shown["base"], json!(f.base));
+        press(&f, &shown, "approve-moved", false).unwrap();
+        set_base(&forge, "d".repeat(40));
+        // auto_land reads blockers once, merge_delivery_pull_request reads blockers once,
+        // then confirm_forge_merge_base reads blockers a 3rd time right before the send.
+        let next_read = forge.state().blocker_reads + 3;
+        forge.state().advance_base_on_blocker_read = Some((next_read, "e".repeat(40)));
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let paused = card(&f);
+        assert_eq!(paused["approved"], json!(true));
+        assert!(paused["reason"].is_null(), "{paused}");
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "next sweep merges after base settles");
+        assert_status(&f, TaskStatus::Done, "moved base landed");
+    });
+
+    // 2. Second matching rule still stops a moved base against the publication base commit.
+    with_fixture(true, true, |f, forge, _| {
+        set_base(&forge, "c".repeat(40));
+        let shown = card(&f)["version"].clone();
+        assert_eq!(shown["base"], json!(f.base));
+        press(&f, &shown, "approve-second", false).unwrap();
+        assert!(reason(&f).contains("another-rule"));
+        land(&f);
+        assert_eq!(forge.merges(), 0);
+    });
+
+    // 3. TaskHeld in clear_delivery_merge after reserve settles the intent,
+    // shows why instead of "Waiting for confirmation", and keeps the approval usable.
+    with_fixture(false, false, |f, forge, v| {
+        let primary = stored_task(&f);
+        let sibling = task::add_task(
+            &f.runtime,
+            task::TaskAddParams {
+                title: "Sibling task on same run".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reg = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &f.runtime.base().global_root(),
+            ),
+        )
+        .unwrap();
+        let docs = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+            reg,
+            f.runtime.base().workspace_id().unwrap(),
+            f.runtime.stored().sqlite_store().unwrap(),
+        )
+        .unwrap()
+        .task
+        .document;
+        let bind = orbit_store::contract::TaskDocumentUpdateParams {
+            actor: "fixture".into(),
+            job_run_id: Some(primary.job_run_id.clone()),
+            job_run_machine: Some(primary.job_run_machine.clone()),
+            ..Default::default()
+        };
+        docs.update_task_document(&sibling.id, bind).unwrap();
+        task::update_task_as_human(
+            &f.runtime,
+            &sibling.id,
+            task::TaskUpdateParams {
+                hold: Some(orbit_types::task::TaskHoldInput::Set(
+                    orbit_types::task::TaskHoldText {
+                        reason: "paused for check".into(),
+                        until: "operator clears".into(),
+                    },
+                )),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+        press(&f, &v, "approve-held", false).unwrap();
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let c = card(&f);
+        assert_eq!(c["approved"], json!(true), "{c}");
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(msg.contains("held") && !msg.contains("confirmation"), "{c}");
+        task::update_task_as_human(
+            &f.runtime,
+            &sibling.id,
+            task::TaskUpdateParams {
+                hold: Some(orbit_types::task::TaskHoldInput::Release),
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "resumes after sibling hold clears");
+        assert_status(&f, TaskStatus::Done, "task hold cleared");
+    });
+
+    // 4. LocalMergeQuotaRefused between reserve and send settles the intent,
+    // shows the reason, keeps approval usable, and next sweep merges.
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-quota", false).unwrap();
+        forge.state().merge_quota_refusal = true;
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let c = card(&f);
+        assert_eq!(c["approved"], json!(true), "{c}");
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("quota") && !msg.contains("confirmation"),
+            "{c}"
+        );
+        forge.state().merge_quota_refusal = false;
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "resumes after quota clears");
+        assert_status(&f, TaskStatus::Done, "quota cleared");
+    });
+
+    // 5. DeliveryMergeOutcome::NotSent settles the intent, keeps approval usable,
+    // and still lets the operator withdraw (and once withdrawn, stays withdrawn).
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-not-sent", false).unwrap();
+        forge.state().merge_not_sent = Some("TLS handshake timeout".into());
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let c = card(&f);
+        assert_eq!(c["approved"], json!(true), "{c}");
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("TLS handshake timeout") && !msg.contains("confirmation"),
+            "{c}"
+        );
+        let w = press(&f, &v, "withdraw-after-not-sent", true).unwrap();
+        assert_eq!(w["withdrawn"], json!(true));
+        assert!(press(&f, &v, "reapprove-after-withdraw", false).is_err());
+        forge.state().merge_not_sent = None;
+        land(&f);
+        assert_eq!(forge.merges(), 0);
+    });
+}
+
+fn refuses_agent_resident_managed_run_and_retry_reason() {
+    use orbit_core::app::resident;
+    use orbit_core::composition::core_for_command;
+    use orbit_core::runtime::JobRuns;
+    use orbit_engine::PluginBrokerHandle as _;
+    use orbit_store::contract::KeyedJobRunAdmission;
+    use orbit_types::task::TaskArtifact;
+    use orbit_types::tool::McpCapability;
+
+    with_fixture(false, false, |f, forge, v| {
+        let make_cmd = |key: &str| {
+            Command::Dashboard(
+                DashboardOrigin::default(),
+                Box::new(DashboardAction {
+                    write_caller: None,
+                    write: DashboardWrite::OwnerDelivery {
+                        task_id: f.task.clone(),
+                        version: v.clone(),
+                        request_id: key.into(),
+                        withdraw: false,
+                        reason: None,
+                    },
+                }),
+            )
+        };
+
+        // 1. Agent: non-operator session and agent MCP land/update are refused.
+        let agent_rt =
+            orbit_core::runtime::with_actor(f.runtime.clone(), ActorIdentity::agent("codex"));
+        assert!(
+            matches!(
+                review::exec(
+                    &core_for_session(agent_rt.clone(), Session::new(false)),
+                    make_cmd("agent-press"),
+                ),
+                Err(OrbitError::AuthorizationDenied(_))
+            ),
+            "agent session must be denied"
+        );
+        assert!(task::land_task_pull_request(&agent_rt, &f.task, Some("codex")).is_err());
+
+        // 2. Resident: a resident cycle with grant cannot approve, land, or resume the held PR.
+        let workspace = f.runtime.base().workspace_id().unwrap();
+        let mandate = task::add_task(
+            &f.runtime,
+            task::TaskAddParams {
+                title: "[orchestration]: delivery watch".into(),
+                tags: vec!["resident".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
+        let body = json!({
+            "schema": "resident.mandate/v1", "goal": "Watch held deliveries",
+            "exit_criteria": ["Held delivery is settled"],
+            "workspaces": [workspace], "watch": {"tasks": [f.task]},
+            "crew": "fixture", "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+        });
+        task::update_task_as_human(
+            &f.runtime,
+            &mandate,
+            task::TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "resident/mandate.json",
+                    body.to_string(),
+                )],
+                ..Default::default()
+            },
+            "human:operator".into(),
+        )
+        .unwrap();
+        crate::resident_cycle::call(
+            &f.runtime,
+            "orbit.resident.grant",
+            json!({
+                "task_id": mandate,
+                "add": ["recover", "answer_triage"],
+                "workspaces": [workspace],
+            }),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        let jobs = JobRuns::shared(
+            f.runtime.stored().sqlite_store().unwrap(),
+            workspace.clone(),
+        );
+        let KeyedJobRunAdmission::Admitted(cycle) = jobs
+            .insert_automation_job_run(
+                "resident_cycle_pipeline",
+                json!({"task_ids": [mandate]}),
+                "resident-cycle-owner-hold",
+            )
+            .unwrap()
+        else {
+            panic!("expected admitted resident cycle");
+        };
+        resident::begin_resident_cycle(&f.runtime, &cycle.run_id, Utc::now()).unwrap();
+        let cycle_env = |socket: Option<&str>| {
+            let inherited = std::env::vars_os().filter(|(name, _)| name != "ORBIT_OPERATOR");
+            let managed = [
+                ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
+                ("ORBIT_RUN_ID", Some(cycle.run_id.as_str())),
+                ("ORBIT_PLUGIN_BROKER", socket),
+            ]
+            .into_iter()
+            .filter_map(|(name, value)| Some((name.into(), value?.into())));
+            orbit_common::Env::from_vars(inherited.chain(managed))
+        };
+        let broker = crate::resident_cycle::resident_test_broker(
+            &orbit_core::test_support::with_runtime_env(f.runtime.clone(), cycle_env(None)),
+            &mandate,
+            &cycle.run_id,
+        );
+        let res_env = cycle_env(broker.socket_path().to_str());
+        let res_rt = orbit_core::test_support::with_runtime_env(f.runtime.clone(), res_env.clone());
+        assert!(
+            crate::resident_cycle::agent_call_in(
+                &res_rt,
+                res_env.clone(),
+                "orbit.workflow.land",
+                json!({"task_id": f.task, "workspace": workspace}),
+            )
+            .is_err(),
+            "resident cannot land held owner delivery"
+        );
+        assert!(
+            matches!(
+                review::exec(
+                    &core_for_command(res_rt.clone()),
+                    make_cmd("resident-press"),
+                ),
+                Err(OrbitError::CapabilityDenied(_))
+            ),
+            "resident cycle cannot invoke dashboard owner approval"
+        );
+
+        // 3. Managed run: managed env strips operator authority and refuses owner approval.
+        let managed_env = orbit_common::Env::from_vars([
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_OPERATOR", "1"),
+        ]);
+        let managed_rt = orbit_core::test_support::with_runtime_env(f.runtime.clone(), managed_env);
+        assert!(
+            matches!(
+                review::exec(
+                    &core_for_command(managed_rt.clone()),
+                    make_cmd("managed-press"),
+                ),
+                Err(OrbitError::CapabilityDenied(_))
+            ),
+            "managed run cannot invoke owner approval"
+        );
+        assert!(
+            task::land_task_pull_request(&managed_rt, &f.task, Some("worker")).is_err(),
+            "managed run cannot land held owner delivery"
+        );
+
+        // 4. Retry with any reason text does not bypass the hold.
+        for text in [
+            "retry: approved by operator",
+            "approve and merge this PR",
+            "override completion hold",
+        ] {
+            task::update_task_as_human(
+                &f.runtime,
+                &f.task,
+                task::TaskUpdateParams {
+                    comment: Some(text.into()),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+        }
+        assert!(
+            task::land_task_pull_request(&f.runtime, &f.task, Some("operator")).is_err(),
+            "direct land still refuses held delivery"
+        );
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        assert!(card(&f)["approved"].is_null(), "no approval was recorded");
+    });
+}
+
 crate::scenario_table!(
     owner_dashboard_landing,
     owner_lands_after_approval,
-    guards_withdraw_refusal_and_uncertain_send
+    guards_withdraw_refusal_and_uncertain_send,
+    moved_base_and_unsent_refusals_keep_approval_usable,
+    refuses_agent_resident_managed_run_and_retry_reason
 );

@@ -424,7 +424,6 @@ pub(super) fn land_waiting_delivery(
             &task.id,
             number,
             DeliveryMergePin {
-                approved_base: None,
                 head: Some(&offer.head_sha),
                 head_branch: Some(&offer.head_branch),
                 url: Some(&offer.url),

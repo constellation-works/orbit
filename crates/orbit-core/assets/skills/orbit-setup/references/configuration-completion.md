@@ -83,9 +83,23 @@ A held claimed leaf (an owner landing under
 (`delivery_completion_held`), not `failed`. The open claim prevents task approval with
 `--approve`.
 
-For a held pull request from a follower or the owner's own single-task delivery authorized to finish, the operator can choose **Approve and merge** in **Delivery** or **For you**. This answers only the shown hold on that head and base; required checks, review, open decisions and every other match still apply, even within the same rule.
+For a held pull request from a follower or the owner's own single-task delivery
+authorized to finish, the operator can choose **Approve and merge** in
+**Delivery** or **For you**. The approval pins the pull request, its
+repository, the head commit, the source branch, the base branch name and the
+shown hold, and records the base commit it was built on.
 
-A changed version needs a new approval. You can withdraw approval in **Delivery** until Orbit sends the merge request. The owner sweep picks up approved owner deliveries across restarts and waits for confirmation if a merge reply is lost.
+It survives a moved base branch. Required checks, review, conflicts, open
+decisions, task holds, every other match (checked against the change since the
+recorded base commit) and the final base read before sending still apply, and
+Orbit never updates the approved branch. A changed head or base branch name
+needs a new approval. You can withdraw approval in **Delivery** until Orbit
+sends the merge request.
+
+The owner sweep picks up approved owner deliveries across restarts, keeps the
+approval usable when a merge is provably not sent or the final base read sees a
+concurrent base move, directs you to merge on GitHub if GitHub refuses the
+merge, and waits for confirmation if a merge reply is lost.
 
 After a manual merge, run `orbit task settle-merged <id>`. For a claimed local candidate, or if settlement refuses, run:
 

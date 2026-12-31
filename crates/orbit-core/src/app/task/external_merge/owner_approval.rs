@@ -49,6 +49,8 @@ pub(super) struct Approval {
     withdrawn: bool,
     reason: Option<String>,
     refused: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    not_sent: Option<String>,
 }
 
 impl Approval {
@@ -91,9 +93,27 @@ impl Approval {
         })
     }
 
+    pub(super) fn not_sent(
+        &self,
+        rt: &Run,
+        mut intent: Value,
+        msg: &str,
+    ) -> Result<(), OrbitError> {
+        let mut kept = self.clone();
+        kept.not_sent = Some(msg.into());
+        intent["owner_approval"] = json!(kept);
+        rec(
+            rt,
+            &self.version.task,
+            OPERATOR_MERGE_REFUSED_EVENT,
+            &intent,
+        )
+    }
+
     pub(super) fn refused(&self, rt: &Run, mut intent: Value, msg: &str) -> Result<(), OrbitError> {
         let mut ended = self.clone();
         ended.refused = Some(msg.into());
+        ended.not_sent = None;
         intent["owner_approval"] = json!(ended);
         let id = &self.version.task;
         rec(rt, id, OPERATOR_MERGE_REFUSED_EVENT, &intent)
@@ -138,17 +158,30 @@ pub(crate) fn card(rt: &Run, id: &str) -> Option<Value> {
             return Ok(json!({"version": observe(rt, &task, &hist)?}));
         };
         if let Some(r) = a.refused {
-            return Err(err(&r));
+            return Ok(json!({
+                "version": a.version,
+                "refused": true,
+                "reason": format!(
+                    "GitHub refused to merge this pull request ({r}). Merge it on GitHub."
+                ),
+                "hold": hold,
+            }));
         }
-        if a.withdrawn || merge_pending(rt, &task, &hist)? {
-            let msg = if a.withdrawn {
-                "Approval withdrawn."
-            } else {
-                "Waiting for confirmation of the merge request."
-            };
-            return Err(err(msg));
+        if a.withdrawn {
+            return Ok(json!({
+                "version": a.version,
+                "withdrawn": true,
+                "reason": "Approval withdrawn. Orbit will not land this version.",
+                "hold": hold,
+            }));
         }
-        let reason = pending(rt, &task, &hist).err().map(|e| e.to_string());
+        if merge_pending(rt, &task, &hist)? {
+            return Err(err("Waiting for confirmation of the merge request."));
+        }
+        let reason = pending(rt, &task, &hist)
+            .err()
+            .map(|e| e.to_string())
+            .or(a.not_sent);
         Ok(json!({"version": a.version, "approved": true, "reason": reason}))
     };
     Some(read().unwrap_or_else(|e| json!({"reason": e.to_string(), "hold": hold})))
@@ -203,6 +236,7 @@ pub(crate) fn decide(
             withdrawn: withdraw,
             reason,
             refused: None,
+            not_sent: None,
         });
         rec(rt, id, EVENT, &body)?;
         Ok(body)
@@ -261,9 +295,13 @@ fn eligible(
         DeliveryCompletion::Authorized { claimed: false, run_id, .. }
             | DeliveryCompletion::RuleHeld(run_id) if run_id == hold.run_id
     );
+    if task.hold.is_some() {
+        return Err(err(
+            "The task is held; release the hold so Orbit can continue.",
+        ));
+    }
     let role = rt.base().role();
-    if task.hold.is_some()
-        || current_completion_hold(task.status, hist) != Some(hold)
+    if current_completion_hold(task.status, hist) != Some(hold)
         || role.is_replica()
         || role.claimed_run().is_some()
         || native_completion(rt, task)?.is_none_or(|r| r.run_id != hold.run_id)
@@ -327,6 +365,7 @@ fn observe(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> Result<Version, 
     let ok = !pr.draft
         && !p.merged
         && !base.base_sha.is_empty()
+        && !proof.base_sha.is_empty()
         && task.github_pr_number() == Some(num.as_str())
         && proof.url.as_ref() == Some(&p.url)
         && (p.number, b.pull.number) == (number, number)
@@ -335,7 +374,6 @@ fn observe(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> Result<Version, 
         && (proof.head.as_str(), b.head_sha.as_str()) == (p.head_sha.as_str(), p.head_sha.as_str())
         && (proof.branch.as_str(), b.pull.head_branch.as_str())
             == (p.head_branch.as_str(), p.head_branch.as_str())
-        && proof.base_sha == base.base_sha
         && bases.iter().all(|br| *br == &target_branch);
     if !ok {
         return Err(stale());
@@ -352,7 +390,7 @@ fn observe(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> Result<Version, 
         branch: p.head_branch,
         head: p.head_sha,
         base_branch: target_branch,
-        base: base.base_sha.clone(),
+        base: proof.base_sha,
         held_at,
         hold: hold.clone(),
     })

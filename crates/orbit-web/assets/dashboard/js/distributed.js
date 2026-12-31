@@ -170,10 +170,13 @@ export function newRequestId() {
 // Adapt a native delivery for the shared cards only; it never enters the claim list.
 function ownerAttempt(taskId, owner) {
   const v = owner.version;
+  const blocked = Boolean(owner.approved || owner.refused || owner.withdrawn);
   return {
-    task_id: taskId, owner, hold_approved: owner.approved, held_pull_request: owner.approved ? null : v,
-    executed_on: { known: Boolean(v), machine_id: v?.machine }, bound_run: { run_id: v?.hold.run_id },
-    bound_run_navigable: true, recover_targets: v && !owner.approved ? ["backlog"] : [],
+    task_id: taskId, owner, hold_approved: Boolean(owner.approved),
+    held_pull_request: blocked ? null : v,
+    executed_on: { known: Boolean(v), machine_id: v?.machine },
+    bound_run: { run_id: v?.hold?.run_id },
+    bound_run_navigable: true, recover_targets: v && !blocked ? ["backlog"] : [],
   };
 }
 

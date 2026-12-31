@@ -75,6 +75,10 @@ impl Forge {
             check_reads: 0,
             coverage: None,
             lost_merge_reply: false,
+            merge_quota_refusal: false,
+            merge_not_sent: None,
+            advance_base_on_blocker_read: None,
+            blocker_reads: 0,
             sends: 0,
             merge_refusal: None,
             merge_commit: MERGE.into(),
@@ -212,7 +216,20 @@ impl TaskPrForge for Forge {
         _: &Path,
         _: u64,
     ) -> Result<Option<PullRequestBlockers>, OrbitError> {
-        Ok(self.state().pull.as_ref().map(|pull| pull.blockers.clone()))
+        let mut state = self.state();
+        state.blocker_reads += 1;
+        let reads = state.blocker_reads;
+        if let Some((at, next_sha)) = state.advance_base_on_blocker_read.clone()
+            && reads == at
+            && let Some(base) = state
+                .pull
+                .as_mut()
+                .and_then(|pull| pull.blockers.merge_base.as_mut())
+        {
+            base.base_sha = next_sha;
+            state.advance_base_on_blocker_read = None;
+        }
+        Ok(state.pull.as_ref().map(|pull| pull.blockers.clone()))
     }
 
     fn merge_pull_request(
@@ -232,6 +249,21 @@ impl TaskPrForge for Forge {
             );
             drop(state);
             let mut state = self.state();
+            if state.merge_quota_refusal {
+                return Err(OrbitError::PrivateVcs(Box::new(
+                    orbit_common::PrivateVcsFailure {
+                        operation: "pr.merge".into(),
+                        class: orbit_common::PrivateVcsFailureClass::LocalMergeQuotaRefused,
+                        message: "local merge quota exhausted".into(),
+                        read_throttle: None,
+                    },
+                )));
+            }
+            if let Some(reason) = &state.merge_not_sent {
+                return Ok(PullRequestMergeOutcome::NotSent {
+                    reason: reason.clone(),
+                });
+            }
             state.sends += 1;
             if state.lost_merge_reply {
                 return Err(OrbitError::Execution("lost merge reply".into()));
@@ -270,6 +302,10 @@ struct ForgeState {
     check_reads: usize,
     coverage: Option<(String, String)>,
     lost_merge_reply: bool,
+    merge_quota_refusal: bool,
+    merge_not_sent: Option<String>,
+    advance_base_on_blocker_read: Option<(usize, String)>,
+    blocker_reads: usize,
     sends: usize,
     merge_refusal: Option<String>,
     /// The commit the next merge reports.
