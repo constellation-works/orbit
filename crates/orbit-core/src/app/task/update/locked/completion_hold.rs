@@ -357,21 +357,28 @@ fn authenticated_open_pr_commits<'a>(
         .head_sha
         .as_deref()
         .filter(|sha| is_sha1_commit_id(sha))?;
+    let forge_base_sha = status
+        .base_sha
+        .as_deref()
+        .filter(|sha| is_sha1_commit_id(sha))?;
     let remote_base_sha = observed
         .remote_base_sha
         .as_deref()
         .filter(|sha| is_sha1_commit_id(sha))?;
-    let repo_root = &rt.base().paths().repo_root;
-    let local_base_sha = resolve_local_base_commit(rt, repo_root, expected_base_branch)?;
-    if local_base_sha != remote_base_sha {
+    if remote_base_sha != forge_base_sha {
         return None;
     }
-    if !local_commit_exists(rt, repo_root, remote_base_sha)
+    let repo_root = &rt.base().paths().repo_root;
+    let local_base_sha = resolve_local_base_commit(rt, repo_root, expected_base_branch)?;
+    if local_base_sha != forge_base_sha {
+        return None;
+    }
+    if !local_commit_exists(rt, repo_root, forge_base_sha)
         || !local_commit_exists(rt, repo_root, head_sha)
     {
         return None;
     }
-    Some((head_sha, remote_base_sha))
+    Some((head_sha, forge_base_sha))
 }
 
 fn read_checkout_origin_url(rt: &Run) -> Option<String> {

@@ -50,6 +50,7 @@ struct ObservedPendingPublication {
     pull_request_url: String,
     base_branch: String,
     head_sha: String,
+    forge_base_sha: String,
     remote_base_sha: String,
 }
 
@@ -225,10 +226,11 @@ fn settle_pending_gate_in_lock(
         || observed.pull_request_url != auth.reservation.binding.pull_request_url
         || observed.base_branch != auth.expected_base_branch
         || observed.head_sha != gate.to_head_sha
+        || observed.forge_base_sha != observed.remote_base_sha
     {
         return Err(refuse(
-            "observed repository, pull request URL, base branch, or head changed before lock \
-             acquisition; pending gate remains active",
+            "observed repository, pull request URL, base branch, authoritative base commit, or \
+             head changed before lock acquisition; pending gate remains active",
         ));
     }
     let repo_root = &rt.base().paths().repo_root;
@@ -239,14 +241,14 @@ fn settle_pending_gate_in_lock(
                 auth.expected_base_branch
             ))
         })?;
-    if local_base_sha != observed.remote_base_sha {
+    if local_base_sha != observed.forge_base_sha || local_base_sha != observed.remote_base_sha {
         return Err(refuse(format!(
-            "local base commit {local_base_sha} disagrees with live remote base {} for '{}'; \
-             pending gate remains active",
-            observed.remote_base_sha, auth.expected_base_branch
+            "local base commit {local_base_sha} disagrees with authoritative forge/remote base {} \
+             for '{}'; pending gate remains active",
+            observed.forge_base_sha, auth.expected_base_branch
         )));
     }
-    if !local_commit_exists(rt, repo_root, &observed.remote_base_sha)
+    if !local_commit_exists(rt, repo_root, &observed.forge_base_sha)
         || !local_commit_exists(rt, repo_root, &gate.to_head_sha)
     {
         return Err(refuse(
@@ -294,7 +296,7 @@ fn settle_pending_gate_in_lock(
         rules,
         &task,
         repo_root,
-        &observed.remote_base_sha,
+        &observed.forge_base_sha,
         &gate.to_head_sha,
         &gate.run_id,
     )?;
@@ -364,7 +366,7 @@ fn settle_pending_gate_in_lock(
         "from_head_sha": gate.from_head_sha,
         "head_sha": gate.to_head_sha,
         "base_branch": auth.expected_base_branch,
-        "base_sha": observed.remote_base_sha,
+        "base_sha": observed.forge_base_sha,
         "status": task.status,
         "reconciled": true,
         "already_settled": false,
@@ -515,12 +517,25 @@ fn observe_live_pending_publication(
             status.head_sha
         )));
     }
+    let forge_base_sha = status
+        .base_sha
+        .as_deref()
+        .filter(|sha| is_sha1_commit_id(sha))
+        .ok_or_else(|| {
+            refuse(format!(
+                "live pull request #{} omitted an authoritative base commit (baseRefOid); \
+                 pending gate remains active",
+                gate.pr_number
+            ))
+        })?
+        .to_string();
+    let redacted_remote = orbit_types::workspace::redact_git_remote(&binding.remote_url);
     let remote_head_sha = observe_remote_branch_sha(rt, &binding.remote_url, &binding.branch)
         .ok_or_else(|| {
             refuse(format!(
-                "remote branch '{}' at authorized origin '{}' could not be read; \
+                "remote branch '{}' at authorized origin '{redacted_remote}' could not be read; \
                  pending gate remains active",
-                binding.branch, binding.remote_url
+                binding.branch
             ))
         })?;
     if remote_head_sha != gate.to_head_sha {
@@ -534,12 +549,20 @@ fn observe_live_pending_publication(
         observe_remote_branch_sha(rt, &binding.remote_url, &auth.expected_base_branch).ok_or_else(
             || {
                 refuse(format!(
-                    "remote base branch '{}' at authorized origin '{}' could not be read; \
-                     pending gate remains active",
-                    auth.expected_base_branch, binding.remote_url
+                    "remote base branch '{}' at authorized origin '{redacted_remote}' could not \
+                     be read; pending gate remains active",
+                    auth.expected_base_branch
                 ))
             },
         )?;
+    if remote_base_sha != forge_base_sha {
+        return Err(refuse(format!(
+            "remote base branch '{}' at authorized origin '{redacted_remote}' is at \
+             {remote_base_sha}, which disagrees with forge pull request #{} base commit \
+             {forge_base_sha}; pending gate remains active",
+            auth.expected_base_branch, gate.pr_number
+        )));
+    }
     let repo_root = &rt.base().paths().repo_root;
     if !local_commit_exists(rt, repo_root, &gate.to_head_sha) {
         let branch = binding
@@ -559,6 +582,7 @@ fn observe_live_pending_publication(
         pull_request_url: binding.pull_request_url.clone(),
         base_branch: auth.expected_base_branch.clone(),
         head_sha: gate.to_head_sha.clone(),
+        forge_base_sha,
         remote_base_sha,
     })
 }
@@ -577,7 +601,8 @@ fn verify_checkout_origin_matches_binding(
         return Err(refuse(format!(
             "checkout remote.origin.url '{}' disagrees with reserved source_repair remote_url \
              '{}'; pending gate remains active",
-            remote_url, binding.remote_url
+            orbit_types::workspace::redact_git_remote(remote_url),
+            orbit_types::workspace::redact_git_remote(&binding.remote_url)
         )));
     }
     let identity = orbit_types::workspace::git_remote_identity(remote_url)

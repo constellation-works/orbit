@@ -510,7 +510,24 @@ impl Fixture {
             )
             .unwrap();
         let answer = root.path().join("pr.json");
-        std::fs::write(&answer,json!({"number":number.parse::<u64>().unwrap(),"state":"OPEN","headRefName":branch,"headRefOid":head,"baseRefName":"main","url":format!("https://github.com/owner/repository/pull/{number}"),"autoMergeRequest":null,"mergedAt":null,"mergeCommit":null,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","statusCheckRollup":[],"reviewDecision":"","isDraft":true}).to_string()).unwrap();
+        let pr_answer = json!({
+            "number": number.parse::<u64>().unwrap(),
+            "state": "OPEN",
+            "headRefName": branch,
+            "headRefOid": head,
+            "baseRefName": "main",
+            "baseRefOid": base,
+            "url": format!("https://github.com/owner/repository/pull/{number}"),
+            "autoMergeRequest": null,
+            "mergedAt": null,
+            "mergeCommit": null,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [],
+            "reviewDecision": "",
+            "isDraft": true,
+        });
+        std::fs::write(&answer, pr_answer.to_string()).unwrap();
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let gh = bin.join("gh");

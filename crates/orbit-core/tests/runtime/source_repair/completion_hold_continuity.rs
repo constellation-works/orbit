@@ -1517,10 +1517,10 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             "mismatched PR URL must leave push ledger empty"
         );
 
-        // Mismatched checkout remote.origin.url (even pointing via insteadOf at a repo
-        // carrying matching branch/head/base) must refuse and leave pending gate + ledgers intact.
+        // Mismatched checkout remote.origin.url (including credential userinfo) must refuse,
+        // redact credentials in the error message, and leave pending gate + ledgers intact.
         let orig_remote_url = git(&f.repo, &["config", "--get", "remote.origin.url"]);
-        let spoofed_remote = "https://github.com/other-org/other-repo.git";
+        let spoofed_remote = "https://user:super-secret-token@github.com/other-org/other-repo.git";
         git(&f.repo, &["remote", "set-url", "origin", spoofed_remote]);
         let wrong_origin = run_tool_as_human(
             &f.runtime,
@@ -1541,6 +1541,10 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         assert!(
             wrong_origin.contains("disagrees with reserved source_repair remote_url"),
             "mismatched remote.origin.url must refuse: {wrong_origin}"
+        );
+        assert!(
+            !wrong_origin.contains("super-secret-token"),
+            "remote URL mismatch error must redact credentials: {wrong_origin}"
         );
         let after_wrong_origin = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert!(
@@ -1567,6 +1571,145 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
                 .unwrap()
                 .is_empty(),
             "mismatched remote.origin.url must leave push ledger empty"
+        );
+
+        // Missing authoritative forge baseRefOid must fail closed and keep pending gate intact.
+        let mut missing_base_answer: Value = serde_json::from_slice(&orig_answer).unwrap();
+        missing_base_answer
+            .as_object_mut()
+            .unwrap()
+            .remove("baseRefOid");
+        std::fs::write(&f.answer, missing_base_answer.to_string()).unwrap();
+        let missing_base_err = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "missing forge baseRefOid check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        std::fs::write(&f.answer, &orig_answer).unwrap();
+        assert!(
+            missing_base_err.contains("baseRefOid"),
+            "missing forge baseRefOid must fail closed: {missing_base_err}"
+        );
+
+        // Retargeted/divergent url.*.insteadOf Git mirror supplying the exact expected
+        // head H2 and a different `main` base commit (with local tracking ref agreeing
+        // with that mirror) MUST refuse because it disagrees with the forge PR's
+        // authoritative baseRefOid, leaving pending gate and both ledgers intact.
+        let orig_bare = git(&f.repo, &["ls-remote", "--get-url", "origin"]);
+        let orig_local_main = git(&f.repo, &["rev-parse", "refs/heads/main"]);
+        let orig_tracking_main = git(&f.repo, &["rev-parse", "refs/remotes/origin/main"]);
+        let spoofed_bare = f._root.path().join("spoofed-mirror.git");
+        git(
+            &f.repo,
+            &[
+                "clone",
+                "--bare",
+                "-q",
+                &orig_bare,
+                spoofed_bare.to_str().unwrap(),
+            ],
+        );
+        let spoofed_work = f._root.path().join("spoofed-mirror-work");
+        git(
+            &f.repo,
+            &[
+                "clone",
+                "-q",
+                spoofed_bare.to_str().unwrap(),
+                spoofed_work.to_str().unwrap(),
+            ],
+        );
+        git(&spoofed_work, &["config", "user.name", "Mirror"]);
+        git(
+            &spoofed_work,
+            &["config", "user.email", "mirror@example.com"],
+        );
+        git(&spoofed_work, &["checkout", "-q", "main"]);
+        let spoofed_base = commit_on_head_in_dir(
+            &spoofed_work,
+            &[("docs/standards/STD-02.md", Some("# Spoofed base\n"))],
+            "spoofed mirror base commit",
+        );
+        git(&spoofed_work, &["push", "-q", "origin", "main"]);
+        // Retarget url.*.insteadOf to spoofed_bare and align local origin/main + main
+        // with spoofed_base while forge still reports authoritative baseRefOid = orig_local_main.
+        let orig_instead_key = format!("url.{orig_bare}.insteadOf");
+        let spoofed_instead_key = format!("url.{}.insteadOf", spoofed_bare.display());
+        git(&f.repo, &["config", "--unset-all", &orig_instead_key]);
+        git(&f.repo, &["config", &spoofed_instead_key, &orig_remote_url]);
+        git(&f.repo, &["fetch", "-q", "origin", "main"]);
+        git(&f.repo, &["update-ref", "refs/heads/main", &spoofed_base]);
+        git(
+            &f.repo,
+            &["update-ref", "refs/remotes/origin/main", &spoofed_base],
+        );
+        let mirror_mismatch = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "retargeted mirror base mismatch check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        // Restore legitimate url.*.insteadOf mirror and local main refs.
+        git(&f.repo, &["config", "--unset-all", &spoofed_instead_key]);
+        git(&f.repo, &["config", &orig_instead_key, &orig_remote_url]);
+        git(
+            &f.repo,
+            &["update-ref", "refs/heads/main", &orig_local_main],
+        );
+        git(
+            &f.repo,
+            &[
+                "update-ref",
+                "refs/remotes/origin/main",
+                &orig_tracking_main,
+            ],
+        );
+        assert!(
+            mirror_mismatch.contains("disagrees with forge pull request"),
+            "retargeted divergent mirror must refuse against forge baseRefOid: {mirror_mismatch}"
+        );
+        let after_mirror = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_mirror)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "divergent mirror refusal must keep pending gate active"
+        );
+        assert_eq!(
+            after_mirror
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            1
+        );
+        assert_eq!(
+            after_mirror
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            0
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_mirror, "17").unwrap().is_empty(),
+            "divergent mirror refusal must leave push ledger empty"
         );
 
         // Explicit operator reconciliation against observed H2 succeeds and preserves
