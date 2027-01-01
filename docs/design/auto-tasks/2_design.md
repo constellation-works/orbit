@@ -177,13 +177,16 @@ The same file records `inactive_plugin_warnings`, the (definition, plugin, versi
 keys a plugin-inactive skip has already warned about, so each clock-tick process
 does not warn again. It also records `settlement_refusals`: open settlement-pass
 refusals that task history does not already remember, and the time of each pass's
-last hourly summary, so a later clock tick does not log the same refusal again.
+last hourly summary, persisted across process restarts and clock ticks so a later
+pass does not log the same refusal again.
 
 Admission and persistence share one stable sidecar lock,
 `.auto-tasks.json.lock`. The JSON file is replaced by rename, so exclusion is
 not tied to the inode being replaced and a reader never observes truncated
 JSON. Updates re-read under that lock, so concurrent upserts for different
-definitions keep both cursors.
+definitions keep both cursors, and overlapping settlement passes serialize
+per-key load, decision, merge, and save so newer keys, newer reasons, and
+monotonic `summary_at` timestamps are preserved.
 
 A missing file is empty state and may baseline on first observation. An
 existing file that cannot be read or parsed is an explicit error; the bytes
