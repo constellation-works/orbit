@@ -3489,8 +3489,239 @@ fn a_superseded_local_delivery_hold_yields_the_current_completion_hold() {
     assert_eq!(degraded[0]["code"], "source_unavailable", "{unread}");
 }
 
+fn set_claim_lifecycle_field(rt: &Run, claim_id: &str, field: &str, value: Value) {
+    let changed = open_db(rt)
+        .execute(
+            "UPDATE task_coordination_rows
+             SET payload_json = json_set(payload_json, ?2, json(?3))
+             WHERE row_id = ?1 AND kind = 'distributed-claim-lifecycle-v1'",
+            rusqlite::params![claim_id, format!("$.{field}"), value.to_string()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1, "claim {claim_id} lifecycle row");
+}
+
+fn unmet_criteria_hold_entries(at: DateTime<Utc>, run_id: &str) -> Vec<TaskHistoryEntry> {
+    let report = json!({
+        "run_id": run_id,
+        "criteria": [{"criterion": 1, "status": "partial", "reason": "needs manual check"}]
+    });
+    vec![
+        TaskHistoryEntry::new(at, "system", UNMET_CRITERIA_REPORTED_EVENT)
+            .with_note(Some(report.to_string())),
+        TaskHistoryEntry::new(
+            at + Duration::seconds(1),
+            "system",
+            UNMET_CRITERIA_HELD_EVENT,
+        ),
+    ]
+}
+
+fn a_held_handed_off_claim_is_quiet_and_other_stale_claims_stay_visible() {
+    // 1. Handed-off claim in review with a completion hold and bound_run_absent.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Held handed-off absent run", TaskStatus::Review);
+    let now = Utc::now();
+    append_review_history(&rt, &tid, vec![current_hold_entry(now)]);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "handed-off-absent",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-handed-off-absent");
+    empty(
+        &op_kind(&rt, "claim_stale")["items"],
+        "completion_hold + reservation_expired + bound_run_absent",
+    );
+    let waiting = op_kind(&rt, "review_waiting");
+    let item = one_item(&waiting, "completion_hold review_waiting");
+    assert_eq!(item["detail"]["waiting_on"], "completion_hold", "{item}");
+
+    // 2. Handed-off claim in review with a completion hold and bound_run_terminal.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Held handed-off terminal run", TaskStatus::Review);
+    let now = Utc::now();
+    let run_id = seed_job_run(
+        &rt,
+        "leaf-job",
+        now - Duration::hours(1),
+        None,
+        Some(JobRunState::Success),
+    );
+    append_review_history(&rt, &tid, vec![current_hold_entry(now)]);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        &run_id,
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, &format!("claim-{run_id}"));
+    empty(
+        &op_kind(&rt, "claim_stale")["items"],
+        "completion_hold + reservation_expired + bound_run_terminal",
+    );
+    assert_eq!(
+        one_item(&op_kind(&rt, "review_waiting"), "completion_hold")["detail"]["waiting_on"],
+        "completion_hold"
+    );
+
+    // 3. Handed-off claim in review with a delivery hold and bound_run_terminal.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Delivery-held handed-off", TaskStatus::Review);
+    let finished = Utc::now() - Duration::hours(1);
+    let run_id = seed_held_local_delivery(&rt, &tid, finished);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        &run_id,
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, &format!("claim-{run_id}"));
+    empty(
+        &op_kind(&rt, "claim_stale")["items"],
+        "delivery_hold + reservation_expired + bound_run_terminal",
+    );
+    assert_eq!(
+        one_item(&op_kind(&rt, "review_waiting"), "delivery_hold")["detail"]["waiting_on"],
+        "delivery_hold"
+    );
+
+    // 4. Handed-off claim in review with an unmet-criteria hold and bound_run_absent.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Shortfall-held handed-off", TaskStatus::Review);
+    append_review_history(
+        &rt,
+        &tid,
+        unmet_criteria_hold_entries(Utc::now() - Duration::minutes(10), "shortfall-run"),
+    );
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "shortfall-run",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-shortfall-run");
+    empty(
+        &op_kind(&rt, "claim_stale")["items"],
+        "unmet_criteria_held + reservation_expired + bound_run_absent",
+    );
+    assert_eq!(
+        one_item(&op_kind(&rt, "review_waiting"), "unmet_criteria_held")["detail"]["waiting_on"],
+        "unmet_criteria_held"
+    );
+
+    // 5. Held handed-off claim with unresolved_merge_intent still reports.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Unresolved merge intent", TaskStatus::Review);
+    append_review_history(&rt, &tid, vec![current_hold_entry(Utc::now())]);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "merge-intent-run",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-merge-intent-run");
+    set_claim_lifecycle_field(
+        &rt,
+        "claim-merge-intent-run",
+        "unresolved_merge_intent",
+        json!("intent-1"),
+    );
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "unresolved_merge_intent");
+    assert!(
+        item["detail"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("unresolved_merge_intent")),
+        "{item}"
+    );
+
+    // 6. Held handed-off claim with landing_invalidated still reports.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Invalidated landing", TaskStatus::Review);
+    append_review_history(&rt, &tid, vec![current_hold_entry(Utc::now())]);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "invalidated-run",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-invalidated-run");
+    set_claim_lifecycle_field(
+        &rt,
+        "claim-invalidated-run",
+        "landing_invalidated",
+        json!(true),
+    );
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "landing_invalidated");
+    assert!(
+        item["detail"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("landing_invalidated")),
+        "{item}"
+    );
+
+    // 7. Handed-off claim in review with no current review hold still reports.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "Unhold handed-off", TaskStatus::Review);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "no-hold-run",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-no-hold-run");
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "no current review hold");
+    assert_eq!(item["detail"]["phase"], "handed_off", "{item}");
+
+    // 8. Handed-off claim whose task is not in review (even with hold history) still reports.
+    let (_root, rt) = attention_runtime();
+    let tid = add_named_task(&rt, "In-progress handed-off", TaskStatus::InProgress);
+    append_review_history(&rt, &tid, vec![current_hold_entry(Utc::now())]);
+    seed_bound_claim(
+        &rt,
+        &tid,
+        "in-progress-run",
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    expire_claim(&rt, "claim-in-progress-run");
+    let response = op_kind(&rt, "claim_stale");
+    let item = one_item(&response, "task not in review");
+    assert_eq!(item["detail"]["phase"], "handed_off", "{item}");
+
+    // 9. Expired claimed and running claims with no live run still report.
+    for (phase, expected) in [
+        (ExecutionClaimPhase::Claimed, "claimed"),
+        (ExecutionClaimPhase::Running, "running"),
+    ] {
+        let (_root, rt) = attention_runtime();
+        let tid = add_named_task(&rt, expected, TaskStatus::InProgress);
+        let run_id = format!("expired-{expected}");
+        seed_bound_claim(&rt, &tid, &run_id, phase, ATTENTION_HOST);
+        expire_claim(&rt, &format!("claim-{run_id}"));
+        let response = op_kind(&rt, "claim_stale");
+        let item = one_item(&response, expected);
+        assert_eq!(item["detail"]["phase"], expected, "{item}");
+        assert!(item["detail"]["run_alive"].is_null(), "{item}");
+    }
+}
+
 crate::scenario_table!(
     attention_observation,
+    a_held_handed_off_claim_is_quiet_and_other_stale_claims_stay_visible,
     a_superseded_local_delivery_hold_yields_the_current_completion_hold,
     revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery,
     attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason,

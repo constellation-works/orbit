@@ -570,6 +570,84 @@ fn would_wake_skips_a_stale_claim_whose_run_is_alive() {
 }
 
 #[test]
+fn would_wake_wakes_only_claimed_and_running_stale_claims() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::would_wake::would_wake_wakes_only_claimed_and_running_stale_claims",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["recover"]);
+    let now = Utc::now();
+    fx.complete_cycle_at(&mandate, "claim-phase-wake-cycle-1", now);
+
+    // Seed expired claims without a live run for every unsettled phase. None
+    // has a review hold, so all four remain visible to an operator.
+    for (run_id, phase) in [
+        ("jrun-phase-claimed", ExecutionClaimPhase::Claimed),
+        ("jrun-phase-running", ExecutionClaimPhase::Running),
+        ("jrun-phase-handed-off", ExecutionClaimPhase::HandedOff),
+        (
+            "jrun-phase-repair-pending",
+            ExecutionClaimPhase::RepairPending,
+        ),
+    ] {
+        let task = fx.task(run_id);
+        seed_bound_claim(&fx.runtime, &task, run_id, phase, "other-host");
+        expire_claim(&fx.runtime, &format!("claim-{run_id}"));
+    }
+
+    let operator = call(
+        &fx.runtime,
+        "orbit.attention",
+        json!({"kind": "claim_stale"}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    let mut visible: Vec<&str> = operator["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["refs"]["claim_id"].as_str())
+        .collect();
+    visible.sort_unstable();
+    assert_eq!(
+        visible,
+        [
+            "claim-jrun-phase-claimed",
+            "claim-jrun-phase-handed-off",
+            "claim-jrun-phase-repair-pending",
+            "claim-jrun-phase-running",
+        ],
+        "{operator}"
+    );
+
+    evaluate_routine(
+        &fx.automation_runtime(),
+        &routine(),
+        false,
+        now + Duration::minutes(5),
+    )
+    .unwrap();
+    let shown = resident::show_resident_mandate(&fx.runtime, &mandate).unwrap();
+    let mut woken: Vec<&str> = shown["would_wake"]["recent"][0]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "claim_stale")
+        .filter_map(|item| item["refs"]["claim_id"].as_str())
+        .collect();
+    woken.sort_unstable();
+    assert_eq!(
+        woken,
+        ["claim-jrun-phase-claimed", "claim-jrun-phase-running"],
+        "{shown}"
+    );
+}
+
+#[test]
 fn would_wake_reads_cached_ci_red_without_provider_calls() {
     if !crate::dispatch_admission::isolated(
         "resident_cycle::would_wake::would_wake_reads_cached_ci_red_without_provider_calls",

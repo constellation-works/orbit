@@ -546,10 +546,15 @@ pub(crate) fn item_qualifies_for_rights(item: &AttentionItem, rights: &[Resident
             has(ResidentRight::Dispatch)
                 && item.detail.get("hold").and_then(Value::as_str) == Some("pilot_assessment_stale")
         }
-        // A claim whose run is alive offers inspection, not recovery.
+        // A claim wakes only for the phases a resident may recover, and not
+        // while its run is alive (which offers inspection, not recovery).
         AttentionKind::ClaimStale => {
             has(ResidentRight::Recover)
                 && item.detail.get("run_alive").and_then(Value::as_bool) != Some(true)
+                && matches!(
+                    item.detail.get("phase").and_then(Value::as_str),
+                    Some("claimed" | "running")
+                )
         }
         AttentionKind::DecisionOpen => {
             has(ResidentRight::AnswerTriage)
