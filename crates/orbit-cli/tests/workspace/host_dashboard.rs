@@ -346,6 +346,12 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             409,
             "host_name_conflict",
         ),
+        (json!({ "ssh": "beta", "name": "" }), 400, "invalid_input"),
+        (
+            json!({ "ssh": "beta", "name": "   " }),
+            400,
+            "invalid_input",
+        ),
         (json!({ "ssh": "myself" }), 409, "host_is_local"),
         (json!({ "ssh": "nowhere" }), 502, "unreachable_destination"),
     ] {
@@ -363,11 +369,20 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
         );
         assert_eq!(fleet.hosts_bytes(), before, "{body} leaves the file intact");
     }
-    ok(dashboard.send(
+    let (null_status, added_null) = dashboard.send(
         "POST",
         "/api/hosts",
-        Some(json!({ "ssh": "beta", "name": "build-box" })),
+        Some(json!({ "ssh": "beta", "name": null })),
+    );
+    assert_eq!(null_status, 201, "{added_null}");
+    assert_eq!(added_null["entry"]["name"], "beta", "{added_null}");
+    ok(dashboard.send("DELETE", "/api/hosts/beta", None));
+    let added_beta = ok(dashboard.send(
+        "POST",
+        "/api/hosts",
+        Some(json!({ "ssh": "beta", "name": " build-box " })),
     ));
+    assert_eq!(added_beta["entry"]["name"], "build-box", "{added_beta}");
 
     // List and show: the rows `orbit host list|show --json` prints.
     let listed = ok(dashboard.get("/api/hosts"));
