@@ -12,8 +12,9 @@ use orbit_automation::condition::{
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 use orbit_types::workflow::automation::{
-    CONDITION_FIRED_EVENT, CONDITION_SUBJECTS_PER_PASS, CONDITION_WORKSPACE_SUBJECT, ConditionFire,
-    ConditionOrigin, ConditionScope, ConditionState, ConditionTrigger,
+    CONDITION_FIRED_EVENT, CONDITION_SUBJECTS_PER_PASS, CONDITION_WORKSPACE_SUBJECT, ConditionArm,
+    ConditionFire, ConditionOrigin, ConditionScope, ConditionState, ConditionSubject,
+    ConditionTrigger,
 };
 use orbit_types::workflow::{AutoTaskDefinition, DedupePolicy, RoutineDefinition, auto_task_tag};
 use serde_json::{Value, json};
@@ -145,8 +146,9 @@ impl Host<'_> {
         }
 
         // One lap of at most 200 prefiltered tasks in ID order, continued
-        // from where the last lap stopped, plus every tracked subject that
-        // still exists so fired subjects can re-arm.
+        // from where the last lap stopped, plus tracked subjects outside the
+        // lap that still need observation (holds, deferrals, and non-terminal
+        // fired subjects that can re-arm).
         let selected = facts::prefiltered(&gathered.tasks, &self.checked.prefilter)
             .into_iter()
             .filter(|task| !self.is_own(task, &own))
@@ -173,10 +175,13 @@ impl Host<'_> {
             .collect::<BTreeSet<_>>();
         let tracked = state
             .subjects
-            .keys()
-            .filter(|key| !in_lap.contains(key.as_str()))
-            .filter_map(|key| gathered.tasks.get(key))
-            .filter(|task| !self.is_own(task, &own));
+            .iter()
+            .filter(|(key, _)| !in_lap.contains(key.as_str()))
+            .filter_map(|(key, record)| gathered.tasks.get(key).map(|task| (record, task)))
+            .filter(|(record, task)| {
+                !self.is_own(task, &own) && needs_out_of_lap_observation(record, task)
+            })
+            .map(|(_, task)| task);
         let mut subjects = Vec::new();
         for task in lap.into_iter().chain(tracked) {
             let (task_facts, mut history) =
@@ -411,6 +416,18 @@ impl ConditionHost for Host<'_> {
         self.mark_subject(fire, &id);
         Ok(id)
     }
+}
+
+/// Whether a tracked task outside the current lap still needs observation:
+/// an active hold or deferral, or a non-terminal fired subject waiting to
+/// re-arm. Quiescent armed subjects and terminal fired subjects are omitted
+/// so `compact()` can evict them instead of pinning them in `state.subjects`
+/// forever (terminal fired subjects keep their tombstone for
+/// `CONDITION_FIRED_RETENTION_DAYS`).
+fn needs_out_of_lap_observation(record: &ConditionSubject, task: &Task) -> bool {
+    record.true_since.is_some()
+        || record.deferred.is_some()
+        || (record.arm == ConditionArm::Fired && !task.status.is_terminal())
 }
 
 fn condition_entry(note: String) -> TaskHistoryEntry {

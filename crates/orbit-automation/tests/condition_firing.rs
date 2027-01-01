@@ -1146,3 +1146,58 @@ fn capacity_fires_preserves_pending_intents_and_makes_progress() {
         Some("backpressure")
     );
 }
+
+#[test]
+fn baseline_compacts_quiescent_armed_subjects_and_keeps_unexpired_fired_tombstones() {
+    let store = memory_store();
+    let board = Board::default();
+    let trigger = trigger(serde_json::json!({}));
+    let epoch = condition_epoch(&trigger, &("mint", "fixture")).unwrap();
+    let mut state = ConditionState::new(CONSUMER, &epoch);
+    state.enabled = false;
+    for i in 0..999 {
+        state.subjects.insert(
+            format!("quiescent-{i}"),
+            orbit_types::workflow::automation::ConditionSubject {
+                arm: ConditionArm::Armed,
+                arm_sequence: 1,
+                observed_at: Some(at(0)),
+                ..Default::default()
+            },
+        );
+    }
+    state.subjects.insert(
+        "tombstone".into(),
+        orbit_types::workflow::automation::ConditionSubject {
+            arm: ConditionArm::Fired,
+            arm_sequence: 1,
+            observed_at: Some(at(0)),
+            last_fired_at: Some(at(0)),
+            ..Default::default()
+        },
+    );
+    assert!(
+        store
+            .write(|tx| orbit_automation::condition::initialize_state(tx, &state))
+            .unwrap()
+    );
+
+    board.set(vec![subject("new-1", Truth::True, "1")]);
+    let result = pass(&store, &board, &trigger, at(1));
+    assert_eq!(result.reason, "baselined");
+    let saved = result.state.unwrap();
+    assert_eq!(
+        saved.subjects.len(),
+        2,
+        "quiescent armed entries are evicted while the unexpired tombstone and new match stay"
+    );
+    assert!(saved.subjects.contains_key("tombstone"));
+    assert_eq!(saved.subjects["new-1"].arm, ConditionArm::Fired);
+
+    // Past CONDITION_FIRED_RETENTION_DAYS, the unseen tombstone is evicted.
+    board.set(vec![subject("new-1", Truth::True, "1")]);
+    let expired = pass(&store, &board, &trigger, at(31 * 24 * 60))
+        .state
+        .unwrap();
+    assert!(!expired.subjects.contains_key("tombstone"));
+}

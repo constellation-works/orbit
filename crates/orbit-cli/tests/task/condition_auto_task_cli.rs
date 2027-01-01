@@ -290,3 +290,195 @@ fn explain_uses_durable_subjects_beyond_tracking_sample() {
     assert_eq!(first["true_since"], "2000-01-01T00:00:00Z");
     assert_eq!(first["hold_remaining_minutes"], 0);
 }
+
+fn condition_state(fixture: &Fixture, name: &str) -> (String, Value) {
+    let db = rusqlite::Connection::open(fixture.root.join("orbit.db")).unwrap();
+    let (consumer, raw): (String, String) = db
+        .query_row(
+            "SELECT consumer, state_json FROM automation_condition_states WHERE consumer LIKE ?1",
+            rusqlite::params![format!("%/auto-task/{name}")],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    (consumer, serde_json::from_str(&raw).unwrap())
+}
+
+fn write_condition_state(fixture: &Fixture, consumer: &str, state: &Value) {
+    let db = rusqlite::Connection::open(fixture.root.join("orbit.db")).unwrap();
+    db.execute(
+        "UPDATE automation_condition_states SET state_json=?1 WHERE consumer=?2",
+        rusqlite::params![state.to_string(), consumer],
+    )
+    .unwrap();
+}
+
+#[test]
+fn compacts_quiescent_and_expired_terminal_tasks_outside_prefilter() {
+    const TEST: &str =
+        "condition_auto_task_cli::compacts_quiescent_and_expired_terminal_tasks_outside_prefilter";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+    add_condition(
+        &fixture,
+        "backlog-watch",
+        json!({
+            "scope": "task",
+            "when": "task.status == 'backlog' && 'watch' in task.tags",
+            "max_fires_per_hour": 100,
+            "max_fires_per_day": 100,
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "backlog-watch", "--json"]);
+    tick(&fixture, "backlog-watch");
+
+    // Fire a backlog task, re-arm it while non-terminal, then complete it.
+    let rearmed_done = add_task(&fixture, "Rearmed then completed");
+    fixture.json(&[
+        "task",
+        "update",
+        &rearmed_done,
+        "--status",
+        "backlog",
+        "--tag",
+        "watch",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "backlog-watch")["reason"], "fired");
+    let (_, state) = condition_state(&fixture, "backlog-watch");
+    assert_eq!(state["subjects"][&rearmed_done]["arm"], "fired", "{state}");
+
+    fixture.json(&[
+        "task",
+        "update",
+        &rearmed_done,
+        "--status",
+        "in-progress",
+        "--plan",
+        "condition fixture",
+        "--json",
+    ]);
+    tick(&fixture, "backlog-watch");
+    let (_, state) = condition_state(&fixture, "backlog-watch");
+    assert_eq!(
+        state["subjects"][&rearmed_done]["arm"], "armed",
+        "non-terminal task leaving the prefilter still re-arms: {state}"
+    );
+    assert!(
+        state["subjects"][&rearmed_done]["arm_sequence"]
+            .as_u64()
+            .unwrap_or_default()
+            >= 1,
+        "{state}"
+    );
+
+    // Moving the quiescent re-armed task to done evicts it on the next pass.
+    fixture.json(&[
+        "task",
+        "update",
+        &rearmed_done,
+        "--status",
+        "review",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &rearmed_done,
+        "--status",
+        "done",
+        "--execution-summary",
+        "done",
+        "--lands-nothing",
+        "condition fixture",
+        "--json",
+    ]);
+    tick(&fixture, "backlog-watch");
+    let (_, state) = condition_state(&fixture, "backlog-watch");
+    assert!(
+        state["subjects"].get(&rearmed_done).is_none(),
+        "quiescent re-armed done task must be compacted out: {state}"
+    );
+
+    // Directly archiving a fired task keeps its tombstone without refreshing
+    // observed_at, and compacts it once past CONDITION_FIRED_RETENTION_DAYS.
+    let archived_fired = add_task(&fixture, "Fired then archived");
+    fixture.json(&[
+        "task",
+        "update",
+        &archived_fired,
+        "--status",
+        "backlog",
+        "--tag",
+        "watch",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "backlog-watch")["reason"], "fired");
+    fixture.json(&["task", "archive", &archived_fired, "--json"]);
+    tick(&fixture, "backlog-watch");
+    let (_, state) = condition_state(&fixture, "backlog-watch");
+    assert_eq!(
+        state["subjects"][&archived_fired]["arm"], "fired",
+        "{state}"
+    );
+    let observed_at = state["subjects"][&archived_fired]["observed_at"].clone();
+    assert!(observed_at.is_string(), "{state}");
+
+    tick(&fixture, "backlog-watch");
+    let (consumer, mut state) = condition_state(&fixture, "backlog-watch");
+    assert_eq!(
+        state["subjects"][&archived_fired]["observed_at"], observed_at,
+        "archived fired task must not be re-emitted on every pass"
+    );
+
+    state["subjects"][&archived_fired]["last_fired_at"] = json!("2000-01-01T00:00:00Z");
+    state["subjects"][&archived_fired]["observed_at"] = json!("2000-01-01T00:00:00Z");
+    write_condition_state(&fixture, &consumer, &state);
+    let expired_tick = tick(&fixture, "backlog-watch");
+    assert_eq!(expired_tick["reason"], "armed", "{expired_tick}");
+    let (consumer, mut state) = condition_state(&fixture, "backlog-watch");
+    assert!(
+        state["subjects"].get(&archived_fired).is_none(),
+        "expired archived tombstone must be compacted out: {state}"
+    );
+
+    // Saturate state.subjects with CONDITION_RETAINED_RECORDS quiescent armed
+    // entries (including a real done task) and confirm ticks compact them and
+    // fire a new matching task instead of deadlocking in backpressure.
+    let subjects = state["subjects"].as_object_mut().unwrap();
+    subjects.clear();
+    subjects.insert(
+        rearmed_done.clone(),
+        json!({"arm": "armed", "arm_sequence": 1}),
+    );
+    for n in 1..1_000 {
+        subjects.insert(
+            format!("ORB-DEAD-{n}"),
+            json!({"arm": "armed", "arm_sequence": 1}),
+        );
+    }
+    write_condition_state(&fixture, &consumer, &state);
+    let fresh = add_task(&fixture, "Fresh after compaction");
+    fixture.json(&[
+        "task", "update", &fresh, "--status", "backlog", "--tag", "watch", "--json",
+    ]);
+    tick(&fixture, "backlog-watch");
+    let (_, after_compact) = condition_state(&fixture, "backlog-watch");
+    assert!(
+        after_compact["subjects"].get(&rearmed_done).is_none(),
+        "real done task in saturated state must be evicted: {after_compact}"
+    );
+    assert!(
+        after_compact["subjects"].as_object().unwrap().len() <= 1,
+        "dead quiescent entries must be compacted out: {after_compact}"
+    );
+    if after_compact["subjects"].get(&fresh).is_none() {
+        assert_eq!(tick(&fixture, "backlog-watch")["reason"], "fired");
+    }
+    assert_eq!(
+        minted(&fixture, "backlog-watch").len(),
+        3,
+        "fresh matching task fires after compaction"
+    );
+}
