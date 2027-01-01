@@ -132,7 +132,7 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 
 - `task_pilot`, `failure_recovery`, `auto_fix`, `baseline_red_repair`, `sweep_tasks` and `pilot_warning_triage` are ordinary purpose pools.
 - `pilot_warning_triage` keeps only crews whose executor declares `inspection_args`. It falls back to `workflow.hard_complexity_crews` while unset, or when no member qualifies.
-- `final_recovery` defaults to `["sol:100", "opus:20", "neon:20"]`, and `[]` disables it. See the [final recovery pool](26-final-recovery.md#final-recovery-pool).
+- `final_recovery` defaults to `["sol:100", "opus:100", "neon:100"]`, and `[]` disables it. See the [final recovery pool](26-final-recovery.md#final-recovery-pool).
 - `review` and `pre_landing_review` keep their own rules. See [automatic review](11-review.md#review-and-operation--automatic-review).
 
 ### Provider usage limits
@@ -283,7 +283,7 @@ review = ["sol", "sonnet", "muse-wonder", "grok", "opus@medium", "helium", "neon
 task_pilot = ["luna@high", "haiku@high", "muse-ember@high", "hydrogen@high"]
 failure_recovery = ["luna", "haiku", "muse-ember", "grok", "hydrogen"]
 auto_fix = ["luna", "haiku", "muse-ember", "hydrogen"]
-final_recovery = ["sol", "muse-wonder", "opus@medium", "neon"]
+final_recovery = ["sol:100", "opus:100", "neon:100"]
 baseline_red_repair = ["terra", "sonnet", "muse-wonder", "grok", "helium", "neon"]
 pre_landing_review = ["luna", "haiku", "muse-ember", "hydrogen"]
 ```

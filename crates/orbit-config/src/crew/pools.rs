@@ -15,6 +15,10 @@ use std::path::Path;
 /// Separates a pool entry's crew name from its relative draw weight.
 pub(crate) const WEIGHT_SEPARATOR: char = ':';
 
+/// Shared by fresh config seeds and the unset final-recovery pool.
+/// Explicit equal weights make the relative-weight syntax visible in config.toml.
+pub(crate) const DEFAULT_FINAL_RECOVERY_CREWS: &[&str] = &["sol:100", "opus:100", "neon:100"];
+
 /// Every member of a bare pool carries one ticket, so the draw is uniform.
 const BARE_WEIGHT: u32 = 1;
 
@@ -406,7 +410,10 @@ fn collect_entries(canonical: BTreeMap<String, u32>) -> Vec<CrewPoolEntry> {
 /// The weight is taken from the last colon so the separator stays unambiguous:
 /// a suffix that is not a non-negative whole number is a malformed weight, not
 /// part of the crew name.
-fn parse_entry<'a>(raw: &'a str, setting: &str) -> Result<(&'a str, Option<u32>), OrbitError> {
+pub(crate) fn parse_entry<'a>(
+    raw: &'a str,
+    setting: &str,
+) -> Result<(&'a str, Option<u32>), OrbitError> {
     let trimmed = raw.trim();
     let (name, weight) = match trimmed.rsplit_once(WEIGHT_SEPARATOR) {
         Some((name, weight)) => {

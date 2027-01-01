@@ -61,8 +61,8 @@ Several differ from the built-in defaults listed under
   | Claude only | `haiku` | `sonnet` | `opus` | `fable` |
 
   Other providers add to these pools. Grok appends `grok` to `medium`.
-  Antigravity (`agy`) appends `helium` to `medium`, `neon` to `hard`, and
-  `carbon` to `xhard` (nothing to `low`).
+  Antigravity (`agy`) appends `hydrogen` to `low`, `helium` to `medium`,
+  `neon` to `hard` and `carbon` to `xhard`.
   Muse appends `muse-ember` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
@@ -72,13 +72,13 @@ Several differ from the built-in defaults listed under
 
   | Purpose | Members |
   |---|---|
-  | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium` |
-  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high` |
-  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok` |
-  | `auto_fix` | `luna`, `haiku`, `muse-ember` |
-  | `final_recovery` | `sol`, `muse-wonder`, `opus@medium` |
-  | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok` |
-  | `pre_landing_review` | `luna`, `haiku`, `muse-ember` |
+  | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium`, `helium`, `neon` |
+  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high`, `hydrogen@high` |
+  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok`, `hydrogen` |
+  | `auto_fix` | `luna`, `haiku`, `muse-ember`, `hydrogen` |
+  | `final_recovery` | `sol:100`, `opus:100`, `neon:100` |
+  | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok`, `helium`, `neon` |
+  | `pre_landing_review` | `luna`, `haiku`, `muse-ember`, `hydrogen` |
 
 - **Other keys.**
 
@@ -147,7 +147,7 @@ and the review pools are in
 | `workflow.purpose_crews.baseline_red_repair` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the tasks the red-base re-check files. |
 | `workflow.purpose_crews.failure_recovery` | array&lt;string&gt; · **Default:** `[]`<br>Pool for step-failure and PR conflict recovery. |
 | `workflow.final_recovery_wait_hours` | **Advanced.** integer · **Default:** `24`<br>Hours, 1–720, an outstanding final-recovery wait can stand before Orbit raises a decision request. |
-| `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:20"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
+| `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:100", "neon:100"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
 | `workflow.purpose_crews.pilot_warning_triage` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the triager of each held task-pilot assessment. |
 | `workflow.purpose_crews.pre_landing_review` | string or array · **Default:** Unset<br>Crew or pool for before-PR and before-landing review. |
 | `workflow.purpose_crews.review` | string or array · **Default:** Unset<br>Crew or pool for after-landing review tasks, and for review before landing while `pre_landing_review` is unset. |

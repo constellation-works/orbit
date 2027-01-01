@@ -137,10 +137,6 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
                 &[toml::Value::String("hydrogen".into())]
             );
             assert_eq!(
-                purposes["final_recovery"].as_array().unwrap(),
-                &[toml::Value::String("neon".into())]
-            );
-            assert_eq!(
                 purposes["baseline_red_repair"].as_array().unwrap(),
                 &[
                     toml::Value::String("helium".into()),
@@ -211,6 +207,20 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
         let purposes = config["workflow"]["purpose_crews"]
             .as_table()
             .expect("every seed writes the purpose pools");
+        let recovery = [
+            ("codex", "sol:100"),
+            ("claude", "opus:100"),
+            ("antigravity", "neon:100"),
+        ]
+        .into_iter()
+        .filter(|(family, _)| detected.contains(family))
+        .map(|(_, entry)| toml::Value::String(entry.into()))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            purposes["final_recovery"].as_array().unwrap(),
+            &recovery,
+            "ORB-44894: seed only enabled final recovery crews with equal explicit weights for {detected:?}"
+        );
         let purpose_pools = purposes.keys().map(|purpose| {
             let pool = purposes[purpose]
                 .as_array()

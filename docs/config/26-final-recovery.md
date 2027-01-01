@@ -28,14 +28,19 @@ evaluates the failure and attempts a final typed decision and fix.
 [purpose pool](16-crew-purposes.md#purpose-crew-pools). The `final_recovery` activity draws one
 crew from that weighted pool, once per run.
 
+The default gives each eligible crew the same chance. The numbers are relative
+weights. `orbit init` writes the same list filtered to enabled crews. For example,
+a host with only Antigravity gets `["neon:100"]`. Existing explicit pools keep
+their configured members and weights.
+
 ```toml
 [workflow.purpose_crews]
-final_recovery = ["sol:100", "opus:20", "neon:20"]
+final_recovery = ["sol:100", "opus:100", "neon:100"]
 ```
 
 | Value | Effect |
 |---|---|
-| Unset | `["sol:100", "opus:20", "neon:20"]`, filtered to crews defined in `[crews.*]`. With none defined, the pool is empty and final recovery is off, without a validation error |
+| Unset | `["sol:100", "opus:100", "neon:100"]`, filtered to crews defined in `[crews.*]`. With none defined, the pool is empty and final recovery is off, without a validation error |
 | Explicit | Standard pool grammar, `crew[@effort]` or `crew[@effort]:weight`. Every named crew must exist in `[crews.*]` |
 | `[]` | Disables final recovery |
 

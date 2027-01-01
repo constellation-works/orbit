@@ -143,7 +143,7 @@ Init writes `workflow.purpose_crews` filtered to enabled crews:
 - `task_pilot`: `luna@high, haiku@high, muse-ember@high, hydrogen@high`
 - `failure_recovery`: `luna, haiku, muse-ember, grok, hydrogen`
 - `auto_fix`, `pre_landing_review`: `luna, haiku, muse-ember, hydrogen`
-- `final_recovery`: `sol, muse-wonder, opus@medium, neon`
+- `final_recovery`: `sol:100, opus:100, neon:100`
 - `baseline_red_repair`: `terra, sonnet, muse-wonder, grok, helium, neon`
 
 Empty pools are omitted, except `final_recovery` (`[]`, off). Editing

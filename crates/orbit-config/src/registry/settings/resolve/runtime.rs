@@ -16,10 +16,6 @@ use super::primitive::{
 use crate::memory_limit::MemoryLimit;
 use crate::registry::{CONSTELLATION_DEFAULT_PROVIDER_ENV, DEFAULT_WORKFLOW_CREW};
 
-/// Built-in `workflow.purpose_crews.final_recovery`: the strongest reasoning crews, so
-/// the last automated look at a failed task is the most capable one.
-pub(crate) const DEFAULT_FINAL_RECOVERY_CREWS: &[&str] = &["sol:100", "opus:20", "neon:20"];
-
 /// Default `retention.audit_days`.
 pub(in crate::registry::settings) const DEFAULT_RETENTION_DAYS: u32 = 60;
 

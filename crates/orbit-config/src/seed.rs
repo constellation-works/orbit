@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::crew_defaults::builtin_default_crews;
+use crate::crew_pools::{DEFAULT_FINAL_RECOVERY_CREWS, parse_entry};
 use crate::layering::WORKSPACE_REPLACE_ONLY_KEYS;
 use crate::plugin_enablement::workspace_config_sets_policy;
 use crate::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig};
@@ -120,10 +121,7 @@ const PURPOSE_POOLS: &[(&str, &[&str])] = &[
         &["luna", "haiku", "muse-ember", "grok", "hydrogen"],
     ),
     ("auto_fix", &["luna", "haiku", "muse-ember", "hydrogen"]),
-    (
-        "final_recovery",
-        &["sol", "muse-wonder", "opus@medium", "neon"],
-    ),
+    ("final_recovery", DEFAULT_FINAL_RECOVERY_CREWS),
     (
         "baseline_red_repair",
         &["terra", "sonnet", "muse-wonder", "grok", "helium", "neon"],
@@ -461,11 +459,12 @@ fn render_purpose_crews(crews: &BTreeMap<String, Crew>) -> Result<String, OrbitE
         for member in *members {
             // A member this host's crews cannot run (an effort its model
             // refuses) is a template defect, not a host to seed around.
-            resolve_crew(member, crews).map_err(|error| {
+            let (name, _) = parse_entry(member, key)?;
+            resolve_crew(name, crews).map_err(|error| {
                 OrbitError::InvalidInput(format!("workflow.purpose_crews.{key}: {error}"))
             })?;
             if crews
-                .get(crew_reference_base(member))
+                .get(crew_reference_base(name))
                 .is_some_and(|base| base.enabled)
             {
                 pool.push(*member);
