@@ -2159,6 +2159,13 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
 
 #[test]
 fn due_delivery_inspection_reports_stale_run_failure_contract_under_both_dedupe_policies() {
+    const TEST: &str = concat!(
+        "auto_task_settings_cli::due_delivery_inspection_reports_",
+        "stale_run_failure_contract_under_both_dedupe_policies",
+    );
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
     for dedupe in ["skip_if_open", "always"] {
         let fixture = Fixture::new();
         let path = kept_run_failure_copy(&fixture);

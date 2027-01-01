@@ -1132,6 +1132,7 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
         "default_crew = \"fixture\"\n",
     );
     let workspace = Workspace::with_config(config);
+    workspace.install_pilot_job();
     let now = Utc::now();
     let head = orbit_types::workflow::automation::SourceRevision {
         commit: workspace.git(&["rev-parse", "HEAD^{commit}"]),
@@ -1214,20 +1215,67 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
             acceptance_criteria: vec!["done".into()],
             plan: "plan".into(),
             status: Some(TaskStatus::Proposed),
-            crew: Some("daniel".into()),
+            crew: Some("fixture".into()),
             ..Default::default()
         },
     )
     .unwrap();
     let prep = make_routine("human-crew-prep", StateTriggerKind::PreparationEligible);
-    let prep_consumer = seed_pending(&prep, &human_task.id, &human_task.id);
+    // Capture a real fingerprint before changing only the crew, which is not
+    // material under the default freshness policy. The unresolved claim is
+    // reconciled before observation can withhold the human task.
+    evaluate_routine(&workspace.runtime, &prep, false, now - Duration::minutes(5)).unwrap();
+    let prep_consumer = consumer_key(workspace.runtime.stored(), "routine", &prep.name).unwrap();
+    let store = workspace.runtime.stored().sqlite_store().unwrap();
+    let before = store
+        .read()
+        .unwrap()
+        .automation()
+        .state(&prep_consumer)
+        .unwrap()
+        .unwrap();
+    let member = before.members.as_ref().unwrap().pending[&human_task.id].clone();
+    task::update_task_as_human(
+        &workspace.runtime,
+        &human_task.id,
+        TaskUpdateParams {
+            crew: Some(Some("daniel".into())),
+            ..Default::default()
+        },
+        "fixture".into(),
+    )
+    .unwrap();
+    let attempt = MemberAttempt {
+        consumer: prep_consumer.clone(),
+        kind: StateTriggerKind::PreparationEligible,
+        id: super::digest(b"human-claim"),
+        member: member.clone(),
+        members: vec![],
+        attempt: 1,
+        max_attempts: 2,
+        deadline: now + Duration::minutes(90),
+        retry_after: now,
+        action_key: "human-claim".into(),
+        action_id: None,
+        exhausted: false,
+    };
+    let mut next = before.clone();
+    next.generation += 1;
+    next.members.as_mut().unwrap().active = Some(attempt);
+    assert!(
+        store
+            .write(
+                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                    tx, &before, &next, None
+                )
+            )
+            .unwrap()
+    );
+    let prep_preview = evaluate_routine(&workspace.runtime, &prep, true, now).unwrap();
+    assert_eq!(prep_preview.reason, "human_crew");
     let prep_diag = evaluate_routine(&workspace.runtime, &prep, false, now).unwrap();
     assert!(prep_diag.batch.is_empty(), "{prep_diag:?}");
-    let prep_state = workspace
-        .runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
+    let prep_state = store
         .read()
         .unwrap()
         .automation()
@@ -1235,25 +1283,59 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
         .unwrap()
         .unwrap();
     assert!(
-        !prep_state
-            .members
-            .as_ref()
-            .unwrap()
-            .pending
-            .contains_key(&human_task.id),
-        "human-crew member must be retired from pending: {prep_state:?}"
+        prep_state.members.as_ref().unwrap().active.is_none(),
+        "the unresolved human-crew claim must be retired: {prep_state:?}"
     );
 
-    // (b) BlockEscalated retires as trigger_retired.
+    // A persisted claim is reconciled before the retired trigger's empty
+    // observation can discard it. With no task IDs the later incident loop
+    // would admit it, so only the retired-trigger guard can retire it.
     let block = make_routine("retired-block-esc", StateTriggerKind::BlockEscalated);
-    let block_consumer = seed_pending(&block, &human_task.id, &human_task.id);
+    let block_consumer = seed_pending(&block, "retired", &human_task.id);
+    let before = store
+        .read()
+        .unwrap()
+        .automation()
+        .state(&block_consumer)
+        .unwrap()
+        .unwrap();
+    let mut member = before.members.as_ref().unwrap().pending["retired"].clone();
+    member.task_ids.clear();
+    let mut next = before.clone();
+    next.generation += 1;
+    next.members
+        .as_mut()
+        .unwrap()
+        .pending
+        .insert("retired".into(), member.clone());
+    next.members.as_mut().unwrap().active = Some(MemberAttempt {
+        consumer: block_consumer.clone(),
+        kind: StateTriggerKind::BlockEscalated,
+        id: super::digest(b"retired-block-claim"),
+        member,
+        members: vec![],
+        attempt: 1,
+        max_attempts: 2,
+        deadline: now + Duration::minutes(90),
+        retry_after: now,
+        action_key: "retired-block-claim".into(),
+        action_id: None,
+        exhausted: false,
+    });
+    assert!(
+        store
+            .write(
+                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                    tx, &before, &next, None
+                )
+            )
+            .unwrap()
+    );
+    let block_preview = evaluate_routine(&workspace.runtime, &block, true, now).unwrap();
+    assert_eq!(block_preview.reason, "trigger_retired");
     let block_diag = evaluate_routine(&workspace.runtime, &block, false, now).unwrap();
     assert!(block_diag.batch.is_empty(), "{block_diag:?}");
-    let block_state = workspace
-        .runtime
-        .stored()
-        .sqlite_store()
-        .unwrap()
+    let block_state = store
         .read()
         .unwrap()
         .automation()
@@ -1261,16 +1343,12 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
         .unwrap()
         .unwrap();
     assert!(
-        !block_state
-            .members
-            .as_ref()
-            .unwrap()
-            .pending
-            .contains_key(&human_task.id),
-        "block_escalated member must be retired from pending: {block_state:?}"
+        block_state.members.as_ref().unwrap().active.is_none(),
+        "retired trigger claim must be retired: {block_state:?}"
     );
 
-    // (c) ExecutionFailed retires a missing task instead of propagating NotFound.
+    // (c) The ExecutionFailed incident inventory mismatch retires this missing
+    // task before admission reaches the later task lookup.
     let exec = make_routine("deleted-exec-fail", StateTriggerKind::ExecutionFailed);
     let exec_consumer = seed_pending(&exec, "ORB-999999", "ORB-999999");
     let exec_diag = evaluate_routine(&workspace.runtime, &exec, false, now)
@@ -1335,7 +1413,7 @@ fn partial_clone_with_absent_selector_tree_matches_complete_clone_fingerprint() 
         let origin_url = format!("file://{}", origin.display());
         let mut args = vec!["clone", "--no-local"];
         if partial {
-            args.push("--filter=tree:0");
+            args.push("--filter=tree:1");
             args.push("--no-checkout");
         }
         args.push(&origin_url);
@@ -1372,6 +1450,9 @@ fn partial_clone_with_absent_selector_tree_matches_complete_clone_fingerprint() 
 
     let full = make_workspace(false);
     let partial = make_workspace(true);
+    // Keep a promisor remote for lazy object fetches without making the
+    // routine's best-effort origin fetch hydrate the tree before observation.
+    git_in_dir(&partial.repo, &["remote", "rename", "origin", "promisor"]);
 
     // Prove the selector's tree object is genuinely absent locally in the
     // partial clone, so the parent libgit2 branch fails to open it.
@@ -1401,26 +1482,55 @@ fn partial_clone_with_absent_selector_tree_matches_complete_clone_fingerprint() 
     let full_task = add_selector_task(&full);
     let partial_task = add_selector_task(&partial);
 
-    let full_prepared = full.prepare(&[&full_task.id]);
-    let expected_fp = full_prepared["tasks"][0]["material_fingerprint"]
-        .as_str()
-        .expect("complete clone material_fingerprint")
-        .to_string();
-    assert!(!expected_fp.is_empty());
-
-    let partial_prepared = partial.prepare(&[&partial_task.id]);
-    let actual_fp = partial_prepared["tasks"][0]["material_fingerprint"]
-        .as_str()
-        .expect("partial clone material_fingerprint")
-        .to_string();
-    assert_eq!(
-        partial_prepared["source"]["source_revision"],
-        full_prepared["source"]["source_revision"]
+    // Exclude instructions so their Git scan cannot fetch the tree first.
+    // Observation fingerprints the task before pilot preparation validates
+    // its selectors. Evaluate the partial clone before the shared cache can
+    // be populated by the complete clone.
+    let routine: RoutineDefinition = serde_json::from_value(json!({
+        "schemaVersion": 1, "name": "partial-selector", "enabled": true,
+        "target": "job:task_pilot_pipeline",
+        "trigger": {"state": {
+            "kind": "preparation_eligible", "owner_machine": "fixture-machine", "branch": "main",
+            "debounce_minutes": 2, "max_wait_minutes": 10, "max_items": 50,
+            "retries": 1, "deadline_minutes": 90,
+            "freshness": {"material_fields": ["description"], "source_sensitivity": "context_files"}
+        }}
+    }))
+    .unwrap();
+    assert!(
+        libgit2_repo.find_tree(tree_oid).is_err(),
+        "tree fetched before observation"
     );
-    assert_eq!(
-        actual_fp, expected_fp,
-        "partial clone preparation must fetch missing selector tree via git and match complete clone fingerprint"
+    let fingerprint = |ws: &Workspace, task: &Task| {
+        let diag = evaluate_routine(&ws.runtime, &routine, false, Utc::now()).unwrap();
+        let consumer = consumer_key(ws.runtime.stored(), "routine", &routine.name).unwrap();
+        let state = ws
+            .runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .read()
+            .unwrap()
+            .automation()
+            .state(&consumer)
+            .unwrap()
+            .unwrap();
+        state
+            .members
+            .unwrap()
+            .pending
+            .get(&task.id)
+            .unwrap_or_else(|| panic!("task not observed: {diag:?}"))
+            .fingerprint
+            .clone()
+    };
+    let actual = fingerprint(&partial, &partial_task);
+    assert!(
+        libgit2_repo.find_tree(tree_oid).is_ok(),
+        "selector lookup must fetch the missing tree"
     );
+    let expected = fingerprint(&full, &full_task);
+    assert_eq!(actual, expected);
 }
 
 crate::scenario_table!(
