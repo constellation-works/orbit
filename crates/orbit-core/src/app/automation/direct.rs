@@ -136,47 +136,40 @@ pub(super) fn observe(
         .chain(page.commits.iter())
         .collect::<Vec<_>>();
 
-    for delivery in store.read().and_then(|snapshot| {
+    // Check commits already claimed by deliveries on this page (such as PR
+    // deliveries) before scanning candidate commits, so they are neither
+    // starved behind 50 earlier direct intents nor omitted past the first
+    // 100 page commits.
+    let claimed = page
+        .deliveries
+        .iter()
+        .flat_map(|delivery| delivery.commits.iter().cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let claimed_intents = lookup_intents(store, &state.repository, &state.branch, &claimed)?;
+    for delivery in claimed_intents {
+        if verify_delivery(source, &available, &page.through.commit, &delivery)?
+            && overlaps_any(&page.deliveries, &delivery)
+        {
+            return Err(AutomationError::Deferred(
+                DeferredReason::DeliveryGroupingAmbiguous,
+            ));
+        }
+    }
+
+    let candidate_intents = store.read().and_then(|snapshot| {
         snapshot
             .automation()
             .delivery_intents(&state.repository, &state.branch, &candidates)
-    })? {
-        if !delivery.commits.iter().all(|sha| available.contains(&sha)) {
-            continue;
-        }
-
-        // An intent is not a landing: only exact, reachable source objects qualify.
-        if !matches!(
-            source.is_ancestor(&delivery.after.commit, &page.through.commit),
-            Ok(true)
-        ) {
-            continue;
-        }
-
-        if source.revision(&delivery.before.commit)? != delivery.before
-            || source.revision(&delivery.after.commit)? != delivery.after
-        {
-            continue;
-        }
-
-        let range = format!("{}..{}", delivery.before.commit, delivery.after.commit);
-        let actual = source
-            .git(&["rev-list", "--first-parent", "--reverse", &range])?
-            .lines()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-
-        if actual != delivery.commits {
+    })?;
+    for delivery in candidate_intents {
+        if !verify_delivery(source, &available, &page.through.commit, &delivery)? {
             continue;
         }
 
         // Two authorities claiming overlapping units are unresolved, never counted twice.
-        if page.deliveries.iter().any(|other| {
-            other
-                .commits
-                .iter()
-                .any(|sha| delivery.commits.contains(sha))
-        }) {
+        if overlaps_any(&page.deliveries, &delivery) {
             return Err(AutomationError::Deferred(
                 DeferredReason::DeliveryGroupingAmbiguous,
             ));
@@ -188,6 +181,29 @@ pub(super) fn observe(
             continue;
         }
 
+        // A multi-commit intent admitted from an earlier commit may still share
+        // a later commit whose sibling intents were skipped at the page boundary
+        // or fell past the first 100 page commits.
+        if delivery.commits.len() > 1 {
+            let span_intents =
+                lookup_intents(store, &state.repository, &state.branch, &delivery.commits)?;
+            for other in span_intents {
+                if other.key == delivery.key && other.after.commit == delivery.after.commit {
+                    continue;
+                }
+                if verify_delivery(source, &available, &page.through.commit, &other)?
+                    && other
+                        .commits
+                        .iter()
+                        .any(|sha| delivery.commits.contains(sha))
+                {
+                    return Err(AutomationError::Deferred(
+                        DeferredReason::DeliveryGroupingAmbiguous,
+                    ));
+                }
+            }
+        }
+
         for sha in &delivery.commits {
             page.unresolved.remove(sha);
         }
@@ -196,6 +212,73 @@ pub(super) fn observe(
     }
 
     Ok(())
+}
+
+fn lookup_intents(
+    store: &Store,
+    repository: &str,
+    branch: &str,
+    commits: &[String],
+) -> Result<Vec<Delivery>, AutomationError> {
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let snapshot = store.read()?;
+    let automation = snapshot.automation();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut intents = Vec::new();
+    for chunk in commits.chunks(200) {
+        for delivery in automation.delivery_intents(repository, branch, chunk)? {
+            let id = (delivery.key.clone(), delivery.after.commit.clone());
+            if seen.insert(id) {
+                intents.push(delivery);
+            }
+        }
+    }
+    Ok(intents)
+}
+
+fn verify_delivery(
+    source: &Source<'_>,
+    available: &[&String],
+    through: &str,
+    delivery: &Delivery,
+) -> Result<bool, AutomationError> {
+    if !delivery.commits.iter().all(|sha| available.contains(&sha)) {
+        return Ok(false);
+    }
+
+    // An intent is not a landing: only exact, reachable source objects qualify.
+    if !matches!(
+        source.is_ancestor(&delivery.after.commit, through),
+        Ok(true)
+    ) {
+        return Ok(false);
+    }
+
+    if source.revision(&delivery.before.commit)? != delivery.before
+        || source.revision(&delivery.after.commit)? != delivery.after
+    {
+        return Ok(false);
+    }
+
+    let range = format!("{}..{}", delivery.before.commit, delivery.after.commit);
+    let actual = source
+        .git(&["rev-list", "--first-parent", "--reverse", &range])?
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+
+    Ok(actual == delivery.commits)
+}
+
+fn overlaps_any(existing: &[Delivery], candidate: &Delivery) -> bool {
+    existing.iter().any(|other| {
+        other
+            .commits
+            .iter()
+            .any(|sha| candidate.commits.contains(sha))
+    })
 }
 
 fn record_delivery_intent(tx: &orbit_store::Tx<'_>, delivery: &Delivery) -> Result<(), OrbitError> {
