@@ -1152,7 +1152,7 @@ fn before_landing_is_shown_refused_beside_before_pr_and_held_on_a_local_route() 
     assert!(!refused.status.success(), "{refused:?}");
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        stderr.contains("review.before_pr") && stderr.contains("set review.timing"),
+        stderr.contains("review.before_pr") && stderr.contains("unknown config key"),
         "{stderr}"
     );
 
@@ -1330,12 +1330,7 @@ fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
         let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
         let before = runtime.base().operation_policy().clone();
         let repaired = remove_retired_config_keys(runtime.base()).unwrap();
-        assert!(
-            repaired
-                .removed
-                .iter()
-                .any(|key| key.key == "operation.review_minutes")
-        );
+        assert!(repaired.removed.iter().any(|key| key.key == "operation"));
         let document: toml::Value =
             toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(document["review"]["timing"].as_str(), Some(canonical));

@@ -409,7 +409,8 @@ fn recovery_uses_machine_bound_run_evidence_and_its_own_crew_draw() {
         owner_repo.join(".orbit/config.toml"),
         r#"[workflow]
 default_crew = "recovery_a"
-final_recovery_crews = ["recovery_a:7", "recovery_b:3"]
+[workflow.purpose_crews]
+final_recovery = ["recovery_a:7", "recovery_b:3"]
 
 [crews.sol]
 provider = "codex"

@@ -143,7 +143,7 @@ pub(crate) fn relevant_policy_drift_preserves_publication() {
             match change {
                 "budget" => format!("{text}minutes = 31\n"),
                 "baseline" => format!("{text}baseline_commands = [\"true\"]\n"),
-                _ => text.replace("before_pr = false", "before_pr = true"),
+                _ => text.replace("timing = \"off\"", "timing = \"before_pr\""),
             },
         )
         .unwrap();

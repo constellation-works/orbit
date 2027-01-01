@@ -25,7 +25,20 @@ use crate::runtime::Run;
 
 /// Workspace config with a before-PR reviewer crew distinct from the
 /// implementer; tests append further `[review]` keys.
-pub(super) const BEFORE_PR: &str = "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[crews.implementer]\nmodel = \"impl-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[workflow]\ndefault_crew = \"implementer\"\n[operation]\nreview_crew = \"reviewers\"\n[review]\nbefore_pr = true\n";
+pub(super) const BEFORE_PR: &str = "\
+[crews.reviewers]
+model = \"review-model\"
+provider = \"codex\"
+[crews.implementer]
+model = \"impl-model\"
+provider = \"codex\"
+[workflow]
+default_crew = \"implementer\"
+[workflow.purpose_crews]
+review = [\"reviewers\"]
+[review]
+timing = \"before_pr\"
+";
 
 pub(super) struct Fixture {
     pub(super) _root: TempDir,

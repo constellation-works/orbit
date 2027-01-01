@@ -70,8 +70,8 @@ const WS: &str = "ws_http_fixture";
 // Not `ORBIT_`-prefixed: those names are never reported unset.
 const UNSET_PASS: &str = "FIXTURE_HTTP_NOTICE_TOKEN";
 
-const REVIEW_CREW: &str = "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
-     [workflow]\ndefault_crew = \"reviewers\"\n\n[operation]\nreview_crew = \"reviewers\"\n";
+const REVIEW_CREW: &str = "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\n\n\
+     [workflow]\ndefault_crew = \"reviewers\"\n\n[workflow.purpose_crews]\nreview = [\"reviewers\"]\n";
 
 const TWO_CREWS: &str = "[crews.alpha]\nmodel = \"alpha-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\
      [crews.beta]\nmodel = \"beta-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\n\

@@ -795,8 +795,9 @@ fn native_artifact_put_preserves_operator_evidence_and_requeues_once() {
     let config_path = fixture.root.join("config.toml");
     let mut config: toml_edit::DocumentMut =
         fs::read_to_string(&config_path).unwrap().parse().unwrap();
-    config["operation"]["review_crew"] = toml_edit::value("sol");
-    config["review"]["before_pr"] = toml_edit::value(true);
+    config["workflow"]["purpose_crews"]["review"] =
+        toml_edit::value(toml_edit::Array::from_iter(["sol"]));
+    config["review"]["timing"] = toml_edit::value("before_pr");
     fs::write(&config_path, config.to_string()).unwrap();
     let runtime = crate::review_after_landing_cli::open_runtime(&fixture);
     let task = task::add_task(
