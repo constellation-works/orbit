@@ -346,6 +346,11 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             409,
             "host_name_conflict",
         ),
+        (
+            json!({ "ssh": "beta", "name": " ALPHA " }),
+            409,
+            "host_name_conflict",
+        ),
         (json!({ "ssh": "beta", "name": "" }), 400, "invalid_input"),
         (
             json!({ "ssh": "beta", "name": "   " }),
@@ -539,6 +544,31 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     applied(row("add", "alpha", None));
     refused_with(row("add", "alpha-again", None), "host_exists");
     refused_with(row("add", "ALPHA", None), "host_name_conflict");
+    for (raw_name, expected_target, expected_error) in [
+        ("", "beta", "machine_name must not be empty"),
+        ("   ", "beta", "machine_name must not be empty"),
+        (" ALPHA ", "ALPHA", "host_name_conflict"),
+    ] {
+        let matching: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                let arguments: Value =
+                    serde_json::from_str(row["arguments_json"].as_str().unwrap_or("null"))
+                        .unwrap_or_default();
+                arguments["operation"] == "add"
+                    && arguments["ssh"] == "beta"
+                    && arguments["name"] == raw_name
+            })
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one add audit row for name {raw_name:?}, got {matching:?}"
+        );
+        let audit_row = matching[0];
+        assert_eq!(audit_row["target_id"], expected_target, "{audit_row}");
+        refused_with(audit_row, expected_error);
+    }
     refused_with(row("add", "myself", None), "host_is_local");
     refused_with(row("add", "nowhere", None), "unreachable");
     applied(row("add", "build-box", None));
