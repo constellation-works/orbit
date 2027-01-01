@@ -1,6 +1,7 @@
 //! The browser-kit offer `workspace init` makes for a repository with a web
 //! UI. The kit is installed only on `--install-browser-kit` or a `y` typed at
-//! a terminal; anything else leaves a hint and installs nothing.
+//! an interactive terminal (unless `--non-interactive`); anything else leaves
+//! a hint and installs nothing.
 
 use orbit_common::Env;
 use orbit_core::app::host::browser_kit::{self, InstallOptions};
@@ -15,7 +16,7 @@ use crate::output::common::sink::{stderr_is_terminal, stdin_is_terminal};
 const INSTALL: &str = "orbit config browser-kit install";
 
 pub(super) enum BrowserKitOutcome {
-    /// No `package.json` or HTML file, so nothing to offer.
+    /// No web-UI `package.json` marker or HTML file, so nothing to offer.
     NoWebUi,
     /// A verified kit is already there.
     Ready { marker: String },
@@ -39,6 +40,7 @@ impl BrowserKitOutcome {
 pub(super) fn offer_browser_kit(
     root: &Path,
     install_requested: bool,
+    non_interactive: bool,
     env: &Env,
 ) -> BrowserKitOutcome {
     let Some(marker) = browser_kit::web_ui_marker(root) else {
@@ -63,12 +65,20 @@ pub(super) fn offer_browser_kit(
     if KitInspection::inspect(&layout).is_verified() {
         return BrowserKitOutcome::Ready { marker };
     }
-    let install = install_requested || (interactive() && operator_accepts(&marker));
+    let ask = !non_interactive && interactive();
+    let (install, declined) = if install_requested {
+        (true, false)
+    } else if ask {
+        match operator_accepts(&marker) {
+            Some(true) => (true, false),
+            Some(false) => (false, true),
+            None => (false, false),
+        }
+    } else {
+        (false, false)
+    };
     if !install {
-        return BrowserKitOutcome::Offered {
-            declined: interactive(),
-            marker,
-        };
+        return BrowserKitOutcome::Offered { marker, declined };
     }
     match browser_kit::install(&layout, InstallOptions::default(), env, &mut |step| {
         eprintln!("{step}...");
@@ -93,7 +103,9 @@ fn interactive() -> bool {
     stdin_is_terminal() && stderr_is_terminal()
 }
 
-fn operator_accepts(marker: &str) -> bool {
+/// Prompt once on a verified interactive terminal; `None` means EOF or a
+/// read/write failure left the prompt unanswered (never treated as decline).
+fn operator_accepts(marker: &str) -> Option<bool> {
     let mut stderr = sink::stderr();
     let asked = write!(
         stderr,
@@ -102,13 +114,16 @@ fn operator_accepts(marker: &str) -> bool {
     )
     .and_then(|()| stderr.flush());
     if asked.is_err() {
-        return false;
+        return None;
     }
     let mut answer = String::new();
-    if std::io::stdin().lock().read_line(&mut answer).is_err() {
-        return false;
+    match std::io::stdin().lock().read_line(&mut answer) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "y" | "yes"
+        )),
     }
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
 }
 
 pub(super) fn browser_kit_json(outcome: &BrowserKitOutcome) -> Value {

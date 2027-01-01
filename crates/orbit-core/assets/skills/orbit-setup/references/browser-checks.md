@@ -44,9 +44,10 @@ orbit config browser-kit remove --confirm
 ```
 
 `orbit workspace init` offers the install when the repository has a web UI (a
-`package.json` or an HTML file): it asks at a terminal, installs without asking
-on `--install-browser-kit`, and otherwise only prints the command. It never
-installs on its own.
+root `package.json` declaring a frontend framework/UI dependency, or an HTML
+file): it asks at an interactive terminal (unless `--non-interactive`), installs
+without asking on `--install-browser-kit`, and otherwise only prints the
+command. It never installs on its own.
 
 ## What workers receive
 
