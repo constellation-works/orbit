@@ -41,13 +41,19 @@ impl Commands {
                 core_dispatch!(Act),
             )
             .beside_run_broker(BesideRunBroker::Reads),
-            Commands::Init(_) => CommandOperation::new(
-                RuntimeNeed::Forbidden,
-                Some(admin_meta("init", None, Some("config"), None)),
-                None,
-                dispatch_init,
-            )
-            .beside_run_broker(BesideRunBroker::RefusedOnHost),
+            Commands::Init(command) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta("init", None, Some("config"), None)),
+                    None,
+                    dispatch_init,
+                )
+                .beside_run_broker(BesideRunBroker::RefusedOnHost);
+                // `--force` and `--wipe-all` acquire exclusive maintenance
+                // locks themselves after validation instead of joining shared.
+                operation.skip_generation_pin = command.force || command.wipe_all;
+                operation
+            }
             Commands::Workspace(command) => workspace_operation(command),
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;

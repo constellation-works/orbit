@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use fs2::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::guard::Participant;
@@ -13,7 +13,7 @@ use crate::fs::generation::records::{Record, open};
 use crate::fs::generation::refusal::{
     self, SWITCH_PENDING, switch_pending, upgrade_holds_admission,
 };
-use crate::fs::generation::registry::pending_switch;
+use crate::fs::generation::registry::{live_participants, pending_switch};
 use crate::fs::generation::{DEFAULT_QUIESCE_TIMEOUT, MAX_QUIESCE_TIMEOUT};
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
@@ -46,6 +46,22 @@ pub(in crate::fs::generation) enum Admission {
     Exclusive,
 }
 
+/// Exclusive maintenance guard over an authority root's generation locks.
+/// Held across destructive `--force` / `--wipe-all` operations so no live
+/// participant or concurrent joiner can observe mixed state or split inodes.
+pub struct ExclusiveMaintenanceGuard {
+    root: PathBuf,
+    _admission: Record,
+    _generation: Record,
+}
+
+impl ExclusiveMaintenanceGuard {
+    /// Canonical root path this guard holds exclusively.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
 /// The configured wait for a breaking upgrade, and for an updater waiting
 /// on short-lived participants (see [`crate::fs::generation::QUIESCE_TIMEOUT_ENV`]), at most
 /// [`MAX_QUIESCE_TIMEOUT`].
@@ -55,6 +71,61 @@ pub fn quiesce_bound(env: &crate::Env) -> Duration {
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map_or(DEFAULT_QUIESCE_TIMEOUT, Duration::from_secs)
         .min(MAX_QUIESCE_TIMEOUT)
+}
+
+/// Acquire exclusive admission and generation locks without waiting.
+/// Refuses immediately if another live participant holds the generation or
+/// admission lock, listing registered live participants when known.
+pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenanceGuard, OrbitError> {
+    let admission = open(root, ADMISSION_LOCK)?;
+    match FileExt::try_lock_exclusive(&admission.file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return Err(OrbitError::InvalidInput(format!(
+                "cannot run destructive init on '{}': another Orbit operation holds the \
+                 admission lock; stop active Orbit commands/daemons and retry",
+                root.display()
+            )));
+        }
+        Err(error) => {
+            return Err(refusal::upgrade_admission_refusal(
+                UpgradeAdmissionRefusalKind::Other,
+                error,
+            ));
+        }
+    }
+    let generation = open(root, GENERATION_LOCK)?;
+    if !lock_generation_exclusive(&generation) {
+        let live = live_participants(root, None, false);
+        let detail = if live.is_empty() {
+            "another live Orbit process holds the generation lock".to_string()
+        } else {
+            let summary = live
+                .iter()
+                .map(|p| format!("pid {} ({})", p.pid, p.role))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("live Orbit participants hold the generation lock: {summary}")
+        };
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot run destructive init on '{}': {detail}; stop active Orbit processes and retry",
+            root.display()
+        )));
+    }
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot run destructive init on '{}': canonicalize root: {error}",
+                root.display()
+            ),
+        )
+    })?;
+    Ok(ExclusiveMaintenanceGuard {
+        root: canonical_root,
+        _admission: admission,
+        _generation: generation,
+    })
 }
 
 /// Take admission in `mode`, waiting up to `wait` while other startups hold
