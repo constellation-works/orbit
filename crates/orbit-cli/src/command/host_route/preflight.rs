@@ -640,6 +640,9 @@ fn confirm_remote_owner_alias(
     expected_selector: &str,
     forward_warning: &mut ForwardWarning,
 ) -> Result<(), OrbitError> {
+    if Path::new(candidate).is_absolute() {
+        return Err(retry_owner_mismatch());
+    }
     match hosts::resolve_host_workspace(env, global_root, machine_id, candidate) {
         Ok(HostWorkspaceRoute::Remote {
             selector,

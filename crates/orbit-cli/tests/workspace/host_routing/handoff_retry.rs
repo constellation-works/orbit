@@ -540,6 +540,7 @@ fn routed_handoff_retry_reaches_selected_owner_with_parity_and_refusals() {
 
         if route == "host flag" {
             check_dashboard(&routed, &local_seeded, &local_before);
+            check_offline_checkout_path_refusal(&routed, &selector, &owner_seeded);
         }
     }
 
@@ -563,6 +564,7 @@ fn assert_selection_and_authority_refusals(
         .workspace_id()
         .expect("local workspace id");
     let local_qualified = format!("{}/{local_ws_id}", routed.fleet.local.machine_id);
+    let local_checkout = routed.fleet.local_repo.to_string_lossy().into_owned();
     let missing_bravo_ws = format!("{}/ws_missing000001", routed.bravo.machine_id);
 
     // Pre-mutation refusals that must not dial any remote host.
@@ -596,6 +598,18 @@ fn assert_selection_and_authority_refusals(
             format!("--owner-workspace {selector}"),
             "capability_denied",
             false,
+        ),
+        (
+            Some(local_checkout.as_str()),
+            format!("--owner-workspace {selector}"),
+            "capability_denied",
+            true,
+        ),
+        (
+            Some(selector),
+            format!("--owner-workspace {local_checkout}"),
+            "capability_denied",
+            true,
         ),
         (
             Some(local_qualified.as_str()),
@@ -696,6 +710,28 @@ fn assert_selection_and_authority_refusals(
             "non-operator must never dial with --operator: {dialed:?}"
         );
     }
+}
+
+fn check_offline_checkout_path_refusal(routed: &Routed, selector: &str, seeded: &SeededHandoff) {
+    let local_checkout = routed.fleet.local_repo.to_string_lossy().into_owned();
+    let owner_before = RetryState::read(&routed.remote_runtime, &routed.remote_task);
+    routed.fleet.unroute("bravo");
+    routed.take_remote_argv();
+    let args = native_args(
+        Some(&local_checkout),
+        &format!("--owner-workspace {selector}"),
+        &seeded.candidate,
+        &seeded.base,
+        1,
+        "offline-path",
+    );
+    let (code, message) = routed.refused_with(&args, OPERATOR);
+    assert_eq!(code, "capability_denied", "{message}");
+    routed.assert_nothing_dialed("local checkout path with unreachable remote owner must not dial");
+    assert_eq!(
+        RetryState::read(&routed.remote_runtime, &routed.remote_task),
+        owner_before
+    );
 }
 
 fn check_local_parity() {
