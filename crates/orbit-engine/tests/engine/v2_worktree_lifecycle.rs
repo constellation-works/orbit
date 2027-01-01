@@ -96,6 +96,7 @@ use self::gc::{
     replica_worktree_gc_reclaims_settled_claims_and_says_why_it_keeps_the_rest,
     worktree_gc_classifies_other_worktrees_when_a_run_id_sanitizes_empty,
     worktree_gc_keeps_every_protected_checkout_and_reaps_settled_ones,
+    worktree_gc_names_the_hours_input_fault_and_deletes_nothing,
     worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing,
     worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_root,
 };
@@ -3656,6 +3657,7 @@ worktree_families! {
         worktree_gc_classifies_other_worktrees_when_a_run_id_sanitizes_empty,
         worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_root,
         worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing,
+        worktree_gc_names_the_hours_input_fault_and_deletes_nothing,
     ],
     worktree_contracts_2: [
         worktree_setup_uses_the_branch_not_a_same_named_tag,

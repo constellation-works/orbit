@@ -446,6 +446,47 @@ fn shell_activity_with_profile(config: Value, fs_profile: Option<&str>) -> Strin
     serde_json::to_string(&asset).expect("serialize activity asset")
 }
 
+/// [ORB-45195] A misspelled key is refused by name. Without the check the
+/// step would run `/bin/echo` with the default timeout and exit status.
+fn an_unsupported_config_key_is_refused_by_name() {
+    let repo = tempfile::tempdir().expect("tempdir");
+    let host = ShellHost::new(repo.path());
+
+    let error = dispatch(
+        &shell_activity(json!({ "command": "/bin/echo", "timeout": 100 })),
+        json!({}),
+        &host,
+    )
+    .expect_err("an unsupported config key refuses the activity");
+
+    assert!(error.to_string().contains("config.timeout"), "{error}");
+    assert!(
+        error.to_string().contains("timeout_ms"),
+        "the refusal lists the supported keys: {error}"
+    );
+}
+
+/// [ORB-45195] A config that is not an object names no program, so it is
+/// refused rather than read as an empty config that falls back to defaults.
+fn a_non_object_config_is_refused() {
+    let repo = tempfile::tempdir().expect("tempdir");
+    let host = ShellHost::new(repo.path());
+
+    let error = dispatch(
+        &shell_activity(json!("/bin/echo configured")),
+        json!({}),
+        &host,
+    )
+    .expect_err("a non-object config refuses the activity");
+
+    assert!(
+        error
+            .to_string()
+            .contains("local_shell config must be an object"),
+        "{error}"
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn shell_dispatch_contracts_1() {
@@ -462,6 +503,14 @@ fn shell_dispatch_contracts_1() {
             (
                 "a_timed_out_step_is_terminated_and_reported",
                 a_timed_out_step_is_terminated_and_reported,
+            ),
+            (
+                "an_unsupported_config_key_is_refused_by_name",
+                an_unsupported_config_key_is_refused_by_name,
+            ),
+            (
+                "a_non_object_config_is_refused",
+                a_non_object_config_is_refused,
             ),
         ]);
     });

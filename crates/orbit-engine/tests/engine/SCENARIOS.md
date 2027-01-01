@@ -108,6 +108,7 @@ assertions, shipped-pipeline runners and record builders the scenarios in
 - `worktree_gc_classifies_other_worktrees_when_a_run_id_sanitizes_empty`
 - `worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_root`
 - `worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing`
+- `worktree_gc_names_the_hours_input_fault_and_deletes_nothing`
 
 ### `v2_worktree_lifecycle::worktree_contracts_2`
 
@@ -411,6 +412,8 @@ certifies the repaired head as both the original head and publication lease.
 - `a_nonzero_exit_fails_the_activity_and_is_audited`
 - `a_missing_executable_fails_the_activity`
 - `a_timed_out_step_is_terminated_and_reported`
+- `an_unsupported_config_key_is_refused_by_name`
+- `a_non_object_config_is_refused`
 
 ### `v2_local_shell::shell_dispatch_contracts_2`
 
