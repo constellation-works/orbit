@@ -359,6 +359,92 @@ fn piped_machine_name_and_task_prefix_still_complete_interactive_init() {
     assert!(config.contains("task_prefix = \"ZZ\""), "{config}");
 }
 
+#[test]
+fn interactive_init_reports_only_crew_backed_agent_clis() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for claude_present in [false, true] {
+        let fixture = IsolatedHome::new();
+        let programs: &[&str] = if claude_present {
+            &["ollama", "claude"]
+        } else {
+            &["ollama"]
+        };
+        for program in programs {
+            let path = fixture.empty_path.join(program);
+            fs::write(&path, b"#!/bin/sh\nexit 0\n").expect("write fixture executable");
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .expect("make fixture executable");
+        }
+        let mut child = orbit_init(&fixture.home, &fixture.work, &fixture.empty_path)
+            .args([
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "detection-host",
+                "--task-prefix",
+                "ZZ",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start interactive init");
+        let mut input = child.stdin.take().expect("piped stdin");
+        if claude_present {
+            input.write_all(b"\n").expect("accept recommended crew");
+        }
+        drop(input);
+        let status = wait_with_deadline(&mut child, INIT_DEADLINE)
+            .expect("interactive agent detection must finish");
+        let (stdout, stderr) = read_stdio(&mut child);
+        assert!(status.success(), "stdout={stdout} stderr={stderr}");
+        let (_, detection) = stderr
+            .split_once("Detected agents:\n")
+            .unwrap_or_else(|| panic!("{stderr}"));
+        let (agents, next_prompt) = detection
+            .split_once("\n\n")
+            .unwrap_or_else(|| panic!("{stderr}"));
+        let expected = if claude_present { "found" } else { "not found" };
+        let claude = agents
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Claude CLI"));
+        assert_eq!(claude.map(str::trim), Some(expected), "{agents}");
+        assert!(!agents.to_ascii_lowercase().contains("ollama"), "{agents}");
+        if claude_present {
+            assert!(
+                next_prompt.contains("Use this default crew?"),
+                "{next_prompt}"
+            );
+        } else {
+            assert!(
+                next_prompt.contains("No agent CLI Orbit ships a crew for was found"),
+                "{next_prompt}"
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn host_prerequisites_only_reports_noop_without_initializing() {
+    let fixture = IsolatedHome::new();
+    let output = orbit_init(&fixture.home, &fixture.work, &fixture.empty_path)
+        .args(["--host-prerequisites-only", "--non-interactive"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run host prerequisites command");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(output.stdout.is_empty());
+    let expected = format!(
+        "Linux sandbox preparation is a no-op on {}; this host has no Linux sandbox prerequisites to prepare.",
+        std::env::consts::OS
+    );
+    assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+    assert!(!fixture.home.join(".orbit").exists());
+    assert!(!fixture.work.join(".orbit").exists());
+}
+
 /// Test fixtures initialize under an isolated HOME on machines whose sandbox
 /// state they must not change. The opt-out completes init without the
 /// privileged preparation path, and the installer entry point honors it too.

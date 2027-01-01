@@ -69,7 +69,7 @@ pub enum ArtifactBlobRepairAction {
     Unrecoverable,
     /// Already marked operator-acknowledged lost with no matching restore source; left unchanged.
     AlreadyAcknowledged,
-    /// Corrupt payload or containment violation; repair refuses to modify this entry.
+    /// A confirmation check prevents repair from modifying this entry.
     Refused,
 }
 
@@ -117,5 +117,8 @@ pub struct ArtifactBlobRepairReport {
     pub restored_entries: usize,
     pub newly_acknowledged_entries: usize,
     pub corrupted_or_refused_entries: usize,
+    /// Supplied recovery sources that would cause confirmation to refuse the repair.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_mismatches: Vec<String>,
     pub entries: Vec<ArtifactBlobRepairEntry>,
 }

@@ -480,6 +480,12 @@ pub(crate) fn artifact_blobs_payload(outcome: Outcome) -> Payload {
         report.corrupted_or_refused_entries,
     );
     let mut blocks = vec![Block::prose(summary)];
+    if !report.source_mismatches.is_empty() {
+        let details = report.source_mismatches.join("\n");
+        blocks.push(Block::prose(format!(
+            "Confirmation would refuse these recovery sources:\n{details}"
+        )));
+    }
     if !report.entries.is_empty() {
         let mut table = Table::new(vec![
             Column::new("TASK").fixed(),

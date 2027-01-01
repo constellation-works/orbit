@@ -7,6 +7,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 - [`orbit config`](#orbit-config)
 - [`orbit doctor`](#orbit-doctor)
+  - [`orbit doctor artifact-blobs`](#orbit-doctor-artifact-blobs)
 - [`orbit init`](#orbit-init)
 - [`orbit migrate`](#orbit-migrate)
 - [`orbit update`](#orbit-update)
@@ -58,10 +59,19 @@ The default report lists findings in one line each.
   and their task bundles.
 - `admission-receipts --compact`: Compact idle and settled admission receipts to permanent tombstones. Full receipts
   stay for unsettled claims and for failed or revoked claims with a preserved PR.
-- `artifact-blobs`: Operator-scoped, audited inspection and repair for missing task artifact payload blobs. Defaults to
-  a read-only dry-run preview; pass `--confirm` with `--source <PATH>` to restore byte-identical SHA-256 matches under
-  native bundle locking and containment checks, and/or `--acknowledge-loss --reason <TEXT>` to mark unrecoverable
-  missing payloads as operator-acknowledged lost while preserving task history, original hash, size, and metadata.
+
+### `orbit doctor artifact-blobs`
+
+The local operator can preview missing task artifact payloads. Without `--confirm`, the preview leaves files
+and the invocation audit untouched and reports supplied sources that would cause confirmation to refuse.
+
+- `--confirm --source <PATH>`: Restore byte-identical SHA-256 and byte-size matches under bundle locking and
+  containment checks.
+- `--confirm --acknowledge-loss --reason <TEXT>`: Record unrecoverable missing payloads as operator-acknowledged
+  lost, preserving their original hash, size, metadata and task history.
+
+You can combine both actions with one `--confirm`. Confirmed invocations are audited, and applied changes add
+a task history event.
 
 ## `orbit init`
 

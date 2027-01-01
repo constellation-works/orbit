@@ -14,24 +14,105 @@ use orbit_types::task::{
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tempfile::{TempDir, tempdir};
+use tempfile::TempDir;
 
 use crate::Store;
 use crate::boundary::TaskCommitBoundary;
 use crate::contract::{
     ArtifactBlobRepairRequest, TaskArtifactUpdateParams, TaskCreateParams, TaskHistoryUpdateParams,
 };
-use crate::driver::file::task_bundle::artifact_blob::{
-    BlobReadError, blob_read_fault_hook, has_contained_bundle_artifact_file, journal_publish_hook,
-    read_contained_artifact_blob, read_contained_bundle_artifact_file,
-    remove_contained_bundle_artifact_file, restored_blob_publish_hook,
-    write_contained_bundle_artifact_file_no_replace, write_contained_restored_artifact_blob,
-};
+use crate::driver::file::task_bundle::artifact_blob::blob_read_fault_hook;
+#[cfg(unix)]
+use crate::driver::file::task_bundle::artifact_blob::journal::journal_publish_hook;
+#[cfg(unix)]
+use crate::driver::file::task_bundle::artifact_blob::restored_blob_publish_hook;
 use crate::driver::file::task_bundle::read_events_at;
 use crate::repository::task_bundle::next_event_id;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 use crate::task::TaskV2Store;
-use crate::task::artifact_repair::{fault_hook, has_pending_repair_journal};
+use crate::task::artifact_repair::fault_hook;
+use crate::task::artifact_repair::journal::has_pending_repair_journal;
+#[cfg(unix)]
+use crate::task::{TaskArtifactRepository, TaskHistoryRepository};
+
+#[cfg(unix)]
+struct RestoreFixture {
+    artifacts: TaskArtifactRepository,
+    history: TaskHistoryRepository,
+    task_id: String,
+    blob: PathBuf,
+    artifacts_root: PathBuf,
+    request: ArtifactBlobRepairRequest,
+}
+
+#[cfg(unix)]
+impl RestoreFixture {
+    const ARTIFACT_PATH: &str = "logs/restore.log";
+
+    const PAYLOAD: &[u8] = b"verified recovery payload";
+
+    fn new(temp: &TempDir) -> Self {
+        let store = Arc::new(test_store(temp));
+        let (task_id, bundle, blob) =
+            create_task_with_artifact(&store, Self::ARTIFACT_PATH, Self::PAYLOAD);
+        fs::remove_file(&blob).expect("remove original blob");
+        let source = temp.path().join("verified-source.log");
+        fs::write(&source, Self::PAYLOAD).expect("write source");
+        let request = ArtifactBlobRepairRequest {
+            task_ids: vec![task_id.clone()],
+            source_paths: vec![source],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: true,
+        };
+        Self {
+            artifacts: TaskArtifactRepository {
+                store: store.clone(),
+            },
+            history: TaskHistoryRepository { store },
+            task_id,
+            blob,
+            artifacts_root: bundle.join(TASK_ARTIFACTS_DIR_NAME),
+            request,
+        }
+    }
+
+    fn write_history(&self) -> Result<crate::contract::TaskRow, OrbitError> {
+        self.history.update_task_history(
+            &self.task_id,
+            TaskHistoryUpdateParams {
+                actor: "human:tester".into(),
+                status: Some(TaskStatus::InProgress),
+                status_event: Some("status_changed".into()),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn assert_restored_once(&self) {
+        let artifact = self
+            .artifacts
+            .get_task_artifact(&self.task_id, Self::ARTIFACT_PATH)
+            .expect("read artifact")
+            .expect("artifact present");
+        assert_eq!(artifact.content, Self::PAYLOAD);
+        let history = self
+            .history
+            .get_task_history(&self.task_id)
+            .expect("read history")
+            .expect("task exists");
+        assert_eq!(
+            history
+                .iter()
+                .filter(|entry| entry.event == "artifact_blobs_repaired")
+                .count(),
+            1
+        );
+        assert!(!self.artifacts_root.join(".repair-pending.yaml").exists());
+    }
+}
 
 fn test_store(temp: &TempDir) -> TaskV2Store {
     let registry =
@@ -262,76 +343,79 @@ fn concurrent_manifest_identity_drift_between_scan_and_lock_is_refused() {
 
 #[cfg(unix)]
 #[test]
-fn racy_leaf_overwrite_and_ancestor_substitution_cannot_clobber_or_escape() {
+fn repair_restoration_refuses_leaf_substitution_and_pins_the_original_directory() {
     use std::os::unix::fs::symlink;
 
-    let temp = tempdir().expect("tempdir");
-    let artifacts_root = temp.path().join("artifacts");
-    let files_dir = artifacts_root.join("files");
-    fs::create_dir_all(&files_dir).expect("create files dir");
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
 
-    // 1. Concurrent regular file appearing right before `linkat` is NEVER overwritten.
-    let blob_rel = "files/.blob-race-regular";
-    let dest_path = artifacts_root.join(blob_rel);
-    let dest_for_hook = dest_path.clone();
+    let dest = fixture.blob.clone();
     restored_blob_publish_hook::set(move || {
-        fs::write(&dest_for_hook, b"pre-existing-victim").expect("race regular file");
+        fs::write(dest, b"pre-existing-victim").expect("race regular file");
     });
-    let err = write_contained_restored_artifact_blob(&artifacts_root, blob_rel, b"restored")
-        .expect_err("linkat must refuse overwriting an existing regular file");
-    restored_blob_publish_hook::clear();
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse to overwrite a concurrently created blob");
     assert!(
-        OrbitError::from(err)
-            .to_string()
-            .contains("refusing to overwrite existing artifact blob")
+        err.to_string()
+            .contains("refusing to overwrite existing artifact blob"),
+        "{err}"
     );
     assert_eq!(
-        fs::read(&dest_path).expect("victim intact"),
+        fs::read(&fixture.blob).expect("victim intact"),
         b"pre-existing-victim"
     );
+    fs::remove_file(&fixture.blob).expect("remove competing blob");
 
-    // 2. Concurrent symlink appearing right before `linkat` is refused as OutsideRoot.
-    let blob_sym = "files/.blob-race-symlink";
-    let sym_dest = artifacts_root.join(blob_sym);
     let outside_victim = temp.path().join("outside-victim.txt");
-    let sym_for_hook = sym_dest.clone();
-    let victim_for_hook = outside_victim.clone();
+    let dest = fixture.blob.clone();
+    let victim = outside_victim.clone();
     restored_blob_publish_hook::set(move || {
-        symlink(&victim_for_hook, &sym_for_hook).expect("race symlink");
+        symlink(victim, dest).expect("race symlink");
     });
-    let err = write_contained_restored_artifact_blob(&artifacts_root, blob_sym, b"restored")
-        .expect_err("linkat must refuse symlink appearing before publish");
-    restored_blob_publish_hook::clear();
-    assert!(matches!(err, BlobReadError::OutsideRoot(_)));
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse a symlink appearing before publication");
+    assert!(err.to_string().contains("resolves outside"), "{err}");
     assert!(
         !outside_victim.exists(),
-        "outside symlink target must never be created"
+        "outside target must never be created"
     );
+    fs::remove_file(&fixture.blob).expect("remove competing symlink");
 
-    // 3. Concurrent ancestor substitution (`artifacts/files` swapped to a symlink to outside)
-    // after `dir_fd` is pinned cannot redirect publication to the outside directory.
-    let blob_anc = "files/.blob-race-ancestor";
-    let outside_dir = temp.path().join("outside-dir");
-    fs::create_dir_all(&outside_dir).expect("create outside dir");
-    let moved_files = temp.path().join("moved-original-files");
-    let files_for_hook = files_dir.clone();
-    let moved_for_hook = moved_files.clone();
-    let outside_for_hook = outside_dir.clone();
+    let files = fixture.blob.parent().expect("blob parent");
+    let leaf = fixture.blob.file_name().expect("blob name");
+    let outside = temp.path().join("outside-files");
+    let moved = temp.path().join("moved-files");
+    fs::create_dir(&outside).expect("create outside directory");
+    let (files_for_hook, moved_for_hook, outside_for_hook) =
+        (files.to_owned(), moved.clone(), outside.clone());
     restored_blob_publish_hook::set(move || {
-        fs::rename(&files_for_hook, &moved_for_hook).expect("move original files dir");
-        symlink(&outside_for_hook, &files_for_hook).expect("swap files with outside symlink");
+        fs::rename(&files_for_hook, moved_for_hook).expect("move original files directory");
+        symlink(outside_for_hook, files_for_hook).expect("swap files for symlink");
     });
-    write_contained_restored_artifact_blob(&artifacts_root, blob_anc, b"pinned-bytes")
-        .expect("pinned dir_fd publishes inside original physical directory");
-    restored_blob_publish_hook::clear();
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("verification must refuse the replaced path");
+    assert!(err.to_string().contains("resolves outside"), "{err}");
     assert!(
-        !outside_dir.join(".blob-race-ancestor").exists(),
-        "ancestor swap must NEVER redirect write into outside symlink target"
+        !outside.join(leaf).exists(),
+        "outside directory received the blob"
     );
     assert_eq!(
-        fs::read(moved_files.join(".blob-race-ancestor")).expect("in original physical dir"),
-        b"pinned-bytes"
+        fs::read(moved.join(leaf)).expect("blob published in original directory"),
+        RestoreFixture::PAYLOAD
     );
+
+    fs::remove_file(files).expect("remove substituted directory symlink");
+    fs::rename(moved, files).expect("restore original directory");
+    fixture
+        .write_history()
+        .expect("ordinary write settles restored blob");
+    fixture.assert_restored_once();
 }
 
 #[test]
@@ -696,129 +780,145 @@ fn interrupted_repair_with_intervening_artifact_replacement_never_misattributes_
 
 #[cfg(unix)]
 #[test]
-fn journal_descriptor_io_refuses_symlink_ancestors_leaves_and_races() {
+fn repair_and_task_writes_preserve_journal_containment_and_recover() {
     use std::os::unix::fs::symlink;
 
-    let temp = tempdir().expect("tempdir");
-    let bundle_dir = temp.path().join("ORB-99999");
-    let artifacts_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
-    fs::create_dir_all(&artifacts_dir).expect("create artifacts dir");
-
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
     let journal_name = ".repair-pending.yaml";
+    let journal = fixture.artifacts_root.join(journal_name);
 
-    // 1. Concurrent regular file appearing before `linkat` is never overwritten.
-    let journal_path = artifacts_dir.join(journal_name);
-    let journal_for_hook = journal_path.clone();
+    let dest = journal.clone();
     journal_publish_hook::set(move || {
-        fs::write(&journal_for_hook, b"pre-existing-journal").expect("race regular journal");
+        fs::write(dest, b"pre-existing-journal").expect("race regular journal");
     });
-    let err =
-        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"new-journal")
-            .expect_err("linkat must refuse overwriting an existing journal file");
-    journal_publish_hook::clear();
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse to overwrite a concurrently created journal");
     assert!(
-        OrbitError::from(err)
-            .to_string()
-            .contains("refusing to overwrite existing artifact file")
+        err.to_string()
+            .contains("refusing to overwrite existing artifact file"),
+        "{err}"
     );
     assert_eq!(
-        fs::read(&journal_path).expect("existing journal intact"),
+        fs::read(&journal).expect("existing journal intact"),
         b"pre-existing-journal"
     );
-    fs::remove_file(&journal_path).expect("clean regular race file");
+    assert!(!fixture.blob.exists());
+    fs::remove_file(&journal).expect("remove competing file");
 
-    // 2. Concurrent symlink leaf appearing before `linkat` fails closed as
-    // OutsideRoot without creating the outside target.
-    let outside_target = temp.path().join("outside-journal-victim.yaml");
-    let sym_for_hook = journal_path.clone();
-    let victim_for_hook = outside_target.clone();
-    journal_publish_hook::set(move || {
-        symlink(&victim_for_hook, &sym_for_hook).expect("race symlink journal");
-    });
-    let err =
-        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"new-journal")
-            .expect_err("linkat must refuse symlinked journal leaf");
-    journal_publish_hook::clear();
-    assert!(matches!(err, BlobReadError::OutsideRoot(_)));
+    let outside_target = temp.path().join("outside-victim.yaml");
+    let dest = journal.clone();
+    let target = outside_target.clone();
+    journal_publish_hook::set(move || symlink(target, dest).expect("race journal symlink"));
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse a symlink at the journal destination");
+    assert!(err.to_string().contains("resolves outside"), "{err}");
     assert!(
         !outside_target.exists(),
-        "outside symlink target must never be created"
+        "outside target must never be created"
     );
+    fs::write(&outside_target, b"keep-outside-intact").expect("seed outside victim");
 
-    // 3. Existing symlink leaf is refused by has/read/remove and never unlinks
-    // the outside target.
-    fs::write(&outside_target, b"keep-outside-intact").expect("create outside victim");
-    assert!(matches!(
-        has_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
-    assert!(matches!(
-        read_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
-    assert!(matches!(
-        remove_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
+    let preview = ArtifactBlobRepairRequest {
+        confirm: false,
+        ..fixture.request.clone()
+    };
+    for err in [
+        fixture
+            .artifacts
+            .repair_artifact_blobs(&preview)
+            .expect_err("preview must refuse a linked journal"),
+        fixture
+            .write_history()
+            .expect_err("ordinary writes must refuse to read a linked journal"),
+    ] {
+        assert!(err.to_string().contains("resolves outside"), "{err}");
+    }
     assert_eq!(
-        fs::read(&outside_target).expect("outside target untouched"),
+        fs::read(&outside_target).expect("outside target intact"),
         b"keep-outside-intact"
     );
-    fs::remove_file(&journal_path).expect("remove test symlink");
+    fs::remove_file(&journal).expect("remove competing symlink");
 
-    // 4. Concurrent swap of `bundle_dir/artifacts` to a symlink to outside
-    // after `artifacts_fd` is pinned publishes strictly into the original
-    // physical `artifacts` directory and never into the outside directory.
-    let outside_dir = temp.path().join("outside-artifacts-dir");
-    fs::create_dir_all(&outside_dir).expect("create outside dir");
-    let moved_artifacts = temp.path().join("moved-original-artifacts");
-    let artifacts_for_hook = artifacts_dir.clone();
-    let moved_for_hook = moved_artifacts.clone();
-    let outside_for_hook = outside_dir.clone();
+    let outside_dir = temp.path().join("outside-artifacts");
+    let moved = temp.path().join("moved-artifacts");
+    fs::create_dir(&outside_dir).expect("create outside directory");
+    let (root, moved_for_hook, outside_for_hook) = (
+        fixture.artifacts_root.clone(),
+        moved.clone(),
+        outside_dir.clone(),
+    );
     journal_publish_hook::set(move || {
-        fs::rename(&artifacts_for_hook, &moved_for_hook).expect("move original artifacts dir");
-        symlink(&outside_for_hook, &artifacts_for_hook)
-            .expect("swap artifacts dir with outside symlink");
+        fs::rename(&root, moved_for_hook).expect("move original artifacts directory");
+        symlink(outside_for_hook, root).expect("swap artifacts for symlink");
     });
-    write_contained_bundle_artifact_file_no_replace(
-        &bundle_dir,
-        journal_name,
-        b"pinned-journal-bytes",
-    )
-    .expect("pinned artifacts_fd publishes into original physical directory");
-    journal_publish_hook::clear();
+    fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse the replaced path after journal publication");
     assert!(
         !outside_dir.join(journal_name).exists(),
-        "ancestor swap must never redirect journal write into outside directory"
+        "journal must never publish outside"
     );
+    let pinned =
+        fs::read(moved.join(journal_name)).expect("journal published in original directory");
+    let intent: serde_yaml::Value = serde_yaml::from_slice(&pinned).expect("parse pinned journal");
     assert_eq!(
-        fs::read(moved_artifacts.join(journal_name)).expect("in original physical dir"),
-        b"pinned-journal-bytes"
+        intent["restored_entries"][0]["path"].as_str(),
+        Some(RestoreFixture::ARTIFACT_PATH)
     );
-
-    // 5. With `bundle_dir/artifacts` now a symlink to `outside_dir`, every
-    // journal operation (has/read/write/remove) fails closed as OutsideRoot.
-    fs::write(outside_dir.join(journal_name), b"outside-journal").expect("seed outside");
-    assert!(matches!(
-        has_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
-    assert!(matches!(
-        read_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
-    assert!(matches!(
-        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"x"),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
-    assert!(matches!(
-        remove_contained_bundle_artifact_file(&bundle_dir, journal_name),
-        Err(BlobReadError::OutsideRoot(_))
-    ));
+    fs::write(outside_dir.join(journal_name), b"outside-journal").expect("seed outside journal");
+    for err in [
+        fixture
+            .artifacts
+            .repair_artifact_blobs(&fixture.request)
+            .expect_err("repair must refuse a linked artifacts directory"),
+        fixture
+            .write_history()
+            .expect_err("ordinary writes must refuse to read through a linked artifacts directory"),
+    ] {
+        assert!(err.to_string().contains("resolves outside"), "{err}");
+    }
     assert_eq!(
-        fs::read(outside_dir.join(journal_name)).expect("outside file untouched"),
+        fs::read(outside_dir.join(journal_name)).expect("outside journal intact"),
         b"outside-journal"
     );
+    fs::remove_file(&fixture.artifacts_root).expect("remove substituted directory symlink");
+    fs::rename(moved, &fixture.artifacts_root).expect("restore original directory");
+
+    // Recovery discards the unpublished restore intent, then the retry restores
+    // the blob. Substitute a symlink only after the retry has its own journal.
+    let saved = temp.path().join("saved-journal");
+    let (dest, saved_for_hook, target) = (journal.clone(), saved.clone(), outside_target.clone());
+    restored_blob_publish_hook::set(move || {
+        fs::rename(&dest, saved_for_hook).expect("save valid repair journal");
+        symlink(target, dest).expect("substitute journal before cleanup");
+    });
+    let err = fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse to remove the substituted journal");
+    assert!(err.to_string().contains("resolves outside"), "{err}");
+    assert!(
+        fs::symlink_metadata(&journal)
+            .expect("symlink preserved")
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read(&outside_target).expect("outside target intact"),
+        b"keep-outside-intact"
+    );
+
+    fs::remove_file(&journal).expect("remove competing symlink");
+    fs::rename(saved, &journal).expect("restore valid journal");
+    fixture
+        .write_history()
+        .expect("ordinary write settles restored blob");
+    fixture.assert_restored_once();
 }
 
 #[test]
@@ -1239,24 +1339,10 @@ fn unix_fifo_special_files_are_refused_without_blocking_on_journal_blob_and_sour
     let (task_id, bundle_dir, blob_path) =
         create_task_with_artifact(&store, "logs/fifo.log", bytes);
     let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
-    let manifest = store
-        .get_task_artifact_manifest(&task_id)
-        .expect("manifest")
-        .expect("files");
-    let blob_rel = manifest[0].blob.clone();
-
-    // 1. Journal path replaced with a FIFO: direct descriptor read AND an
-    // ordinary task mutation (which runs journal recovery under `with_task_lock`)
-    // must fail immediately without blocking on a FIFO writer.
+    // Ordinary task mutations must refuse a FIFO journal under the task lock
+    // without blocking on a FIFO writer.
     let journal_path = artifacts_root.join(".repair-pending.yaml");
     make_fifo(&journal_path);
-    let journal_err = read_contained_bundle_artifact_file(&bundle_dir, ".repair-pending.yaml")
-        .expect_err("FIFO journal read must fail immediately");
-    assert!(
-        OrbitError::from(journal_err)
-            .to_string()
-            .contains("is not regular")
-    );
     let history_params = TaskHistoryUpdateParams {
         actor: "human:tester".into(),
         status: None,
@@ -1293,17 +1379,9 @@ fn unix_fifo_special_files_are_refused_without_blocking_on_journal_blob_and_sour
     );
     fs::remove_file(&journal_path).expect("remove FIFO journal");
 
-    // 2. Blob path replaced with a FIFO: descriptor blob read AND dry-run/confirm
-    // inspection must refuse immediately without blocking.
+    // 2. Repair inspection must refuse a FIFO blob without blocking.
     fs::remove_file(&blob_path).expect("remove regular blob");
     make_fifo(&blob_path);
-    let blob_err = read_contained_artifact_blob(&artifacts_root, &blob_rel)
-        .expect_err("FIFO blob read must fail immediately");
-    assert!(
-        OrbitError::from(blob_err)
-            .to_string()
-            .contains("is not a regular file")
-    );
     let preview_err = store
         .repair_artifact_blobs(&ArtifactBlobRepairRequest {
             task_ids: vec![task_id.clone()],
