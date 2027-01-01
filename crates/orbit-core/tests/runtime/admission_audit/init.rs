@@ -1875,3 +1875,76 @@ fn init_global_tx_holds_lock_until_finish_and_rejects_wrong_root_guard() {
         );
     }
 }
+
+#[test]
+fn init_workspace_at_root_global_force_and_wipe_on_absent_root_use_maintenance_lock() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_workspace_at_root_global_force_and_wipe_on_absent_root_use_maintenance_lock",
+    ) {
+        return;
+    }
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let absent_root = temp.path().join("fresh/.orbit");
+        assert!(!absent_root.exists(), "{label}: root starts absent");
+
+        init_workspace_at_root(
+            &env,
+            &absent_root,
+            InitOptions {
+                global_only: true,
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{label} init_workspace_at_root failed: {error}"));
+
+        assert!(
+            absent_root.join(".generation.lock").is_file(),
+            "{label}: absent-root global init_workspace_at_root must acquire .generation.lock"
+        );
+        assert!(
+            absent_root.join(".generation-admission.lock").is_file(),
+            "{label}: absent-root global init_workspace_at_root must acquire admission lock"
+        );
+        assert!(absent_root.join("config.toml").is_file());
+        assert!(absent_root.join("resources/executors").is_dir());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        let alias = temp.path().join("alias");
+        symlink(&outside, &alias).expect("symlink alias -> outside");
+        let err = init_workspace_at_root(
+            &env,
+            &PathBuf::from(format!("{}/", alias.display())),
+            InitOptions {
+                global_only: true,
+                force: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .expect_err("symlinked global_only force root must refuse");
+        assert!(
+            err.to_string().contains("symlink"),
+            "expected symlink error: {err}"
+        );
+        assert!(
+            !outside.join(".generation.lock").exists(),
+            "symlink refusal must not create locks in target"
+        );
+    }
+}

@@ -411,7 +411,7 @@ fn init_global_tx_inner(
     if options.wipe_all {
         return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options, guard);
     }
-    if options.force && fs::symlink_metadata(&orbit_root).is_ok() {
+    if options.force {
         return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options, guard);
     }
     init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
@@ -500,29 +500,22 @@ pub fn init_workspace_at_root(
                 .map_or_else(|| resolve_global_root(env), Ok::<PathBuf, OrbitError>)?,
         )
     };
+    if options.global_only && (options.wipe_all || options.force) {
+        let (guard, normalized) = ensure_exclusive_maintenance_root(&orbit_root)?;
+        let init_target = resolve_init_target_from_root(&normalized);
+        let (mut result, reset_tx) = if options.wipe_all {
+            wipe_and_seed_global_root(env, &normalized, &init_target, &options, guard)?
+        } else {
+            reset_global_defaults_atomically(env, &normalized, &init_target, &options, guard)?
+        };
+        if let Some(tx) = reset_tx {
+            result.managed_asset_warnings.extend(tx.commit());
+        }
+        return Ok(result);
+    }
     validate_roots(&[&orbit_root])?;
     if let Some(global_root) = workspace_global_root.as_deref() {
         validate_roots(&[global_root])?;
-    }
-    if options.global_only && options.wipe_all {
-        let (guard, normalized) = ensure_exclusive_maintenance_root(&orbit_root)?;
-        let init_target = resolve_init_target_from_root(&normalized);
-        let (mut result, reset_tx) =
-            wipe_and_seed_global_root(env, &normalized, &init_target, &options, guard)?;
-        if let Some(tx) = reset_tx {
-            result.managed_asset_warnings.extend(tx.commit());
-        }
-        return Ok(result);
-    }
-    if options.global_only && options.force && fs::symlink_metadata(&orbit_root).is_ok() {
-        let (guard, normalized) = ensure_exclusive_maintenance_root(&orbit_root)?;
-        let init_target = resolve_init_target_from_root(&normalized);
-        let (mut result, reset_tx) =
-            reset_global_defaults_atomically(env, &normalized, &init_target, &options, guard)?;
-        if let Some(tx) = reset_tx {
-            result.managed_asset_warnings.extend(tx.commit());
-        }
-        return Ok(result);
     }
     let claim = claim_root(&orbit_root);
     ignore_denied_implicit_bootstrap_write("product marker", &orbit_root, claim)?;
