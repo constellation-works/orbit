@@ -170,10 +170,6 @@ pub(super) fn observe(
             continue;
         }
 
-        for sha in &delivery.commits {
-            page.unresolved.remove(sha);
-        }
-
         // Two authorities claiming overlapping units are unresolved, never counted twice.
         if page.deliveries.iter().any(|other| {
             other
@@ -184,6 +180,16 @@ pub(super) fn observe(
             return Err(AutomationError::Deferred(
                 DeferredReason::DeliveryGroupingAmbiguous,
             ));
+        }
+
+        // A full page stays valid. Commits of a later intent stay unresolved
+        // and are observed on a later tick.
+        if page.deliveries.len() >= 50 {
+            continue;
+        }
+
+        for sha in &delivery.commits {
+            page.unresolved.remove(sha);
         }
 
         page.deliveries.push(delivery);

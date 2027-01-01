@@ -192,38 +192,40 @@ impl<Access> AutomationRepository<'_, Access> {
                 "delivery lookup exceeds page limit".into(),
             ));
         }
-        {
-            // Keyed by record id so a delivery spanning several requested commits is
-            // returned once.
-            let mut found = std::collections::BTreeMap::new();
+        // One observation page. Scan `commits` in caller order and stop once
+        // the page is full: refusing the window would leave the cursor on the
+        // same commits. A delivery that spans several requested commits is
+        // returned once, keyed by record id.
+        const PAGE: usize = 50;
+        let mut found = std::collections::BTreeMap::new();
+        let query = format!(
+            "SELECT i.record_id,i.delivery_json FROM automation_delivery_members m \
+             JOIN automation_delivery_intents i ON i.record_id=m.record_id \
+             WHERE m.repository=?1 AND m.branch=?2 AND m.commit_id=?3 \
+             ORDER BY i.record_id LIMIT {PAGE}"
+        );
+        let mut stmt = self.conn.prepare(&query).map_err(sqlite_store_error)?;
 
-            let mut stmt = self.conn
-            .prepare(
-                "SELECT i.record_id,i.delivery_json FROM automation_delivery_members m JOIN automation_delivery_intents i ON i.record_id=m.record_id WHERE m.repository=?1 AND m.branch=?2 AND m.commit_id=?3 LIMIT 51",
-            )
-            .map_err(sqlite_store_error)?;
-
-            for sha in commits {
-                let rows = stmt
-                    .query_map(params![repository, branch, sha], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })
-                    .map_err(sqlite_store_error)?;
-
-                for row in rows {
-                    let (id, raw) = row.map_err(sqlite_store_error)?;
-                    found.insert(id, decode(&raw)?);
-
-                    if found.len() > 50 {
-                        return Err(OrbitError::Store(
-                            "delivery intent page exceeds limit".into(),
-                        ));
-                    }
-                }
+        for sha in commits {
+            if found.len() >= PAGE {
+                break;
             }
+            let rows = stmt
+                .query_map(params![repository, branch, sha], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(sqlite_store_error)?;
 
-            Ok(found.into_values().collect())
+            for row in rows {
+                let (id, raw) = row.map_err(sqlite_store_error)?;
+                if found.len() >= PAGE && !found.contains_key(&id) {
+                    break;
+                }
+                found.insert(id, decode(&raw)?);
+            }
         }
+
+        Ok(found.into_values().collect())
     }
 
     pub fn delivery_intent(&self, delivery: &Delivery) -> Result<Option<Delivery>, OrbitError> {
@@ -374,3 +376,6 @@ fn record_id(delivery: &Delivery) -> String {
 fn intent_id(key: &str, after: &str) -> String {
     format!("{key}:{after}")
 }
+
+#[cfg(test)]
+mod tests;
