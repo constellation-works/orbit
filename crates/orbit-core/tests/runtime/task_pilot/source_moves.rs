@@ -234,10 +234,74 @@ fn origin_advancing_past_pinned_source_while_local_lags_stales_overlapping_task(
     assert!(pilot_applied(&workspace, &disjoint));
 }
 
+fn origin_advancing_after_equal_pin_stales_only_overlapping_task_without_fetching() {
+    let workspace = Workspace::new();
+    workspace.install_pilot_job();
+    let (overlapping, disjoint) = disjoint_tasks(&workspace);
+    let pin = head(&workspace);
+    let remote = workspace.root.path().join("origin.git");
+    workspace.git(&["clone", "--bare", ".", remote.to_str().unwrap()]);
+    workspace.git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    evaluate_routine(&workspace.runtime, &pilot_routine(), false, Utc::now()).unwrap();
+    let attempt = workspace.admitted_batch(&[&overlapping, &disjoint], 2);
+    assert_eq!(attempt.member.source.commit, pin);
+    assert_eq!(workspace.object("refs/remotes/origin/main"), pin);
+    let prepared = prepare_claim(&workspace, &attempt);
+    assert_eq!(prepared["superseded_by_source"], json!([]), "{prepared}");
+
+    let push_clone = workspace.root.path().join("push-clone");
+    workspace.git(&[
+        "clone",
+        remote.to_str().unwrap(),
+        push_clone.to_str().unwrap(),
+    ]);
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&push_clone)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["config", "user.name", "Orbit Test"]);
+    git(&["config", "user.email", "orbit@example.test"]);
+    std::fs::write(push_clone.join("a.rs"), "fn a() { changed() }\n").unwrap();
+    git(&["add", "a.rs"]);
+    git(&["commit", "-m", "change a"]);
+    git(&["push", "origin", "HEAD:main"]);
+    workspace.git(&["fetch", "origin", "main"]);
+    let cached = workspace.object("refs/remotes/origin/main");
+    assert_ne!(cached, pin);
+    assert_eq!(head(&workspace), pin);
+
+    // A later remote-only change would update the tracking ref if apply fetched.
+    std::fs::write(push_clone.join("b.rs"), "fn b() { changed() }\n").unwrap();
+    git(&["add", "b.rs"]);
+    git(&["commit", "-m", "change b"]);
+    git(&["push", "origin", "HEAD:main"]);
+    let output = apply_claim(&workspace, &attempt, &prepared);
+    assert_eq!(output["status"], "succeeded", "{output}");
+    assert_eq!(output["applied_count"], 1, "{output}");
+    assert_eq!(output["superseded_count"], 1, "{output}");
+    assert_eq!(
+        outcome_for(&output, &overlapping)["reason"],
+        "superseded_by_source"
+    );
+    assert_eq!(outcome_for(&output, &disjoint)["outcome"], "applied");
+    assert!(!pilot_applied(&workspace, &overlapping));
+    assert!(pilot_applied(&workspace, &disjoint));
+    assert_eq!(head(&workspace), pin);
+    assert_eq!(workspace.object("refs/remotes/origin/main"), cached);
+}
+
 fn a_failed_state_pilot_fetch_prepares_the_local_head_even_with_a_stale_tracking_ref() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
-    let (task, _) = disjoint_tasks(&workspace);
+    let (_, task) = disjoint_tasks(&workspace);
     let (local, origin) = origin_ahead(&workspace);
     workspace.git(&["fetch", "origin", "main"]);
     workspace.git(&[
@@ -995,6 +1059,7 @@ crate::scenario_table!(
     a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags_scenarios,
     a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags,
     origin_advancing_past_pinned_source_while_local_lags_stales_overlapping_task,
+    origin_advancing_after_equal_pin_stales_only_overlapping_task_without_fetching,
     a_failed_state_pilot_fetch_prepares_the_local_head_even_with_a_stale_tracking_ref,
     a_pilot_prepare_pins_fresh_origin_while_another_fetch_holds_the_lock,
     a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head,
