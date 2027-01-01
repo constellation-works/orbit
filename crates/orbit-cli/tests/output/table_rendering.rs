@@ -348,7 +348,7 @@ fn attention_items_keep_the_reason_and_next_command_together() {
     assert_eq!(document["message"], "1 item needs attention");
 
     for width in ["60", "80", "120"] {
-        let stdout = operator_terminal(&workspace, attention, width).replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&operator_terminal(&workspace, attention, width));
         assert!(stdout.starts_with("1 item needs attention\n"), "{stdout:?}");
         assert_has(width, &stdout, &["Reason:", "Next:", reason]);
         assert!(
@@ -613,7 +613,7 @@ fn task_list_filtered_status_and_priority_are_neutral_only_in_terminal_tables() 
         ),
     ] {
         let line = format!("task list {filter} --format table");
-        let stdout = terminal(&workspace, &line, "120").0.replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&terminal(&workspace, &line, "120").0);
         assert_has(filter, &stdout, has);
         assert_lacks(filter, &stdout, &lacks);
     }
@@ -705,6 +705,59 @@ fn workspace() -> TestWorkspace {
 
 fn unenclosed_workspace() -> TestWorkspace {
     TestWorkspace::new_unenclosed("table-rendering-test", workspace_template())
+}
+
+/// Collapses one or more carriage returns directly before a line feed into `\n`,
+/// leaving carriage returns anywhere else intact so unexpected raw `\r` bytes
+/// still fail assertions.
+///
+/// On macOS, the PTY `ONLCR` output path can deliver `\r\r\n` when its
+/// 1024-byte output buffer fills between `\r` and `\n`.
+pub(super) fn normalize_pty_newlines(output: &str) -> String {
+    let mut normalized = String::with_capacity(output.len());
+    let mut pending_cr = 0usize;
+    for ch in output.chars() {
+        match ch {
+            '\r' => pending_cr += 1,
+            '\n' => {
+                pending_cr = 0;
+                normalized.push('\n');
+            }
+            _ => {
+                for _ in 0..pending_cr {
+                    normalized.push('\r');
+                }
+                pending_cr = 0;
+                normalized.push(ch);
+            }
+        }
+    }
+    for _ in 0..pending_cr {
+        normalized.push('\r');
+    }
+    normalized
+}
+
+#[test]
+fn normalize_pty_newlines_collapses_only_crlf_runs() {
+    assert_eq!(normalize_pty_newlines("a\r\nb\n"), "a\nb\n");
+    assert_eq!(normalize_pty_newlines("a\r\r\nb\n"), "a\nb\n");
+    assert_eq!(normalize_pty_newlines("a\r\r\r\nb"), "a\nb");
+    assert_eq!(normalize_pty_newlines("a\rb\n"), "a\rb\n");
+    assert_eq!(normalize_pty_newlines("a\r\rb\n"), "a\r\rb\n");
+    assert_eq!(normalize_pty_newlines("a\r"), "a\r");
+    assert_eq!(normalize_pty_newlines("\r"), "\r");
+    assert_eq!(normalize_pty_newlines("\r\r\n"), "\n");
+    assert_eq!(
+        normalize_pty_newlines("a\r b\r\nc\r\r\nd\r"),
+        "a\r b\nc\nd\r"
+    );
+    assert_eq!(normalize_pty_newlines(""), "");
+    assert_eq!(normalize_pty_newlines("plain\nline"), "plain\nline");
+    assert_eq!(
+        normalize_pty_newlines("日本語\r\r\nテスト\r"),
+        "日本語\nテスト\r"
+    );
 }
 
 /// [`run_cli_on_terminal_at_width`] for a command line, with decoded streams.
@@ -2499,7 +2552,7 @@ fn assert_no_raw_terminal_controls(case: &str, text: &str, allow_tab: bool) {
 #[cfg(unix)]
 #[track_caller]
 fn assert_terminal_output_escapes_stored_controls(case: &str, raw_stdout: &str) {
-    let normalized = raw_stdout.replace("\r\n", "\n");
+    let normalized = normalize_pty_newlines(raw_stdout);
     let stripped = strip_ansi_sgr(&normalized);
     assert_no_raw_terminal_controls(case, &stripped, false);
 }
@@ -2689,7 +2742,7 @@ fn human_cli_views_escape_terminal_controls_and_preserve_json() {
         assert_terminal_output_escapes_stored_controls("friction show PTY", &friction_show_pty);
         assert_has(
             "friction show PTY",
-            &friction_show_pty.replace("\r\n", "\n"),
+            &normalize_pty_newlines(&friction_show_pty),
             &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
         );
 
@@ -2750,7 +2803,8 @@ fn human_cli_views_escape_terminal_controls_and_preserve_json() {
         assert_no_raw_terminal_controls("attention plain", &attention_plain, true);
         assert_has("attention plain", &attention_plain, &[ESCAPED_PROBE]);
 
-        let attention_pty = operator_terminal(&workspace, attention, "240").replace("\r\n", "\n");
+        let attention_pty =
+            normalize_pty_newlines(&operator_terminal(&workspace, attention, "240"));
         assert_terminal_output_escapes_stored_controls("attention PTY", &attention_pty);
         assert_has(
             "attention PTY",
@@ -2813,7 +2867,7 @@ fn task_list_auto_terminal_keeps_title_when_only_escaped_values_match() {
 
     let (raw_stdout, stderr) = terminal(&workspace, "task list", "240");
     assert_terminal_output_escapes_stored_controls("task list auto PTY", &raw_stdout);
-    let plain = strip_ansi_sgr(&raw_stdout.replace("\r\n", "\n"));
+    let plain = strip_ansi_sgr(&normalize_pty_newlines(&raw_stdout));
     let lines = plain.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 3, "header plus two one-line rows: {plain:?}");
 
@@ -3045,7 +3099,7 @@ fn detail_views_escape_terminal_controls_and_preserve_json() {
         format!("task show {task}"),
         "run show jrun-probe --no-reconcile".to_string(),
     ] {
-        let raw = terminal(&workspace, &line, "400").0.replace("\r\n", "\n");
+        let raw = normalize_pty_newlines(&terminal(&workspace, &line, "400").0);
         assert_has(&line, &raw, &["\x1b[1m"]);
         assert_no_raw_terminal_controls(&line, &strip_ansi_sgr(&raw), true);
         assert_has(&line, &strip_ansi_sgr(&raw), &[ESCAPED]);
