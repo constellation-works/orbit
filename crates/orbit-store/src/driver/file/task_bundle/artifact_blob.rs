@@ -9,7 +9,7 @@ mod unix_fd {
     use std::io::Write;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::AtomicU64;
 
     use super::*;
 
@@ -186,6 +186,7 @@ mod unix_fd {
         artifacts_root: &Path,
         blob: &str,
         bytes: &[u8],
+        receipt: &str,
     ) -> Result<PathBuf, BlobReadError> {
         let components = split_relative_blob_components(blob)?;
         let (leaf_name, dir_names) = components
@@ -267,8 +268,7 @@ mod unix_fd {
             Err(err) => return Err(OrbitError::Io(err.to_string()).into()),
         }
 
-        let seq = RESTORE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_name = format!(".restore-{}-{seq}.tmp", std::process::id());
+        let tmp_name = receipt;
         let tmp_c =
             CString::new(tmp_name.as_bytes()).map_err(|_| OrbitError::Io("invalid tmp".into()))?;
         let tmp_flags =
@@ -287,6 +287,10 @@ mod unix_fd {
             .map_err(|err| OrbitError::from_write_io(artifacts_root, err))?;
         sync_file(&tmp_file).map_err(|err| OrbitError::from_write_io(artifacts_root, err))?;
         drop(tmp_file);
+        // Persist the staging link before publishing the destination. Recovery can
+        // then prove publication by comparing the two inode identities.
+        fsync_fd(&dir_fd, artifacts_root)?;
+        guard.disarm();
 
         #[cfg(test)]
         restored_blob_publish_hook::run();
@@ -320,21 +324,81 @@ mod unix_fd {
             return Err(OrbitError::from_write_io(artifacts_root, err).into());
         }
 
-        // Remove the staging link and durably sync the pinned parent directory.
-        // SAFETY: `dir_fd` is open and `tmp_c` is a valid CString.
-        let unlink_rc = unsafe { libc::unlinkat(dir_fd.as_raw_fd(), tmp_c.as_ptr(), 0) };
-        if unlink_rc == 0 {
-            guard.disarm();
-        }
+        // Keep the receipt until the history event is durable.
         fsync_fd(&dir_fd, artifacts_root)?;
+        #[cfg(test)]
+        restored_blob_published_hook::run();
         Ok(artifacts_root.join(blob))
+    }
+
+    pub(super) fn receipt_status(
+        root: &Path,
+        blob: &str,
+        receipt: &str,
+        remove: bool,
+    ) -> Result<bool, BlobReadError> {
+        let components = split_relative_blob_components(blob)?;
+        let (leaf, dirs) = components
+            .split_last()
+            .ok_or_else(|| BlobReadError::OutsideRoot(blob.into()))?;
+        let receipt_parts = split_relative_blob_components(receipt)?;
+        if receipt_parts.len() != 1 {
+            return Err(BlobReadError::OutsideRoot(receipt.into()));
+        }
+        let receipt_c = os_str_to_cstring(receipt_parts[0], receipt)?;
+        let mut dir = match open_root_dir_no_follow(root) {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) if is_eloop(&e) => return Err(BlobReadError::OutsideRoot(blob.into())),
+            Err(e) => return Err(OrbitError::Io(e.to_string()).into()),
+        };
+        for part in dirs {
+            let name = os_str_to_cstring(part, blob)?;
+            dir = match open_dir_at_no_follow(&dir, &name) {
+                Ok(fd) => fd,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) if is_eloop(&e) || is_enotdir(&e) => {
+                    return Err(BlobReadError::OutsideRoot(blob.into()));
+                }
+                Err(e) => return Err(OrbitError::Io(e.to_string()).into()),
+            };
+        }
+        let receipt_stat = match fstat_at_no_follow(&dir, &receipt_c) {
+            Ok(st) if (st.st_mode & libc::S_IFMT) == libc::S_IFREG => st,
+            Ok(_) => return Err(BlobReadError::OutsideRoot(receipt.into())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(OrbitError::Io(e.to_string()).into()),
+        };
+        if remove {
+            // SAFETY: pinned directory and validated, NUL-terminated receipt name.
+            if unsafe { libc::unlinkat(dir.as_raw_fd(), receipt_c.as_ptr(), 0) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(OrbitError::from_write_io(root, e).into());
+                }
+            }
+            fsync_fd(&dir, root)?;
+            return Ok(false);
+        }
+        let leaf_c = os_str_to_cstring(leaf, blob)?;
+        match fstat_at_no_follow(&dir, &leaf_c) {
+            Ok(st) if (st.st_mode & libc::S_IFMT) == libc::S_IFREG => {
+                Ok(st.st_dev == receipt_stat.st_dev && st.st_ino == receipt_stat.st_ino)
+            }
+            Ok(st) if (st.st_mode & libc::S_IFMT) == libc::S_IFLNK => {
+                Err(BlobReadError::OutsideRoot(blob.into()))
+            }
+            Ok(_) => {
+                Err(OrbitError::Io(format!("artifact blob '{blob}' is not a regular file")).into())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(OrbitError::Io(e.to_string()).into()),
+        }
     }
 }
 
 #[cfg(not(unix))]
-use orbit_common::fs::io::{
-    apply_no_follow_flags, atomic_write_private_bytes_no_follow, create_private_dir_all,
-};
+use orbit_common::fs::io::apply_no_follow_flags;
 use orbit_common::{ArtifactPayloadFault, OrbitError};
 use orbit_types::task::validate_relative_artifact_path;
 use std::fs;
@@ -524,53 +588,40 @@ pub(crate) fn write_contained_restored_artifact_blob(
     artifacts_root: &Path,
     blob: &str,
     bytes: &[u8],
+    receipt: &str,
 ) -> Result<PathBuf, BlobReadError> {
     #[cfg(unix)]
     {
-        unix_fd::write_contained_restored_artifact_blob_fd(artifacts_root, blob, bytes)
+        unix_fd::write_contained_restored_artifact_blob_fd(artifacts_root, blob, bytes, receipt)
     }
     #[cfg(not(unix))]
     {
-        reject_symlink_artifact_blob_components(artifacts_root, blob)?;
-        let root_meta =
-            fs::symlink_metadata(artifacts_root).map_err(|err| OrbitError::Io(err.to_string()))?;
-        if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
-            return Err(BlobReadError::OutsideRoot(blob.to_owned()));
-        }
-        let canonical_root =
-            fs::canonicalize(artifacts_root).map_err(|err| OrbitError::Io(err.to_string()))?;
-        let dest = canonical_root.join(blob);
-        if !dest.starts_with(&canonical_root) {
-            return Err(BlobReadError::OutsideRoot(blob.to_owned()));
-        }
-        if let Some(parent) = dest.parent() {
-            create_private_dir_all(parent).map_err(|err| OrbitError::from_write_io(parent, err))?;
-            reject_symlink_artifact_blob_components(&canonical_root, blob)?;
-            let canonical_parent =
-                fs::canonicalize(parent).map_err(|err| OrbitError::Io(err.to_string()))?;
-            if !canonical_parent.starts_with(&canonical_root) {
-                return Err(BlobReadError::OutsideRoot(blob.to_owned()));
-            }
-        }
-        match fs::symlink_metadata(&dest) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(BlobReadError::OutsideRoot(blob.to_owned()));
-            }
-            Ok(_) => {
-                return Err(OrbitError::Store(format!(
-                    "refusing to overwrite existing artifact blob '{}'",
-                    dest.display()
-                ))
-                .into());
-            }
-            Err(err) => return Err(OrbitError::Io(err.to_string()).into()),
-        }
-        #[cfg(test)]
-        restored_blob_publish_hook::run();
-        atomic_write_private_bytes_no_follow(&dest, bytes)
-            .map_err(|err| OrbitError::from_write_io(&dest, err))?;
-        Ok(dest)
+        let _ = (artifacts_root, blob, bytes, receipt);
+        Err(OrbitError::Store(
+            "artifact restoration requires publication receipts on this platform".into(),
+        )
+        .into())
+    }
+}
+
+/// Compare or remove the retained staging link without following path components.
+pub(crate) fn restored_blob_receipt(
+    root: &Path,
+    blob: &str,
+    receipt: &str,
+    remove: bool,
+) -> Result<bool, BlobReadError> {
+    #[cfg(unix)]
+    {
+        unix_fd::receipt_status(root, blob, receipt, remove)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (root, blob, receipt, remove);
+        Err(OrbitError::Store(
+            "artifact publication receipts are unsupported on this platform".into(),
+        )
+        .into())
     }
 }
 
@@ -599,6 +650,28 @@ fn split_relative_blob_components(blob: &str) -> Result<Vec<&std::ffi::OsStr>, B
 
 #[cfg(test)]
 pub(crate) mod restored_blob_publish_hook {
+    use std::cell::RefCell;
+
+    type HookFn = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static HOOK: RefCell<Option<HookFn>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn run() {
+        let hook = HOOK.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod restored_blob_published_hook {
     use std::cell::RefCell;
 
     type HookFn = Box<dyn FnOnce()>;

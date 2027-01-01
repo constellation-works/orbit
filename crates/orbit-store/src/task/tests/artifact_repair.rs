@@ -25,7 +25,9 @@ use crate::driver::file::task_bundle::artifact_blob::blob_read_fault_hook;
 #[cfg(unix)]
 use crate::driver::file::task_bundle::artifact_blob::journal::journal_publish_hook;
 #[cfg(unix)]
-use crate::driver::file::task_bundle::artifact_blob::restored_blob_publish_hook;
+use crate::driver::file::task_bundle::artifact_blob::{
+    restored_blob_publish_hook, restored_blob_published_hook,
+};
 use crate::driver::file::task_bundle::read_events_at;
 use crate::repository::task_bundle::next_event_id;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
@@ -287,6 +289,127 @@ fn crash_between_manifest_commit_and_history_event_recovers_audit_event_on_retry
             .filter(|ev| ev.event_type == "artifact_blobs_repaired")
             .count(),
         1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refused_publication_does_not_attribute_competing_blob_on_recovery() {
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
+    let destination = fixture.blob.clone();
+    restored_blob_publish_hook::set(move || {
+        fs::write(destination, RestoreFixture::PAYLOAD).expect("publish competing blob");
+    });
+    fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("repair must refuse the competing publication");
+    fixture.write_history().expect("settle pending repair");
+    let history = fixture
+        .history
+        .get_task_history(&fixture.task_id)
+        .expect("read history")
+        .expect("task exists");
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.event != "artifact_blobs_repaired"),
+        "a competing publication must not be attributed to the interrupted repair"
+    );
+    assert_eq!(
+        fs::read(&fixture.blob).expect("competing blob"),
+        RestoreFixture::PAYLOAD
+    );
+    interruption_before_publication_does_not_settle_competing_bytes();
+    interruption_after_publication_recovers_original_identity_once();
+    interruption_after_event_cleans_receipt_without_duplicate_event();
+}
+
+#[cfg(unix)]
+fn interruption_after_publication_recovers_original_identity_once() {
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
+    let before = fixture
+        .artifacts
+        .store
+        .get_task_artifact_manifest(&fixture.task_id)
+        .expect("manifest")
+        .expect("files");
+    restored_blob_published_hook::set(|| panic!("interrupted immediately after publication"));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fixture.artifacts.repair_artifact_blobs(&fixture.request)
+    }));
+    assert!(interrupted.is_err());
+    fixture.write_history().expect("recover journal");
+    fixture.write_history().expect("repeat recovery");
+    fixture.assert_restored_once();
+    let after = fixture
+        .artifacts
+        .store
+        .get_task_artifact_manifest(&fixture.task_id)
+        .expect("manifest")
+        .expect("files");
+    assert_eq!(before[0].path, after[0].path);
+    assert_eq!(before[0].blob, after[0].blob);
+    assert_eq!(before[0].sha256, after[0].sha256);
+    assert_eq!(before[0].size_bytes, after[0].size_bytes);
+    let entries =
+        fs::read_dir(fixture.blob.parent().expect("blob parent")).expect("blob directory");
+    assert!(
+        entries
+            .map(|entry| entry.expect("entry").file_name())
+            .all(|name| !name.to_string_lossy().starts_with(".repair-"))
+    );
+}
+
+#[cfg(unix)]
+fn interruption_before_publication_does_not_settle_competing_bytes() {
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
+    restored_blob_publish_hook::set(|| panic!("interrupted before publication"));
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            fixture.artifacts.repair_artifact_blobs(&fixture.request)
+        }))
+        .is_err()
+    );
+    fs::write(&fixture.blob, RestoreFixture::PAYLOAD).expect("independent publication");
+    fixture.write_history().expect("recover journal");
+    let history = fixture
+        .history
+        .get_task_history(&fixture.task_id)
+        .expect("history")
+        .expect("task");
+    assert!(
+        history
+            .iter()
+            .all(|entry| entry.event != "artifact_blobs_repaired")
+    );
+    assert_eq!(
+        fs::read(&fixture.blob).expect("independent blob"),
+        RestoreFixture::PAYLOAD
+    );
+}
+
+#[cfg(unix)]
+fn interruption_after_event_cleans_receipt_without_duplicate_event() {
+    let temp = TempDir::new().expect("tempdir");
+    let fixture = RestoreFixture::new(&temp);
+    fault_hook::arm_after_event_fault();
+    fixture
+        .artifacts
+        .repair_artifact_blobs(&fixture.request)
+        .expect_err("interrupt before cleanup");
+    assert!(fixture.artifacts_root.join(".repair-pending.yaml").exists());
+    fixture.write_history().expect("finish cleanup");
+    fixture.write_history().expect("repeat recovery");
+    fixture.assert_restored_once();
+    let entries = fs::read_dir(fixture.blob.parent().expect("parent")).expect("directory");
+    assert!(
+        entries
+            .map(|entry| entry.expect("entry").file_name())
+            .all(|name| !name.to_string_lossy().starts_with(".repair-"))
     );
 }
 
