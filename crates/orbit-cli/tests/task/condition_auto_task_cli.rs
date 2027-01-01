@@ -497,3 +497,47 @@ fn compacts_quiescent_and_expired_terminal_tasks_outside_prefilter() {
         "fresh matching task fires after compaction"
     );
 }
+
+#[test]
+fn cooldown_survives_prefilter_exit_and_reentry() {
+    const TEST: &str = "condition_auto_task_cli::cooldown_survives_prefilter_exit_and_reentry";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+    add_condition(
+        &fixture,
+        "cooldown-watch",
+        json!({
+            "scope": "task", "when": "task.status == 'backlog' && 'watch' in task.tags",
+            "cooldown_minutes": 30
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "cooldown-watch", "--json"]);
+    tick(&fixture, "cooldown-watch");
+    let id = add_task(&fixture, "Cooldown subject");
+    fixture.json(&[
+        "task", "update", &id, "--status", "backlog", "--tag", "watch", "--json",
+    ]);
+    assert_eq!(tick(&fixture, "cooldown-watch")["reason"], "fired");
+    fixture.json(&[
+        "task",
+        "update",
+        &id,
+        "--status",
+        "in-progress",
+        "--plan",
+        "fixture",
+        "--json",
+    ]);
+    tick(&fixture, "cooldown-watch");
+    tick(&fixture, "cooldown-watch");
+    let (_, state) = condition_state(&fixture, "cooldown-watch");
+    assert!(
+        state["subjects"][&id]["last_fired_at"].is_string(),
+        "{state}"
+    );
+    fixture.json(&["task", "update", &id, "--status", "backlog", "--json"]);
+    tick(&fixture, "cooldown-watch");
+    assert_eq!(minted(&fixture, "cooldown-watch").len(), 1);
+}
