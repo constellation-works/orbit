@@ -306,16 +306,27 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
     lines.push(format!("  onboarding: {}", report.onboarding));
     if report.role == Some(WorkspaceCheckoutRole::Replica) {
         lines.push(match (&report.owner_host, report.owner_machine_id.as_deref()) {
-            (Some(host), _) => format!(
+            (Some(host), Some(owner)) => format!(
                 "  next:      a replica executes through pull from its owner, registered here as \
-                 '{host}': run `orbit run auto --pull <selector>`"
+                 '{host}': run `orbit workspace readiness`, then \
+                 `orbit run auto --host {host} --pull {}` (selector `{owner}/{}`)",
+                report.id, report.id
             ),
-            (None, owner) => format!(
-                "  next:      a replica executes through pull, and owner {} has no host entry \
-                 here: register it with `orbit host add <ssh-target>`, then run \
-                 `orbit run auto --pull <selector>`",
-                owner.unwrap_or("(unknown)")
+            (Some(host), None) => format!(
+                "  next:      a replica executes through pull from its owner, registered here as \
+                 '{host}': run `orbit workspace readiness`, then \
+                 `orbit run auto --host {host} --pull {}`",
+                report.id
             ),
+            (None, owner) => {
+                let owner = owner.unwrap_or("(unknown)");
+                format!(
+                    "  next:      a replica executes through pull, and owner {owner} has no host \
+                     entry here: register it with `orbit host add <ssh-target>`, then run \
+                     `orbit workspace readiness`, then `orbit run auto --pull {owner}/{}`",
+                    report.id
+                )
+            }
         });
     }
     if !report.checkout_files.is_empty() {
