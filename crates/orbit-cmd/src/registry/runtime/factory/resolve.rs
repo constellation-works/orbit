@@ -39,7 +39,10 @@ impl RegisteredRuntimeFactory {
 
     /// Refuse `orbit workspace init` when no explicit root is set and `cwd` is
     /// outside a Git work tree or sits in a non-git subdirectory of an already
-    /// initialized Git workspace.
+    /// initialized Git workspace. An already-initialized non-git workspace at
+    /// `cwd` itself is exempt outside a Git work tree, so reconciliation
+    /// (`--force`) and re-registration after `orbit workspace remove` work at
+    /// its own root; an uninitialized `.orbit/` there is not exempt.
     pub fn ensure_workspace_init_directory(
         env: &Env,
         cwd: &Path,
@@ -54,14 +57,19 @@ impl RegisteredRuntimeFactory {
         if has_explicit_root {
             return Ok(());
         }
+        let canonical_cwd = canonical_path(cwd);
+        let canonical_orbit = canonical_path(orbit_dir);
         let Some(git_root) = git_workdir_root(cwd) else {
+            if canonical_orbit == canonical_cwd.join(".orbit")
+                && orbit_runtime::is_initialized_orbit_root(orbit_dir)
+            {
+                return Ok(());
+            }
             return Err(OrbitError::InvalidInput(format!(
                 "current directory '{}' is outside a Git work tree; run `orbit workspace init` inside a Git repository root or initialize Git first (`git init`)",
                 cwd.display()
             )));
         };
-        let canonical_cwd = canonical_path(cwd);
-        let canonical_orbit = canonical_path(orbit_dir);
         if canonical_cwd != git_root
             && canonical_orbit != canonical_cwd.join(".orbit")
             && orbit_runtime::is_initialized_orbit_root(orbit_dir)
