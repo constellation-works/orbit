@@ -51,6 +51,7 @@ mod init_interactive_stdin;
 #[cfg(all(target_os = "linux", target_endian = "little"))]
 mod init_linux_sandbox;
 mod init_minted_prefix;
+mod init_non_git_refusal;
 mod init_workspace_seed;
 #[path = "../support/isolated_cli_fixture.rs"]
 mod isolated_cli_fixture;
