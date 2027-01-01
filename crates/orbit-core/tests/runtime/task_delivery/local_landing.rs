@@ -63,6 +63,8 @@ impl BoundedObservationFixture {
         let global = root.path().join("home/.orbit");
         let repo = root.path().join("repo");
         std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(root.path().join("xdg")).unwrap();
+        std::fs::write(root.path().join("empty-gitconfig"), "").unwrap();
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::create_dir_all(repo.join("docs")).unwrap();
         std::fs::write(
@@ -153,15 +155,27 @@ impl BoundedObservationFixture {
         // Git config environment variables are not part of the authority
         // scrub. In particular, inherited i18n.commitEncoding changes commit
         // bytes and can reorder the fixture's hash-sorted commit scan.
+        // Removing GIT_CONFIG_GLOBAL alone re-enables discovery of
+        // $XDG_CONFIG_HOME/git/config, so pin global config to the fixture's
+        // empty file and point HOME/XDG_CONFIG_HOME inside the fixture root.
+        // GIT_DEFAULT_HASH=sha256 would switch `git init` to SHA-256.
         for (name, _) in std::env::vars_os() {
             if name == "GIT_CONFIG" || name.to_string_lossy().starts_with("GIT_CONFIG_") {
                 command.env_remove(name);
             }
         }
+        command.env_remove("GIT_DEFAULT_HASH");
         let output = command
             .args(args)
             .current_dir(&self.repo)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                self._root.path().join("empty-gitconfig"),
+            )
+            .env("HOME", self._root.path().join("home"))
+            .env("USERPROFILE", self._root.path().join("home"))
+            .env("XDG_CONFIG_HOME", self._root.path().join("xdg"))
             .env("GIT_AUTHOR_NAME", "Orbit Test")
             .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
             .env("GIT_COMMITTER_NAME", "Orbit Test")
