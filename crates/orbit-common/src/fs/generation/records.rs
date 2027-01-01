@@ -90,10 +90,9 @@ pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
                 // absent record could be created here, the root's writability is
                 // the remedy rather than quiescing processes.
                 .map_err(|_| {
-                    refusal::upgrade_admission_unwritable(
-                        UpgradeAdmissionRefusalKind::Other,
-                        format!("the generation record cannot be opened ({error})"),
-                    )
+                    refusal::upgrade_admission_unwritable(format!(
+                        "the generation record cannot be opened ({error})"
+                    ))
                 })
         }
         Err(error) => Err(refusal::upgrade_admission_refusal(
@@ -159,7 +158,5 @@ pub(super) fn write_compat(
     .map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    io::atomic_write_text(&path, &encoded).map_err(|error| {
-        refusal::upgrade_admission_unwritable(UpgradeAdmissionRefusalKind::Other, error)
-    })
+    io::atomic_write_text(&path, &encoded).map_err(refusal::upgrade_admission_unwritable)
 }

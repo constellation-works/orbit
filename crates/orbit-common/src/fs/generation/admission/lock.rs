@@ -190,12 +190,8 @@ pub(in crate::fs::generation) fn admission(
                 let now = Instant::now();
                 if now >= deadline {
                     // Even the switch this joiner waits behind is the cause.
-                    return Err(upgrade_holding(root, None).unwrap_or_else(|| {
-                        refusal::upgrade_admission_contended(
-                            UpgradeAdmissionRefusalKind::Other,
-                            wait,
-                        )
-                    }));
+                    return Err(upgrade_holding(root, None)
+                        .unwrap_or_else(|| refusal::upgrade_admission_contended(wait)));
                 }
                 if now >= probe_at {
                     if let Some(upgrade) = upgrade_holding(root, joining) {

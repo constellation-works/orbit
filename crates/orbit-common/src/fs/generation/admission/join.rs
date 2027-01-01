@@ -157,7 +157,6 @@ impl GenerationGuard {
                         write_compat(root, &recorded, &widened)
                     } else {
                         Err(refusal::upgrade_admission_unwritable(
-                            UpgradeAdmissionRefusalKind::Other,
                             "joining would widen the recorded generation, which cannot be \
                              written from here",
                         ))
