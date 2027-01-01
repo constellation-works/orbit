@@ -6,7 +6,9 @@
 use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_registry::workspace_registry;
-use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
+use orbit_types::workspace::{
+    Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry,
+};
 use std::path::{Path, PathBuf};
 
 use crate::task_store::{self, LeftTaskStore};
@@ -20,6 +22,8 @@ pub struct WorkspaceRemovalResult {
     pub workspace: String,
     pub id: String,
     pub left_task_store: Option<LeftTaskStore>,
+    pub checkout_role: Option<WorkspaceCheckoutRole>,
+    pub owner_machine_id: Option<String>,
 }
 
 /// Confirmation supplied by the invoking surface.
@@ -68,12 +72,24 @@ pub fn remove_workspace(
             checkout.as_ref(),
         )?;
 
+        let checkout_role = checkout.as_ref().and_then(|checkout| checkout.role);
+        let checkout_owner_machine_id = checkout
+            .as_ref()
+            .and_then(|checkout| checkout.owner_machine_id.clone());
+
         let removed = workspace_registry::remove_workspace(&mut registry, &workspace_id)?;
+        let owner_machine_id = checkout_owner_machine_id.or_else(|| {
+            (checkout_role == Some(WorkspaceCheckoutRole::Replica))
+                .then_some(removed.owner_machine_id)
+                .flatten()
+        });
         workspace_registry::save_registry_to(&registry, &registry_path)?;
         Ok(WorkspaceRemovalResult {
             workspace: removed.name,
             id: removed.id,
             left_task_store: leftover,
+            checkout_role,
+            owner_machine_id,
         })
     })
 }

@@ -1944,6 +1944,93 @@ fn replica_workspace_init_uses_owner_name_when_checkout_differs() {
     assert_eq!(shown["workspace"]["owner_machine_id"], "hm_fixture_remote");
 }
 
+fn workspace_remove_replica_preserves_role_and_owner_in_reregister_hint() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let host_repo = temp.path().join("host");
+    let replica_repo = temp.path().join("orbit-copy");
+    fs::create_dir_all(&home).unwrap();
+    SeededRepo::new(&host_repo).build();
+    SeededRepo::new(&replica_repo).build();
+    let global_root = home.join(".orbit");
+    let owner = "hm_fixture_remote";
+
+    run_orbit(
+        &host_repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "replica-host",
+            "--task-prefix",
+            "RP",
+        ],
+    )
+    .success();
+    run_orbit(
+        &replica_repo,
+        &home,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "constellation",
+            "--role",
+            "replica",
+            "--owner",
+            owner,
+            "--base-branch",
+            "agent-main",
+            "--ship-mode",
+            "pr",
+        ],
+    )
+    .success();
+
+    let partition = orbit_cmd::task_store_partition_path(&global_root, "ws_constellation");
+    fs::create_dir_all(&partition).unwrap();
+
+    let operator = temp.path().join("operator");
+    crate::git_repo::seal_lookup_boundary(&operator);
+    let removed =
+        run_orbit_as_operator(&operator, &home, &["workspace", "remove", "constellation"])
+            .success();
+    let output = removed.get_output();
+    let removal_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let init_args = printed_orbit_args(&removal_text, "workspace init");
+    assert_eq!(
+        init_args,
+        [
+            "workspace",
+            "init",
+            "--role",
+            "replica",
+            "--name",
+            "constellation",
+            "--owner",
+            owner,
+        ],
+        "replica removal hint must preserve role, name, and owner: {removal_text}"
+    );
+
+    let init_args: Vec<&str> = init_args.iter().map(String::as_str).collect();
+    run_orbit(&replica_repo, &home, &init_args).success();
+    let restored = run_orbit_json(
+        &replica_repo,
+        &home,
+        &["workspace", "show", "--format", "json"],
+    );
+    assert_eq!(restored["workspace"]["id"], "ws_constellation");
+    assert_eq!(restored["workspace"]["name"], "constellation");
+    assert_eq!(restored["checkout"]["role"], "replica");
+    assert_eq!(restored["workspace"]["owner_machine_id"], owner);
+}
+
 fn workspace_role_cli_reasserts_owner_and_replica_and_preserves_registry_on_refusal() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
@@ -2150,6 +2237,10 @@ fn workspace_selector_contracts_2() {
         (
             "replica_workspace_init_uses_owner_name_when_checkout_differs",
             replica_workspace_init_uses_owner_name_when_checkout_differs as fn(),
+        ),
+        (
+            "workspace_remove_replica_preserves_role_and_owner_in_reregister_hint",
+            workspace_remove_replica_preserves_role_and_owner_in_reregister_hint as fn(),
         ),
         (
             "task_show_follows_the_global_task_id_and_explicit_workspace_stays_a_filter",
