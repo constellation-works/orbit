@@ -11,9 +11,10 @@ use orbit_store::maintenance::task_registry::{
 use std::path::Path;
 
 /// Seed the task-id allocator so the next allocated id is `start`. Used by
-/// `orbit workspace init --task-id-start N` before a runtime exists. When a
-/// host identity supplies a prefix, adopt it before advancing the counter; the
-/// counter only moves forward, so a value below the current position is refused.
+/// `orbit init --task-id-start N` and `orbit workspace init --task-id-start N`
+/// before a runtime exists. When a host identity supplies a prefix, adopt it
+/// before advancing the counter; the counter only moves forward, so a value
+/// below the current position is refused.
 pub fn seed_task_id_start(
     global_root: &Path,
     task_prefix: Option<&str>,
@@ -26,6 +27,18 @@ pub fn seed_task_id_start(
     }
 
     registry.seed_allocator_start(start)
+}
+
+/// Persist a retired `tasks.id_start` floor directly into the SQLite task-id
+/// allocator before removing the retired config key. Forward-only and
+/// idempotent: returns whether the counter advanced, and fails closed on any
+/// store error so a host never loses a disjoint-range floor.
+pub fn persist_retired_id_start_floor(
+    global_root: &Path,
+    start: u32,
+) -> Result<AllocatorSeedOutcome, OrbitError> {
+    let registry = TaskRegistryStore::open(&task_registry_path(global_root))?;
+    registry.raise_allocator_floor(start)
 }
 
 /// Apply a configured `tasks.id_start` floor to the allocator. Unlike the
