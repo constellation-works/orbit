@@ -19,7 +19,7 @@ use crate::app::task::decision::ActRaiser;
 use crate::app::task::decision::act;
 use crate::app::task::decision::listing::list_open_agent_decision_requests;
 use crate::app::task::decision::precedent::auto_answer_from_precedent;
-use crate::app::task::decision::query::get_task_decision_requests;
+use crate::app::task::decision::query::{get_task_decision_requests, local_task_decision_requests};
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -139,6 +139,14 @@ impl DecisionRaiseInput<'_> {
                 record_decision_on_target_task(rt, &target_task_id, &open, &prepared)
             },
         )?;
+        // Checking the acts can read Git and the forge, so the request is
+        // read with its checked recommendation once every lock is released.
+        if let Some(checked) = get_task_decision_requests(rt, &raised.request.task_id)?
+            .into_iter()
+            .find(|request| request.id == raised.request.id)
+        {
+            raised.request = checked;
+        }
         // With every lock released, a line a live `[[acts.allow]]` entry
         // releases settles in this call.
         if prepared.gate == DecisionGate::ActRequest {
@@ -364,7 +372,8 @@ fn try_deduplicate_open_act_request(
     let existing_task_id = candidate.task_id.clone();
     let existing_id = candidate.id.clone();
     task::with_task_write_locked(rt.stored(), &existing_task_id, || {
-        Ok(get_task_decision_requests(rt, &existing_task_id)?
+        Ok(local_task_decision_requests(rt, &existing_task_id)?
+            .requests
             .into_iter()
             .find(|request| {
                 request.id == existing_id
@@ -408,7 +417,8 @@ fn retire_stale_auto_act_holders(
             continue;
         }
         let superseded = task::with_task_write_locked(rt.stored(), &stale_task_id, || {
-            if get_task_decision_requests(rt, &stale_task_id)?
+            if local_task_decision_requests(rt, &stale_task_id)?
+                .requests
                 .into_iter()
                 .any(|request| {
                     request.id == stale_request_id
@@ -494,7 +504,8 @@ fn record_decision_on_target_task(
     task::with_task_write_locked(rt.stored(), target_task_id, || {
         let task = task::get_task(rt.stored(), target_task_id)?;
         check_target(rt, target_task_id, &task)?;
-        let fresh: Vec<DecisionRequest> = get_task_decision_requests(rt, target_task_id)?
+        let fresh: Vec<DecisionRequest> = local_task_decision_requests(rt, target_task_id)?
+            .requests
             .into_iter()
             .filter(|request| {
                 is_agent_raised(request) && request.state == DecisionRequestState::Open
@@ -588,7 +599,8 @@ fn record_decision_on_target_task(
                 ..Default::default()
             },
         )?;
-        let stored = get_task_decision_requests(rt, target_task_id)?
+        let stored = local_task_decision_requests(rt, target_task_id)?
+            .requests
             .into_iter()
             .find(|candidate| candidate.id == request.id)
             .unwrap_or(request);

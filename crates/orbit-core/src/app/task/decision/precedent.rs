@@ -167,21 +167,22 @@ pub fn reverse_decision_answer(
     };
     let located = super::listing::get_decision_request(rt, request_id)?.ok_or_else(not_found)?;
     let task_id = located.task_id.clone();
-    let mut reopened = None;
     rt.stored()
         .stores()
         .tasks()
         .with_task_write_lock(&task_id, &mut || {
-            let request = super::query::get_task_decision_requests(rt, &task_id)?
+            let request = super::query::local_task_decision_requests(rt, &task_id)?
+                .requests
                 .into_iter()
                 .find(|candidate| candidate.id == request_id)
                 .ok_or_else(not_found)?;
-            reopen_automation_answer(rt, &request, actor_label.trim())?;
-            reopened = super::query::get_task_decision_requests(rt, &task_id)?
-                .into_iter()
-                .find(|candidate| candidate.id == request_id);
-            Ok(())
+            reopen_automation_answer(rt, &request, actor_label.trim())
         })?;
+    // The re-opened request derives its answers again, which can read the
+    // forge, so it is read once the write lock is released.
+    let reopened = super::query::get_task_decision_requests(rt, &task_id)?
+        .into_iter()
+        .find(|candidate| candidate.id == request_id);
     let reopened = reopened.ok_or_else(|| {
         OrbitError::Execution(format!(
             "decision request `{request_id}` vanished after it was re-opened"
