@@ -430,11 +430,63 @@ fn unreadable_keeper_state_warns_with_remediation() {
         row.message.contains("Standing-drain keeper: unreadable"),
         "{row:?}"
     );
+    let remediation = row.remediation.as_deref().unwrap_or_default();
     assert!(
-        row.remediation
-            .as_deref()
-            .is_some_and(|text| !text.trim().is_empty()),
+        remediation.contains("audit_events") && remediation.contains("job_runs"),
+        "independent keeper failure must name its tables: {row:?}"
+    );
+}
+
+fn unreadable_intent_with_enabled_keeper_warns_toward_intent_record() {
+    let fixture = Fixture::new();
+    let workspace_id = fixture.runtime.base().workspace_id().unwrap();
+    let store = rusqlite::Connection::open(fixture.runtime.base().global_root().join("orbit.db"))
+        .expect("open host store");
+    // An intent token this binary cannot read, as a newer binary might write.
+    // The fixture enables the keeper, whose view re-reads the intent before
+    // either keeper query.
+    store
+        .execute(
+            "INSERT INTO drain_intents (workspace_id, intent, actor, source, reason, updated_at) \
+             VALUES (?1, 'hibernate', 'operator', 'cli', NULL, '2026-11-19T00:00:00Z')",
+            rusqlite::params![workspace_id],
+        )
+        .expect("write an unreadable intent row");
+    drop(store);
+
+    assert!(
+        orbit_core::app::run::workspace_drain_intent(fixture.runtime.stored()).is_err(),
+        "intent read should fail"
+    );
+    assert!(
+        orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).is_err(),
+        "keeper view should fail on its intent re-read"
+    );
+
+    let probe = orbit_core::app::doctor::doctor_report_probes()
+        .find(|probe| probe.name == "standing-drain")
+        .unwrap();
+    let rows = probe.run(
+        &fixture.runtime,
+        &orbit_common::Env::capture(),
+        false,
+        &super::attention_host_health::NoHost,
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = &rows[0];
+    assert_eq!(
+        row.status,
+        orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
         "{row:?}"
+    );
+    let remediation = row.remediation.as_deref().unwrap_or_default();
+    assert!(
+        remediation.contains("drain intent record"),
+        "remediation must direct to the intent record: {row:?}"
+    );
+    assert!(
+        !remediation.contains("audit_events") && !remediation.contains("job_runs"),
+        "intent-read failure must not blame keeper tables: {row:?}"
     );
 }
 
@@ -448,4 +500,5 @@ crate::scenario_table!(
     stop_returns_persisted_last_started_at_cutoff,
     record_drain_intent_honors_explicit_last_started_at_on_insert_and_update,
     unreadable_keeper_state_warns_with_remediation,
+    unreadable_intent_with_enabled_keeper_warns_toward_intent_record,
 );

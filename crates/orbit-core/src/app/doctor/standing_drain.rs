@@ -170,7 +170,10 @@ fn standing_drain_remediation(
     if intent_unreadable {
         steps.push("repair or migrate the workspace's drain intent record in the host store");
     }
-    if keeper_unreadable {
+    // An enabled keeper view re-reads the intent before the breaker and
+    // last-decision queries, so an unreadable intent aborts it there: the
+    // intent step above is the remedy, not the keeper tables.
+    if keeper_unreadable && !intent_unreadable {
         steps.push(
             "repair or inspect the host store's audit_events and job_runs tables so the \
              standing-drain keeper state can be read",
