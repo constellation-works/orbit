@@ -269,10 +269,11 @@ landed pull request or a manual move got it there. Naming a friction ID in the
 title, description or acceptance criteria closes nothing.
 
 The `resolves` target is the friction's bare workspace ID, such as
-`F2026-12-001`, for a friction in the same workspace as the task. Task
-relations refuse the canonical `FR-0001` form; that form belongs to the
-`orbit friction` commands, which also accept the bare workspace ID. See
-[Refer to a record](/how-to/friction/#refer-to-a-record).
+`F2026-12-001`, for a friction in the same workspace as the task. Use that
+monthly ID: a canonical `FR-0001` ID does not close the friction through a
+`resolves` relation when the task reaches `done`. The canonical form belongs
+to the direct `orbit friction` commands, which also accept the bare
+workspace ID. See [Refer to a record](/how-to/friction/#refer-to-a-record).
 
 Filing a task that names a friction ID without a `resolves` relation still
 succeeds. Orbit warns with the unlinked IDs and how to add the relation. Add
