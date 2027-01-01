@@ -64,11 +64,12 @@ pub struct InitOptions {
     /// `skills/`, `resources/activities/`, `resources/jobs/`,
     /// `resources/executors/`, and `resources/policies/`) atomically while
     /// preserving `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`,
-    /// `orbit.db`, plugins, and `[machine]` identity.
+    /// `orbit.db`, plugins, and `[machine]` identity. Conflicts with
+    /// `wipe_all`.
     pub force: bool,
     /// Destructively replace the entire global Orbit root atomically via a
     /// staged sibling swap. Must be gated by explicit operator confirmation at
-    /// the CLI boundary.
+    /// the CLI boundary. Conflicts with `force`.
     pub wipe_all: bool,
     /// When true, always overwrite default skill files even if
     /// they already exist.  Explicit `orbit init` sets this; implicit
@@ -107,6 +108,22 @@ pub struct InitOptions {
     /// policy and config keys are written into the workspace config before its
     /// defaults are reconciled, so the policy governs this very seed.
     pub workspace_preset: Option<WorkspacePreset>,
+}
+
+impl InitOptions {
+    /// `force` preserves the operator state that `wipe_all` deletes, so neither
+    /// may silently win. Every init entry point calls this before it touches
+    /// the root.
+    fn reject_conflicting_resets(&self) -> Result<(), OrbitError> {
+        if self.force && self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "`force` and `wipe_all` cannot be combined: `force` preserves the operator \
+                 state that `wipe_all` deletes"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Live backup handle returned by [`init_global_tx`] for `--force` and
@@ -339,6 +356,7 @@ pub fn init_global_tx(
     root_override: Option<&Path>,
     options: InitOptions,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    options.reject_conflicting_resets()?;
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
@@ -370,6 +388,7 @@ pub fn init_global_tx_locked(
     options: InitOptions,
     guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    options.reject_conflicting_resets()?;
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
@@ -485,6 +504,7 @@ pub fn init_workspace_at_root(
     orbit_root: &Path,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
+    options.reject_conflicting_resets()?;
     let init_target = resolve_init_target_from_root(orbit_root);
     let orbit_root = init_target.orbit_root.clone();
 

@@ -159,6 +159,14 @@ impl InitCommand {
             eprintln!("{notice}");
             return Ok(CommandOutput::Silent);
         }
+        if self.force && self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "`--force` cannot be combined with `--wipe-all`. Use `--force` to reset shipped \
+                 defaults while preserving operator state, or `--wipe-all --confirm` to delete \
+                 all state."
+                    .to_string(),
+            ));
+        }
         if self.confirm && !self.wipe_all {
             return Err(OrbitError::InvalidInput(
                 "--confirm requires --wipe-all".to_string(),

@@ -75,19 +75,25 @@ a task history event.
 
 ## `orbit init`
 
-- `--force`: Reset the global Orbit root (~/.orbit/) to shipped defaults first. The reset includes executor sandbox
-  settings and the machine identity. Non-interactive resets require --machine-name and --task-prefix.
+- `--force`: Reset shipped defaults atomically: config.toml outside `[machine]`, skills, activities, jobs, executors
+  (including sandbox settings) and policies. Preserves bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins
+  and the `[machine]` identity. Cannot be combined with --wipe-all.
+- `--wipe-all`: Delete all state in the global Orbit root (~/.orbit/), including the machine identity, then seed
+  defaults with a new machine ID. Reads no stdin and always requires --confirm, --machine-name and --task-prefix;
+  missing or invalid flags are refused before anything is replaced.
+- `--confirm`: Confirm a destructive --wipe-all reset. Refused without --wipe-all.
 - `--host-prerequisites-only`: Prepare the Linux host without creating a machine identity or writing Orbit state.
 - `--skip-host-prerequisites`: On Linux, leave Bubblewrap and AppArmor setup to the host's administrator. Orbit still
   seeds `linux-bwrap` executors, and dispatch stays fail-closed until `orbit doctor providers` reports the sandbox
   ready.
 - `--non-interactive`: Skip interactive prompts and never wait on stdin. config.toml is still seeded from detected
   agent surfaces, but a CI runner that pipes nothing into stdin will not hang.
-- `--machine-name <MACHINE_NAME>`: Display name for this machine. Used only when no identity exists yet or --force
-  resets it. Required with --non-interactive on a fresh machine or reset; interactively, the OS hostname is the
-  default.
-- `--task-prefix <PREFIX>`: Immutable task-id namespace for this machine (2-5 uppercase ASCII letters). Required on
-  first init or with --force; reserved artifact namespaces cannot be chosen.
+- `--machine-name <MACHINE_NAME>`: Display name for this machine. Used only when no identity exists yet or --wipe-all
+  replaces it. Always required with --wipe-all, and on a fresh machine with --non-interactive or --force; otherwise
+  the interactive default is the OS hostname.
+- `--task-prefix <PREFIX>`: Immutable task-id namespace for this machine (2-5 uppercase ASCII letters). Required
+  when no identity exists yet and always with --wipe-all; an existing identity otherwise keeps its prefix. Reserved
+  artifact namespaces cannot be chosen.
 - `--human-name <NAME>`: Name of your human crew, for operator work no drain or pilot picks up. Used only when no
   human crew exists yet; otherwise the OS user is the default (offered at an interactive prompt, taken as-is without a
   terminal or with --non-interactive).

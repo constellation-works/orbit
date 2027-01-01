@@ -44,10 +44,13 @@ under `~/.orbit/`; see [Scoping](/reference/scoping/).
 ### What orbit init seeds
 
 `orbit init` writes the global file when it is absent and never rewrites an
-existing one. `orbit init --force` resets the global root, including the
-machine identity. A new global `config.toml` sets these values explicitly.
-Several differ from the built-in defaults listed under
-[Settable keys](#settable-keys).
+existing one. `orbit init --force` atomically resets shipped defaults,
+including `config.toml` outside `[machine]`, and preserves the machine identity
+and operator state such as `tasks/`, `hosts.toml` and `orbit.db`. Only
+`orbit init --wipe-all --confirm` with `--machine-name` and `--task-prefix`
+replaces the entire global root and the machine identity. A new global
+`config.toml` sets these values explicitly. Several differ from the built-in
+defaults listed under [Settable keys](#settable-keys).
 
 - **Crews.** Every built-in crew, enabled when its provider CLI is detected
   and disabled otherwise, plus a [human crew](#human-crews). `default_crew`
