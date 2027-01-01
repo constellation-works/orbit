@@ -54,6 +54,12 @@ pub(super) struct RecoveryHost {
     pub(super) admission: FinalRecoveryAdmission,
     pub(super) admissions: Mutex<Vec<FinalRecoveryAdmissionRequest>>,
     pub(super) applications: Mutex<Vec<FinalRecoveryApplication>>,
+    pub(super) persisted_evidence: Mutex<Vec<Value>>,
+    /// Persisted invocation traces: `(activity_id, had_contract_correction)`.
+    pub(super) traces: Mutex<Vec<(String, bool)>>,
+    /// When set, `job_run_state` reports this terminal state once `decide`
+    /// has been called at least this many times.
+    pub(super) terminal_after_decide: Option<(usize, orbit_types::workflow::JobRunState)>,
     pub(super) updates: Mutex<Vec<(String, TaskAutomationUpdate)>>,
     pub(super) logs: HashMap<String, String>,
     pub(super) workspace_path: String,
@@ -81,6 +87,9 @@ impl RecoveryHost {
             admission: FinalRecoveryAdmission::Admitted,
             admissions: Mutex::new(Vec::new()),
             applications: Mutex::new(Vec::new()),
+            persisted_evidence: Mutex::new(Vec::new()),
+            traces: Mutex::new(Vec::new()),
+            terminal_after_decide: None,
             updates: Mutex::new(Vec::new()),
             logs: HashMap::from([(RUN_ID.to_string(), "this run's failure log".to_string())]),
             workspace_path: "/worktrees/run".to_string(),
@@ -195,6 +204,18 @@ impl_test_host! { impl RuntimeHostRunSettings for RecoveryHost {} }
 
 impl_test_host! {
     impl RunLifecycle for RecoveryHost {
+        fn job_run_state(
+            &self,
+            _run_id: &str,
+        ) -> Result<Option<orbit_types::workflow::JobRunState>, OrbitError> {
+            if let Some((after, state)) = self.terminal_after_decide
+                && self.count("decide") >= after
+            {
+                return Ok(Some(state));
+            }
+            Ok(None)
+        }
+
         fn apply_task_automation_update(
             &self,
             task_id: &str,
@@ -282,6 +303,34 @@ impl_test_host! {
             Ok(self.admission.clone())
         }
 
+        fn persist_final_recovery_evidence(
+            &self,
+            _run_id: &str,
+            _task_id: &str,
+            _workspace: &std::path::Path,
+            evidence: &Value,
+        ) -> Result<(), OrbitError> {
+            self.persisted_evidence
+                .lock()
+                .unwrap()
+                .push(evidence.clone());
+            Ok(())
+        }
+
+        fn persist_invocation_trace(
+            &self,
+            _run_id: &str,
+            activity_id: &str,
+            input: &Value,
+            _invocation: &orbit_engine::DispatchInvocationTrace,
+        ) -> Result<(), DispatchError> {
+            self.traces.lock().unwrap().push((
+                activity_id.to_string(),
+                input.get("contract_correction").is_some(),
+            ));
+            Ok(())
+        }
+
         fn apply_final_recovery(
             &self,
             _run_id: &str,
@@ -323,6 +372,8 @@ pub(super) struct Run {
     pub(super) details: Vec<Option<String>>,
     /// `outcome` of every `step.post_recovery_attempt` event.
     pub(super) post_recovery: Vec<String>,
+    /// `(step_id, field, outcome)` of every `step.contract_correction` event.
+    pub(super) corrections: Vec<(String, String, String)>,
 }
 
 pub(super) fn evidence_hold() -> orbit_types::workflow::ReviewEvidenceHold {
@@ -399,6 +450,7 @@ pub(super) fn run_with_input(
     let mut attempts = Vec::new();
     let mut details = Vec::new();
     let mut post_recovery = Vec::new();
+    let mut corrections = Vec::new();
     for event in writer.events_snapshot().expect("audit events") {
         match event.kind {
             V2AuditEventKind::FinalRecoveryAttempted {
@@ -413,6 +465,14 @@ pub(super) fn run_with_input(
             V2AuditEventKind::StepPostRecoveryAttempt { outcome, .. } => {
                 post_recovery.push(outcome);
             }
+            V2AuditEventKind::StepContractCorrection {
+                step_id,
+                field,
+                outcome,
+                ..
+            } => {
+                corrections.push((step_id, field, outcome));
+            }
             _ => {}
         }
     }
@@ -421,5 +481,6 @@ pub(super) fn run_with_input(
         attempts,
         details,
         post_recovery,
+        corrections,
     }
 }
