@@ -273,14 +273,16 @@ fn sentence_has_open_marker(lower: &str) -> bool {
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
-/// Underscores stay inside a word, matching [`contains_term`], so a
-/// snake_case identifier is one modifier.
+/// An underscore at a word's edge is Markdown emphasis and is trimmed, so
+/// `_retry policy_` is the same modifier as `retry policy`; an internal
+/// underscore stays, so a snake_case identifier is one modifier.
 fn ownership_choice_identity(lower: &str, name: &str) -> String {
     if name == "the ownership choice" {
         return name.to_string();
     }
     let mut modifiers = Vec::new();
     for word in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+        let word = word.trim_matches('_');
         if matches!(word, "policy" | "policies") {
             break;
         }
@@ -337,12 +339,12 @@ fn ownership_resolution(lower: &str) -> bool {
 }
 
 fn resolution_verb_applies(lower: &str, verb: &str) -> bool {
+    let bytes = lower.as_bytes();
     let mut from = 0;
     while let Some(relative) = lower[from..].find(verb) {
         let at = from + relative;
         let end = at + verb.len();
-        let word = (at == 0 || !is_word_byte(lower.as_bytes()[at - 1]))
-            && (end >= lower.len() || !is_word_byte(lower.as_bytes()[end]));
+        let word = !joins_before(bytes, at) && !joins_after(bytes, end);
         if word && !resolution_verb_negated(lower, at) {
             return true;
         }
@@ -673,21 +675,39 @@ fn push_sentence(current: &mut String, sentences: &mut Vec<String>) {
     current.clear();
 }
 
-/// Whether `term` occurs in `haystack` as whole words. `_` is a word
-/// character, so a snake_case identifier is one word and its parts do not
-/// match alone [F2026-12-666]; punctuation, hyphens, quotes and backticks
-/// still bound a term.
+/// Whether `term` occurs in `haystack` as whole words. An underscore joins a
+/// word only when a letter or digit lies beyond it, so a snake_case identifier
+/// is one word and its parts do not match alone [F2026-12-666]. An underscore
+/// with no word character beyond it is Markdown emphasis and bounds the term
+/// [ORB-45104]. Punctuation, hyphens, quotes and backticks bound a term too.
 fn contains_term(haystack: &str, term: &str) -> bool {
+    let bytes = haystack.as_bytes();
     haystack.match_indices(term).any(|(at, matched)| {
-        let before = at == 0 || !is_word_byte(haystack.as_bytes()[at - 1]);
         let end = at + matched.len();
-        let after = end >= haystack.len() || !is_word_byte(haystack.as_bytes()[end]);
-        before && after
+        !joins_before(bytes, at) && !joins_after(bytes, end)
     })
 }
 
+/// Whether the word continues before `at`, past any run of underscores.
+fn joins_before(bytes: &[u8], at: usize) -> bool {
+    let mut index = at;
+    while index > 0 && bytes[index - 1] == b'_' {
+        index -= 1;
+    }
+    index > 0 && is_word_byte(bytes[index - 1])
+}
+
+/// Whether the word continues from `end`, past any run of underscores.
+fn joins_after(bytes: &[u8], end: usize) -> bool {
+    let mut index = end;
+    while index < bytes.len() && bytes[index] == b'_' {
+        index += 1;
+    }
+    index < bytes.len() && is_word_byte(bytes[index])
+}
+
 fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
+    byte.is_ascii_alphanumeric()
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

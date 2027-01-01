@@ -589,6 +589,54 @@ fn snake_case_identifiers_are_one_word() {
     assert_public_clear(&workspace, &resolved);
 }
 
+fn underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word() {
+    let workspace = Workspace::new();
+
+    // [ORB-45104] An underscore that emphasizes a policy noun or an open marker
+    // is Markdown emphasis, not part of the word, so it holds like plain prose.
+    for (description, decision) in [
+        ("The _retry policy_ is undecided.", "the policy choice"),
+        (
+            "The _ownership policy_ is undecided.",
+            "the ownership policy",
+        ),
+        ("The retry policy is _undecided_.", "the policy choice"),
+        ("The retry policy is __undecided__.", "the policy choice"),
+        ("The *retry policy* is undecided.", "the policy choice"),
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(&assess(&workspace, &task, json!([])), decision, description);
+        assert_public_hold(&workspace, &task, decision);
+    }
+
+    // Controls: a genuine resolution of the same choice still clears, emphasis
+    // around a resolution verb counts as the verb, and a snake_case identifier
+    // inside emphasis stays one word that names no policy.
+    for description in [
+        "The _retry policy_ is undecided. Preserve the current _retry policy_.",
+        "The __retry policy__ is undecided. Preserve the current retry policy.",
+        "The retry policy is undecided. _Keep_ the retry policy.",
+        "_policy_cache_ is undecided.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+
+    // A different choice named in emphasis still holds after an unrelated
+    // resolution, so the identity comparison is not loosened by the fix.
+    let different = filed(
+        &workspace,
+        "The _retry policy_ is undecided. Preserve the current _security policy_.",
+    );
+    assert_holds(
+        &assess(&workspace, &different, json!([])),
+        "the policy choice",
+        "a different policy in emphasis must not clear the open retry policy",
+    );
+    assert_public_hold(&workspace, &different, "the policy choice");
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -730,4 +778,5 @@ crate::scenario_table!(
     predicative_and_plural_open_policy_phrasing_holds,
     open_ownership_and_policy_choices_hold_when_a_verb_follows,
     snake_case_identifiers_are_one_word,
+    underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word,
 );
