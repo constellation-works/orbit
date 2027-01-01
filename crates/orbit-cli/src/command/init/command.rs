@@ -147,15 +147,16 @@ impl InitCommand {
                 ));
             }
             #[cfg(target_os = "linux")]
-            eprintln!(
+            let notice = format!(
                 "Linux sandbox: {}",
                 self.prepare_linux_host(env, self.non_interactive)?.reason
             );
             #[cfg(not(target_os = "linux"))]
-            eprintln!(
+            let notice = format!(
                 "Linux sandbox preparation is a no-op on {}; this host has no Linux sandbox prerequisites to prepare.",
                 std::env::consts::OS
             );
+            eprintln!("{notice}");
             return Ok(CommandOutput::Silent);
         }
         if self.confirm && !self.wipe_all {
