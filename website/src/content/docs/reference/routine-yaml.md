@@ -110,7 +110,7 @@ Until then, in a workspace whose job catalog has no job of that name, a routine 
 
 A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
 
-A routine that targets a removed job is skipped as retired when a successfully loaded workspace job catalog has no job by that name. This includes the former stock targets `finding_verification_pipeline` and `task_triage_pipeline`. If the workspace catalog defines a valid job with the expected name, it takes precedence over removed-job retirement and a valid routine using it loads as active. Retired trigger kinds remain retired even when their target resolves. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Do not add a second routine of the same kind: each enabled routine fires.
+A routine that targets a removed job is skipped as retired when a successfully loaded workspace job catalog has no job by that name. This includes the former stock targets `finding_verification_pipeline` and `task_triage_pipeline`. If the workspace catalog defines a valid job with the expected name, it takes precedence over removed-job retirement and a valid routine using it loads as active. Retired trigger kinds remain retired even when their target resolves. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Enabled state routines in the same source with the same target and trigger kind are duplicate owners: the sweep skips both with `duplicate_routine_ownership`. Different state kinds can share a target.
 
 `eligibility` and `freshness` are legal only on `preparation_eligible`.
 
@@ -127,9 +127,9 @@ A routine that targets a removed job is skipped as retired when a successfully l
 
 ### Blocked tasks: final recovery decides
 
-The retired `block_escalated` trigger no longer triages blocked tasks. Final recovery decides each one. It first tries bounded mechanical steps: resume the failed run, rerun the pull request's failed CI jobs, requeue, complete a no-diff task, or link a friction record.
+Final recovery inside a pipeline handles that run's failure. The separate owner-side backstop covers block episodes outside that path, such as a crashed or interrupted run or a gate failure before a leaf starts. Before dispatching an agent, it rechecks deterministic outcomes: a superseded delivery attempt, an external merge, now-green checks that failed as inherited from the base, or cleared infrastructure can settle without an agent.
 
-What remains gets a decision card. Answer it from the dashboard or with `orbit decision answer`; the answer moves the task out of `blocked`.
+Only unresolved episodes with no prior final-recovery decision are considered for backstop dispatch. A block older than 72 hours, a later human touch, or an unexplained later edit makes it ineligible for a new backstop agent run; the age and touch limits do not prevent the earlier deterministic recheck. The backstop also runs only on the task-record owner when final-recovery dispatch is enabled. An eligible recovery may settle the task or request human action; a card appears only when the recovery outcome requires a human answer. Answer it from the dashboard or with `orbit decision answer`. The backstop cannot resume the ended run in place (`resume`); it can offer `resume_run` or `rerun_ci` when applicable.
 
 ### Delivery routine
 
