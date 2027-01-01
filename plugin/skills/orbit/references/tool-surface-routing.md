@@ -162,12 +162,14 @@ lists it:
 orbit tool run orbit.task.list --host <name> --workspace <workspace-name-or-ws_id>
 ```
 
-`--host` accepts an exact registered host name or `machine_id`. Orbit reads
-that host's live workspace list, matches the name or `ws_*` ID, and copies
-its selector; never build a selector by concatenation. The flag is accepted
-on `orbit tool run` and, with `--workspace`, on `orbit task show`, `update`,
-`artifact put|get`, `review-reset`, `reconcile-review`, `repilot` and
-`requeue` subcommands. Put it after the task subcommand.
+`--host` takes an exact registered host name or `machine_id`. Orbit reads its
+live workspace list, matches name or `ws_*` ID, and copies the selector; never
+build one by concatenation.
+
+Use it on `orbit tool run`, with `--workspace` on `orbit task show`, `update`,
+`artifact put|get`, `review-reset`, `reconcile-review`, `repilot`, `requeue`,
+`recover-claim` and `revoke-handoff`, and with `--owner-workspace` on
+`retry-handoff`. Put it after the subcommand.
 
 Agents keep writes on registered tools for
 attribution. Remote creation also uses `orbit tool run orbit.task.add` with

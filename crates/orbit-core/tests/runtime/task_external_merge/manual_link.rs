@@ -502,7 +502,6 @@ fn a_manual_review_delivery_with_no_run_settles_once_from_the_owner_sweep() {
             "manual delivery linked by",
             REVIEW_HEAD,
             "no Orbit run",
-            "required checks verified",
         ],
         "the landing note names the link it settled from",
     );
@@ -589,7 +588,6 @@ fn a_held_run_with_no_pull_request_settles_from_the_owner_sweep_after_a_captain_
             HELD_HEAD,
             "in an operator session",
             &format!("after run {run} published no pull request"),
-            "required checks verified",
         ],
         "the landing note names the link, its authority and the run lineage",
     );
@@ -1554,6 +1552,11 @@ fn a_linked_merge_closes_without_passing_check_proof() {
         assert_eq!(fx.settle_all().len(), 1, "{case}: verified head settles");
         assert!(refusals(&fx, &task).is_empty(), "{case}");
         fx.assert_done(&task, case);
+        has_none(
+            fx.settled_entry(&task).note.as_deref().unwrap_or_default(),
+            &["required checks verified", "required checks passed"],
+            case,
+        );
     }
 
     // A repository that requires no checks has nothing to fail.

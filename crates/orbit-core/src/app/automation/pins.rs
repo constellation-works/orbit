@@ -20,8 +20,10 @@
 use orbit_automation::delivery::digest;
 use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
 use orbit_common::OrbitError;
+use orbit_store::contract::JobRunQuery;
+use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::automation::AutomationState;
-use orbit_types::workflow::automation::members::MemberAttempt;
+use orbit_types::workflow::automation::members::{MemberAttempt, StateTriggerKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -30,8 +32,6 @@ use std::path::Path;
 
 use super::consumer_states;
 use crate::app::automation::source::Source;
-use crate::app::task::ESCALATION_TRIAGE_JOB;
-use crate::app::task::FINDING_VERIFICATION_JOB;
 use crate::runtime::Stored;
 use crate::unit::routine_sweep_lock::try_acquire_routine_sweep_lock;
 
@@ -185,16 +185,21 @@ impl Inventory {
                 },
             )?;
 
-        for job in [
-            "task_pilot_pipeline",
-            "task_triage_pipeline",
-            FINDING_VERIFICATION_JOB,
-            ESCALATION_TRIAGE_JOB,
-        ] {
+        for job in state_automation_jobs() {
             for run in runtime
                 .stores()
                 .jobs()
-                .list_pending_or_running_job_runs(job)?
+                .list_job_runs_filtered(&JobRunQuery {
+                    job_id: Some(job.to_string()),
+                    states: vec![
+                        JobRunState::Pending,
+                        JobRunState::Running,
+                        JobRunState::Retrying,
+                    ],
+                    include_steps: false,
+                    input_keys: Some(&["state_automation"]),
+                    ..Default::default()
+                })?
             {
                 if let Some(id) = run
                     .input
@@ -218,6 +223,24 @@ impl Inventory {
             self.active.insert(active.id.clone());
         }
     }
+}
+
+/// Every job pipeline `MemberHost::admit` can pin commits for.
+pub(crate) fn state_automation_jobs() -> BTreeSet<&'static str> {
+    [
+        StateTriggerKind::PreparationEligible,
+        StateTriggerKind::ExecutionFailed,
+        StateTriggerKind::FindingUnverified,
+        StateTriggerKind::PilotWarningsHeld,
+        StateTriggerKind::BlockEscalated,
+        StateTriggerKind::DecisionRequested,
+        StateTriggerKind::NoticeStanding,
+        StateTriggerKind::ResidentDue,
+        StateTriggerKind::ActRequested,
+    ]
+    .into_iter()
+    .map(StateTriggerKind::job_name)
+    .collect()
 }
 
 fn unproven(detail: impl std::fmt::Display) -> AutomationError {

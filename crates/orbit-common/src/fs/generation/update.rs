@@ -45,11 +45,9 @@ use super::identity::{Access, CompatibilityIdentity, Envelope};
 use super::paths::{GENERATION_LOCK, validated_generation_root};
 use super::records::{Record, open, read_generation, write_compat};
 use super::refusal::{
-    self, SWITCH_PENDING, handover_outlasted, holders_outlasted, holders_refused, refresh_outlasted,
+    self, handover_outlasted, holders_outlasted, holders_refused, refresh_outlasted,
 };
-use super::registry::{
-    self, ParticipantRecord, ParticipantRole, PendingClaim, PendingSwitch, pending_switch,
-};
+use super::registry::{self, ParticipantRecord, ParticipantRole, PendingClaim, PendingSwitch};
 use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
@@ -145,7 +143,7 @@ impl GenerationUpdate {
         // New joiners queue behind this from here on, so the participants
         // already live are the only ones left to wait for.
         let admission = admission(root, Admission::Exclusive, bound, None)?;
-        refuse_pending_switch(root)?;
+        refusal::refuse_pending_switch(root)?;
         let mut generation = open(root, GENERATION_LOCK)?;
         let handover = quiesce_holders(bound, root, &generation, candidate, installed)?;
         read_generation(&mut generation.file)?;
@@ -182,7 +180,7 @@ impl GenerationUpdate {
             Ok(admission) => admission,
             Err(error) => return Err(FenceRefusal::boxed(Some(pin), error)),
         };
-        if let Err(error) = refuse_pending_switch(root) {
+        if let Err(error) = refusal::refuse_pending_switch(root) {
             return Err(FenceRefusal::boxed(Some(pin), error));
         }
         let (generation, validated) = match open(root, GENERATION_LOCK).and_then(|generation| {
@@ -220,7 +218,7 @@ impl GenerationUpdate {
 
     /// Refuse while a generation switch is pending on this authority.
     pub(super) fn refuse_pending_switch(&self) -> Result<(), OrbitError> {
-        refuse_pending_switch(&self.root)
+        refusal::refuse_pending_switch(&self.root)
     }
 
     /// Whether this process still holds both locks of this admission
@@ -251,7 +249,7 @@ impl GenerationUpdate {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                let live = registry::live_participants(&self.root, None, false);
+                let live = registry::live_participants(&self.root, false);
                 return Err(handover_outlasted(bound, &live));
             }
             std::thread::sleep(SETTLE_POLL);
@@ -271,7 +269,7 @@ impl GenerationUpdate {
             if FileExt::try_lock_exclusive(&self.generation.file).is_ok() {
                 return Ok(());
             }
-            let live = registry::live_participants(&self.root, None, false);
+            let live = registry::live_participants(&self.root, false);
             if live.is_empty() && !registry::releasing(&self.root) {
                 let since = *unregistered_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= PROBE_SETTLE {
@@ -299,7 +297,6 @@ impl GenerationUpdate {
             return Ok(());
         }
         Err(refusal::upgrade_admission_unwritable(
-            UpgradeAdmissionRefusalKind::Other,
             "this authority's generation record cannot be written from here, so a \
              candidate generation could never be recorded there",
         ))
@@ -346,7 +343,6 @@ impl GenerationUpdate {
             // Admitting here would leave joiners reading a record that names
             // a generation other than the one actually running.
             return Err(refusal::upgrade_admission_unwritable(
-                UpgradeAdmissionRefusalKind::Other,
                 "this executable generation differs from the recorded one and the record \
                  cannot be written from here",
             ));
@@ -558,19 +554,6 @@ pub(super) fn standing(
     }
 }
 
-fn refuse_pending_switch(root: &Path) -> Result<(), OrbitError> {
-    match pending_switch(root) {
-        Some(switch) => Err(refusal::upgrade_admission_refusal(
-            UpgradeAdmissionRefusalKind::SwitchPending,
-            format!(
-                "{SWITCH_PENDING} (pid {} is waiting to migrate to {})",
-                switch.pid, switch.target
-            ),
-        )),
-        None => Ok(()),
-    }
-}
-
 /// Wait until `generation` is held exclusively or every live participant
 /// stands beside the updater: hands over to `candidate` or already runs
 /// `installed`. Returns those participants; when it is empty, the generation
@@ -589,7 +572,7 @@ fn quiesce_holders(
         if FileExt::try_lock_exclusive(&generation.file).is_ok() {
             return Ok(Vec::new());
         }
-        let live = registry::live_participants(root, None, false);
+        let live = registry::live_participants(root, false);
         if live.is_empty() && registry::releasing(root) {
             // A registered participant has withdrawn its record and is
             // releasing the lock: it is finishing, not unregistered.

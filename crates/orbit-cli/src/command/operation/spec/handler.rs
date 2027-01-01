@@ -6,9 +6,12 @@ pub(in crate::command::operation) fn dispatch_init(
     context: DispatchContext<'_>,
 ) -> CommandOut {
     match command {
-        Commands::Init(command) => {
-            command.execute_without_runtime(context.root_override, context.env, context.resolved)
-        }
+        Commands::Init(command) => command.execute_without_runtime(
+            context.root_override,
+            context.env,
+            context.resolved,
+            context.generation,
+        ),
         _ => dispatch_mismatch("Init"),
     }
 }

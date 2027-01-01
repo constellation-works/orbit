@@ -12,7 +12,7 @@ use super::model::{CliToolWorkspaceBinding, ResolvedWorkspaceSelection};
 use crate::registry::runtime;
 use crate::registry::runtime::selection::{
     CliWorkspaceTarget, RuntimeOpenInputs, bootstrap_workspace_root_hint, canonical_path,
-    cli_tool_bind_inputs, cli_workspace_selector, inactive_cli_workspace,
+    cli_tool_bind_inputs, cli_workspace_selector, git_workdir_root, inactive_cli_workspace,
     load_registry_for_selector_resolution, registered_checkout_for_shared_root,
     resolve_cli_workspace_binding, resolve_cli_workspace_target, same_cli_checkout,
     set_input_workspace, workspace_root_hint,
@@ -35,6 +35,53 @@ impl RegisteredRuntimeFactory {
     ) -> Result<OrbitRuntimeRoots, OrbitError> {
         let hint = bootstrap_workspace_root_hint(env, cwd);
         Opening::resolve_bootstrap_roots_for_cwd(env, cwd, root_override, hint.as_ref())
+    }
+
+    /// Refuse `orbit workspace init` when no explicit root is set and `cwd` is
+    /// outside a Git work tree or sits in a non-git subdirectory of an already
+    /// initialized Git workspace. An already-initialized non-git workspace at
+    /// `cwd` itself is exempt outside a Git work tree, so reconciliation
+    /// (`--force`) and re-registration after `orbit workspace remove` work at
+    /// its own root; an uninitialized `.orbit/` there is not exempt.
+    pub fn ensure_workspace_init_directory(
+        env: &Env,
+        cwd: &Path,
+        orbit_dir: &Path,
+        root_override: Option<&Path>,
+    ) -> Result<(), OrbitError> {
+        let has_explicit_root = root_override.is_some()
+            || env
+                .orbit_root()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|value| !value.trim().is_empty());
+        if has_explicit_root {
+            return Ok(());
+        }
+        let canonical_cwd = canonical_path(cwd);
+        let canonical_orbit = canonical_path(orbit_dir);
+        let Some(git_root) = git_workdir_root(cwd) else {
+            if canonical_orbit == canonical_cwd.join(".orbit")
+                && orbit_runtime::is_initialized_orbit_root(orbit_dir)
+            {
+                return Ok(());
+            }
+            return Err(OrbitError::InvalidInput(format!(
+                "current directory '{}' is outside a Git work tree; run `orbit workspace init` inside a Git repository root or initialize Git first (`git init`)",
+                cwd.display()
+            )));
+        };
+        if canonical_cwd != git_root
+            && canonical_orbit != canonical_cwd.join(".orbit")
+            && orbit_runtime::is_initialized_orbit_root(orbit_dir)
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "current directory '{}' is a subdirectory of '{}', which already has an Orbit workspace at '{}'; run `orbit workspace init` inside a Git repository root or initialize Git first (`git init`)",
+                cwd.display(),
+                git_root.display(),
+                orbit_dir.display()
+            )));
+        }
+        Ok(())
     }
 
     pub fn try_resolve_initialized_roots(

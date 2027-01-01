@@ -250,7 +250,7 @@ fn a_run_captured_under_the_deprecated_switches_gates_as_it_captured_scenario() 
         let workspace = fixture.repo.join(".orbit");
         std::fs::write(
             workspace.join("config.toml"),
-            "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
+            "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\n\
              [workflow]\ndefault_crew = \"reviewers\"\n\n\
              [workflow.purpose_crews]\nreview = \"reviewers\"\n\n\
              [review]\ntiming = \"off\"\n",

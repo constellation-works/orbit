@@ -7,6 +7,7 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 - [`orbit config`](#orbit-config)
 - [`orbit doctor`](#orbit-doctor)
+  - [`orbit doctor artifact-blobs`](#orbit-doctor-artifact-blobs)
 - [`orbit init`](#orbit-init)
 - [`orbit migrate`](#orbit-migrate)
 - [`orbit update`](#orbit-update)
@@ -29,7 +30,12 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 
 ## `orbit doctor`
 
-- `--deep`: Scan every database page with SQLite quick_check; default checks only read the header and schema.
+The default report lists findings in one line each.
+
+- `--all`: Run all regular checks and print the full table.
+- `--check <name>`: Show one check's full message and next step.
+- `--deep`: Run deferred checks and scan every database page with SQLite quick_check.
+- `--json`: Run all regular checks and emit the complete rows for scripts.
 - `--fix-stale-locks`: Clear dead holder records under the lock, preserving lock files, before diagnosing the
   workspace.
 - `--fix-stale-task-locks`: Release only task reservations whose owner/task state is conclusively inactive.
@@ -53,6 +59,19 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
   and their task bundles.
 - `admission-receipts --compact`: Compact idle and settled admission receipts to permanent tombstones. Full receipts
   stay for unsettled claims and for failed or revoked claims with a preserved PR.
+
+### `orbit doctor artifact-blobs`
+
+The local operator can preview missing task artifact payloads. Without `--confirm`, the preview leaves files
+and the invocation audit untouched and reports supplied sources that would cause confirmation to refuse.
+
+- `--confirm --source <PATH>`: Restore byte-identical SHA-256 and byte-size matches under bundle locking and
+  containment checks.
+- `--confirm --acknowledge-loss --reason <TEXT>`: Record unrecoverable missing payloads as operator-acknowledged
+  lost, preserving their original hash, size, metadata and task history.
+
+You can combine both actions with one `--confirm`. Confirmed invocations are audited, and applied changes add
+a task history event.
 
 ## `orbit init`
 
@@ -116,8 +135,9 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `init --inject-agent-rules`: Inject (or refresh) an Orbit workflow-rules block in CLAUDE.md and AGENTS.md at the
   workspace root.
 - `init --install-browser-kit`: Install the headless browser kit without asking when the repository has a web UI. Runs
-  `orbit config browser-kit install` for a repository with a `package.json` or HTML file. Without it, init asks at a
-  terminal and otherwise only says how.
+  `orbit config browser-kit install` for a repository with a web-UI `package.json` dependency or HTML file. Without it,
+  init asks at an interactive terminal (unless `--non-interactive`) and otherwise only says how.
+- `init --non-interactive`: Skip interactive prompts and never wait on stdin.
 - `init --force`: Reconcile an already registered workspace after validating its binding. Restore or reconcile the
   workspace identity. Full rules: [flag details](cli-flag-details.md).
 - `init --preset <FILE>`: Apply a workspace preset file (TOML) shipped by a distribution. Apply a validated preset of

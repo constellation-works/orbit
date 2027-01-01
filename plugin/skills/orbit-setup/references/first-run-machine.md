@@ -95,12 +95,21 @@ machine ID and task prefix are immutable: `orbit config set` refuses changes
 to them, and an incomplete or conflicting identity fails closed. A plain
 `orbit init` keeps an existing identity.
 
-Do not use `orbit init --force` to migrate an identity. It deletes the global
-Orbit root, including the current machine identity and executor sandbox
-settings, then seeds defaults with a new ID. It prompts for the machine name
-and task prefix; a non-interactive reset must pass both `--machine-name` and
-`--task-prefix`. Missing or invalid values are rejected before deletion. See
-`orbit init --help` before an intentional reset.
+Do not use `orbit init --force` or `--wipe-all` to migrate an identity.
+
+`orbit init --force` resets shipped defaults (`config.toml` outside `[machine]`,
+`skills/`, and `resources/`) atomically after preflight checks. It preserves
+`bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and
+`[machine]`, so a failure leaves existing state intact.
+
+`orbit init --wipe-all` deletes all state in the global Orbit root (including
+`bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and
+`[machine]`) via a staged sibling swap, then seeds defaults with a new ID.
+
+It reads no stdin and always requires `--confirm`, `--machine-name`, and
+`--task-prefix` (optional `--human-name`, defaulting to the OS user). Invalid
+values are rejected before replacement, and backups stay live until post-init
+steps succeed; see `orbit init --help`.
 
 ```bash
 orbit init

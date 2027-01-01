@@ -52,8 +52,8 @@ was authorized too. Not combinable with `--pull`. `no-auto-approve` and
 `no-drain` each block every automatic promotion authority: this drain's approval
 and the CI sweep's admission. `no-drain` also keeps the task out of drains.
 
-A tag listed in `workflow.approval_hold_tags` (default `security` and
-`security-review`) blocks both too. A person's approval releases the proposal;
+A tag listed in `workflow.approval_hold_tags` (default `security`,
+`security-review` and `breaking-change`) blocks both too. A person's approval releases the proposal;
 the tag stays.
 
 `orbit run auto --auto-fix` separately (default-off) lets the drain repair

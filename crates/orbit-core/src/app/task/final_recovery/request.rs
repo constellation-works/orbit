@@ -109,8 +109,10 @@ impl FinalRecoveryOutcome {
             Self::Rejected => RecordedFinalRecovery::Rejected,
             Self::Archived => RecordedFinalRecovery::Archived,
             Self::Requeued => RecordedFinalRecovery::Requeued,
+            // The applier adds what the escalation found.
             Self::Escalated { reason } => RecordedFinalRecovery::Escalated {
                 reason: reason.clone(),
+                escalation: None,
             },
             Self::Refused { reason } => RecordedFinalRecovery::Refused {
                 reason: reason.clone(),
@@ -132,7 +134,7 @@ impl From<RecordedFinalRecovery> for FinalRecoveryOutcome {
             RecordedFinalRecovery::Rejected => Self::Rejected,
             RecordedFinalRecovery::Archived => Self::Archived,
             RecordedFinalRecovery::Requeued => Self::Requeued,
-            RecordedFinalRecovery::Escalated { reason } => Self::Escalated { reason },
+            RecordedFinalRecovery::Escalated { reason, .. } => Self::Escalated { reason },
             RecordedFinalRecovery::Refused { reason } => Self::Refused { reason },
         }
     }

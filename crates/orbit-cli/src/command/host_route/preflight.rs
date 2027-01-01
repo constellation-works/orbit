@@ -18,7 +18,7 @@ use super::request::{
 };
 use crate::command::attention::AttentionCommand;
 use crate::command::run::RunSubcommand;
-use crate::command::task::operation::require_update_fields;
+use crate::command::task::operation::{require_update_fields, retry_owner_workspace};
 use crate::command::task::{TaskInvocation, TaskSubcommand};
 use crate::command::tool::{self, ToolSubcommand};
 use crate::command::{Cli, CommandOut, Commands, mcp};
@@ -104,10 +104,7 @@ pub(crate) fn preflight(
         && !is_workspace_routed_task(&task.command)
         && let Some(selector) = workspace_value(cli)?
         && let Ok(qualified) = selector.parse::<MachineQualifiedSelector>()
-        && !matches!(
-            inspect_machine_identity(global_root)?,
-            MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
-        )
+        && !is_local_machine_id(global_root, qualified.machine_id())?
     {
         return Err(OrbitError::InvalidInput(format!(
             "--workspace '{selector}' names another host; this task command runs on this \
@@ -136,6 +133,16 @@ pub(crate) fn preflight(
             cli,
             global_root,
             resolved,
+            env,
+            command_changed,
+            forward_warning,
+        );
+    }
+    if is_retry_handoff(&cli.command) {
+        return retry_handoff_preflight(
+            cli,
+            host,
+            global_root,
             env,
             command_changed,
             forward_warning,
@@ -210,11 +217,7 @@ fn notice_preflight(cli: &mut Cli, global_root: &Path, env: &Env) -> Result<Pref
             // The selector names a host, and no remote holder answered for
             // it: it is this machine (rewrite to the local `ws_*` the
             // bootstrap resolves) or a host this machine does not know.
-            let local = matches!(
-                inspect_machine_identity(global_root)?,
-                MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
-            );
-            if !local {
+            if !is_local_machine_id(global_root, qualified.machine_id())? {
                 return Err(OrbitError::UnknownSelector(selector));
             }
             cli.workspace = Some(qualified.workspace_id().to_string());
@@ -397,11 +400,7 @@ fn decision_raise_preflight(
             return deliver(cli, global_root, &holder, Some(selector), env);
         }
         if let Ok(qualified) = selector.parse::<MachineQualifiedSelector>() {
-            let local = matches!(
-                inspect_machine_identity(global_root)?,
-                MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
-            );
-            if !local {
+            if !is_local_machine_id(global_root, qualified.machine_id())? {
                 return Err(OrbitError::UnknownSelector(selector));
             }
             set_workspace_value(cli, qualified.workspace_id().to_string())?;
@@ -580,16 +579,208 @@ fn deliver_by_selector(
         return deliver(cli, global_root, &holder, Some(selector), env);
     }
     if workspace_routed_task && let Ok(qualified) = selector.parse::<MachineQualifiedSelector>() {
-        let local = matches!(
-            inspect_machine_identity(global_root)?,
-            MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
-        );
-        if !local {
+        if !is_local_machine_id(global_root, qualified.machine_id())? {
             return Err(OrbitError::UnknownSelector(selector));
         }
         set_workspace_value(cli, qualified.workspace_id().to_string())?;
         *command_changed = true;
     }
+    Ok(Preflight::Local)
+}
+
+fn is_retry_handoff(command: &Commands) -> bool {
+    matches!(
+        command,
+        Commands::Task(task)
+            if matches!(
+                &task.command,
+                TaskSubcommand::Operation(TaskInvocation::Registry(invocation))
+                    if invocation.spec.verb == TaskVerb::RetryHandoff
+            )
+    )
+}
+
+fn retry_owner_workspace_value(command: &Commands) -> Option<String> {
+    let Commands::Task(task) = command else {
+        return None;
+    };
+    retry_owner_workspace(&task.command)
+        .map(str::trim)
+        .filter(|selector| !selector.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn set_retry_owner_workspace(cli: &mut Cli, selector: String) {
+    if let Commands::Task(task) = &mut cli.command
+        && let TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) = &mut task.command
+        && invocation.spec.verb == TaskVerb::RetryHandoff
+    {
+        invocation
+            .input
+            .insert("owner_workspace".into(), Value::String(selector));
+    }
+}
+
+fn retry_owner_mismatch() -> OrbitError {
+    OrbitError::CapabilityDenied("retry owner workspace must match the selected workspace".into())
+}
+
+fn is_local_machine_id(global_root: &Path, machine_id: &str) -> Result<bool, OrbitError> {
+    Ok(matches!(
+        inspect_machine_identity(global_root)?,
+        MachineIdentityState::Present(identity) if identity.id == machine_id
+    ))
+}
+
+fn confirm_remote_owner_alias(
+    env: &Env,
+    global_root: &Path,
+    machine_id: &str,
+    candidate: &str,
+    expected_selector: &str,
+    forward_warning: &mut ForwardWarning,
+) -> Result<(), OrbitError> {
+    if Path::new(candidate).is_absolute() {
+        return Err(retry_owner_mismatch());
+    }
+    match hosts::resolve_host_workspace(env, global_root, machine_id, candidate) {
+        Ok(HostWorkspaceRoute::Remote {
+            selector,
+            forward_warning: warning,
+            ..
+        }) if selector == expected_selector => {
+            if let Some(warning) = warning {
+                forward_warning.raise(&warning);
+            }
+            Ok(())
+        }
+        Ok(_) | Err(OrbitError::StaleRoute(_) | OrbitError::UnknownSelector(_)) => {
+            Err(retry_owner_mismatch())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `orbit task retry-handoff` routing: `--owner-workspace` names the explicit
+/// owner, optionally paired with `--host` or a matching global `--workspace`.
+/// Remote owners route through the shared federated delivery path; local
+/// selections rewrite host-qualified selectors to local `ws_*` IDs so local
+/// bootstrap and explicit owner confirmation keep their existing checks.
+fn retry_handoff_preflight(
+    cli: &mut Cli,
+    host: Option<String>,
+    global_root: &Path,
+    env: &Env,
+    command_changed: &mut bool,
+    forward_warning: &mut ForwardWarning,
+) -> Result<Preflight, OrbitError> {
+    let owner = retry_owner_workspace_value(&cli.command)
+        .ok_or_else(|| OrbitError::InvalidInput("--owner-workspace must not be empty".into()))?;
+    let selected = workspace_value(cli)?;
+
+    if let Some(host) = host {
+        let route = hosts::resolve_host_workspace(env, global_root, &host, &owner)?;
+        raise_forward_warning(&route, forward_warning);
+        return match route {
+            HostWorkspaceRoute::Local { workspace_id, .. } => {
+                if let Some(selected) = selected
+                    && let Ok(qualified) = selected.parse::<MachineQualifiedSelector>()
+                {
+                    if !is_local_machine_id(global_root, qualified.machine_id())?
+                        || qualified.workspace_id() != workspace_id
+                    {
+                        return Err(retry_owner_mismatch());
+                    }
+                    cli.workspace = Some(qualified.workspace_id().to_string());
+                }
+                set_retry_owner_workspace(cli, workspace_id);
+                *command_changed = true;
+                Ok(Preflight::Local)
+            }
+            HostWorkspaceRoute::Remote {
+                selector, holder, ..
+            } => {
+                if let Some(selected) = selected
+                    && selected != selector
+                    && selected != owner
+                {
+                    if selected.parse::<MachineQualifiedSelector>().is_ok() {
+                        return Err(retry_owner_mismatch());
+                    }
+                    confirm_remote_owner_alias(
+                        env,
+                        global_root,
+                        &holder.machine_id,
+                        &selected,
+                        &selector,
+                        forward_warning,
+                    )?;
+                }
+                deliver(cli, global_root, &holder, Some(selector), env)
+            }
+        };
+    }
+
+    if let Ok(owner_qualified) = owner.parse::<MachineQualifiedSelector>() {
+        if let Some(holder) = hosts::selector_remote_host(global_root, &owner)? {
+            if let Some(selected) = selected
+                && selected != owner
+                && selected != owner_qualified.workspace_id()
+            {
+                if selected.parse::<MachineQualifiedSelector>().is_ok() {
+                    return Err(retry_owner_mismatch());
+                }
+                confirm_remote_owner_alias(
+                    env,
+                    global_root,
+                    &holder.machine_id,
+                    &selected,
+                    &owner,
+                    forward_warning,
+                )?;
+            }
+            return deliver(cli, global_root, &holder, Some(owner), env);
+        }
+        if !is_local_machine_id(global_root, owner_qualified.machine_id())? {
+            return Err(OrbitError::UnknownSelector(owner));
+        }
+        if let Some(selected) = selected
+            && let Ok(selected_qualified) = selected.parse::<MachineQualifiedSelector>()
+        {
+            if selected_qualified.machine_id() != owner_qualified.machine_id() {
+                return Err(retry_owner_mismatch());
+            }
+            cli.workspace = Some(selected_qualified.workspace_id().to_string());
+        }
+        set_retry_owner_workspace(cli, owner_qualified.workspace_id().to_string());
+        *command_changed = true;
+        return Ok(Preflight::Local);
+    }
+
+    let Some(selected) = selected else {
+        return Ok(Preflight::Local);
+    };
+    let Ok(selected_qualified) = selected.parse::<MachineQualifiedSelector>() else {
+        return Ok(Preflight::Local);
+    };
+    if let Some(holder) = hosts::selector_remote_host(global_root, &selected)? {
+        if owner != selected_qualified.workspace_id() {
+            confirm_remote_owner_alias(
+                env,
+                global_root,
+                &holder.machine_id,
+                &owner,
+                &selected,
+                forward_warning,
+            )?;
+        }
+        return deliver(cli, global_root, &holder, Some(selected), env);
+    }
+    if !is_local_machine_id(global_root, selected_qualified.machine_id())? {
+        return Err(OrbitError::UnknownSelector(selected));
+    }
+    cli.workspace = Some(selected_qualified.workspace_id().to_string());
+    *command_changed = true;
     Ok(Preflight::Local)
 }
 
@@ -602,6 +793,8 @@ fn may_route(cli: &Cli) -> bool {
                 || cli.workspace.as_deref().is_some_and(|selector| {
                     selector.trim().parse::<MachineQualifiedSelector>().is_ok()
                 })
+                || retry_owner_workspace_value(&cli.command)
+                    .is_some_and(|selector| selector.parse::<MachineQualifiedSelector>().is_ok())
         }
         Commands::Tool(_) | Commands::PluginGroup(_) => tool_call(&cli.command).is_some(),
         Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,

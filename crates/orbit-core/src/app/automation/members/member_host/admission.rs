@@ -49,6 +49,10 @@ impl Host<'_> {
                     }) => return Ok(MemberAdmission::Retire("task_deleted".into())),
                     Err(error) => return Err(error.into()),
                 };
+                // Operator work: the pilot never assesses a human crew's task.
+                if self.runtime.host().is_human_crew(task.crew.as_deref()) {
+                    return Ok(MemberAdmission::Retire("human_crew".into()));
+                }
                 if let Some(reason) = preparation::routine_pilot_exclusion(
                     &task,
                     self.task_pilot_routine,
@@ -86,7 +90,9 @@ impl Host<'_> {
         // released, never admitted.
         if matches!(
             self.trigger.kind,
-            StateTriggerKind::FindingUnverified | StateTriggerKind::PilotWarningsHeld
+            StateTriggerKind::BlockEscalated
+                | StateTriggerKind::FindingUnverified
+                | StateTriggerKind::PilotWarningsHeld
         ) {
             return Ok(MemberAdmission::Retire("trigger_retired".into()));
         }
@@ -147,6 +153,9 @@ impl Host<'_> {
                 // the table may have been turned off, or an earlier council
                 // may have handed the request to the operator.
                 if act_council {
+                    if !self.runtime.host().is_human_crew(task.crew.as_deref()) {
+                        return Ok(MemberAdmission::Retire("not_human_crew".into()));
+                    }
                     if request.act_council.as_deref().is_some_and(|council| {
                         council.state != orbit_types::task::ActCouncilState::Open
                     }) {
@@ -161,7 +170,14 @@ impl Host<'_> {
         }
 
         for id in &member.task_ids {
-            let task = self.cached_task(id)?;
+            let task = match self.cached_task(id) {
+                Ok(task) => task,
+                Err(OrbitError::NotFound {
+                    kind: NotFoundKind::Task,
+                    ..
+                }) => return Ok(MemberAdmission::Retire("task_deleted".into())),
+                Err(error) => return Err(error.into()),
+            };
             let current = match observe(self.runtime, &task) {
                 Ok((key, _)) => key,
                 Err(error) => {

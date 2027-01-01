@@ -1,0 +1,18 @@
+Preview or repair missing task artifact payload blobs
+
+Usage: orbit doctor artifact-blobs [OPTIONS]
+
+Options:
+      --task <ID>         Limit to specific task IDs (repeatable)
+      --source <PATH>     Local file or directory with recovery blobs (repeatable)
+      --acknowledge-loss  Mark unrecoverable missing blobs as acknowledged lost
+      --reason <TEXT>     Reason for acknowledged loss (requires --acknowledge-loss)
+      --confirm           Apply repairs; omit for a read-only dry-run preview
+  -h, --help              Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

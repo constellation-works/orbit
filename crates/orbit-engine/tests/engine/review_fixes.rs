@@ -352,6 +352,9 @@ impl_test_host! {
                 }),
                 "final_recovery" => json!({
                     "decision": "escalate",
+                    "fault": "implementer",
+                    "fault_evidence": "fixture: the reviewer left an open finding",
+                    "act": "reversible",
                     "diagnosis": "the reviewer left an open finding",
                     "human_action": "decide the finding",
                 }),

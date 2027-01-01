@@ -56,8 +56,10 @@ macro_rules! ci_commit_job_fields {
         pub(in crate::executor::automation::vcs) struct CiCommitJobEvidence {
             $(pub(in crate::executor::automation::vcs) $field: CiJobObservation<$ty>,)+
             pub(in crate::executor::automation::vcs) association: CiJobPullRequests,
-            pub(in crate::executor::automation::vcs) started_time: Option<chrono::DateTime<chrono::FixedOffset>>,
-            pub(in crate::executor::automation::vcs) completed_time: Option<chrono::DateTime<chrono::FixedOffset>>,
+            pub(in crate::executor::automation::vcs) started_time:
+                Option<chrono::DateTime<chrono::FixedOffset>>,
+            pub(in crate::executor::automation::vcs) completed_time:
+                Option<chrono::DateTime<chrono::FixedOffset>>,
             extra: serde_json::Map<String, Value>,
             field_order: Option<Vec<String>>,
             non_object: Option<Value>,
@@ -112,9 +114,22 @@ const MAX_JOB_LOG_BYTES: usize = 64 * 1024;
 // normal capture bound. Keep the original 100-row window and total_count so
 // exact-tip completeness checks and bounded ancestry selection stay unchanged.
 // Do not default a missing list to []: a malformed read must still fail.
-const COMMIT_RUN_FIELDS: &str = "{total_count, workflow_runs: (.workflow_runs | if type != \"array\" then error(\"workflow_runs must be an array\") else map({id, name, workflow_id, repository: {id: .repository.id, full_name: .repository.full_name}, status, conclusion, run_started_at, run_attempt, event, head_branch, head_sha, pull_requests}) end)}";
+const COMMIT_RUN_FIELDS: &str = concat!(
+    "{total_count, workflow_runs: (.workflow_runs | if type != ",
+    "\"array\" then error(\"workflow_runs must be an array\") else ",
+    "map({id, name, workflow_id, repository: {id: .repository.id, ",
+    "full_name: .repository.full_name}, status, conclusion, ",
+    "run_started_at, run_attempt, event, head_branch, head_sha, ",
+    "pull_requests}) end)}",
+);
 
-const RUN_JOB_FIELDS: &str = "{total_count, jobs: (.jobs | if type != \"array\" then error(\"jobs must be an array\") else map({id, name, status, conclusion, started_at, completed_at, steps: (.steps | if type == \"array\" then map({name, number, status, conclusion}) else . end)}) end)}";
+const RUN_JOB_FIELDS: &str = concat!(
+    "{total_count, jobs: (.jobs | if type != \"array\" then ",
+    "error(\"jobs must be an array\") else map({id, name, status, ",
+    "conclusion, started_at, completed_at, steps: (.steps | if type ",
+    "== \"array\" then map({name, number, status, conclusion}) else ",
+    ". end)}) end)}",
+);
 
 /// Parsed job identity for bounded diagnostics; incomplete identities remain
 /// incomplete, with the same serialized optional fields as historical notes.
@@ -155,13 +170,6 @@ impl<T> CiJobObservation<T> {
         }
     }
 
-    fn wire(&self) -> &Value {
-        match self {
-            Self::Missing | Self::Null => &Value::Null,
-            Self::Known { wire, .. } | Self::Malformed(wire) => wire,
-        }
-    }
-
     /// Historical matching used JSON indexing, which equates missing and null
     /// but distinguishes different malformed values. Keep exactly that rule.
     pub(in crate::executor::automation::vcs) fn same_observation(&self, other: &Self) -> bool {
@@ -171,6 +179,13 @@ impl<T> CiJobObservation<T> {
     /// Only the legacy raw API failed-job adapter needs this comparison.
     pub(in crate::executor::automation::vcs) fn matches_legacy(&self, other: &Value) -> bool {
         self.wire() == other
+    }
+
+    fn wire(&self) -> &Value {
+        match self {
+            Self::Missing | Self::Null => &Value::Null,
+            Self::Known { wire, .. } | Self::Malformed(wire) => wire,
+        }
     }
 }
 
@@ -600,8 +615,9 @@ pub(in crate::executor::automation::vcs::operations) fn ci_commit_jobs(
 /// One failed job's bounded, redacted failed-step log. `fallback_error` is
 /// the redacted reason the read recovered no text, so the caller can tell an
 /// unreadable log from a readable one; `read_throttle` beside it, or on a
-/// failed primary read, is the provider's typed throttling answer. Complete command evidence or bounded
-/// failure regions accompany the display with their source; callers must bind
+/// failed primary read, is the provider's typed throttling answer. Complete
+/// command evidence or bounded failure regions accompany the display with
+/// their source; callers must bind
 /// them to the provider's failed job and step before recovery.
 pub(in crate::executor::automation::vcs::operations) fn ci_job_log(
     process_env: &dyn VcsEnvironment,

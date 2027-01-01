@@ -209,9 +209,20 @@ fn workspace_review_seeding_names_muse_ember_and_legacy_crews_still_load() {
             vec!["muse"],
             "before_landing",
             vec!["muse-ember"],
-            "luna, haiku and muse-ember",
+            "luna, haiku, muse-ember and hydrogen",
         ),
-        (vec![], "off", Vec::new(), "luna, haiku or muse-ember"),
+        (
+            vec!["antigravity"],
+            "before_landing",
+            vec!["hydrogen"],
+            "luna, haiku, muse-ember and hydrogen",
+        ),
+        (
+            vec![],
+            "off",
+            Vec::new(),
+            "luna, haiku, muse-ember or hydrogen",
+        ),
     ] {
         let global = tempfile::tempdir().expect("global tempdir");
         let workspace = tempfile::tempdir().expect("workspace tempdir");

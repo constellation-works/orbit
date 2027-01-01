@@ -64,6 +64,45 @@ fn search_reindex_rejects_query_filters_at_the_cli_boundary() {
     }
 }
 
+/// Bare `orbit search` takes neither a query nor the `reindex` subcommand,
+/// so clap must display the search help itself (exit 2, help on stderr,
+/// byte-identical to `--help` on stdout) instead of letting the command
+/// body refuse the missing query with `InvalidInput` (exit 1, no help).
+#[test]
+fn bare_search_displays_help_instead_of_missing_query_error() {
+    let temp = tempdir().expect("tempdir");
+    let run = |args: &[&str]| {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(temp.path())
+            .env("HOME", temp.path())
+            .env("USERPROFILE", temp.path())
+            .env_remove("ORBIT_FORMAT")
+            .args(args)
+            .output()
+            .expect("run orbit")
+    };
+
+    let bare = run(&["search"]);
+    assert_eq!(bare.status.code(), Some(2), "{bare:?}");
+    assert!(bare.stdout.is_empty(), "{bare:?}");
+    let bare_help = String::from_utf8(bare.stderr).expect("help is UTF-8");
+    assert!(
+        !bare_help.contains("search requires a query"),
+        "bare search must show help, not the missing-query error:\n{bare_help}"
+    );
+    let help = run(&["search", "--help"]);
+    assert_eq!(help.status.code(), Some(0), "{help:?}");
+    assert_eq!(
+        bare_help,
+        String::from_utf8(help.stdout).expect("help is UTF-8"),
+        "bare `orbit search` help must match `orbit search --help`"
+    );
+}
+
 /// The goldens are piped, where clap strips every style, so color is forced
 /// here. The expected styles are read off each page's own `Options:` section.
 #[test]

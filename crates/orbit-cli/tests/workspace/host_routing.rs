@@ -5,6 +5,7 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
+mod handoff_retry;
 mod handoff_revocation;
 
 use orbit_core::app::task;
@@ -2226,6 +2227,151 @@ fn routed_task_update_prints_the_owners_advisories() {
     }
 }
 
+/// A routed `task artifact put` once printed only its acknowledgement,
+/// dropping the advisories the owning host returned. Local and routed puts
+/// must report the same ones, once each, and leave stdout to the response.
+fn routed_artifact_put_prints_the_owners_advisories() {
+    let routed = Routed::new();
+    let source = routed.fleet.local_repo.join(".orbit/tmp/artifact-note.txt");
+    fs::create_dir_all(source.parent().expect("tmp dir")).expect("create tmp dir");
+    fs::write(&source, "artifact body\n").expect("write artifact source");
+    let advisories = |output: &Output| {
+        err(output)
+            .lines()
+            .filter(|line| line.starts_with("warning: "))
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>()
+    };
+    // A crew defined when the task was filed and removed since: every write
+    // on that task reports it unresolved.
+    let crew_task = |home: &Path, repo: &Path, title: &str| -> String {
+        let config = home.join(".orbit/config.toml");
+        let baseline = fs::read_to_string(&config).expect("read config");
+        let mut defined: toml_edit::DocumentMut = baseline.parse().expect("parse config");
+        defined["crews"]["removed"]["provider"] = toml_edit::value("codex");
+        defined["crews"]["removed"]["model"] = toml_edit::value("gpt-6-sol");
+        fs::write(&config, defined.to_string()).expect("define crew");
+        let params = TaskAddParams {
+            crew: Some("removed".into()),
+            ..low(title)
+        };
+        let id = task::add_task(&owner_runtime(home, repo), params)
+            .expect("fixture task")
+            .id
+            .to_string();
+        fs::write(&config, baseline).expect("remove crew");
+        id
+    };
+
+    let bravo_repo = routed.bravo.repo();
+    let mut remote_crew_task = String::new();
+    for (label, home, repo, route) in [
+        (
+            "local",
+            routed.fleet.local.home.as_path(),
+            routed.fleet.local_repo.as_path(),
+            "",
+        ),
+        (
+            "remote",
+            routed.bravo.home.as_path(),
+            bravo_repo.as_path(),
+            "--host bravo --workspace bravo-ws",
+        ),
+    ] {
+        let id = crew_task(home, repo, &format!("filed for a removed crew ({label})"));
+        if label == "remote" {
+            remote_crew_task = id.clone();
+        }
+        for (format, flag) in [("text", ""), ("json", "--json")] {
+            let path = format!("crew-note-{label}-{format}.txt");
+            let args = cmd!(
+                "task artifact put {id} .orbit/tmp/artifact-note.txt {route} --path {path} {flag}"
+            );
+            let output = routed.ok_with(&args, &[]);
+            let lines = advisories(&output);
+            assert_eq!(lines.len(), 1, "{args:?}: {lines:?}");
+            has(
+                &lines[0],
+                &format!("warning: crew for task {id} could not be resolved: "),
+                &format!("{args:?}"),
+            );
+            if flag.is_empty() {
+                let expected = if route.is_empty() {
+                    format!("Stored artifact '{path}' on task '{id}'")
+                } else {
+                    format!("Stored an artifact on task '{id}' on host 'bravo'")
+                };
+                has(&out(&output), &expected, "acknowledged");
+            } else {
+                let response = parse(&output.stdout, &args);
+                assert_eq!(response["id"], id, "{args:?}");
+                assert!(
+                    response["crew_unresolved"].as_str().is_some(),
+                    "{args:?}: {response}"
+                );
+                assert_eq!(response["stored_artifacts"][0]["path"], path, "{args:?}");
+                if !route.is_empty() {
+                    assert_eq!(response["host"]["name"], "bravo", "{args:?}");
+                }
+            }
+        }
+    }
+
+    // Closing stderr before a routed put that warns must not panic or drop
+    // the stdout acknowledgement or JSON after the owner has applied it.
+    for (format, flag) in [("text", ""), ("json", "--json")] {
+        let path = format!("closed-stderr-{format}.txt");
+        let args = cmd!(
+            "task artifact put {remote_crew_task} .orbit/tmp/artifact-note.txt --path {path} {flag}"
+        );
+        routed.take_remote_argv();
+        let (reader, writer) = std::io::pipe().expect("stderr pipe");
+        drop(reader);
+        let mut command = routed.fleet.process(
+            &routed.fleet.local.home,
+            &routed.fleet.local_repo,
+            &strs(&args),
+        );
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(writer));
+        let output = closed_stderr_output(
+            &mut command,
+            &args,
+            orbit_common::test_env::FIXTURE_STEP_DEADLINE,
+        );
+        let output = expect_ok(output, &strs(&args));
+        assert_eq!(
+            routed.take_remote_argv().len(),
+            1,
+            "{args:?} dialed the owner once"
+        );
+        let stored = task::get_task_artifacts(routed.remote_runtime.stored(), &remote_crew_task)
+            .expect("stored remote artifacts");
+        assert!(
+            stored.iter().any(|artifact| artifact.path == path),
+            "{args:?}: {stored:?}"
+        );
+        if flag.is_empty() {
+            has(
+                &out(&output),
+                &format!("Stored an artifact on task '{remote_crew_task}' on host 'bravo'"),
+                "acknowledged with closed stderr",
+            );
+        } else {
+            let response = parse(&output.stdout, &args);
+            assert_eq!(response["host"]["name"], "bravo", "{args:?}");
+            assert_eq!(response["stored_artifacts"][0]["path"], path, "{args:?}");
+            assert!(
+                response["crew_unresolved"].as_str().is_some(),
+                "{args:?}: {response}"
+            );
+        }
+    }
+}
+
 #[test]
 fn host_routing_contracts_0() {
     contract_wrapper!(
@@ -2249,6 +2395,7 @@ fn host_routing_contracts_1() {
         routed_status_notes_use_owner_validation,
         routed_task_update_refusals_offer_a_command_that_works,
         routed_task_update_prints_the_owners_advisories,
+        routed_artifact_put_prints_the_owners_advisories,
         host_flag_resolves_to_the_selector_that_host_lists,
         a_shell_without_a_capability_reads_no_attention_through_a_selector,
     );

@@ -275,10 +275,17 @@ read-compatible or breaking migration beyond them) does not fail at once:
 1. It records a **pending generation switch** in `.generation-pending.json` naming
    itself, its target identity and a deadline, and waits — `ORBIT_UPGRADE_QUIESCE_SECS`
    seconds, default 120.
-2. While the switch is pending, no new process of the old generation is admitted;
+2. While the switch is pending, no new regular join of the old generation is admitted;
    each is refused with `a generation switch is pending: pid N (role) is waiting until
-   <deadline> to migrate to <identity>`. A command of the switch's own target identity
-   waits behind it instead.
+   <deadline> to migrate to <identity>`. A regular join of the switch's own target
+   identity waits behind it instead and joins the generation it pinned once the switch
+   resolves. Destructive global init (`orbit init --force` and
+   `orbit init --wipe-all --confirm`) skips the regular join and acquires exclusive
+   maintenance locks even on the matching executable: while a pending switch is
+   published, both forms refuse immediately with `a generation switch is pending
+   (pid N is waiting to migrate to <identity>)`, leaving the installation and stores
+   unchanged. Wait for the switch to finish or quiesce the existing Orbit processes
+   through their owning clients, then retry; do not delete admission files.
 3. Live processes yield at their next safe point:
    - `orbit mcp serve` finishes its in-flight requests and exits (stdio closes; the
      client reconnects against the new generation);

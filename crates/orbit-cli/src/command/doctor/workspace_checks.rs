@@ -75,14 +75,15 @@ impl DoctorCommand {
             misplaced.into_iter().chain([runtime]).collect(),
             self.report_filter(),
             self.check.as_deref(),
+            &[],
         ))
     }
 
     fn report_filter(&self) -> DoctorReportFilter {
-        if self.problems {
-            DoctorReportFilter::ProblemsOnly
-        } else {
+        if self.all {
             DoctorReportFilter::AllChecks
+        } else {
+            DoctorReportFilter::Findings
         }
     }
 
@@ -104,12 +105,18 @@ impl DoctorCommand {
         let mut repaired = |repair: Repaired, started: std::time::Instant| {
             doctor::push_repaired(&mut repaired_rows, repair, started);
         };
-        let Outcome::Report { cpu_source, rows } = exec(
+        let quick = !self.all && !self.deep && self.check.is_none() && !flags.any_requested();
+        let Outcome::Report {
+            cpu_source,
+            rows,
+            deferred,
+        } = exec(
             core,
             Command::Report {
                 repairs,
                 confirm: self.confirm,
                 deep: self.deep,
+                quick,
                 env: env.clone(),
                 host: orbit_cmd::doctor_host(),
                 repaired: &mut repaired,
@@ -128,6 +135,11 @@ impl DoctorCommand {
         }];
         results.extend(repaired_rows);
         results.extend(rows);
-        doctor::report_output(results, self.report_filter(), self.check.as_deref())
+        doctor::report_output(
+            results,
+            self.report_filter(),
+            self.check.as_deref(),
+            &deferred,
+        )
     }
 }

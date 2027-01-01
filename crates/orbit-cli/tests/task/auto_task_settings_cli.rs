@@ -2156,3 +2156,204 @@ fn update_emits_no_fork_notice_for_a_shipped_default_left_out_by_seeding() {
     let shown = fixture.json(&["auto-task", "show", "doc-duties", "--json"]);
     assert_eq!(shown["layering"]["body"], "forked", "{shown}");
 }
+
+#[test]
+fn due_delivery_inspection_reports_stale_run_failure_contract_under_both_dedupe_policies() {
+    const TEST: &str = concat!(
+        "auto_task_settings_cli::due_delivery_inspection_reports_",
+        "stale_run_failure_contract_under_both_dedupe_policies",
+    );
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    for dedupe in ["skip_if_open", "always"] {
+        let fixture = Fixture::new();
+        let path = kept_run_failure_copy(&fixture);
+        let dir = path.parent().unwrap().to_path_buf();
+        let bundled = fs::read_to_string(&path).unwrap();
+        let branch = "fixture-delivery";
+
+        let git = |args: &[&str]| {
+            let mut command = std::process::Command::new("git");
+            command.current_dir(&fixture.repo);
+            if args.first() == Some(&"commit") {
+                command.args([
+                    "-c",
+                    "user.name=Orbit Test",
+                    "-c",
+                    "user.email=orbit-test@example.invalid",
+                ]);
+            }
+            let output = command.args(args).output().expect("git");
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["checkout", "-b", branch]);
+        fs::write(fixture.repo.join("delivery.txt"), "baseline\n").unwrap();
+        git(&["add", "delivery.txt"]);
+        git(&["commit", "-m", "baseline"]);
+
+        let runtime = crate::review_after_landing_cli::open_runtime(&fixture);
+        let host_id = runtime
+            .stored()
+            .automation_machine_identity()
+            .expect("fixture must have a registered machine id")
+            .to_string();
+
+        let mut custom = orbit_common::protocol::yaml::parse_auto_task_yaml(&bundled).unwrap();
+        custom.enabled = true;
+        custom.dedupe = serde_json::from_value(serde_json::json!(dedupe)).unwrap();
+        custom.schedule = serde_json::from_value(serde_json::json!({
+            "deliveries_landed": {
+                "owner_machine": host_id,
+                "branch": branch,
+                "threshold": 1,
+                "max_wait_minutes": 60,
+                "coverage": "landed_code_review_v1",
+                "max_items": 5,
+                "retries": 1,
+            }
+        }))
+        .unwrap();
+        custom.template.description =
+            "Stale custom body missing the bundled host-aware deduplication contract.".to_string();
+        custom.template.acceptance_criteria = vec!["Stale criterion.".to_string()];
+        fs::write(&path, serde_yaml::to_string(&custom).unwrap()).unwrap();
+        set_manifest_digest(&dir, RUN_FAILURE, None);
+
+        // First evaluation baselines the branch; second observes a landed
+        // delivery and stops at the stale-contract hold without minting.
+        let definition = orbit_core::app::auto_task::auto_task_show(runtime.base(), RUN_FAILURE)
+            .unwrap()
+            .unwrap();
+        let now = chrono::Utc::now();
+        let baseline =
+            orbit_core::app::automation::evaluate_auto_task(&runtime, &definition, false, now)
+                .expect("baseline evaluation");
+        let base_state = baseline.state.as_ref().expect("baseline state");
+
+        let landed = crate::review_after_landing_cli::commit(&fixture, "landed\n");
+        runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .write(|tx| {
+                tx.automation().insert_delivery_intent(
+                    &orbit_types::workflow::automation::Delivery {
+                        key: format!(
+                            "direct:{}:{branch}:{}",
+                            base_state.repository, landed.commit
+                        ),
+                        repository: base_state.repository.clone(),
+                        branch: branch.into(),
+                        before: base_state.observed.clone(),
+                        after: landed.clone(),
+                        commits: vec![landed.commit.clone()],
+                        task_ids: vec![],
+                        unattributed: Some(
+                            orbit_types::workflow::automation::UNATTRIBUTED_NO_LANDING_TASK.into(),
+                        ),
+                        evidence_reference: format!("run:stale-fixture:{}", landed.commit),
+                        evidence_digest: "stale-fixture-digest".into(),
+                        landed_at: now + chrono::Duration::minutes(1),
+                    },
+                )
+            })
+            .unwrap();
+        let held = orbit_core::app::automation::evaluate_auto_task(
+            &runtime,
+            &definition,
+            false,
+            now + chrono::Duration::minutes(1),
+        )
+        .expect("due evaluation");
+        assert!(
+            held.reason.contains("stale") || held.reason.contains("bundled contract"),
+            "expected stale-contract hold for dedupe={dedupe}, got {held:?}"
+        );
+
+        // For skip_if_open, add a real open instance tagged with this auto-task
+        // so inspection proves the stale-contract hold takes precedence over open_instance.
+        if dedupe == "skip_if_open" {
+            fixture.json(&[
+                "task",
+                "add",
+                "--title",
+                "Existing open run-failure-patterns task",
+                "--complexity",
+                "low",
+                "--tag",
+                "auto-task:run-failure-patterns",
+                "--acceptance-criteria",
+                "Open duplicate fixture",
+                "--json",
+            ]);
+        }
+
+        let shown = fixture.json(&["auto-task", "show", RUN_FAILURE, "--json"]);
+        let show_reason = shown["automation"]["reason"].as_str().unwrap_or_else(|| {
+            panic!("show missing automation.reason for dedupe={dedupe}: {shown}")
+        });
+        assert!(
+            show_reason.contains("stale") || show_reason.contains("bundled contract"),
+            "show must report stale-contract hold for dedupe={dedupe}: {shown}"
+        );
+        assert_ne!(show_reason, "open_instance");
+        assert_ne!(show_reason, "threshold_reached");
+
+        let listed = fixture.json(&["auto-task", "list", "--json"]);
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == RUN_FAILURE)
+            .unwrap_or_else(|| panic!("missing {RUN_FAILURE} in list: {listed}"));
+        assert!(
+            row["stale_contract"].is_object(),
+            "auto-task list must report stale_contract for dedupe={dedupe}: {row}"
+        );
+
+        // The HTTP list projection (`project_auto_task_listing_row` with
+        // `AutoTaskListingProfile::Http`) is the list surface that executes
+        // `inspect_auto_task_with_open_instance`.
+        let list_now = chrono::Utc::now();
+        let listing =
+            orbit_core::app::auto_task::auto_task_listing_state(runtime.host(), true, list_now)
+                .expect("auto-task listing state");
+        let listing_row = listing
+            .rows
+            .iter()
+            .find(|r| r.listed.definition.name == RUN_FAILURE)
+            .unwrap_or_else(|| panic!("missing {RUN_FAILURE} in listing state"));
+        let all_tasks = orbit_core::app::task::list_tasks(runtime.stored()).expect("list tasks");
+        let matching_tasks: Vec<_> = all_tasks
+            .iter()
+            .filter(|task| {
+                task.tags
+                    .iter()
+                    .any(|tag| tag == "auto-task:run-failure-patterns")
+            })
+            .collect();
+        let http_row = orbit_core::app::auto_task::project_auto_task_listing_row(
+            &runtime,
+            listing_row,
+            orbit_core::app::auto_task::AutoTaskListingProfile::Http {
+                minted: Ok(&matching_tasks),
+                now: list_now,
+            },
+        )
+        .expect("http list row");
+        let list_reason = http_row["automation"]["reason"]
+            .as_str()
+            .unwrap_or_else(|| {
+                panic!("HTTP list row missing automation.reason for dedupe={dedupe}: {http_row}")
+            });
+        assert_eq!(
+            list_reason, show_reason,
+            "list and show must agree on the stale-contract hold for dedupe={dedupe}"
+        );
+    }
+}

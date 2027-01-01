@@ -183,7 +183,10 @@ fn retired_failure_handoff_allows_the_transient_infra_requeue() {
                         Some(TaskDecision::FinalRecovery {
                             run_id,
                             decision: "escalate".into(),
-                            outcome: RecordedFinalRecovery::Escalated { reason: None },
+                            outcome: RecordedFinalRecovery::Escalated {
+                                reason: None,
+                                escalation: None,
+                            },
                             fault: Default::default(),
                             fault_evidence: String::new(),
                             fault_judged_by: None,

@@ -55,15 +55,17 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 | The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row whose message warns against `orbit task list` as recovery: running it recreates the registry empty and does not recover the tasks | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
 
-Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
+Only the `--fix-*` repairs, `--remove-graph`, `doctor admission-receipts --compact`, and `doctor artifact-blobs --confirm` open the writable runtime.
 
-An `info` row states a fact about the setup, neither a pass nor a problem. Like `ok`, it is left out of the findings section after the table. Individual probes normally report a row on failure, though runtime or store startup errors can prevent a report.
+The default report shows one line per finding (errors, warnings, and actionable skipped checks), counts ok, skipped, and info rows separately, and names any check deferred to `--deep`. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
 
 ### Deep database checks and structured output
 
-Default database checks read only the header and schema ledger, without scanning data pages. Run `orbit doctor --deep` after a restore or when you suspect corruption. It adds SQLite `PRAGMA quick_check`, which reads the entire store and takes much longer on a cold cache.
+Default database checks read only the header and schema ledger, without scanning data pages. Run `orbit doctor --deep` after a restore or when you suspect corruption. It runs deferred probes and adds SQLite `PRAGMA quick_check`, which reads the entire store and takes much longer on a cold cache.
 
-For machine-readable checks, `orbit doctor --json` and `--format json` emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
+The short report defers `store-retention` alone. Use `--deep` to include it in the short report or `--all` for the full table.
+
+For machine-readable checks, `orbit doctor --json` and `--format json` run all regular checks and emit a top-level JSON array of check rows. Count rows with `status: "error"` as failures and `status: "warning"` as warnings.
 
 `--format ndjson` emits those check rows followed by a summary record with numeric `failures` and `warnings` fields. On a healthy or warning-only run with no repair flag, doctor's own output writes nothing to stderr in all three structured modes; the default `warn` log level still prints logged warnings, such as unknown config keys, to stderr. When any check fails, they write the one-line count to stderr. Each repair flag passed (`--fix-*` or `--remove-graph`) writes one prose line to stderr when it completes, in every output mode, so a repairing run can write to stderr even when it is otherwise healthy (for example, `Removed 0 retired graph location(s).`). Those lines are not check rows. The repair's outcome is its own row in the JSON or NDJSON output, such as `remove-graph`.
 
@@ -120,7 +122,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `unresolved-task-bundles` | Task-bundle directories missing `task.yaml` that still hold content (`events.jsonl`, `artifacts/`, and so on) | `warning` for retained unresolved data or scan failure; `ok` otherwise. Restore `task.yaml` or move the directory aside; `orbit task reindex` will not delete it. |
 | `artifacts-skills`, `artifacts-jobs`, `artifacts-activities`, `artifacts-auto-tasks`, `artifacts-routines` | Missing shipped defaults, stale, forked, deprecated, residual or faulty definitions, plus provider skill discovery links | `skipped` with no files or findings; `ok` when healthy; `error` only for an unloadable or missing shipped default; `warning` otherwise. Run `orbit workspace sync` or the named fix ([details](#definition-artifact-checks)). |
 | `workspace-convergence` | Read-only `--check` of registered checkouts `orbit workspace sync --all` can converge on this host (Git repo plus Orbit data directory) | `skipped` without host identity or eligible checkouts; `ok` when all match; `warning` naming checkouts with pending changes or inspection errors. Run `orbit workspace sync --all`. |
-| `standing-drain` | Drain intent (`off`, `on`, or `paused` with actor and time; [standing drain](./RB-41-standing-drain.md#drain-intent-standing-drain-phase-1)), optional keeper status, and 7-day idle-with-work hours | `skipped` on a replica (the owner reports it); `warning` if the intent or idle measure cannot be read; `ok` otherwise. Informational: nothing acts on it ([details](#standing-drain-and-retention-checks)). |
+| `standing-drain` | Drain intent (`off`, `on`, or `paused` with actor and time; [standing drain](./RB-41-standing-drain.md#drain-intent-standing-drain-phase-1)), optional keeper status, and 7-day idle-with-work hours | `skipped` on a replica (the owner reports it); `warning` if the intent, enabled keeper state, or idle measure cannot be read; `ok` otherwise. Informational: nothing acts on it ([details](#standing-drain-and-retention-checks)). |
 | `artifacts` | Fallback row when definition-artifact inspection itself fails | One `warning` replaces the five `artifacts-*` rows. Resolve the runtime or store error and rerun `orbit doctor`. |
 | `seeding-policy` | Shipped default routines and auto-tasks this workspace's `seeding.routines` and `seeding.auto_tasks` leave out | No row under the default policies; `info` naming the left-out counts when non-default (they are not reported missing); `warning` when the workspace seeding policy cannot be read. Fix `seeding.routines` or `seeding.auto_tasks` in `config.toml` |
 | `state-directory-permissions` | Unix group or world write bits on Orbit-owned state directories | `skipped` off Unix; `warning` for writable directories (`orbit doctor --fix-state-directory-permissions`); `error` on resolution or inspection failure; `ok` otherwise ([details](#state-directory-permissions-scan-and-repair)). |
@@ -287,11 +289,20 @@ For a stored non-exhausted reading, the deadline is the earlier of reset/lifetim
 
 `standing-drain` reports the owner's drain intent (`off`, `on`, or `paused` with who and when). When `workflow.standing_drain.enabled` is on, it also reports keeper settings, crash breaker and last decision.
 
-It then measures the last 7 UTC days of hours and task-hours with no admission window while `backlog` or `proposed` work existed, with one figure per day. An unreadable intent row (such as a format this binary cannot read) warns.
+It then measures the last 7 UTC days of hours and task-hours with no admission window while `backlog` or `proposed` work existed, with one figure per day. An unreadable intent row (such as a format this binary cannot read) warns. Unreadable state for an enabled keeper also warns, even when the intent and idle measure read successfully; that warning's remediation names the host store's `audit_events` and `job_runs` tables the keeper's breaker and last decision read from. When the keeper view fails on its re-read of the drain intent, the remediation instead directs you to repair or migrate the drain intent record.
 
 In `store-retention`, candidate bytes are payload estimates, not allocated pages, and workspace payload excludes indexes and other tables. Host estimates use the current workspace's retention windows. Blob candidates are an upper bound until the reference scan, and `VACUUM` returns only free pages.
 
 ## Run an `orbit doctor` repair
+
+### `artifact-blobs` preview, restore, and acknowledged loss
+
+`orbit doctor artifact-blobs` lets the local operator inspect and repair missing task artifact payload blobs.
+
+- Without `--confirm`, the preview lists missing, acknowledged-lost, and damaged entries without writing files or recording an invocation audit row. Use `--task <ID>` to narrow the scan and `--source <PATH>` to check local recovery files or directories. The preview reports source mismatches that would cause confirmation to refuse.
+- With `--confirm` and `--source <PATH>`, the repair restores verified byte-identical missing blobs under the task's exclusive bundle lock. Supplied-source mismatches and containment violations cause refusal.
+- With `--confirm --acknowledge-loss --reason <TEXT>`, the repair records unrecoverable missing payloads as operator-acknowledged lost in the manifest, preserving their original SHA-256, size, metadata, and task history. Bundle reads accept the acknowledged absence. An explicit `orbit task artifact get` still reports the loss, and a backlog pilot receipt that needs those bytes still has unreadable evidence.
+- Combine restoration and loss acknowledgment with one `--confirm`. Confirmed invocations are audited, and each applied repair adds an `artifact_blobs_repaired` task history event.
 
 ### `state-directory-permissions` scan and repair
 
@@ -323,12 +334,13 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired/deprecated/unknown keys removed, replacement keys written in the same layer, and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
 
-On `fix-retired-config-keys`, explicit modern values win, a deprecated boolean `machine.worker_containment` is rewritten in place and kept, and a clean config writes nothing.
+On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
 
-Two cases refuse before either config file is changed or backed up:
+Three cases refuse before either config file is changed or backed up:
 
+- Any layer sets boolean `machine.worker_containment`, `machine.worker_containment_strict = true` without `machine.worker_containment = "strict"`, or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
 
@@ -343,7 +355,7 @@ To clear an after-landing refusal:
 Example table excerpt (other checks omitted; counts vary by workspace):
 
 ```text
-$ orbit doctor --format table
+$ orbit doctor --all --format table
 │ CHECK         STATUS    DETAILS                                           │
 │ database      ok        database readable (integrity scan: orbit doctor --deep); schema version 37 matches this binary │
 │ search-index  ok        26430 chunks, 3707 indexed tasks / 3707 stored tasks │
@@ -351,7 +363,7 @@ $ orbit doctor --format table
 …
 ```
 
-`orbit doctor` exits nonzero only when at least one check is `ERROR`; `warning` and `skipped` exit zero. Human output sorts rows by severity (`ERROR`, `warning`, `ok`, `info`, `skipped`), keeping report order within each severity. It prints guidance as an `Action:` line and appends elapsed seconds when a row exceeds one second.
+`orbit doctor` exits nonzero only when at least one check is `ERROR`; `warning` and `skipped` exit zero. The `--all` table sorts rows by severity (`ERROR`, `warning`, `ok`, `info`, `skipped`), keeping report order within each severity. It prints guidance as an `Action:` line and appends elapsed seconds when a row exceeds one second.
 
 In `--json`, each object carries `check`, `status` (lowercase), `message`, `remediation`, and `duration_ms`. `remediation` is a string when guidance exists and `null` otherwise (skipped rows such as `pull-protocol` and `pull-gates` without `orbit init` can carry a string). A row whose remediation is one Orbit write with complete input also carries `call`: its `command` as the remediation spells it, and the `tool` and `input` that make it. The dashboard's Doctor page runs it with a Run button, as the operator, after showing its card; every other remediation stays text.
 

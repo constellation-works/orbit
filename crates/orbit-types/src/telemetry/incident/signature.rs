@@ -35,7 +35,10 @@ pub fn normalize_message(raw: &str) -> String {
 }
 
 fn normalize_token(token: &str) -> Cow<'_, str> {
-    let trimmed = token.trim_matches(['"', '\'', '`', '(', ')', ',']);
+    // The production pilot refusal ends the cited run with a semicolon
+    // (`… run jrun-…-c1; wait …`). Leaving it attached kept two otherwise
+    // identical refusals on distinct signatures.
+    let trimmed = token.trim_matches(['"', '\'', '`', '(', ')', ',', ';']);
     if trimmed.is_empty() {
         return Cow::Borrowed(token);
     }
@@ -81,21 +84,61 @@ fn looks_like_uuid(token: &str) -> bool {
             .all(|(len, group)| group.len() == *len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// `ABC-1234`, `T20260428-7`, `jrun-20260816-0634-8`: an alphanumeric stem
-/// joined to a digit run. Covers generated record ids of any project without
-/// naming one.
+/// `ABC-1234`, `T20260428-7`, `jrun-20260816-0634-8`, and a minted role-letter
+/// run id such as `jrun-20261129-2341-c1`: an alphanumeric stem joined to
+/// hyphen-separated digit segments. One segment may be a single letter plus
+/// digits, and only after a digit segment, so `well-known` and `pre-commit`
+/// stay words. That one role-letter segment is admitted only on an all-letter
+/// stem, so a target level such as `x86-64-v2` stays distinct from `x86-64-v3`.
+/// Covers generated record ids of any project without naming one.
 fn looks_like_prefixed_id(token: &str) -> bool {
     let Some((head, tail)) = token.split_once('-') else {
         return false;
     };
-    if head.is_empty() || !head.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return false;
-    }
-    if !head.chars().any(|c| c.is_ascii_alphabetic()) {
+    if head.is_empty()
+        || !head.chars().all(|c| c.is_ascii_alphanumeric())
+        || !head.chars().any(|c| c.is_ascii_alphabetic())
+    {
         return false;
     }
     let rest: String = tail.chars().filter(|c| *c != '-').collect();
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    // A digit already in the stem is a name (`x86-64-v2`), not a generated id.
+    // All-digit tails returned above, so `T20260428-7` and `x86-64` still match.
+    if head.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let mut saw_digit_segment = false;
+    let mut saw_role_segment = false;
+    for segment in tail.split('-') {
+        if segment.is_empty() {
+            return false;
+        }
+        if segment.chars().all(|c| c.is_ascii_digit()) {
+            saw_digit_segment = true;
+            continue;
+        }
+        // One role-letter segment, and only after a digit segment.
+        if saw_role_segment || !saw_digit_segment || !is_single_letter_digits(segment) {
+            return false;
+        }
+        saw_role_segment = true;
+    }
+    saw_role_segment
+}
+
+/// A role marker and its sequence, such as `c1` or `t12`, and nothing else.
+fn is_single_letter_digits(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    let Some(letter) = chars.next() else {
+        return false;
+    };
+    let Some(digit) = chars.next() else {
+        return false;
+    };
+    letter.is_ascii_alphabetic() && digit.is_ascii_digit() && chars.all(|c| c.is_ascii_digit())
 }
 
 fn looks_like_path(token: &str) -> bool {

@@ -3,14 +3,16 @@ Set up Orbit: create its root directory (~/.orbit)
 Usage: orbit init [OPTIONS]
 
 Options:
-      --force                 Reset the global Orbit root (~/.orbit/) to shipped defaults first
+      --force              Reset shipped defaults atomically; preserves operator state and identity
+      --wipe-all           Delete all state in ~/.orbit/ and re-initialize (requires --confirm)
+      --confirm            Confirm a destructive --wipe-all reset
       --host-prerequisites-only  Only prepare the Linux host; write no identity or Orbit state
       --skip-host-prerequisites  Skip Linux sandbox setup [env: ORBIT_SKIP_HOST_PREREQUISITES]
-      --non-interactive       Skip interactive prompts and never wait on stdin
+      --non-interactive    Skip interactive prompts and never wait on stdin
       --machine-name <MACHINE_NAME>  Display name for this machine
       --task-prefix <PREFIX>  Immutable task-id namespace for this machine (2-5 uppercase letters)
-      --human-name <NAME>     Name of your human crew, for operator work no drain or pilot picks up
-  -h, --help                  Print help (-h prints a summary)
+      --human-name <NAME>  Name of your human crew, for operator work no drain or pilot picks up
+  -h, --help               Print help (-h prints a summary)
 
 Global options (see 'orbit --help' for descriptions):
   --root <ROOT>
@@ -18,6 +20,10 @@ Global options (see 'orbit --help' for descriptions):
   --format <MODE>
   --json
   --header
+
+--force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity.
+
+--wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no stdin, and always requires --confirm, --machine-name, and --task-prefix.
 
 On Linux, sandbox preparation failures warn and initialization continues. linux-bwrap dispatch stays blocked until `orbit doctor providers` reports the sandbox ready. Fix the cause named in the warning, then retry with `orbit init --host-prerequisites-only`.
 

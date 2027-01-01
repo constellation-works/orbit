@@ -362,3 +362,51 @@ fn linux_bwrap_dispatch_after_warned_init_refuses_to_launch_the_provider() {
         "fail-closed dispatch must never launch the provider"
     );
 }
+
+#[test]
+fn destructive_init_refuses_live_participant_before_linux_host_preparation() {
+    use std::os::unix::io::AsRawFd;
+
+    let fixture = Fixture::new();
+    assert_warned_init(&fixture.init(false, &["--json"]));
+    let root = fixture.home.join(".orbit");
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".generation.lock"))
+        .unwrap();
+    // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+    let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+    assert_eq!(rc, 0, "acquire shared generation lock");
+
+    for args in [
+        &[
+            "init",
+            "--wipe-all",
+            "--confirm",
+            "--machine-name",
+            "replacement",
+            "--task-prefix",
+            "ZZ",
+            "--json",
+        ][..],
+        &["init", "--force", "--json"][..],
+    ] {
+        let output = fixture.command().args(args).output().unwrap();
+        assert!(
+            !output.status.success(),
+            "destructive init must refuse under live participant: {args:?} {output:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("generation lock"),
+            "expected generation lock refusal for {args:?}: {stderr}"
+        );
+        assert!(
+            !stderr.contains("Linux sandbox"),
+            "host preparation must not run before quiescence refusal for {args:?}: {stderr}"
+        );
+    }
+}

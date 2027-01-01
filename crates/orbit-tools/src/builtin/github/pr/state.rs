@@ -4,8 +4,8 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::Value;
 
+use crate::TIMEOUT_DEFAULT_MS;
 use crate::builtin::github;
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh pr view --json` fields this tool projects.
 const PR_VIEW_FIELDS: &str = concat!(
@@ -37,8 +37,8 @@ github::gh_tool! {
         )?;
         build_exec_request(input).map(|request| github::in_tool_workspace(request, ctx))
     }
-    response: |_ctx, _input, result| {
-        check_exec_result(result, "gh pr view")?;
+    response: |ctx, input, result| {
+        github::check_gh_result(ctx, input, result, "gh pr view")?;
         let pull = github::parse_gh_json(&result.stdout, "gh pr view")?;
         Ok(project_pull_request_view(&pull))
     }

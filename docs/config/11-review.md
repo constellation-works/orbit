@@ -2,6 +2,7 @@
 type: context
 summary: "Settings that decide when Orbit reviews a change before it lands, which crew reviews it, and which finished tasks stay in review for a person: [review], [operation] and [[completion.hold]]."
 created_date: 2026-12-10
+updated_date: 2026-12-31
 reader: "an operator who decides how Orbit reviews changes and which completions wait for a person"
 question: "what can I set, and what does each key do?"
 ---
@@ -17,7 +18,7 @@ A *candidate* is the change a run produces. *Landing* is merging it into the bas
 - [Review settings](#review-settings)
 - [Choose when review runs](#choose-when-review-runs)
 - [Move off the deprecated before_pr timing](#move-off-the-deprecated-before_pr-timing)
-- [Old review keys that still load](#old-review-keys-that-still-load)
+- [Retired review keys](#retired-review-keys)
 - [Review before landing on chosen machines](#review-before-landing-on-chosen-machines)
 - [Set the time limit for a review](#set-the-time-limit-for-a-review)
 - [Let reviewers confirm a red base](#let-reviewers-confirm-a-red-base)
@@ -82,9 +83,9 @@ Alias normalization preserves the resolved policy and its source. Published-run 
 
 `before_pr` is deprecated but still works. It holds PR creation for a fresh reviewer that fixes what it finds. An explicit `before_pr` keeps before-PR behavior: it resolves to before-PR with its deciding layer and source, and admission, publication order, reviewer and budget stay unchanged.
 
-Orbit logs a bounded warning at two points. On load it names `review.timing`, the written value and the file. At submission it names `review.timing` with the `global` or `workspace` source, or `--review before-pr` with the `run-option` source.
+Unlike `before_pr`, `before_landing` opens the PR first and reviews its published head while hosted CI runs. Move from `before_pr` to `before_landing` only as an explicit choice when that publication order is desired.
 
-Deprecation alone never fails `orbit doctor` and never hides a real configuration or gate error. The effective value and its provenance stay truthful.
+Orbit logs a bounded warning at two points. On load it names `review.timing`, the written value and the file. At submission it names `review.timing` with the `global` or `workspace` source, or `--review before-pr` with the `run-option` source.
 
 To migrate, use the scoped, audited writer:
 
@@ -98,19 +99,16 @@ Ordinary writes, spelling normalization (`before-pr` to `before_pr`), default re
 
 Removing the accepted `before_pr` input and the internal before-PR handlers is a later, separately scoped decision.
 
-## Old review keys that still load
+## Retired review keys
 
-`review.before_pr` and `review.before_landing` load into `review.timing` with a deprecation warning:
+The retired compatibility keys (`review.before_pr`, `review.before_landing`, `operation.review_policy`, `operation.review_minutes`, and `operation.review_crew`) are no longer translated on load or inherited across config layers.
 
-| Old key | Becomes |
-|---|---|
-| `before_pr = true` | `before_pr` |
-| `before_landing = true` | `before_landing` |
-| both off | `off` |
+To avoid silently weakening an enabled gate, config load and `orbit doctor --fix-retired-config-keys` both refuse (per file, before any backup or write) when a file still sets:
 
-A workspace that sets one of them keeps the other from the global file, as it did before. Load fails, naming the keys, while both would be on, since there is one review layer before landing.
+- `operation.review_policy = "before-pr"` or `review.before_pr = true` without `review.timing` explicitly set to `"before_pr"` (preserves before-PR publication order) or `"before_landing"` (explicitly switches to opening the PR first) in the same file.
+- `review.before_landing = true` without `review.timing = "before_landing"` in the same file.
 
-`operation.review_crew` loads into `workflow.purpose_crews.review`. A file that also sets the replacement keeps the replacement.
+Safe disabled keys (`operation.review_policy = "none"`, `review.before_pr = false`, `review.before_landing = false`), `operation.review_minutes`, and `operation.review_crew` warn as unknown and are ignored; migrate `operation.review_crew` manually to `workflow.purpose_crews.review` before removing `[operation]`. `operation.review_policy = "after-landing"` still loads but refuses automatic deletion in `orbit doctor --fix-retired-config-keys`; choose `orbit auto-task enable|disable delivery-code-review` explicitly first.
 
 Runs, claims and pipeline state recorded with the old switches keep their captured review. The captured admission and ship contract still carry `before_pr` and `before_landing` flags.
 
@@ -497,7 +495,17 @@ Only errors found after a rule decodes name the rule by its 1-based position, su
 
 The built-in default is no rules (`completion.hold = []`). A workspace that sets no rules inherits the global list; a workspace list replaces the global list, so restate any global rules you want to keep when you add workspace rules. The rules below are an example to adapt; no workspace receives them by default. Their paths name Orbit's own repository, so point them at your layout before you use them. To use a rule, copy it into `<workspace>/.orbit/config.toml`.
 
+[`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) (default `["security", "security-review", "breaking-change"]`) holds only `proposed` tasks before work starts. A tag added during a run, after the proposal was already approved, needs a `[[completion.hold]]` rule so the task stays in `review` before merge, such as the `breaking-change` rule below.
+
 To check the rules in effect, run `orbit config show` and read the `completion.hold` row in the Review section. Its state is `default` when no layer sets rules, or names the layer that does.
+
+```toml
+# Tasks tagged breaking-change (including when added during a run, after
+# proposal approval has already passed).
+[[completion.hold]]
+name = "breaking-change"
+tags = ["breaking-change"]
+```
 
 ```toml
 # CI workflows (the Homebrew formula is generated by the release workflow's
@@ -562,11 +570,13 @@ If you set rules, start strict and loosen with evidence: drop a rule once its he
 
 ## Release a held task
 
-Approve a held task as any task in review. Merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard. If nothing landed, the command needs `--lands-nothing <reason>` and the dashboard asks first.
+For a held pull request from a follower or a single-task delivery published by the owner with completion authority, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Orbit merges it once the required checks pass ([details](30-validation-holds.md#delivery_completion_held)).
 
-A held claimed leaf is the exception: its handed-off claim is still open and refuses approval. After the merge, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry ([details](30-validation-holds.md#delivery_completion_held)).
+Otherwise, merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard. If nothing landed, the command needs `--lands-nothing <reason>` and the dashboard asks first.
 
-Retrying the same `--complete` run or owner landing re-decides the rules, so it holds again until the change or the rules change.
+A held claimed leaf is the exception to `--approve`: its handed-off claim is still open and refuses `--approve`. If you merge its pull request on GitHub yourself, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry.
+
+Retrying a `--complete` run re-evaluates `completion.hold` without consuming a dashboard hold approval, so it holds again until the change or rules change. Only a claimed-leaf owner landing retry consumes a handoff hold approval, and only the owner sweep consumes an owner-delivery hold approval.
 
 ### When a delivery ends before review
 

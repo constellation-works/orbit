@@ -1,8 +1,11 @@
 //! Canonical `orbit.task.show` field-projection vocabulary.
 //!
 //! CLI help, MCP/tool schema text, validation errors, and JSON projectors
-//! must all draw from this list. Every stable key in the public task DTO is
-//! projectable, and so is every enrichment the unprojected readout adds to it.
+//! must all draw from this list. Most stable keys in the public task DTO and
+//! enrichments added by the unprojected readout are projectable; exceptions
+//! returned only when `fields` is omitted include
+//! `resolvable_pilot_admission_hold`, `crew_source`, and `url` (when a public
+//! URL is configured), which are not projection selectors.
 //! Sidecars (`comments`, `history`, `artifacts`), fields whose canonical form
 //! depends on other tasks (`resolved_dependencies`, `relations`), and the
 //! host-local crew enrichments (`resolved_crew`, `crew_model`,
@@ -214,6 +217,9 @@ pub fn unknown_task_show_field_message(name: &str) -> String {
         ),
         "crew_source" => format!(
             "{message}. `crew_source` is not a projection field; it is returned when `fields` is omitted and records the task's crew assignment provenance. For projected crew data, select `crew`, `resolved_crew` or `crew_model`."
+        ),
+        "resolvable_pilot_admission_hold" => format!(
+            "{message}. `resolvable_pilot_admission_hold` is not a projection field; it is returned when `fields` is omitted. It is derived independently of `pilot_warnings`."
         ),
         _ => message,
     }
@@ -430,6 +436,9 @@ pub fn task_artifact_manifest_json(files: &[ArtifactManifestFileV2]) -> Value {
                 });
                 if let Some(actor) = &file.actor {
                     value["actor"] = json!(actor);
+                }
+                if let Some(payload_loss) = &file.payload_loss {
+                    value["payload_loss"] = json!(payload_loss);
                 }
                 value
             })

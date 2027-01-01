@@ -39,7 +39,9 @@ impl DashboardHostEdit<'_> {
     fn operation(self, origin: DashboardOrigin) -> Operation {
         let (target, arguments) = match self {
             Self::Add { ssh, name } => (
-                name.unwrap_or(ssh),
+                name.map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(ssh),
                 json!({"operation": "add", "ssh": ssh, "name": name}),
             ),
             Self::Rename { host, name } => (host, json!({"operation": "rename", "name": name})),

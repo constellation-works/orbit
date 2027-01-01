@@ -460,15 +460,6 @@ fn is_delivery_outcome(message: &str) -> bool {
     if is_completion_deadline_hold(message) {
         return true;
     }
-    fn refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
-        [
-            format!("deterministic action `{action}` refused: "),
-            format!("deterministic action {action} refused: "),
-        ]
-        .iter()
-        .find_map(|prefix| message.split_once(prefix).map(|(_, reason)| reason))
-    }
-
     // The reason after an `action` refusal wrapper that leads the failure
     // text, past dispatch wrappers only (`execution failed: `,
     // `v2 job dispatch: `, `deterministic action <name> failed: `): a
@@ -687,7 +678,10 @@ fn is_delivery_outcome(message: &str) -> bool {
     {
         return true;
     }
-    let Some(reason) = refusal(message, "pr_complete") else {
+    // The refusal must lead, past dispatch wrappers only. A `pr_complete`
+    // hold quoted after another failure's prefix, such as a plugin tool
+    // error, is not this row's outcome.
+    let Some(reason) = anchored_refusal(message, "pr_complete") else {
         return false;
     };
     // [ORB-33592] An admitted check repair ran recovery without repairing the
@@ -726,20 +720,32 @@ fn is_delivery_outcome(message: &str) -> bool {
 /// True when a deterministic action's refusal is the completion-deadline hold.
 /// [ORB-34075] Any action making a deadline-bounded read raises this refusal, so
 /// the action name is read from the message rather than listed. The match is
-/// anchored at the refusal's start (past the `execution failed: ` wrapper), so
-/// the sentence quoted inside another failure's text does not match. Recovery may
-/// append the original error, or a CI retry diagnostic, after the sentence; the
-/// hold stands either way. Also matches the wrapped `handoff_land` `failed:`
-/// shape emitted before `CompletionBudgetExpired` propagated past `stop_on`.
+/// anchored at the refusal's start, past every leading dispatch wrapper
+/// (`execution failed: `, `v2 job dispatch: `, `deterministic action <name>
+/// failed: `), so the sentence quoted inside another failure's text does not
+/// match. Recovery may append the original error, or a CI retry diagnostic,
+/// after the sentence; the hold stands either way. Also matches the wrapped
+/// `handoff_land` `failed:` shape emitted before `CompletionBudgetExpired`
+/// propagated past `stop_on`.
 fn is_completion_deadline_hold(message: &str) -> bool {
     if is_handoff_land_completion_deadline_failure(message) {
         return true;
     }
-    let message = message.trim_start();
-    let message = message
-        .strip_prefix("execution failed: ")
-        .unwrap_or(message)
-        .trim_start();
+    let mut rest = message.trim_start();
+    loop {
+        if is_completion_deadline_refusal(rest) {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
+}
+
+/// True when `message` itself, with no further wrapper stripped, is the
+/// completion-deadline refusal.
+fn is_completion_deadline_refusal(message: &str) -> bool {
     let Some(refusal) = message.strip_prefix("deterministic action ") else {
         return false;
     };
@@ -790,15 +796,20 @@ fn is_handoff_land_completion_deadline_failure(message: &str) -> bool {
 /// (`footprint_unavailable`) for a later admission instead of failing.
 /// [ORB-33592] The audit row keeps the message, not the typed code, so match
 /// the `footprint_unavailable:` prefix anchored at the start of the failure
-/// (past the generic `execution failed: ` wrapper): a mid-text quote inside
-/// another failure's text is not the hold.
+/// once every leading dispatch wrapper is stripped (`execution failed: `,
+/// `v2 job dispatch: `, `deterministic action <name> failed: `): a mid-text
+/// quote inside another failure's text is not the hold.
 fn is_footprint_unavailable_hold(message: &str) -> bool {
-    let message = message.trim_start();
-    let message = message
-        .strip_prefix("execution failed: ")
-        .unwrap_or(message)
-        .trim_start();
-    message.starts_with("footprint_unavailable:")
+    let mut rest = message.trim_start();
+    loop {
+        if rest.starts_with("footprint_unavailable:") {
+            return true;
+        }
+        let Some(tail) = strip_dispatch_wrapper(rest) else {
+            return false;
+        };
+        rest = tail.trim_start();
+    }
 }
 
 /// True when the `[baseline_red]` hold leads the failure: a required command

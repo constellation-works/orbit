@@ -6,7 +6,8 @@ Arguments:
   <HANDOFF_ID>  Accepted handoff identity
 
 Options:
-      --owner-workspace <WORKSPACE>  Explicit owner logical workspace ID or absolute checkout path
+      --host <HOST>         Host that `--owner-workspace` names: a host name or `machine_id`
+      --owner-workspace <WORKSPACE>  Owner ID/path, host-listed name, or `<machine_id>/<ws_id>`
       --candidate <COMMIT>  Expected accepted candidate commit
       --base <COMMIT>       Expected accepted base commit
       --attempt <NUMBER>    Expected latest landing attempt number

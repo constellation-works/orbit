@@ -13,9 +13,10 @@ use super::machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings,
     ResourceThrottleSettings, ScriptCeilingSettings, WorkerContainmentSettings,
 };
-use super::resolve::{DEFAULT_FINAL_RECOVERY_CREWS, resolve_default_crew};
+use super::resolve::resolve_default_crew;
 use super::table::ConfigSnapshot;
 use crate::crew::auto_effort::AUTO_EFFORT_EXPLORE_SHARE;
+use crate::crew_pools::DEFAULT_FINAL_RECOVERY_CREWS;
 
 /// Admitted `workflow.mid_run_steering.*`: whether this workspace records
 /// steering watermarks, and the promotion gate's round budget.

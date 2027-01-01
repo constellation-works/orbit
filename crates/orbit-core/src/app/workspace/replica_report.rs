@@ -13,6 +13,10 @@ use orbit_common::process::identity::{
     probe_process_start_identity_for_token, stable_tokens_match,
 };
 use orbit_common::{Env, OrbitError};
+use orbit_runtime::{is_explicit_data_dir, unregistered_workspace_error};
+use orbit_store::maintenance::task_registry::{
+    TaskRegistryStore, read_workspace_config_optional, task_registry_path,
+};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::Serialize;
@@ -138,6 +142,7 @@ pub(super) fn report(
     env: &Env,
     host: &dyn Host,
 ) -> Result<ReplicaReadiness, OrbitError> {
+    refuse_fresh_uninitialized_checkout(core)?;
     let Some((workspace, checkout)) = super::registry::bound_registration(core)? else {
         return Err(OrbitError::NotReplicaCheckout {
             role: "unregistered".to_string(),
@@ -192,7 +197,7 @@ pub(super) fn report(
             },
         });
         let forge = doctor("forge", "forge-remote");
-        let providers = doctor("providers", "provider-auth");
+        let providers = scope.spawn(|| providers_row(probe));
         let clock = doctor("clock", "clock-unit");
         let pull = scope.spawn(|| {
             doctor_row(
@@ -290,6 +295,34 @@ pub(super) fn report(
     })
 }
 
+/// Refuse a fresh, uninitialized checkout before `bound_registration` (or CLI
+/// command-row admission) opens the host stores, so the operator is pointed at
+/// `orbit workspace init` instead of `orbit task list`.
+///
+/// Leaves registered checkouts, explicit data directories, deregistered
+/// checkouts with retained state, lost registries with remaining partitions,
+/// and hosts that already have a task registry on the normal write-free open.
+pub fn refuse_fresh_uninitialized_checkout(core: &Core) -> Result<(), OrbitError> {
+    let base = core.base();
+    if base.workspace_runtime_binding().is_some() {
+        return Ok(());
+    }
+    let global_root = base.global_root();
+    let paths = base.paths();
+    if is_explicit_data_dir(&global_root, &paths.orbit_dir) {
+        return Ok(());
+    }
+    let registry_path = task_registry_path(&global_root);
+    if !matches!(registry_path.try_exists(), Ok(false)) {
+        return Ok(());
+    }
+    TaskRegistryStore::refuse_lost(&registry_path)?;
+    if read_workspace_config_optional(&paths.orbit_dir)?.is_some() {
+        return Ok(());
+    }
+    Err(unregistered_workspace_error(&paths.repo_root))
+}
+
 /// The refusal a checkout registered with `role` earns from the report, or
 /// `None` for a replica. A surface that knows the role before it opens the
 /// workspace refuses with it there, so a refusal opens nothing.
@@ -327,10 +360,30 @@ fn registered_row(workspace_id: &str, owner: Option<&str>) -> ReadinessRow {
     }
 }
 
+/// `providers`: doctor's `provider-auth` rows. An empty result reports
+/// `skipped` so unjudged provider auth is not presented as a pass.
+fn providers_row(probe: &DoctorProbe<'_>) -> ReadinessRow {
+    doctor_row_with_empty("providers", &["provider-auth"], probe, || {
+        "`provider-auth` reported nothing: no provider account is excluded from a pull drain \
+         (accounts are judged only once a drain has run)"
+            .to_string()
+    })
+}
+
 /// A row read from doctor's probes named `checks`, in that order. Several
-/// rows take the worst state; an empty probe (no provider account excluded)
-/// passes.
+/// rows take the worst state; an empty probe reports `skipped`.
 fn doctor_row(name: &'static str, checks: &[&str], probe: &DoctorProbe<'_>) -> ReadinessRow {
+    doctor_row_with_empty(name, checks, probe, || {
+        format!("`{}` reported nothing", checks.join("`, `"))
+    })
+}
+
+fn doctor_row_with_empty(
+    name: &'static str,
+    checks: &[&str],
+    probe: &DoctorProbe<'_>,
+    empty_message: impl FnOnce() -> String,
+) -> ReadinessRow {
     let mut rows: Vec<WorkspaceDoctorResult> = Vec::new();
     for check in checks {
         match probe(check) {
@@ -349,12 +402,8 @@ fn doctor_row(name: &'static str, checks: &[&str], probe: &DoctorProbe<'_>) -> R
     if rows.is_empty() {
         return ReadinessRow {
             name,
-            state: ReadinessState::Pass,
-            message: format!(
-                "`{}` reported nothing: no provider account is excluded from a pull drain (accounts \
-                 are judged only once a drain has run)",
-                checks.join("`, `")
-            ),
+            state: ReadinessState::Skipped,
+            message: empty_message(),
             fix: None,
             checks: checks.iter().map(|check| (*check).to_string()).collect(),
         };
@@ -392,6 +441,15 @@ fn owner_probe_row(
     selector: Option<&str>,
     preflight: impl FnOnce(&str, Instant) -> Result<(), OrbitError>,
 ) -> ReadinessRow {
+    let deadline = Instant::now() + OWNER_PREFLIGHT_TIMEOUT;
+    owner_probe_row_with_deadline(selector, deadline, preflight)
+}
+
+fn owner_probe_row_with_deadline(
+    selector: Option<&str>,
+    deadline: Instant,
+    preflight: impl FnOnce(&str, Instant) -> Result<(), OrbitError>,
+) -> ReadinessRow {
     let checks = vec!["orbit.drain.probe".to_string()];
     let Some(selector) = selector else {
         return ReadinessRow {
@@ -402,9 +460,15 @@ fn owner_probe_row(
             checks,
         };
     };
-    let deadline = Instant::now() + OWNER_PREFLIGHT_TIMEOUT;
     match preflight(selector, deadline) {
-        _ if Instant::now() >= deadline => {
+        Ok(()) => ReadinessRow {
+            name: "owner-probe",
+            state: ReadinessState::Pass,
+            message: format!("the owner admits this replica for `{selector}`"),
+            fix: None,
+            checks,
+        },
+        Err(_) if Instant::now() >= deadline => {
             let owner = selector
                 .split_once('/')
                 .map_or(selector, |(owner, _)| owner);
@@ -419,13 +483,6 @@ fn owner_probe_row(
                 checks,
             }
         }
-        Ok(()) => ReadinessRow {
-            name: "owner-probe",
-            state: ReadinessState::Pass,
-            message: format!("the owner admits this replica for `{selector}`"),
-            fix: None,
-            checks,
-        },
         Err(error) => {
             // The selector is this replica's own, so an unknown one means
             // this host has no route to its owner.
@@ -481,4 +538,29 @@ fn drain_row(read: Result<PullWindow, OrbitError>) -> ReadinessRow {
             checks,
         },
     }
+}
+
+#[cfg(test)]
+pub(super) fn probe_providers_row(
+    probe: &(dyn Fn(&str) -> Option<Vec<WorkspaceDoctorResult>> + Sync),
+) -> ReadinessRow {
+    providers_row(probe)
+}
+
+#[cfg(test)]
+pub(super) fn probe_doctor_row(
+    name: &'static str,
+    checks: &[&str],
+    probe: &(dyn Fn(&str) -> Option<Vec<WorkspaceDoctorResult>> + Sync),
+) -> ReadinessRow {
+    doctor_row(name, checks, probe)
+}
+
+#[cfg(test)]
+pub(super) fn probe_owner_probe_row_with_deadline(
+    selector: Option<&str>,
+    deadline: Instant,
+    preflight: impl FnOnce(&str, Instant) -> Result<(), OrbitError>,
+) -> ReadinessRow {
+    owner_probe_row_with_deadline(selector, deadline, preflight)
 }

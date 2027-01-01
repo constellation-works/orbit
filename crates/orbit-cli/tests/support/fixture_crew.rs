@@ -15,7 +15,6 @@ pub(crate) fn configure_sol(root: &Path) {
     config["crews"]["sol"]["enabled"] = value(true);
     config["crews"]["sol"]["provider"] = value("codex");
     config["crews"]["sol"]["model"] = value("gpt-6-sol");
-    config["crews"]["sol"]["backend"] = value("cli");
     config["workflow"]["default_crew"] = value("sol");
     for pool in [
         "low_complexity_crews",

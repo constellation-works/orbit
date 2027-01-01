@@ -652,13 +652,13 @@ fn doctor_does_not_warn_for_unset_template_defaults_after_fresh_init() {
 }
 
 #[cfg(unix)]
-fn set_worker_containment(fixture: &Fixture, enabled: bool) {
+fn set_worker_containment(fixture: &Fixture, mode: &str) {
     let path = fixture.home.join(".orbit/config.toml");
     let mut config: DocumentMut = fs::read_to_string(&path)
         .expect("read config")
         .parse()
         .expect("parse config");
-    config["machine"]["worker_containment"] = value(enabled);
+    config["machine"]["worker_containment"] = value(mode);
     fs::write(&path, config.to_string()).expect("write containment");
 }
 
@@ -689,7 +689,7 @@ fn admitted_ambient_credential_worker_child() {
 
     let fixture = Fixture::new();
     fixture.pass_list(&["HOME", "PATH", SET]);
-    set_worker_containment(&fixture, false);
+    set_worker_containment(&fixture, "off");
     let provider = fixture.home.join("codex");
     fs::write(
         &provider,

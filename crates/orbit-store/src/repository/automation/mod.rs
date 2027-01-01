@@ -187,43 +187,78 @@ impl<Access> AutomationRepository<'_, Access> {
         branch: &str,
         commits: &[String],
     ) -> Result<Vec<Delivery>, OrbitError> {
+        self.delivery_intents_page(repository, branch, commits)
+            .map(|(deliveries, _, _)| deliveries)
+    }
+
+    /// Return one bounded page, the number of commits scanned, and whether a
+    /// single commit had more intents than fit in the page.
+    pub fn delivery_intents_page(
+        &self,
+        repository: &str,
+        branch: &str,
+        commits: &[String],
+    ) -> Result<(Vec<Delivery>, usize, bool), OrbitError> {
         if commits.len() > 200 {
             return Err(OrbitError::InvalidInput(
                 "delivery lookup exceeds page limit".into(),
             ));
         }
-        {
-            // Keyed by record id so a delivery spanning several requested commits is
-            // returned once.
-            let mut found = std::collections::BTreeMap::new();
+        // One observation page. Scan `commits` in caller order and stop before
+        // a commit whose unseen intents would overflow the page, so sibling
+        // intents on the same commit are never split across pages. When `found`
+        // is empty, admit up to `PAGE` intents from the first commit so a
+        // single commit with overlapping intents stays bounded and still
+        // surfaces ambiguity. A delivery spanning several requested commits is
+        // returned once, keyed by record id.
+        const PAGE: usize = 50;
+        const FETCH_LIMIT: usize = PAGE + 1;
+        let mut found = std::collections::BTreeMap::new();
+        let query = format!(
+            "SELECT i.record_id,i.delivery_json FROM automation_delivery_members m \
+             JOIN automation_delivery_intents i ON i.record_id=m.record_id \
+             WHERE m.repository=?1 AND m.branch=?2 AND m.commit_id=?3 \
+             ORDER BY i.record_id LIMIT {FETCH_LIMIT}"
+        );
+        let mut stmt = self.conn.prepare(&query).map_err(sqlite_store_error)?;
 
-            let mut stmt = self.conn
-            .prepare(
-                "SELECT i.record_id,i.delivery_json FROM automation_delivery_members m JOIN automation_delivery_intents i ON i.record_id=m.record_id WHERE m.repository=?1 AND m.branch=?2 AND m.commit_id=?3 LIMIT 51",
-            )
-            .map_err(sqlite_store_error)?;
-
-            for sha in commits {
-                let rows = stmt
-                    .query_map(params![repository, branch, sha], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })
-                    .map_err(sqlite_store_error)?;
-
-                for row in rows {
-                    let (id, raw) = row.map_err(sqlite_store_error)?;
-                    found.insert(id, decode(&raw)?);
-
-                    if found.len() > 50 {
-                        return Err(OrbitError::Store(
-                            "delivery intent page exceeds limit".into(),
-                        ));
-                    }
-                }
+        let mut scanned = 0;
+        let mut truncated = false;
+        for sha in commits {
+            if found.len() >= PAGE {
+                break;
             }
+            let rows = stmt
+                .query_map(params![repository, branch, sha], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(sqlite_store_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(sqlite_store_error)?;
 
-            Ok(found.into_values().collect())
+            let new_count = rows
+                .iter()
+                .filter(|(id, _)| !found.contains_key(id))
+                .count();
+            if found.len() + new_count > PAGE && !found.is_empty() {
+                break;
+            }
+            if found.is_empty() && new_count > PAGE {
+                truncated = true;
+            }
+            for (id, raw) in rows {
+                if found.contains_key(&id) {
+                    continue;
+                }
+                if found.len() >= PAGE {
+                    break;
+                }
+                found.insert(id, decode(&raw)?);
+            }
+            scanned += 1;
         }
+
+        Ok((found.into_values().collect(), scanned, truncated))
     }
 
     pub fn delivery_intent(&self, delivery: &Delivery) -> Result<Option<Delivery>, OrbitError> {
@@ -374,3 +409,6 @@ fn record_id(delivery: &Delivery) -> String {
 fn intent_id(key: &str, after: &str) -> String {
     format!("{key}:{after}")
 }
+
+#[cfg(test)]
+mod tests;

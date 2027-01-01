@@ -33,10 +33,13 @@ pub enum RecordedFinalRecovery {
     Archived,
     Requeued,
     /// The task was blocked for a human; `reason` is the applier's own when
-    /// it overrode the proposal.
+    /// it overrode the proposal. `escalation` is absent on a record written
+    /// before escalations were typed.
     Escalated {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        escalation: Option<Box<RecordedEscalation>>,
     },
     /// Nothing changed but the audit record.
     Refused {
@@ -99,6 +102,32 @@ impl RecordedFinalRecovery {
             } => is_full_commit_id(evidence_commit).then_some(evidence_commit.as_str()),
             _ => None,
         }
+    }
+}
+
+/// What an escalation found. Its history note, comment and block reason say
+/// only `summary`; the full text is kept here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RecordedEscalation {
+    /// One line saying why the task is blocked.
+    pub summary: String,
+    /// The full diagnosis, unchanged.
+    pub diagnosis: String,
+    /// Evidence that neither the diagnosis nor the decision request carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<String>,
+    /// What to do next, when no decision request asks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_action: Option<String>,
+}
+
+impl RecordedEscalation {
+    /// The one line that says this escalation of `run_id`.
+    pub fn line(&self, run_id: &str) -> String {
+        format!(
+            "final recovery (run_id={run_id}) escalated: {}",
+            self.summary
+        )
     }
 }
 

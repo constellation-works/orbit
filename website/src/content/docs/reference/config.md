@@ -61,8 +61,8 @@ Several differ from the built-in defaults listed under
   | Claude only | `haiku` | `sonnet` | `opus` | `fable` |
 
   Other providers add to these pools. Grok appends `grok` to `medium`.
-  Antigravity (`agy`) appends `helium` to `medium`, `neon` to `hard`, and
-  `carbon` to `xhard` (nothing to `low`).
+  Antigravity (`agy`) appends `hydrogen` to `low`, `helium` to `medium`,
+  `neon` to `hard` and `carbon` to `xhard`.
   Muse appends `muse-ember` to `low`, `muse-wonder` to `medium` and
   `muse-wonder-full` to `hard`. Copilot adds nothing.
 - **Purpose pools.** Init keeps only the members whose crew it seeds enabled
@@ -72,13 +72,13 @@ Several differ from the built-in defaults listed under
 
   | Purpose | Members |
   |---|---|
-  | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium` |
-  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high` |
-  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok` |
-  | `auto_fix` | `luna`, `haiku`, `muse-ember` |
-  | `final_recovery` | `sol`, `muse-wonder`, `opus@medium` |
-  | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok` |
-  | `pre_landing_review` | `luna`, `haiku`, `muse-ember` |
+  | `review` | `sol`, `sonnet`, `muse-wonder`, `grok`, `opus@medium`, `helium`, `neon` |
+  | `task_pilot` | `luna@high`, `haiku@high`, `muse-ember@high`, `hydrogen@high` |
+  | `failure_recovery` | `luna`, `haiku`, `muse-ember`, `grok`, `hydrogen` |
+  | `auto_fix` | `luna`, `haiku`, `muse-ember`, `hydrogen` |
+  | `final_recovery` | `sol:100`, `opus:100`, `neon:100` |
+  | `baseline_red_repair` | `terra`, `sonnet`, `muse-wonder`, `grok`, `helium`, `neon` |
+  | `pre_landing_review` | `luna`, `haiku`, `muse-ember`, `hydrogen` |
 
 - **Other keys.**
 
@@ -147,7 +147,7 @@ and the review pools are in
 | `workflow.purpose_crews.baseline_red_repair` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the tasks the red-base re-check files. |
 | `workflow.purpose_crews.failure_recovery` | array&lt;string&gt; · **Default:** `[]`<br>Pool for step-failure and PR conflict recovery. |
 | `workflow.final_recovery_wait_hours` | **Advanced.** integer · **Default:** `24`<br>Hours, 1–720, an outstanding final-recovery wait can stand before Orbit raises a decision request. |
-| `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:20"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
+| `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:100", "neon:100"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
 | `workflow.purpose_crews.pilot_warning_triage` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the triager of each held task-pilot assessment. |
 | `workflow.purpose_crews.pre_landing_review` | string or array · **Default:** Unset<br>Crew or pool for before-PR and before-landing review. |
 | `workflow.purpose_crews.review` | string or array · **Default:** Unset<br>Crew or pool for after-landing review tasks, and for review before landing while `pre_landing_review` is unset. |
@@ -208,7 +208,7 @@ light delivery is in
 | `workflow.unlocked_context_paths` | array&lt;string&gt; · **Default:** `["**/*.md"]`<br>Path globs whose `context_files` entries take no context lock, though the agent still receives them as context. |
 | `workflow.lock_modes` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered path patterns, each `exclusive` or `shared`, so tasks that overlap only at shared paths can run together. |
 | `workflow.generated_paths` | table&lt;string,string&gt; · **Default:** `{}`<br>Generated files, as path glob = regenerate command, which conflict recovery regenerates instead of merging. |
-| `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. |
+| `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review", "breaking-change"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. Holds proposals only; to hold a tag added during a run before merge, add a `[[completion.hold]]` rule with `tags = ["breaking-change"]`. |
 | `workflow.light_delivery_paths` | array&lt;string&gt; · **Default:** `["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]`<br>Path globs a candidate must stay within for a `skip-review` or `skip-validation` tag to apply. |
 | `workflow.test_paths` | **Advanced.** array&lt;string&gt; · **Default:** test directories and test-file name patterns<br>Path globs whose changed lines count as tests in landed-delivery diff stats. |
 | `workflow.non_code_paths` | **Advanced.** array&lt;string&gt; · **Default:** docs, Markdown, data, lock, golden and image globs<br>Path globs whose changed lines count as other; a path matching neither list counts as code. |
@@ -434,7 +434,7 @@ After-landing review is not a config key: turn it on with
 | `review.before_landing_hosts` | array&lt;string&gt; · **Default:** `[]`<br>Machine IDs (`hm_…`) whose claimed leaves run before-landing review while this owner's own deliveries do not. |
 | `review.minutes` | integer · **Default:** `30`<br>Time limit for one candidate's before-PR or before-landing review (1–1440). |
 | `review.baseline_commands` | array&lt;string&gt; · **Default:** `[]`<br>Commands Orbit may rerun to confirm a reviewer's claim that a failed check also fails on the base. |
-| `completion.hold` | array&lt;table&gt; · **Default:** `[]`<br>Ordered rules that keep a `--complete` run's task in `review`, with its pull request open. |
+| `completion.hold` | array&lt;table&gt; · **Default:** `[]`<br>Ordered rules that keep a `--complete` run's task in `review`, with its pull request open. Use `tags = ["breaking-change"]` to hold a tag added during a run. |
 
 ## Provider credentials
 

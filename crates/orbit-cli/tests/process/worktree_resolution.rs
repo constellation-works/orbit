@@ -1858,7 +1858,7 @@ fn pin_default_crew_for_isolated_root(custom_root: &Path) {
     }
     write(
         &config_path,
-        "[workflow]\ndefault_crew = \"codex\"\n\n[crews.codex]\nprovider = \"codex\"\nmodel = \"gpt-5.4\"\nbackend = \"cli\"\n",
+        "[workflow]\ndefault_crew = \"codex\"\n\n[crews.codex]\nprovider = \"codex\"\nmodel = \"gpt-5.4\"\n",
     );
 }
 

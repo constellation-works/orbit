@@ -22,20 +22,11 @@ use crate::governance::operation::{
 use crate::governance::tool_schema::WORKSPACE_SELECTOR_DESCRIPTION;
 
 /// `--host`, inherited by every reconcile-review action.
-const HOST_PARAM: ParamSpec = cli_only(
-    "host",
-    ParamType::String,
-    CliArgKind::Flag {
-        long: "host",
-        delimiter: None,
-        aliases: &[],
-        visible_aliases: &[],
-        value_name: Some("HOST"),
-        multiple: false,
-    },
-    TASK_HOST_HELP,
-    Redaction::None,
-);
+const HOST_PARAM: ParamSpec = host_param(TASK_HOST_HELP);
+
+/// `--host` for `retry-handoff`, whose owner selector is `--owner-workspace`.
+const RETRY_HANDOFF_HOST_PARAM: ParamSpec =
+    host_param("Host that `--owner-workspace` names: a host name or `machine_id`");
 
 /// The optional selector of the review verbs, which resolve an id without it.
 const WORKSPACE_PARAM: ParamSpec = mcp_only(
@@ -724,11 +715,12 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[&[
+        RETRY_HANDOFF_HOST_PARAM,
         required(cli_only(
             "owner_workspace",
             ParamType::String,
             flag_named("owner-workspace", "WORKSPACE"),
-            "Explicit owner logical workspace ID or absolute checkout path",
+            "Owner ID/path, host-listed name, or `<machine_id>/<ws_id>`",
             Redaction::None,
         )),
         required(mcp_only(
@@ -801,6 +793,23 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+const fn host_param(help: &'static str) -> ParamSpec {
+    cli_only(
+        "host",
+        ParamType::String,
+        CliArgKind::Flag {
+            long: "host",
+            delimiter: None,
+            aliases: &[],
+            visible_aliases: &[],
+            value_name: Some("HOST"),
+            multiple: false,
+        },
+        help,
+        Redaction::None,
+    )
+}
 
 const fn flag_named(long: &'static str, value_name: &'static str) -> CliArgKind {
     CliArgKind::Flag {

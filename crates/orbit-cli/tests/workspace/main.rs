@@ -24,6 +24,7 @@ mod child_guard;
 mod config_set_root;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod deployment_gc;
+mod doctor_artifact_blob;
 #[cfg(unix)]
 mod doctor_confirm;
 mod doctor_providers_tool_telemetry;
@@ -51,6 +52,7 @@ mod init_interactive_stdin;
 #[cfg(all(target_os = "linux", target_endian = "little"))]
 mod init_linux_sandbox;
 mod init_minted_prefix;
+mod init_non_git_refusal;
 mod init_workspace_seed;
 #[path = "../support/isolated_cli_fixture.rs"]
 mod isolated_cli_fixture;

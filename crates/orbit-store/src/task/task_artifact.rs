@@ -3,7 +3,9 @@ use orbit_types::task::{ArtifactManifestFileV2, TaskArtifact};
 use std::sync::Arc;
 
 use super::TaskV2Store;
-use crate::contract::TaskArtifactUpdateParams;
+use crate::contract::{
+    ArtifactBlobRepairReport, ArtifactBlobRepairRequest, TaskArtifactUpdateParams,
+};
 
 /// Artifact records of a workspace's task store.
 #[derive(Clone)]
@@ -54,6 +56,27 @@ impl TaskArtifactRepository {
     ) -> Result<TaskArtifact, OrbitError> {
         self.store
             .in_boundary(|| self.store.read_manifest_artifact(id, file))
+    }
+
+    /// Authenticate one manifest entry without requiring bytes for an
+    /// operator-acknowledged lost payload. Containment violations, tampered
+    /// files on disk, and unacknowledged missing blobs still fail closed.
+    pub fn verify_manifest_artifact(
+        &self,
+        id: &str,
+        file: &ArtifactManifestFileV2,
+    ) -> Result<(), OrbitError> {
+        self.store
+            .in_boundary(|| self.store.verify_manifest_artifact(id, file))
+    }
+
+    /// Inspect (dry-run) or repair (`confirm = true`) missing artifact payload
+    /// blobs across registered task bundles in this workspace.
+    pub fn repair_artifact_blobs(
+        &self,
+        request: &ArtifactBlobRepairRequest,
+    ) -> Result<ArtifactBlobRepairReport, OrbitError> {
+        self.store.repair_artifact_blobs(request)
     }
 
     pub fn upsert_task_artifacts(

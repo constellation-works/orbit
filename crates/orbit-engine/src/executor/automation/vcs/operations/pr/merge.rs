@@ -1,17 +1,16 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::MergeMessage;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
 
 use crate::context::VcsEnvironment;
+use crate::executor::automation::vcs::operations::SLOW_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::input::{
     optional_string, required_string, valid_expected_remote_sha,
 };
 use crate::executor::automation::vcs::operations::process::{execute, run_vcs_process, succeeded};
-use crate::executor::automation::vcs::operations::{
-    BASE_MODIFIED_REFUSAL, MERGE_CONFLICT_REFUSAL, MERGE_IN_PROGRESS_REFUSAL,
-    MERGE_THROTTLED_REFUSAL, SLOW_TIMEOUT_MS,
-};
 
 /// GitHub's reason for refusing a merge because another merge moved the base
 /// between its mergeability check and the mutation (F2026-10-071). The `sha`
@@ -30,6 +29,190 @@ const MERGE_CONFLICT_REASON: &str = "Pull Request has merge conflicts";
 /// decodes [F2026-11-509]. The forge answered, so the merge may have landed.
 const MERGE_RESPONSE_DECODE_DIAGNOSTIC: &str = "unexpected end of JSON input";
 
+/// Synchronous refusal reasons a reviewed `pr.merge` operation reports as a
+/// typed value instead of failing the operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewedMergeRefusal {
+    /// The SHA-conditioned merge was refused because another merge moved the
+    /// base first.
+    BaseModified,
+    /// GitHub reports a merge already in flight.
+    #[serde(rename = "merge_in_progress")]
+    InProgress,
+    /// GitHub refused the request due to the repository merge throttle.
+    #[serde(rename = "merge_throttled")]
+    Throttled,
+    /// The SHA-conditioned head conflicts with the base.
+    #[serde(rename = "merge_conflict")]
+    Conflict,
+}
+
+impl ReviewedMergeRefusal {
+    /// Wire spelling of this refusal on the private VCS `pr.merge` boundary
+    /// and in merge audit rows.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BaseModified => "base_modified",
+            Self::InProgress => "merge_in_progress",
+            Self::Throttled => "merge_throttled",
+            Self::Conflict => "merge_conflict",
+        }
+    }
+}
+
+/// What a `pr.merge` request the provider answered without failing means.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewedMergeOutcome {
+    /// Accepted. A synchronous reviewed merge names the commit it landed.
+    Accepted { landed_commit: Option<String> },
+    /// Connection establishment failed before any merge request reached the
+    /// forge.
+    NotSent { diagnostic: String },
+    /// The SHA-conditioned merge was refused because another merge moved the
+    /// base first; carries the provider's diagnostic.
+    BaseModified { diagnostic: String },
+    /// GitHub refused the request due to the repository merge throttle.
+    Throttled { diagnostic: String },
+    /// GitHub reports a merge already in flight. Only status reads are allowed.
+    InProgress { diagnostic: String },
+    /// The SHA-conditioned head conflicts with the base. Never authorizes
+    /// another mutation: an opted-in completion caller may read the pull
+    /// request once to confirm the conflict before conflict recovery.
+    Conflict { diagnostic: String },
+    /// A narrowly classified synchronous server failure: never authorizes
+    /// another mutation, only a fresh read by an opted-in completion caller.
+    Ambiguous { diagnostic: String },
+}
+
+impl ReviewedMergeOutcome {
+    /// Construct the refusal variant corresponding to `refusal`.
+    pub fn from_refusal(refusal: ReviewedMergeRefusal, diagnostic: String) -> Self {
+        match refusal {
+            ReviewedMergeRefusal::BaseModified => Self::BaseModified { diagnostic },
+            ReviewedMergeRefusal::InProgress => Self::InProgress { diagnostic },
+            ReviewedMergeRefusal::Throttled => Self::Throttled { diagnostic },
+            ReviewedMergeRefusal::Conflict => Self::Conflict { diagnostic },
+        }
+    }
+
+    /// Parse a `pr.merge` response once at the boundary.
+    pub fn from_response(response: &Value) -> Self {
+        let fields = if response.is_object() {
+            serde_json::from_value::<ReviewedMergeWireFields>(response.clone()).unwrap_or_default()
+        } else {
+            ReviewedMergeWireFields::default()
+        };
+        if let Some(diagnostic) = fields.merge_not_sent {
+            return Self::NotSent { diagnostic };
+        }
+        if let Some(diagnostic) = fields.ambiguous_merge {
+            return Self::Ambiguous { diagnostic };
+        }
+        if let Some(refusal) = fields.refusal {
+            let diagnostic = fields.stderr.unwrap_or_default().trim().to_string();
+            return Self::from_refusal(refusal, diagnostic);
+        }
+        Self::Accepted {
+            landed_commit: fields.landed_commit,
+        }
+    }
+
+    /// The synchronous refusal code when this outcome is one of the four
+    /// refused variants.
+    pub const fn refusal(&self) -> Option<ReviewedMergeRefusal> {
+        match self {
+            Self::BaseModified { .. } => Some(ReviewedMergeRefusal::BaseModified),
+            Self::InProgress { .. } => Some(ReviewedMergeRefusal::InProgress),
+            Self::Throttled { .. } => Some(ReviewedMergeRefusal::Throttled),
+            Self::Conflict { .. } => Some(ReviewedMergeRefusal::Conflict),
+            Self::Accepted { .. } | Self::NotSent { .. } | Self::Ambiguous { .. } => None,
+        }
+    }
+
+    /// Serialize this outcome to its private VCS `pr.merge` JSON wire shape.
+    pub fn to_response(&self) -> Result<Value, OrbitError> {
+        let stderr = match self {
+            Self::BaseModified { diagnostic }
+            | Self::InProgress { diagnostic }
+            | Self::Throttled { diagnostic }
+            | Self::Conflict { diagnostic } => diagnostic.as_str(),
+            Self::Accepted { .. } | Self::NotSent { .. } | Self::Ambiguous { .. } => "",
+        };
+        self.to_wire_response("", stderr)
+    }
+
+    fn to_wire_response(&self, stdout: &str, stderr: &str) -> Result<Value, OrbitError> {
+        let refused = |refusal| ReviewedMergeWireResponse::Refused {
+            merged: false,
+            refusal,
+            stdout,
+            stderr,
+        };
+        let wire = match self {
+            Self::NotSent { diagnostic } => ReviewedMergeWireResponse::NotSent {
+                merge_not_sent: diagnostic.as_str(),
+            },
+            Self::BaseModified { .. } => refused(ReviewedMergeRefusal::BaseModified),
+            Self::InProgress { .. } => refused(ReviewedMergeRefusal::InProgress),
+            Self::Throttled { .. } => refused(ReviewedMergeRefusal::Throttled),
+            Self::Conflict { .. } => refused(ReviewedMergeRefusal::Conflict),
+            Self::Ambiguous { diagnostic } => ReviewedMergeWireResponse::Ambiguous {
+                merged: false,
+                ambiguous_merge: diagnostic.as_str(),
+            },
+            Self::Accepted { landed_commit } => ReviewedMergeWireResponse::Accepted {
+                stdout,
+                stderr,
+                landed_commit: landed_commit.as_deref(),
+            },
+        };
+        serde_json::to_value(wire).map_err(|error| {
+            OrbitError::Execution(format!(
+                "could not serialize reviewed PR merge response: {error}"
+            ))
+        })
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct ReviewedMergeWireFields {
+    #[serde(default, deserialize_with = "optional_field")]
+    merge_not_sent: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    ambiguous_merge: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    refusal: Option<ReviewedMergeRefusal>,
+    #[serde(default, deserialize_with = "optional_field")]
+    stderr: Option<String>,
+    #[serde(default, deserialize_with = "optional_field")]
+    landed_commit: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ReviewedMergeWireResponse<'a> {
+    NotSent {
+        merge_not_sent: &'a str,
+    },
+    Refused {
+        merged: bool,
+        refusal: ReviewedMergeRefusal,
+        stdout: &'a str,
+        stderr: &'a str,
+    },
+    Ambiguous {
+        merged: bool,
+        ambiguous_merge: &'a str,
+    },
+    Accepted {
+        stdout: &'a str,
+        stderr: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        landed_commit: Option<&'a str>,
+    },
+}
+
 /// Which refusals a reviewed merge's caller asks to receive as values.
 struct ReviewedMergeReports {
     base_modified: bool,
@@ -37,6 +220,14 @@ struct ReviewedMergeReports {
     conflict: bool,
     throttled: bool,
     not_sent: bool,
+}
+
+fn optional_field<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
 pub(in crate::executor::automation::vcs::operations) fn pr_merge(
@@ -182,56 +373,18 @@ fn pr_merge_reviewed(
         Some(Path::new(workspace_path)),
         SLOW_TIMEOUT_MS,
     )?;
-    if reports.not_sent && is_unsent_tls_handshake(&result, selector) {
-        return Ok(json!({"merge_not_sent": result.stderr.trim()}));
-    }
-    if reports.base_modified && is_base_modified_refusal(&result) {
-        return Ok(json!({
-            "merged": false,
-            "refusal": BASE_MODIFIED_REFUSAL,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }));
-    }
-    if result.exit_code.is_some() && is_exact_merge_refusal(&result, "Merge already in progress") {
-        return Ok(json!({
-            "merged": false,
-            "refusal": MERGE_IN_PROGRESS_REFUSAL,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }));
-    }
-    if reports.throttled
-        && result.exit_code.is_some()
-        && is_merge_refusal_with_status(&result, MERGE_THROTTLED_REASON, 429)
-    {
-        return Ok(json!({
-            "merged": false,
-            "refusal": MERGE_THROTTLED_REFUSAL,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }));
-    }
-    if reports.conflict
-        && result.exit_code.is_some()
-        && is_exact_merge_refusal(&result, MERGE_CONFLICT_REASON)
-    {
-        return Ok(json!({
-            "merged": false,
-            "refusal": MERGE_CONFLICT_REFUSAL,
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-        }));
+    if let Some(outcome) = classify_reviewed_merge_failure(&result, selector, &reports) {
+        return outcome.to_wire_response(&result.stdout, &result.stderr);
     }
     let ambiguous = reports.ambiguous
         && (is_ambiguous_merge_server_failure(&result)
             || is_ambiguous_merge_decode_failure(&result));
     let result = match succeeded(result, "reviewed PR merge") {
         Err(error) if ambiguous => {
-            return Ok(json!({
-                "merged": false,
-                "ambiguous_merge": error.to_string(),
-            }));
+            let outcome = ReviewedMergeOutcome::Ambiguous {
+                diagnostic: error.to_string(),
+            };
+            return outcome.to_wire_response("", "");
         }
         result => result?,
     };
@@ -246,11 +399,45 @@ fn pr_merge_reviewed(
         ));
     }
     let landed_commit = required_string(&response, "sha")?;
-    Ok(json!({
-        "stdout": result.stdout,
-        "stderr": result.stderr,
-        "landed_commit": landed_commit,
-    }))
+    let outcome = ReviewedMergeOutcome::Accepted {
+        landed_commit: Some(landed_commit.to_string()),
+    };
+    outcome.to_wire_response(&result.stdout, &result.stderr)
+}
+
+fn classify_reviewed_merge_failure(
+    result: &orbit_exec::ExecutionResult,
+    selector: &str,
+    reports: &ReviewedMergeReports,
+) -> Option<ReviewedMergeOutcome> {
+    if reports.not_sent && is_unsent_tls_handshake(result, selector) {
+        return Some(ReviewedMergeOutcome::NotSent {
+            diagnostic: result.stderr.trim().to_string(),
+        });
+    }
+    let refusal = if reports.base_modified && is_base_modified_refusal(result) {
+        Some(ReviewedMergeRefusal::BaseModified)
+    } else if result.exit_code.is_some()
+        && is_exact_merge_refusal(result, "Merge already in progress")
+    {
+        Some(ReviewedMergeRefusal::InProgress)
+    } else if reports.throttled
+        && result.exit_code.is_some()
+        && is_merge_refusal_with_status(result, MERGE_THROTTLED_REASON, 429)
+    {
+        Some(ReviewedMergeRefusal::Throttled)
+    } else if reports.conflict
+        && result.exit_code.is_some()
+        && is_exact_merge_refusal(result, MERGE_CONFLICT_REASON)
+    {
+        Some(ReviewedMergeRefusal::Conflict)
+    } else {
+        None
+    }?;
+    Some(ReviewedMergeOutcome::from_refusal(
+        refusal,
+        result.stderr.trim().to_string(),
+    ))
 }
 
 /// Accept only the complete Go HTTP diagnostic for this PUT, with no response

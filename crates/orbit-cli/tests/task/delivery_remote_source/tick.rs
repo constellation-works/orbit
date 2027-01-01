@@ -1,9 +1,10 @@
 //! Record real subprocesses at the clock boundary, in an isolated fixture.
 
 use orbit_types::workflow::automation::{
-    CoverageBatch, CoverageClass, DeliveryAssociation, SourceRevision,
+    CoverageBatch, CoverageClass, Delivery, DeliveryAssociation, DeliveryExclusion,
+    ExcludedDelivery, SourceRevision,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 
@@ -372,6 +373,119 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
 }
 
 #[cfg(unix)]
+fn excluded_deliveries_behind_unresolved_commit_do_not_starve_next_delivery() {
+    let fixture = Fixture::new();
+    let runtime = baselined_remote_consumer(&fixture);
+    let commits = land(&fixture, 52);
+    let publisher = fixture._temp.path().join("publisher");
+    let revision = |sha: &str| SourceRevision {
+        commit: sha.to_string(),
+        tree: git_at(
+            &publisher,
+            &fixture.home,
+            &["rev-parse", &format!("{sha}^{{tree}}")],
+        ),
+    };
+    let landed_at = Utc::now();
+    let key = |number: u64| format!("pr:{REPOSITORY}:{BRANCH}:{number}");
+    // Commit 0 stays unresolved with its (empty) provider lookup recorded, so
+    // the excluded prefix behind it cannot retire. Commits 1..=50 are the
+    // retained certificate-excluded deliveries; commit 51 is unexcluded.
+    let mut associations = BTreeMap::new();
+    associations.insert(commits[0].clone(), None);
+    let mut excluded = vec![];
+    for (index, sha) in commits[1..51].iter().enumerate() {
+        let number = 101 + index as u64;
+        let after = revision(sha);
+        let association = DeliveryAssociation {
+            key: key(number),
+            anchor: sha.clone(),
+            reference: format!("https://github.com/{REPOSITORY}/pull/{number}"),
+            landed_at,
+            head: None,
+        };
+        associations.insert(sha.clone(), Some(association.clone()));
+        excluded.push(ExcludedDelivery {
+            delivery: Delivery {
+                key: association.key.clone(),
+                repository: REPOSITORY.into(),
+                branch: BRANCH.into(),
+                before: revision(&commits[index]),
+                after: after.clone(),
+                commits: vec![sha.clone()],
+                task_ids: vec![],
+                unattributed: None,
+                evidence_reference: association.reference.clone(),
+                evidence_digest: format!("fixture-evidence-{number}"),
+                landed_at,
+            },
+            exclusion: DeliveryExclusion {
+                attempt_id: format!("certificate-{number}"),
+                assurance: "reviewed".into(),
+                task_meaning_digest: format!("meaning-{number}"),
+                final_candidate_tree: after.tree.clone(),
+            },
+            decided_at: landed_at,
+        });
+    }
+    let store = runtime.stored().sqlite_store().unwrap();
+    let consumer =
+        orbit_core::app::automation::consumer_key(runtime.stored(), "auto-task", CONSUMER).unwrap();
+    let mut state = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
+    state.observed = revision(&commits[50]);
+    state.pending_commits = commits[..51].to_vec();
+    state.unresolved = [(commits[0].clone(), "landing_span_pending".into())].into();
+    state.associations = associations;
+    state.excluded = excluded;
+    let raw = serde_json::to_string(&state).unwrap();
+    store
+        .with_transaction(|tx| {
+            tx.connection()
+                .execute(
+                    "UPDATE automation_consumers SET state_json=?1 WHERE consumer=?2",
+                    [raw.as_str(), consumer.as_str()],
+                )
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
+            Ok(())
+        })
+        .unwrap();
+
+    install_pull(&fixture, &commits[51], 151);
+    let diagnostic = with_pull_lookup(&fixture, || evaluate_consumer(&runtime))
+        .expect("observe the delivery after the excluded prefix");
+    let state = diagnostic.state.expect("state after observation");
+    assert_eq!(
+        state.excluded.len(),
+        50,
+        "exclusions behind the unresolved commit are retained: {state:#?}"
+    );
+    assert!(
+        state.unresolved.contains_key(&commits[0]),
+        "the blocking commit stays unresolved: {state:#?}"
+    );
+    let batch = state
+        .active
+        .as_ref()
+        .expect("the unexcluded delivery minted a batch");
+    assert_eq!(
+        batch
+            .batch
+            .deliveries
+            .iter()
+            .map(|d| d.key.clone())
+            .collect::<Vec<_>>(),
+        vec![key(151)],
+        "the delivery after 50 excluded landings is emitted, not starved"
+    );
+    assert_eq!(batch.batch.exclusions.len(), 50);
+    assert!(batch.batch.commits.contains(&commits[51]));
+}
+
+#[cfg(unix)]
 #[test]
 fn clock_source_contracts() {
     if !in_isolated_child("delivery_remote_source::tick::clock_source_contracts") {
@@ -389,6 +503,10 @@ fn clock_source_contracts() {
         (
             "clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched",
             clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched as fn(),
+        ),
+        (
+            "excluded_deliveries_behind_unresolved_commit_do_not_starve_next_delivery",
+            excluded_deliveries_behind_unresolved_commit_do_not_starve_next_delivery as fn(),
         ),
     ] {
         tracing::info!(case = name, "Recovery contract row");

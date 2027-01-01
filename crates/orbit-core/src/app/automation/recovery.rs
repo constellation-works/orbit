@@ -87,9 +87,15 @@ pub(crate) fn recover_auto_task(
         let (mut page, record) = source
             .replay_history(&trigger.branch, &state, receipts)
             .map_err(automation_error_to_orbit)?;
-        // Replayed deliveries are attributed exactly as observed ones are.
+        // Replayed deliveries are attributed and risk-classified exactly as
+        // observed ones are.
         super::provider::attribute(runtime.stored(), &mut page.deliveries)
             .map_err(automation_error_to_orbit)?;
+        if trigger.classifies_security_risk() {
+            source
+                .populate_delivery_paths(&mut page)
+                .map_err(automation_error_to_orbit)?;
+        }
         Some(recovery::HistoryReplayInput { page, record })
     } else {
         None

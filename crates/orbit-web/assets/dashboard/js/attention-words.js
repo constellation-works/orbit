@@ -150,23 +150,32 @@ function signInChecks(detail) {
     : [];
 }
 
-/// Counts blocking health checks for a doctor `host_unhealthy` item, using
-/// `detail.work_stopping_checks` when present (so work-stopping warnings such
-/// as `pull-protocol` and `pull-settlements` count) and falling back to
-/// `status === "error"` checks for legacy hosts without that field.
-export function blockingHealthChecks(detail, { excludeSignIn = false } = {}) {
+function workStoppingInfo(detail, excludeSignIn = false) {
   const checks = Array.isArray(detail?.checks) ? detail.checks : [];
   const signIns = new Set(signInChecks(detail));
   const isSignIn = (name) => (signIns.size
     ? signIns.has(name)
     : name === "github-auth" || String(name || "").startsWith("provider-auth:"));
+  const names = [...new Set(detail.work_stopping_checks
+    .filter((name) => typeof name === "string" && name && (!excludeSignIn || !isSignIn(name))))].sort();
+  const statusByName = new Map(checks.filter((check) => check?.check).map((check) => [check.check, check.status]));
+  const allErrors = names.length > 0 && names.every((name) => statusByName.get(name) === "error");
+  return { names, allErrors };
+}
+
+/// Counts blocking health checks for a doctor `host_unhealthy` item, using
+/// `detail.work_stopping_checks` when present (so work-stopping warnings such
+/// as `pull-protocol` and `pull-settlements` count) and falling back to
+/// `status === "error"` checks for legacy hosts without that field.
+export function blockingHealthChecks(detail, { excludeSignIn = false } = {}) {
   if (Array.isArray(detail?.work_stopping_checks)) {
-    const names = [...new Set(detail.work_stopping_checks
-      .filter((name) => typeof name === "string" && name && (!excludeSignIn || !isSignIn(name))))];
-    const statusByName = new Map(checks.filter((check) => check?.check).map((check) => [check.check, check.status]));
-    const allErrors = names.length > 0 && names.every((name) => statusByName.get(name) === "error");
+    const { names, allErrors } = workStoppingInfo(detail, excludeSignIn);
     return { count: names.length, allErrors };
   }
+  const signIns = new Set(signInChecks(detail));
+  const isSignIn = (name) => (signIns.size
+    ? signIns.has(name)
+    : name === "github-auth" || String(name || "").startsWith("provider-auth:"));
   const failing = failingChecks(detail)
     .filter((check) => !excludeSignIn || !isSignIn(check.check));
   return { count: failing.length, allErrors: failing.length > 0 };
@@ -196,19 +205,35 @@ function healthSentence(_item, detail, hosts) {
 }
 
 /// What an item is about, as a key. Items with the same key are one line: those
-/// that name the same task, and the same failing checks of a host, on however
+/// that name the same task, and the same blocking checks of a host, on however
 /// many hosts and through whichever workspaces they were read. Doctor items
-/// needing a sign-in stay separate from those that do not.
+/// needing a sign-in stay separate from those that do not, and doctor items that
+/// do not need a sign-in stay separate when only one of them needs credential
+/// configuration, because their lines differ by that clause.
 export function attentionSubjectKey(item) {
   const workspace = item.workspace?.id || "";
   if (item.refs?.task_id) return `task:${workspace}:${item.refs.task_id}`;
   if (item.kind === "host_unhealthy") {
     const doctor = !item.detail?.cause || item.detail.cause === "doctor";
     const signIn = doctor && item.detail?.sign_in_needed === true;
+    const credentialConfig = doctor && !signIn && item.detail?.credential_config_needed === true;
+    const credentialSuffix = credentialConfig ? ":credential-config" : "";
+    if (doctor && Array.isArray(item.detail?.work_stopping_checks)) {
+      const checks = Array.isArray(item.detail.checks) ? item.detail.checks : [];
+      const blocking = workStoppingInfo(item.detail);
+      if (blocking.names.length) {
+        return `health:${signIn}:${blocking.allErrors ? "true" : "blocking"}:${blocking.names.join(",")}${credentialSuffix}`;
+      }
+      if (checks.length) {
+        return `health:${signIn}:false:${checks.map((check) => check?.check).sort().join(",")}${credentialSuffix}`;
+      }
+      if (signIn) return "health:true";
+      return `item:${item.id}`;
+    }
     const failing = failingChecks(item.detail);
     const checks = failing.length ? failing : Array.isArray(item.detail?.checks) ? item.detail.checks : [];
     if (checks.length) {
-      return `health:${signIn}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}`;
+      return `health:${signIn}:${failing.length > 0}:${checks.map((check) => check?.check).sort().join(",")}${credentialSuffix}`;
     }
     if (signIn) return "health:true";
   }

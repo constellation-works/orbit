@@ -4,7 +4,7 @@ use std::ops::Deref;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
-use super::error::redact_json_with;
+use super::error::{redact_json_with, redact_json_with_response_keys};
 use crate::env_vars;
 
 const REDACTED_ENV_VALUE: &str = "[REDACTED_ENV]";
@@ -291,6 +291,13 @@ fn proper_prefix_table(pat: &[u8]) -> Vec<usize> {
 /// arrays there, are replaced wholesale whether or not they are registered.
 pub fn redact_sensitive_env_json(value: Value) -> Value {
     redact_json_with(value, redact_sensitive_env_text)
+}
+
+/// [`redact_sensitive_env_json`] for a tool response returned to its caller.
+/// Keeps the holder's own `claim_token`, which the claim it names is checked
+/// against on later calls; audit rows and logs still mask it.
+pub fn redact_sensitive_env_response_json(value: Value) -> Value {
+    redact_json_with_response_keys(value, redact_sensitive_env_text)
 }
 
 fn collect_sensitive_env_values(env: &crate::Env) -> Vec<String> {

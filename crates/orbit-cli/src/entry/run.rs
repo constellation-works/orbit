@@ -144,7 +144,7 @@ fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     output::common::pipe::install_handler();
 
     let ParsedCli {
-        cli,
+        mut cli,
         command_path,
         requested_format,
         legacy_json,
@@ -159,6 +159,11 @@ fn init_invocation(env: orbit_common::Env) -> InitializedInvocation {
     // renderer that consumes it. Nothing downstream re-derives these answers.
     let sink =
         OutputSink::from_process(&env, requested_format, legacy_json).with_plain_header(header);
+    if matches!(sink.mode(), OutputMode::Json | OutputMode::Ndjson)
+        && let command::Commands::Doctor(doctor) = &mut cli.command
+    {
+        doctor.all = true;
+    }
     sink.apply_color_policy();
     let mut forward_warning = ForwardWarning::new(sink.mode());
     if let Some(warning) = &old_name_warning {
@@ -698,6 +703,46 @@ fn runtime_free_audit_root(
         .map(|roots| roots.global_root)
 }
 
+/// Validate any explicit `--root` / `ORBIT_ROOT` override before a command
+/// that deferred generation pinning reads or writes under the root.
+pub(crate) fn validate_explicit_root_for_command(
+    env: &orbit_common::Env,
+    resolved: &Resolved,
+    root_override: Option<&std::path::Path>,
+) -> Result<(), orbit_common::OrbitError> {
+    let Some(source) = explicit_root_source(root_override, env) else {
+        return Ok(());
+    };
+    let root = resolved.process_generation_root()?;
+    root_check::validate_explicit_root(root, source)
+}
+
+/// Pin the executable generation for `resolved.process_generation_root()`,
+/// validating any explicit root override and honoring a confined plugin
+/// backend's read-only host boundary.
+pub(crate) fn pin_command_generation(
+    env: &orbit_common::Env,
+    resolved: &Resolved,
+    root_override: Option<&std::path::Path>,
+    read_only: bool,
+    participant_role: orbit_common::fs::generation::ParticipantRole,
+    handover_capability: Option<&str>,
+) -> Result<orbit_common::fs::generation::GenerationGuard, orbit_common::OrbitError> {
+    let root = resolved.process_generation_root()?;
+    let root_source = explicit_root_source(root_override, env);
+    let root_existed = root.exists();
+    if let Some(source) = root_source {
+        root_check::validate_explicit_root(root, source)?;
+    }
+    let read_only =
+        read_only || below_confined_plugin_backend(env, resolved.generation_root().ok());
+    pin_executable_generation_as(env, root, read_only, participant_role, handover_capability)
+        .map_err(|error| match root_source {
+            Some(source) if !root_existed => root_check::missing_root_error(root, source, &error),
+            _ => error,
+        })
+}
+
 fn pin_generation(
     operation: &CommandOperation,
     resolved: &Resolved,
@@ -723,14 +768,6 @@ fn pin_generation(
                 orbit_common::observability::logging::exit(1);
             }
         };
-        let root_source = explicit_root_source(root_override, env);
-        let root_existed = root.exists();
-        if let Some(source) = root_source
-            && let Err(error) = root_check::validate_explicit_root(root, source)
-        {
-            print_error(&error, sink, operation.json_error_preference);
-            orbit_common::observability::logging::exit(1);
-        }
         // A confined plugin backend's child joins as a reader whatever it
         // runs: the host that spawned the backend owns the root and runs the
         // child's writes. Where joining would need a write, it is refused.
@@ -742,11 +779,11 @@ fn pin_generation(
                     | RuntimeNeed::Inspection
                     | RuntimeNeed::PluginReadOnly
                     | RuntimeNeed::HostReadOnly
-            )
-            || below_confined_plugin_backend(env, resolved.generation_root().ok());
-        match pin_executable_generation_as(
+            );
+        match pin_command_generation(
             env,
-            root,
+            resolved,
+            root_override,
             read_only,
             participant_role,
             handover_capability,
@@ -777,12 +814,6 @@ fn pin_generation(
                 {
                     orbit_common::observability::logging::exit(1);
                 }
-                let error = match root_source {
-                    Some(source) if !root_existed => {
-                        root_check::missing_root_error(root, source, &error)
-                    }
-                    _ => error,
-                };
                 print_error(&error, sink, operation.json_error_preference);
                 orbit_common::observability::logging::exit(1);
             }

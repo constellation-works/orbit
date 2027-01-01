@@ -4,7 +4,7 @@ Review waits: `review_waiting`, `review_delivery_stalled` and `merge_settlement_
 
 ## Review waits
 
-`review_waiting` also lists a `review` task, checked in order: a newest delivery run ended `held` on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields an item even without a settled review certificate.
+`review_waiting` also lists a `review` task, checked in order: a newest delivery run ended `held` on a `delivery_*` refusal, unless history after that run finished records that its candidate was discarded, that the task was requeued, or that a claim was handed off (that local refusal is then ignored), else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields an item even without a settled review certificate.
 
 A live newest delivery run (`pending`/`running`/`retrying`) suppresses `delivery_hold`/`completion_hold` checks (`current_review_hold` returns no hold) but not a separately checked unmet-criteria hold. A `review` task with no hold and no settled certificate awaiting approval/reset yields no `review_waiting` item.
 
@@ -22,7 +22,9 @@ For `delivery_task_held`, check `reason`; release only when due. Unclaimed tasks
 
 If the read failed, restore access. With no hold, inspect the run; an authorized single-task PR or handoff retries on the next eligible pass (fresh checks, reservation guard). Never resume the held run.
 
-A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
+A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, a delivery hold that still stands precedes a completion hold, which precedes an unmet-criteria hold.
+
+A local `delivery_*` refusal does not stand when history after that run finished records a candidate discard (`candidate_discarded`), a requeue (`operator_requeued`) or a claim hand-off (`claim_handed_off`). A run held after those events still reports its own delivery hold. A live newest delivery run still yields no hold, and an unreadable delivery run is still an error.
 
 For a `completion_hold` on a pull request with an open `handed_off` claim, `next` asks the operator to review and merge it on GitHub and `also` shows the task. A non-PR/local candidate names `recover_claim` after landing.
 
@@ -42,12 +44,14 @@ Completion and unmet-criteria holds are low severity; a delivery hold is medium.
 
 - An owner landing stop or recorded base-suspect/base-red hold, at once — except a standing completion hold suppresses an owner landing stop while the handoff lacks operator approval and has no unresolved merge intent.
 - A conflicting PR or failed required check, 30 minutes after the later of head-ref update and last completed check on that head.
-- An open, non-draft PR whose newest delivery run ended `cancelled` or `interrupted` without a review of that head, an active review/reconciliation run or attempt, or a task, completion or unmet-criteria hold, 30 minutes after that run finished (`detail.blocker` `delivery_cancelled`, `detail.run_id`/`refs.run_id`, `detail.run_state`).
+- An open PR not reported as a draft whose newest delivery run ended `cancelled` or `interrupted` without a review of that head, an active review/reconciliation run or attempt, or a task, completion or unmet-criteria hold, 30 minutes after that run finished (`detail.blocker` `delivery_cancelled`, `detail.run_id`/`refs.run_id`, `detail.run_state`).
 
 
 Severity starts medium, rising on age thresholds. The item names PR, head, and blocker; its action re-dispatches stopped landing (green base) or repairs the PR. The same state feeds the board pill/banner.
 
-For `delivery_cancelled`, which awaits `operator`, the action instead inspects the PR to review and merge it by hand: no Orbit resume step fits a cancelled delivery before review, and `resume_delivery` starts an unnecessary source repair. It clears when a delivery, review or repair starts, the head receives a review, the PR closes/merges, or the task leaves `review`.
+For `delivery_cancelled`, which awaits `operator`, the action instead inspects the PR to review it by hand: no Orbit resume step fits a cancelled delivery before review, and `resume_delivery` starts an unnecessary source repair.
+
+`next` advises merging only when required checks are green (none pending or unreported), GitHub reports the PR mergeable and confirms it is not a draft; otherwise it says not to merge yet and `detail.merge_blockers` lists what is missing. It clears when a delivery, review or repair starts, the head receives a review, the PR closes/merges, or the task leaves `review`.
 
 `merge_settlement_refused` lists a `review` task whose delivery PR has merged but the external-merge sweep refused to settle. Within an episode, consecutive same-reason/same-head refusals dedupe; an intervening different refusal re-arms a seen one (A → B → A: three entries; an immediate repeated A: none).
 

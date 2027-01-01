@@ -2568,7 +2568,7 @@ fn a_failed_leaf_names_its_cause_in_owner_history() {
 /// crew stays usable for unrelated work and mandatory before-landing review.
 fn cancelling_a_launched_claimed_leaf_returns_its_task_to_backlog_with_the_reason() {
     let pair = Pair::with_owner_config(
-        "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"sol\"\n",
+        "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"sol\"]\n",
         &[Some("sol"), Some("sol")],
     );
     let drain = pair.run_drain();

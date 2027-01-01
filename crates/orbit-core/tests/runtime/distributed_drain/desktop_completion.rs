@@ -746,7 +746,7 @@ fn owner_config(commands: &[&str], review_crew: &str, crews: &[&str]) -> String 
     owner_config_full(
         commands,
         crews,
-        &format!("[operation]\nreview_crew = \"{review_crew}\"\n"),
+        &format!("[workflow.purpose_crews]\nreview = [\"{review_crew}\"]\n"),
         None,
     )
 }

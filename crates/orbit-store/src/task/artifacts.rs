@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::claim::{coverage_witness, reject_reserved_artifact, review_report_history};
+use crate::driver::file::task_bundle::acknowledged_loss_error;
 use crate::driver::file::task_bundle::artifact_blob;
 use crate::driver::file::task_bundle::artifact_blob::BlobReadError;
 use crate::repository::task_bundle::StatusWrite;
@@ -38,6 +39,9 @@ impl TaskV2Store {
             let Some(content) =
                 artifact_blob::read_contained_artifact_blob(&artifacts_root, &file.blob)?
             else {
+                if let Some(loss) = &file.payload_loss {
+                    return Err(acknowledged_loss_error(id, &file, loss));
+                }
                 return Err(OrbitError::Io(format!(
                     "artifact blob '{}' is missing",
                     artifacts_root.join(&file.blob).display()
@@ -143,6 +147,21 @@ impl TaskV2Store {
         })
     }
 
+    /// Authenticate one manifest entry without returning its bytes, allowing
+    /// operator-acknowledged lost entries whose blob is absent while still
+    /// refusing containment violations, tampered blobs, and unacknowledged loss.
+    pub(crate) fn verify_manifest_artifact(
+        &self,
+        id: &str,
+        file: &ArtifactManifestFileV2,
+    ) -> Result<(), OrbitError> {
+        orbit_types::task::validate_orb_task_id(id)?;
+        file.validate()
+            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        self.ensure_recovered()?;
+        self.bundle_store.verify_manifest_blob(id, file)
+    }
+
     pub(crate) fn upsert_task_artifacts(
         &self,
         id: &str,
@@ -241,6 +260,7 @@ impl TaskV2Store {
                         size_bytes: artifact.content.len() as u64,
                         created_by: fields.actor.clone(),
                         created_at: now,
+                        payload_loss: None,
                     },
                 );
             }
@@ -357,6 +377,7 @@ pub(super) fn prepare_initial_artifacts(
             size_bytes: artifact.content.len() as u64,
             created_by,
             created_at: now,
+            payload_loss: None,
         });
         blobs.push((blob, artifact.content));
     }

@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::generation::GenerationGuard;
 use orbit_common::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
 use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs, StdioExit};
-use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
+use orbit_types::tool::{McpRole, McpToolsetSelection};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -257,9 +257,10 @@ impl ServeArgs {
 /// the named toolsets (`--toolset`, else `machine.mcp.toolsets`). A managed
 /// run uses its dispatch stamp instead of host configuration.
 ///
-/// An unreadable host config or stamp falls back without it, with a warning,
-/// rather than refusing to serve: a role or toolset trims context, it grants
-/// nothing. A malformed flag or config value is refused.
+/// Host configuration load errors (including retired toolsets such as
+/// `agent-invoke`) fail closed instead of dropping `machine.mcp.role` and
+/// widening to the default toolset surface. An invalid managed-run stamp is
+/// ignored with a warning because it adds no role override.
 pub(super) fn resolve_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
@@ -287,21 +288,6 @@ pub(super) fn resolve_mcp_toolsets(
     }
 }
 
-/// Warn once per retired `--toolset` entry, which [`McpToolsetSelection`]
-/// ignores so existing launch scripts keep serving the live surface.
-fn warn_retired_flagged_toolsets(names: &[&str]) {
-    for name in names {
-        if McpToolset::is_retired_toolset_name(name) {
-            tracing::warn!(
-                target: "orbit.mcp",
-                value = name.trim(),
-                note = McpToolset::RETIRED_AGENT_INVOKE_NOTE,
-                "--toolset entry 'agent-invoke' was removed and is ignored; remove it from the invocation",
-            );
-        }
-    }
-}
-
 fn configured_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
@@ -319,22 +305,13 @@ fn configured_mcp_toolsets(
     let config = if ignore_config || (flagged_role.is_some() && flagged_toolsets.is_some()) {
         None
     } else {
-        match orbit_config::ResolvedConfig::load(
-            env,
-            &orbit_config::ConfigRoots::global_only(global_root),
-        ) {
-            Ok(config) => Some(config.snapshot),
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.mcp",
-                    %error,
-                    "could not read {} or {}; serving without them",
-                    orbit_mcp::MCP_ROLE_CONFIG_KEY,
-                    orbit_mcp::MCP_TOOLSETS_CONFIG_KEY
-                );
-                None
-            }
-        }
+        Some(
+            orbit_config::ResolvedConfig::load(
+                env,
+                &orbit_config::ConfigRoots::global_only(global_root),
+            )?
+            .snapshot,
+        )
     };
     let role = match flagged_role {
         Some(role) => Some(role),
@@ -345,11 +322,9 @@ fn configured_mcp_toolsets(
         McpToolsetSelection::for_role,
     );
     match flagged_toolsets {
-        Some(names) => {
-            warn_retired_flagged_toolsets(&names);
-            base.with_names(names)
-                .map_err(|error| OrbitError::InvalidInput(format!("--toolset: {error}")))
-        }
+        Some(names) => base
+            .with_names(names)
+            .map_err(|error| OrbitError::InvalidInput(format!("--toolset: {error}"))),
         None => base
             .with_names(
                 config

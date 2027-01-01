@@ -48,7 +48,10 @@ impl TaskV2Store {
             #[cfg(feature = "test-support")]
             task_write_hold_hook::after_boundary_acquired();
             self.coordination.refuse_unscoped_claim_write(id)?;
-            self.bundle_store.with_bundle_write_lock(id, op)
+            self.bundle_store.with_bundle_write_lock(id, || {
+                self.recover_pending_repair_journal(id)?;
+                op()
+            })
         })
     }
 
@@ -65,7 +68,10 @@ impl TaskV2Store {
         // Same boundary-then-bundle order as `with_task_lock` (ORB-12528).
         self.in_boundary(|| {
             let claimed = self.coordination.protecting_claim_for_task(id)?.is_some();
-            self.bundle_store.with_bundle_write_lock(id, || op(claimed))
+            self.bundle_store.with_bundle_write_lock(id, || {
+                self.recover_pending_repair_journal(id)?;
+                op(claimed)
+            })
         })
     }
 
@@ -84,7 +90,10 @@ impl TaskV2Store {
         // Same boundary-then-bundle order as `with_task_lock` (ORB-12528).
         self.in_boundary(|| {
             let claimed = self.coordination.protecting_handed_off_claim_for_task(id)?;
-            self.bundle_store.with_bundle_write_lock(id, || op(claimed))
+            self.bundle_store.with_bundle_write_lock(id, || {
+                self.recover_pending_repair_journal(id)?;
+                op(claimed)
+            })
         })
     }
 

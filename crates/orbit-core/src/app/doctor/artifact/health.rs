@@ -53,15 +53,16 @@
 //! faulty user-authored file is never touched.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_common::security::release::sha256_hex;
 use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::diagnostic as artifact_diagnostic;
-use crate::app::auto_task::auto_tasks_dir;
 use crate::app::auto_task::{
-    DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
+    DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, auto_tasks_dir, cursor_state_path,
+    render_default_auto_task,
 };
 use crate::app::routine::DEFAULT_ROUTINE_FILES;
 use crate::app::routine::is_orbit_written_routine;
@@ -73,6 +74,8 @@ use crate::app::skill::{
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
+#[cfg(feature = "test-support")]
+use crate::unit::managed_asset::after_auto_task_manifest_read;
 use crate::unit::managed_asset::write_managed_asset_manifest;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
@@ -399,10 +402,66 @@ pub fn inspect_definition_artifacts(rt: &Host) -> Result<Vec<ArtifactHealth>, Or
 /// Returns the number of artifacts removed from the active catalog.
 pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError> {
     let mut removed = 0usize;
-    for catalog in managed_catalogs(rt) {
-        removed += retire_catalog(&catalog)?;
+    for mut catalog in managed_catalogs(rt) {
+        if catalog.kind == ArtifactKind::AutoTask {
+            // Hold the shared catalog's owning cursor sidecar across the
+            // manifest read, definition retirement and manifest persistence so
+            // overlapping deletes, restores and syncs cannot lose an opt-out
+            // or provenance update (matches `workspace sync` and CRUD).
+            //
+            // When neither the local nor the shared catalog has a managed
+            // manifest, retirement is a no-op for both, so do not require the
+            // sidecar: an unavailable or contended cursor must not abort
+            // retirement of the catalogs that follow. This presence check
+            // only decides whether the lock is needed; whenever a manifest
+            // is present, `retire_catalog` re-reads it under the lock and
+            // that locked read stays authoritative.
+            let mut catalog_dirs = vec![catalog.dir.clone()];
+            if rt.local_root() != rt.shared_root() {
+                let shared_dir = auto_tasks_dir(&rt.shared_root());
+                if shared_dir != catalog.dir {
+                    catalog_dirs.push(shared_dir);
+                }
+            }
+            if catalog_dirs
+                .iter()
+                .any(|dir| managed_manifest_present(&catalog, dir))
+            {
+                let state_path = cursor_state_path(&rt.shared_root().join("state"));
+                removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
+                    let mut count = retire_catalog(&catalog)?;
+                    if rt.local_root() != rt.shared_root() {
+                        let shared_dir = auto_tasks_dir(&rt.shared_root());
+                        if shared_dir != catalog.dir {
+                            catalog.dir = shared_dir;
+                            count += retire_catalog(&catalog)?;
+                        }
+                    }
+                    Ok::<_, OrbitError>(count)
+                })?;
+            }
+        } else {
+            removed += retire_catalog(&catalog)?;
+        }
     }
     Ok(removed)
+}
+
+/// Whether the catalog directory holds a managed manifest.
+///
+/// A manifest that fails to load counts as present, so the locked
+/// retirement pass surfaces the load error instead of silently skipping a
+/// catalog whose provenance cannot be read.
+fn managed_manifest_present(catalog: &ManagedCatalog, dir: &Path) -> bool {
+    match load_managed_asset_manifest(
+        &dir.join(MANAGED_ASSET_MANIFEST_FILE),
+        catalog.kind.asset_kind(),
+        catalog.kind.layout(),
+    ) {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
 /// Command that refreshes the catalog containing this artifact kind.
@@ -513,7 +572,8 @@ fn managed_catalogs(runtime: &Base) -> Vec<ManagedCatalog> {
         // Routines are loaded and reconciled from the shared catalog. A linked
         // worktree's `local_dir` is its own `.orbit` and must not hide a fault
         // in the catalog the loader and sweep read. Auto-task writes stay
-        // local; inspection also diagnoses the shared fallback catalog below.
+        // local; inspection and deprecated-artifact retirement also cover the
+        // shared fallback catalog in linked worktrees.
         ManagedCatalog::names_only(
             ArtifactKind::Routine,
             runtime.shared_root().join("routines"),
@@ -566,6 +626,10 @@ fn retire_catalog(catalog: &ManagedCatalog) -> Result<usize, OrbitError> {
     else {
         return Ok(0);
     };
+    #[cfg(feature = "test-support")]
+    if kind == ArtifactKind::AutoTask {
+        after_auto_task_manifest_read();
+    }
 
     let mut retired = 0usize;
     let mut settled = Vec::new();

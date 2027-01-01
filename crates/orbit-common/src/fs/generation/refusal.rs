@@ -1,10 +1,11 @@
 //! Refusal errors and the remedies they name.
 
+use std::path::Path;
 use std::time::Duration;
 
 use super::QUIESCE_TIMEOUT_ENV;
 use super::handoff::HandoverCandidate;
-use super::registry::{ParticipantRecord, ParticipantRole, PendingSwitch};
+use super::registry::{ParticipantRecord, ParticipantRole, PendingSwitch, pending_switch};
 use super::update::{Standing, standing};
 use crate::{OrbitError, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind};
 
@@ -47,11 +48,8 @@ pub(crate) fn upgrade_admission_refusal(
     refused(kind, detail, QUIESCE)
 }
 
-pub(super) fn upgrade_admission_unwritable(
-    kind: UpgradeAdmissionRefusalKind,
-    detail: impl std::fmt::Display,
-) -> OrbitError {
-    refused(kind, detail, UNWRITABLE)
+pub(super) fn upgrade_admission_unwritable(detail: impl std::fmt::Display) -> OrbitError {
+    refused(UpgradeAdmissionRefusalKind::Other, detail, UNWRITABLE)
 }
 
 /// A command inside a managed activity met an upgrade it may not wait for.
@@ -92,6 +90,23 @@ pub(super) fn switch_pending(switch: &PendingSwitch) -> String {
     )
 }
 
+/// Refuse while a live waiter holds a pending generation switch.
+///
+/// The message names that waiter's pid and the identity it is migrating to.
+/// `Ok` when no live claim is visible, including when the record cannot be read.
+pub(super) fn refuse_pending_switch(root: &Path) -> Result<(), OrbitError> {
+    match pending_switch(root) {
+        Some(switch) => Err(upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::SwitchPending,
+            format!(
+                "{SWITCH_PENDING} (pid {} is waiting to migrate to {})",
+                switch.pid, switch.target
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// An upgrade holds admission: `pending`, a switch waiting for the live
 /// participants to yield, or else an update or takeover holding the
 /// generation exclusively.
@@ -109,12 +124,9 @@ pub(super) fn upgrade_holds_admission(pending: Option<&PendingSwitch>) -> OrbitE
 }
 
 /// Admission stayed held past `wait` by other startups alone.
-pub(super) fn upgrade_admission_contended(
-    kind: UpgradeAdmissionRefusalKind,
-    wait: Duration,
-) -> OrbitError {
+pub(super) fn upgrade_admission_contended(wait: Duration) -> OrbitError {
     refused(
-        kind,
+        UpgradeAdmissionRefusalKind::Other,
         format!(
             "admission stayed contended by other starting Orbit processes for {wait:?}, \
              with no upgrade pending"

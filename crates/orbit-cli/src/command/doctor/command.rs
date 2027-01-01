@@ -3,6 +3,7 @@ use orbit_common::Env;
 use orbit_core::Core;
 
 use super::admission_receipts::{self, AdmissionReceiptsArgs};
+use super::artifact_blob::{self, ArtifactBlobsArgs};
 use super::fs_access::{self, FsAccessArgs};
 use super::providers::{self, ProvidersArgs};
 use crate::command::CommandOut;
@@ -13,8 +14,9 @@ use crate::command::CommandOut;
     about = "Diagnose workspace health, provider CLIs, and filesystem access",
     long_about = "Diagnose workspace health, provider CLIs, and filesystem access\n\n\
         With no subcommand, checks the workspace: config, database, disk, indexes, locks, and \
-        runs. Default database checks read the header and schema; --deep also scans every \
-        database page with SQLite quick_check. The subcommands run focused diagnostics for provider CLIs, filesystem access, and admission receipt storage.",
+        runs. The default report prints findings; use --all for the full table and --deep for \
+        full SQLite quick_check. Subcommands check provider CLIs, filesystem access, and \
+        admission receipt storage.",
     args_conflicts_with_subcommands = true
 )]
 pub struct DoctorCommand {
@@ -22,16 +24,19 @@ pub struct DoctorCommand {
     #[command(subcommand)]
     pub command: Option<DoctorSubcommand>,
 
-    /// Also scan every database page (SQLite quick_check)
+    /// Run deferred checks and full SQLite quick_check
     #[arg(long)]
     pub deep: bool,
 
-    /// Print only failures and warnings.
+    /// Print the full table, including checks that passed
     #[arg(long)]
+    pub all: bool,
+
+    #[arg(long, hide = true)]
     pub problems: bool,
 
     /// Print one check's full message and fix, by its exact CHECK name
-    #[arg(long, value_name = "NAME", conflicts_with_all = ["problems", "doctor_repairs", "confirm"])]
+    #[arg(long, value_name = "NAME", conflicts_with_all = ["all", "doctor_repairs", "confirm"])]
     pub check: Option<String>,
 
     #[command(flatten)]
@@ -47,6 +52,9 @@ impl DoctorCommand {
         match self.command {
             Some(DoctorSubcommand::AdmissionReceipts(args)) => {
                 return admission_receipts::admission_receipts(core, args.compact);
+            }
+            Some(DoctorSubcommand::ArtifactBlobs(args)) => {
+                return artifact_blob::artifact_blobs(core, args);
             }
             Some(DoctorSubcommand::Providers(_)) => {
                 return providers::provider_diagnostics(core);
@@ -110,6 +118,8 @@ impl DoctorRepairFlags {
 pub enum DoctorSubcommand {
     /// Show admission receipt counts and logical payload bytes, with separate claim-mutation receipt usage
     AdmissionReceipts(AdmissionReceiptsArgs),
+    /// Preview or repair missing task artifact payload blobs
+    ArtifactBlobs(ArtifactBlobsArgs),
     /// Show each executor's provider CLI, configured sandbox, Linux sandbox readiness, and usage limits
     Providers(ProvidersArgs),
     /// Dry-run a workspace-relative path against a filesystem profile's read and modify rules

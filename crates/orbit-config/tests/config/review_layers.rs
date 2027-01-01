@@ -48,49 +48,6 @@ fn review_timing_resolves_built_in_then_global_then_workspace_with_its_layer() {
     admit_settable_config_key("review.timing").expect("live key");
 }
 
-/// The deprecated booleans keep their per-key layering through the alias: a
-/// workspace that states one inherits the other from the global file, so
-/// two switches on across the layers still fail the load.
-#[test]
-fn deprecated_review_booleans_layer_per_key_and_both_on_fail_the_load() {
-    let global = tempfile::tempdir().expect("global tempdir");
-    let workspace = tempfile::tempdir().expect("workspace tempdir");
-    let roots = ConfigRoots::new(global.path(), workspace.path());
-
-    review_layers_write_config(global.path(), "[review]\nbefore_landing = true\n");
-    review_layers_write_config(workspace.path(), "[review]\nbefore_pr = false\n");
-    let policy = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
-        .expect("config loads")
-        .operation;
-    assert!(policy.review_before_landing.value && !policy.review_before_pr.value);
-
-    review_layers_write_config(global.path(), "[review]\nbefore_pr = true\n");
-    review_layers_write_config(workspace.path(), "[review]\nbefore_landing = true\n");
-    let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
-        .expect_err("two review layers before landing are refused")
-        .to_string();
-    assert!(
-        error.contains("review.before_pr")
-            && error.contains("review.before_landing")
-            && error.contains("review.timing"),
-        "{error}"
-    );
-
-    // In one file, as `orbit config set` validates an edit.
-    review_layers_write_config(global.path(), "");
-    review_layers_write_config(
-        workspace.path(),
-        "[review]\nbefore_pr = true\nbefore_landing = true\n",
-    );
-    let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
-        .expect_err("refused in one file too")
-        .to_string();
-    assert!(
-        error.contains("review.before_pr") && error.contains("review.before_landing"),
-        "{error}"
-    );
-}
-
 /// [ORB-15192] `review.before_landing_hosts` resolves through the layers
 /// trimmed and deduplicated, refuses a label that is not a machine id, and
 /// fails the load beside `review.timing = before_pr`, naming both keys: a
@@ -148,62 +105,6 @@ fn before_landing_hosts_resolve_validated_and_are_refused_beside_before_pr() {
 /// A global `review.timing` edit that a workspace's deprecated boolean would
 /// combine into two layers is refused before it is saved, so the workspace
 /// keeps loading.
-#[test]
-fn global_set_that_would_turn_on_both_review_layers_is_refused_before_saving() {
-    let global = tempfile::tempdir().expect("global tempdir");
-    let workspace = tempfile::tempdir().expect("workspace tempdir");
-    let roots = ConfigRoots::new(global.path(), workspace.path());
-    let global_path = global.path().join("config.toml");
-
-    // Each pairing: the workspace layer already has one switch on, and the
-    // global edit turns on the other.
-    for (workspace_key, global_timing) in [
-        ("before_pr", "before_landing"),
-        ("before_landing", "before_pr"),
-    ] {
-        review_layers_write_config(
-            workspace.path(),
-            &format!("[review]\n{workspace_key} = true\n"),
-        );
-        review_layers_write_config(global.path(), "");
-
-        let mut store = ConfigStore::open(
-            &orbit_common::Env::capture(),
-            ConfigScope::Global,
-            global_path.clone(),
-        )
-        .expect("open global store");
-        store
-            .set_value("review.timing", global_timing)
-            .expect("stage global set");
-        let error = store
-            .validate_global_for_set("review.timing", workspace.path())
-            .expect_err("a global set that conflicts with the workspace layer is refused")
-            .to_string();
-        assert!(
-            error.contains("review.before_pr") && error.contains("review.before_landing"),
-            "{error}"
-        );
-
-        // Refused before `save`, so the workspace still loads.
-        assert_eq!(
-            std::fs::read_to_string(&global_path).expect("read global"),
-            ""
-        );
-        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
-            .expect("workspace config stays loadable");
-
-        // A workspace that states the other switch off is not a conflict.
-        review_layers_write_config(
-            workspace.path(),
-            "[review]\nbefore_pr = false\nbefore_landing = false\n",
-        );
-        store
-            .validate_global_for_set("review.timing", workspace.path())
-            .expect("no workspace switch is on");
-    }
-}
-
 #[test]
 fn global_set_that_breaks_a_cross_layer_throttle_rule_is_refused_before_saving() {
     let global = tempfile::tempdir().expect("global tempdir");
@@ -321,7 +222,7 @@ fn global_validation_with_one_pinned_root_has_no_workspace_layer_to_check() {
         .expect("one pinned root has no second layer");
 }
 
-/// [ORB-15195] `operation.review_crew` is one crew or a pool in the
+/// [ORB-15195] `workflow.purpose_crews.review` is one crew or a pool in the
 /// complexity-pool grammar. A string loads as a one-member pool, a pool loads
 /// canonical (trimmed, sorted), an empty array unsets the key even over a global value, and a
 /// crew the registry does not define fails the load naming the entry.
@@ -332,7 +233,10 @@ fn review_crew_loads_a_crew_or_a_pool_and_fails_on_an_unknown_member() {
     let roots = ConfigRoots::new(global.path(), workspace.path());
     let load = || ResolvedConfig::load(&orbit_common::Env::capture(), &roots);
 
-    review_layers_write_config(workspace.path(), "[operation]\nreview_crew = \"grok\"\n");
+    review_layers_write_config(
+        workspace.path(),
+        "[workflow.purpose_crews]\nreview = \"grok\"\n",
+    );
     let single = load().expect("a single crew still loads");
     assert_eq!(single.operation.review_crew.value, vec!["grok".to_string()]);
     assert_eq!(

@@ -138,10 +138,10 @@ The legacy Gemini CLI lane has no built-in crew. To use it, define one under
   `provider` and `model`. A bare reference in `workflow.default_crew`, a pool or a task crew fails
   with migration guidance naming the replacement; a drain redraws automatic pool tasks or skips an
   explicit pin with that message.
-- Agent activities always run through the provider's CLI. For the retired `backend`
-  setting, in `[crews.<name>]`, `[runtime]` or `ORBIT_BACKEND`, an old `cli` value is
-  accepted and ignored, and `http` and `auto` fail load with migration guidance. Remove
-  the setting. The `--backend` flag was removed too.
+- Agent activities always run through the provider's CLI. The retired `backend`
+  setting in `[crews.<name>]`, `[runtime]` and the former backend environment
+  override were removed (along with `--backend`): leftover `backend` keys are
+  reported as unknown and removed by `orbit doctor --fix-retired-config-keys`.
 
 <a id="automatic-crew-pools-by-complexity"></a>
 

@@ -31,10 +31,12 @@ pub enum DecisionListProfile {
 /// them. `crate::app::task::list_decision_requests_projected` validates them.
 #[derive(Debug, Clone, Default)]
 pub struct DecisionListQuery {
-    /// Effective states to admit; empty means `open`, or every state with
+    /// Effective states to admit; entries may be comma-separated, and blank
+    /// tokens are refused. Empty means `open`, or every state with
     /// `include_closed`.
     pub states: Vec<String>,
-    /// Gate names to admit; empty admits every gate.
+    /// Gate names to admit; entries may be comma-separated, and blank tokens
+    /// are refused. Empty admits every gate.
     pub gates: Vec<String>,
     /// Only requests on this task.
     pub task_id: Option<String>,
@@ -72,20 +74,18 @@ pub(super) struct DecisionListPlan {
 
 impl DecisionListPlan {
     pub(super) fn parse(query: &DecisionListQuery) -> Result<Self, OrbitError> {
-        let gates = query
-            .gates
-            .iter()
+        let gates = parse_filter_entries("gate", &query.gates)?
+            .into_iter()
             .map(|name| {
-                DecisionGate::from_name(name).ok_or_else(|| {
+                DecisionGate::from_name(&name).ok_or_else(|| {
                     OrbitError::InvalidInput(format!(
                         "unknown decision gate `{name}`; expected act_request, agent_request, block_triage, consensus_call, consensus_decision, model_answer_review, pilot_admission, plugin_request, proposed_approval, resident_authority, review_approval or script_grant"
                     ))
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut states = query
-            .states
-            .iter()
+        let mut states = parse_filter_entries("state", &query.states)?
+            .into_iter()
             .map(|name| {
                 DECISION_STATES
                     .into_iter()
@@ -129,4 +129,19 @@ impl DecisionListPlan {
             offset: query.offset,
         })
     }
+}
+
+/// Split raw filter entries on commas, trim each token, and refuse any blank entry.
+fn parse_filter_entries(key: &str, raw: &[String]) -> Result<Vec<String>, OrbitError> {
+    let mut entries = Vec::new();
+    for item in raw {
+        for part in item.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                return Err(OrbitError::InvalidInput(format!("{key} must not be empty")));
+            }
+            entries.push(trimmed.to_string());
+        }
+    }
+    Ok(entries)
 }

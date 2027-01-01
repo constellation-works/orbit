@@ -2,7 +2,8 @@
 //! resolved, judged under the task's write lock. Only the
 //! `archive_superseded` right admits it, and only for a `proposed`,
 //! `backlog` or `blocked` task no run owns, carrying no hold, no human crew
-//! and no excluded tag, that neither a human nor a named program created, with
+//! and no excluded tag, that no human, named program or ambiguous label
+//! (`agent`, `workflow`, `human:`) created, with
 //! the superseding commit on the base branch or `done` task named beside a one-line reason.
 
 use orbit_common::OrbitError;
@@ -171,6 +172,15 @@ pub(super) fn resident_task_archive_audit(
             return Err(refuse(format!(
                 "it was created by `{creator}`, a named program that a person may have run \
                  under that name; the operator archives it"
+            )));
+        }
+        // `agent`, `workflow` and bare `human:` name nobody, so they are no
+        // longer read as a person's, yet a stored creator does not say what
+        // wrote it.
+        Some(creator) if matches!(creator, "agent" | "workflow" | "human:") => {
+            return Err(refuse(format!(
+                "it was created by `{creator}`, an ambiguous label that may have been \
+                 written by a person; the operator archives it"
             )));
         }
         Some(_) if task.origin == Some(TaskOrigin::OperatorRequest) => {

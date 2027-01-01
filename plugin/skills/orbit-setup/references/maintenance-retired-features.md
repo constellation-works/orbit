@@ -15,10 +15,9 @@ removed command simply stops existing. Orbit still loads leftover keys and
 toolset names, warns on every load and ignores them. Delete each leftover, then
 verify the load is clean.
 
-Renamed or moved keys are translated on load and rewritten by
-`--fix-retired-config-keys`; the deprecated-key [tables
-below](maintenance-deprecated-keys.md#deprecated-keys-translated-ignored-or-fixed)
-cover renamed, ignored and fixed-bound keys and what each becomes.
+Renamed or moved keys have been purged; the retired-key [guide
+below](maintenance-deprecated-keys.md#retired-compatibility-keys)
+covers what was removed and how to clean up old config files.
 
 | Removed feature | Leftovers to delete | Replacement | Recognized until |
 |---|---|---|---|

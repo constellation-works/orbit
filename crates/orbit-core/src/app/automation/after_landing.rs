@@ -325,12 +325,13 @@ fn crew_os_hold(
 /// The crew the review task minted for `attempt` carries, or `None` to keep
 /// the template's: `workflow.purpose_crews.review` replaces it whenever set.
 /// Only members whose executor can run under the task's `os:` tags are
-/// considered. A single configured member is carried by its parsed name, so
-/// `sol:3` is `sol`; a pool draws one member, preferring one that implemented
-/// none of the batch's deliveries [ORB-15195]. The draw is seeded by the
-/// attempt's action key, so a retried mint carries the same crew while the
-/// pool and tags are unchanged. With no eligible member this refuses, naming
-/// the hold, and never substitutes another crew.
+/// considered. Every pool — including a single configured member such as
+/// `sol:3` or `sol@auto` — resolves through the review pool selector,
+/// preferring a member that implemented none of the batch's deliveries
+/// [ORB-15195]. The draw is seeded by the attempt's action key, so a retried
+/// mint carries the same crew while the pool and tags are unchanged. With no
+/// eligible member this refuses, naming the hold, and never substitutes
+/// another crew.
 pub(crate) fn minted_review_crew(
     runtime: &Run,
     definition: &AutoTaskDefinition,
@@ -345,9 +346,6 @@ pub(crate) fn minted_review_crew(
         return Err(OrbitError::PolicyDenied(hold.summary()));
     }
     let eligible = review_pool.eligible;
-    if let ([only], [_]) = (eligible.as_slice(), pool.as_slice()) {
-        return Ok(Some(only.name.clone()));
-    }
     let implementers = delivery_implementers(runtime.stored(), &attempt.batch.deliveries);
     AutomationReview(runtime)
         .draw_after_landing_reviewer(
@@ -522,16 +520,28 @@ pub(crate) fn after_landing_health(
         }
         health.crew_pool = pool;
     } else {
+        let mut pool_eligible = Vec::new();
         match eligible_review_pool(runtime, &definition) {
-            Ok(pool) => {
-                health.crew = pool
+            Ok(review_pool) => {
+                health.crew = review_pool
                     .eligible
                     .first()
                     .map(|member| member.name.clone())
-                    .or_else(|| pool.os_excluded.first().map(|crew| crew.crew.clone()))
-                    .or_else(|| pool.model_refused.first().map(|crew| crew.crew.clone()))
+                    .or_else(|| {
+                        review_pool
+                            .os_excluded
+                            .first()
+                            .map(|crew| crew.crew.clone())
+                    })
+                    .or_else(|| {
+                        review_pool
+                            .model_refused
+                            .first()
+                            .map(|crew| crew.crew.clone())
+                    })
                     .or(definition.template.crew.clone());
-                crew_hold = crew_os_hold(runtime.host(), &definition, &pool)?;
+                crew_hold = crew_os_hold(runtime.host(), &definition, &review_pool)?;
+                pool_eligible = review_pool.eligible;
             }
             Err(error) => {
                 refuse_descriptor_shortage(&error.to_string())?;
@@ -541,14 +551,27 @@ pub(crate) fn after_landing_health(
                     .push(format!("no crew of the review pool resolves: {error}"));
             }
         }
-        if let Some(crew) = &health.crew
-            && let Err(error) = runtime.host().resolve_crew_for_task(Some(crew), None)
-        {
-            refuse_descriptor_shortage(&error.to_string())?;
-            health.crew_error = Some(error.to_string());
-            health
-                .problems
-                .push(format!("review crew `{crew}` does not resolve: {error}"));
+        if crew_hold.is_none() {
+            if !pool_eligible.is_empty() {
+                if let Err(error) = AutomationReview(runtime).review_pool_candidates(&pool_eligible)
+                {
+                    refuse_descriptor_shortage(&error.to_string())?;
+                    health.crew_error = Some(error.to_string());
+                    let crew = health.crew.as_deref().unwrap_or_default();
+                    health
+                        .problems
+                        .push(format!("review crew `{crew}` does not resolve: {error}"));
+                }
+            } else if pool.is_empty()
+                && let Some(crew) = &health.crew
+                && let Err(error) = runtime.host().resolve_crew_for_task(Some(crew), None)
+            {
+                refuse_descriptor_shortage(&error.to_string())?;
+                health.crew_error = Some(error.to_string());
+                health
+                    .problems
+                    .push(format!("review crew `{crew}` does not resolve: {error}"));
+            }
         }
     }
 

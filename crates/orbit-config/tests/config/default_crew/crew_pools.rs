@@ -37,15 +37,6 @@ fn final_recovery_pool_admits_weighted_pools_and_empty_disables_it() {
             .expect("empty pool")
             .is_empty()
     );
-    // The deprecated key loads into the same pool.
-    assert_eq!(
-        final_recovery_pool(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = [\"sol\"]\n\n\
-             [crews.sol]\nmodel = \"m\"\nprovider = \"codex\"\n"
-        )
-        .expect("deprecated key"),
-        ["sol"]
-    );
     for (pool, expected) in [
         (r#"["sol:3", "grok"]"#, "all bare crew names"),
         (r#"["opus:20"]"#, "is not defined in [crews.*]"),
@@ -63,6 +54,11 @@ fn final_recovery_pool_admits_weighted_pools_and_empty_disables_it() {
 #[test]
 fn unset_final_recovery_pool_keeps_only_crews_a_custom_registry_defines() {
     let defaults = final_recovery_pool("").expect("default pool");
+    assert_eq!(
+        defaults,
+        ["neon:100", "opus:100", "sol:100"],
+        "ORB-44894: unset and seeded recovery pools use equal explicit weights"
+    );
     let entry = defaults.first().expect("non-empty default pool");
     let name = entry.split(':').next().expect("entry has a crew name");
     let name = toml::Value::String(name.to_string());

@@ -285,7 +285,19 @@ pub fn run_doctor_report(
     deep: bool,
     host: &dyn Host,
 ) -> Vec<WorkspaceDoctorResult> {
-    let probes = doctor_report_probes().collect::<Vec<_>>();
+    run_selected_probes(runtime, env, deep, host, false).0
+}
+
+pub(super) fn run_selected_probes(
+    runtime: &Run,
+    env: &Env,
+    deep: bool,
+    host: &dyn Host,
+    quick: bool,
+) -> (Vec<WorkspaceDoctorResult>, Vec<&'static str>) {
+    let (deferred, probes): (Vec<&DoctorProbe>, Vec<&DoctorProbe>) =
+        doctor_report_probes().partition(|probe| quick && probe.deep_only);
+    let deferred = deferred.into_iter().map(|probe| probe.name).collect();
     // Report positions in dispatch order; a stable sort keeps table order
     // within the slow and the cheap probes.
     let mut dispatch = (0..probes.len()).collect::<Vec<_>>();
@@ -298,10 +310,11 @@ pub fn run_doctor_report(
             .min(probes.len())
     });
     if workers <= 1 {
-        return probes
+        let rows = probes
             .iter()
             .flat_map(|probe| probe.for_operator().run(runtime, env, deep, host))
             .collect();
+        return (rows, deferred);
     }
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut slots: Vec<Option<Vec<WorkspaceDoctorResult>>> = vec![None; probes.len()];
@@ -338,7 +351,7 @@ pub fn run_doctor_report(
     for (index, rows) in finished {
         slots[index] = Some(rows);
     }
-    slots.into_iter().flatten().flatten().collect()
+    (slots.into_iter().flatten().flatten().collect(), deferred)
 }
 
 /// One row as `orbit doctor --json` and the dashboard's `/api/doctor` emit it.
@@ -505,8 +518,15 @@ pub(super) fn routed_crew_names(
             names.extend(
                 pool.entries
                     .into_iter()
-                    .filter(|entry| entry.weight > 0 && routing_selects_crew(config, &entry.name))
-                    .map(|entry| entry.name),
+                    .filter(|entry| entry.weight > 0)
+                    // `<crew>@auto` runs the same crew at an effort each draw
+                    // picks, so its provider and credentials are the base's.
+                    .map(|entry| {
+                        orbit_types::identity::auto_effort_base(&entry.name)
+                            .unwrap_or(&entry.name)
+                            .to_string()
+                    })
+                    .filter(|name| routing_selects_crew(config, name)),
             );
         }
     }

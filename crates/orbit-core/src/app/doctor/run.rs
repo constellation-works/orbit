@@ -6,7 +6,7 @@ use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
 use std::path::Path;
 use std::time::Instant;
 
-use super::report::{provider_limit_findings, run_doctor_report};
+use super::report::{provider_limit_findings, run_selected_probes};
 use super::{
     Host, Outcome, Providers, Repaired, Repairs, WorkspaceDoctorResult, WorkspaceDoctorStatus,
 };
@@ -22,6 +22,7 @@ pub(super) struct Report<'a, 'r> {
     pub(super) repairs: Repairs,
     pub(super) confirm: bool,
     pub(super) deep: bool,
+    pub(super) quick: bool,
     pub(super) env: &'a Env,
     pub(super) host: &'a dyn Host,
     pub(super) repaired: &'r mut dyn FnMut(Repaired, Instant),
@@ -48,6 +49,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         repairs,
         confirm,
         deep,
+        quick,
         env,
         host,
         repaired,
@@ -91,6 +93,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                     call: None,
                     duration_ms: 0,
                 }],
+                deferred: Vec::new(),
             });
         }
         Err(error) => return Err(error),
@@ -143,9 +146,11 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         super::retired_config::remove_retired_config_keys(runtime.base())
             .map(Repaired::RetiredConfigKeys)
     })?;
+    let (rows, deferred) = run_selected_probes(runtime, env, deep, host, quick);
     Ok(Outcome::Report {
         cpu_source,
-        rows: run_doctor_report(runtime, env, deep, host),
+        rows,
+        deferred,
     })
 }
 

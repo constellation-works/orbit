@@ -27,6 +27,8 @@ pub(crate) use retired::preserve_modified_retired_asset;
 pub(crate) use retired::retired_preservation_path;
 
 #[cfg(feature = "test-support")]
+pub(crate) use test_support::after_auto_task_manifest_read;
+#[cfg(feature = "test-support")]
 pub use test_support::with_auto_task_manifest_read_hook;
 
 pub(crate) const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";

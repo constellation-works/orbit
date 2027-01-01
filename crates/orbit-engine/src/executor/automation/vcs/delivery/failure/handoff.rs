@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::adoption_conflict::hold_unresolved_adoption_conflict;
-use super::conflict::{blocked_pr_body, checkpoint_base_sha, conflicts_from_error, pipeline_step};
+use super::conflict::{blocked_pr_body, checkpoint_base_sha, pipeline_step};
 use super::ownership::{
     ensure_failure_handoff_ownership, prepared_attempt_owns_rebase, preserve_completion_failure,
     preserve_landing_reviewer_repair, push_incomplete_landing_reviewer_commit,
@@ -331,11 +331,18 @@ pub(in crate::executor::automation) fn pr_failure_handoff<
         );
     }
 
-    let conflicting_paths =
-        match settle_handoff_rebase(host, input, &task, failure, &workspace_path)? {
-            RebaseSettlement::Settled { conflicting_paths } => conflicting_paths,
-            RebaseSettlement::ForeignRefused(refused) => return Ok(refused),
-        };
+    let reported_conflicts = conflicting_paths_from_failure_input(input)?;
+    let conflicting_paths = match settle_handoff_rebase(
+        host,
+        input,
+        &task,
+        failure,
+        &workspace_path,
+        reported_conflicts,
+    )? {
+        RebaseSettlement::Settled { conflicting_paths } => conflicting_paths,
+        RebaseSettlement::ForeignRefused(refused) => return Ok(refused),
+    };
 
     // [ORB-13987] Required validation lacked a tool. Nothing about the
     // candidate is known, so it is neither published as a `[BLOCKED]` PR nor
@@ -482,6 +489,22 @@ fn hand_off_completion_failure<H: RunLifecycle + ReviewGate + HostEnvironment + 
     )
 }
 
+/// Paths on the failure-activity input.
+///
+/// Absent for every failure that is not a recoverable VCS conflict. A
+/// present value must already be a string array, including a path that
+/// contains `", "`.
+fn conflicting_paths_from_failure_input(input: &Value) -> Result<Vec<String>, OrbitError> {
+    let Some(value) = input.get("conflicting_paths") else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_value(value.clone()).map_err(|_| {
+        OrbitError::InvalidInput(
+            "pr_failure_handoff: conflicting_paths must be an array of strings".to_string(),
+        )
+    })
+}
+
 /// Abort the rebase this run started and report the conflicts it left.
 fn settle_handoff_rebase<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
@@ -489,6 +512,7 @@ fn settle_handoff_rebase<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized
     task: &Task,
     failure: PipelineFailure<'_>,
     workspace_path: &Path,
+    reported_conflicts: Vec<String>,
 ) -> Result<RebaseSettlement, OrbitError> {
     let process_env = host.run_settings().execution.delivery.clone();
     let unmerged = unmerged_paths(&process_env, workspace_path)?;
@@ -518,8 +542,11 @@ fn settle_handoff_rebase<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized
                 .to_string(),
         ));
     }
+    // The index is empty once the stop was resolved or never left unmerged
+    // entries. The typed activity input is that stop; splitting the rendered
+    // message would break a path that contains ", ".
     let conflicting_paths = if unmerged.is_empty() && rebase_aborted {
-        conflicts_from_error(failure.error_message)
+        reported_conflicts
     } else {
         unmerged
     };

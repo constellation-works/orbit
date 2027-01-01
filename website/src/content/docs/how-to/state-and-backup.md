@@ -77,10 +77,10 @@ rm -f ~/.orbit/orbit.db-wal ~/.orbit/orbit.db-shm   # stale sidecars from the ol
 
 orbit task reindex        # rebuild task index rows from the bundles
 orbit search reindex      # rebuild the task search index
-orbit doctor --deep       # scan every database page
+orbit doctor --deep --check database   # scan every database page
 ```
 
-`orbit doctor --deep` should report `ok` on the `database` row. Then run
+The `database` check should report `ok`. Then run
 `orbit task show <id>` on a task you know exists.
 
 If you restore task bundles by copying `~/.orbit/tasks/`, restore

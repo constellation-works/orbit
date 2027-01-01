@@ -33,7 +33,7 @@ pub(super) const REVIEW_CREW: &str = "sol";
 const REPOSITORY: &str = "owner/repository";
 
 pub(super) fn before_pr_owner(crew: &str) -> String {
-    format!("[review]\nbefore_pr = true\n\n[operation]\nreview_crew = \"{crew}\"\n")
+    format!("[review]\ntiming = \"before_pr\"\n\n[workflow.purpose_crews]\nreview = [\"{crew}\"]\n")
 }
 
 /// Hands a bound leaf's coordination calls to the owner in process, under
@@ -97,7 +97,7 @@ impl ReviewedLeaf {
     pub(super) fn admit_before_landing() -> Self {
         Self::admit_from(
             &format!(
-                "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+                "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
             ),
             "",
         )
@@ -775,7 +775,7 @@ fn claimed_baseline_known_red_is_recorded_only_on_the_owner() {
     let command = "sh -c 'echo test suite::broken ... FAILED; exit 1'";
     let mut leaf = ReviewedLeaf::admit_from(
         &format!(
-            "[review]\nbefore_pr = true\nbaseline_commands = [{command:?}]\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+            "[review]\ntiming = \"before_pr\"\nbaseline_commands = [{command:?}]\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
         ),
         "",
     );

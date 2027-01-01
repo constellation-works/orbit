@@ -1057,7 +1057,7 @@ fn a_before_landing_evidence_hold_settles_once_matching_evidence_arrives() {
 
     let mut leaf = ReviewedLeaf::admit_from(
         &format!(
-            "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n{}",
+            "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n{}",
             codeql_rule("**/*.rs")
         ),
         "",

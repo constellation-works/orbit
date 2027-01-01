@@ -47,12 +47,6 @@ pub(crate) struct RawCrewEntry {
     /// the effective crew registry is resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) effort: Option<String>,
-    // compat-until: 2026-09-14 (fa44a7107e0e, ORB-10801)
-    /// Retired in ORB-10801. Read only so a crew that still pins the agent
-    /// execution backend is either accepted as inert (`cli`) or refused with
-    /// the migration message, never silently re-pointed at another runtime.
-    #[serde(default, skip_serializing)]
-    pub(crate) backend: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) description: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

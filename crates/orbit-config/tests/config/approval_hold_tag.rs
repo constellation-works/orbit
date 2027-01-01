@@ -19,13 +19,14 @@ fn load_hold_tags(global_list: &str, workspace_list: &str) -> Result<Vec<String>
         .map_err(|error| error.to_string())
 }
 
-/// Unset holds both security tags; a list is normalized and replaces the default, the
-/// workspace's replaces the global one, and a blank tag fails the load.
+/// Unset holds both security tags and `breaking-change`; a list is normalized
+/// and replaces the default, the workspace's replaces the global one, and a
+/// blank tag fails the load.
 #[test]
-fn approval_hold_tags_default_to_both_security_tags_and_layer_as_a_whole_list() {
+fn approval_hold_tags_default_to_security_and_breaking_change_and_layer_as_a_whole_list() {
     assert_eq!(
         load_hold_tags("", "").expect("load config"),
-        ["security", "security-review"]
+        ["security", "security-review", "breaking-change"]
     );
     assert_eq!(
         load_hold_tags("[\" Billing \"]", "").expect("load config"),
@@ -75,11 +76,12 @@ fn held_task_text_is_withheld_from_pull_requests_by_default() {
             .expect("load config")
             .pr
             .conventions;
-        ["security", "billing"].map(|tag| conventions.withholds_task_text(&[tag.to_string()]))
+        ["security", "security-review", "breaking-change", "billing"]
+            .map(|tag| conventions.withholds_task_text(&[tag.to_string()]))
     };
-    assert_eq!(withholds(""), [true, false]);
+    assert_eq!(withholds(""), [true, true, true, false]);
     let listed = "[workflow]\napproval_hold_tags = [\"billing\"]\n";
-    assert_eq!(withholds(listed), [false, true]);
+    assert_eq!(withholds(listed), [false, false, false, true]);
     let published = "[pr]\npublish_held_task_text = true\n";
-    assert_eq!(withholds(published), [false, false]);
+    assert_eq!(withholds(published), [false, false, false, false]);
 }

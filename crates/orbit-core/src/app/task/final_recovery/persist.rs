@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
     DecisionAction, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier,
-    FINAL_RECOVERY_DECIDED_EVENT, Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
+    FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, Task, TaskComment, TaskDecision,
+    TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
     FaultAttribution, FinalRecoveryAct, FinalRecoveryDecision, TRANSIENT_INFRA_BLOCKED_EVENT,
@@ -40,7 +41,13 @@ pub(super) fn write_plan(
     };
     // The comment is the human-readable record; the typed decision is
     // what a replay and the blocked-task backstop read back.
-    let decided = plan.outcome.applied().map(|outcome| {
+    let decided = plan.outcome.applied().map(|mut outcome| {
+        if let RecordedFinalRecovery::Escalated { escalation, .. } = &mut outcome {
+            *escalation = plan
+                .raise
+                .as_ref()
+                .map(|raise| Box::new(raise.record.clone()));
+        }
         TaskHistoryEntry::new(comment.at, SYSTEM_ACTOR_LABEL, FINAL_RECOVERY_DECIDED_EVENT)
             .with_note(plan.comment.lines().next().map(str::to_string))
             .with_decision(Some(TaskDecision::FinalRecovery {
@@ -84,7 +91,8 @@ pub(super) fn write_plan(
         .chain(infra)
         .chain(plan.history.iter().cloned())
         .collect();
-    let decision_entry = if let Some(raise) = &plan.raise
+    let decision_request = if let Some(raise) = plan.raise.as_ref()
+        && let Some(raise) = &raise.request
         && plan.status == TaskStatus::Blocked
     {
         // Bind to the new transition's timestamp or to the existing episode.
@@ -97,23 +105,22 @@ pub(super) fn write_plan(
                 .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
                 .map(|entry| entry.at)
         };
-        if let Some(blocked_at) = blocked_at {
-            let decision_request =
-                prepare_decision_request(rt, task, raise, blocked_at, comment.at.max(blocked_at))?;
-            comment
-                .message
-                .push_str(&format!("\ndecision: {}", decision_request.id));
-            // The request asks in plain words; the exact route stays here.
-            if let Some(route) = &raise.route {
-                comment.message.push_str(&format!("\nroute: {route}"));
-            }
-            Some(decision_request.history_entry(SYSTEM_ACTOR_LABEL))
-        } else {
-            None
-        }
+        blocked_at
+            .map(|blocked_at| {
+                prepare_decision_request(rt, task, raise, blocked_at, comment.at.max(blocked_at))
+            })
+            .transpose()?
     } else {
         None
     };
+    if let Some(escalation) = &plan.raise {
+        let decision_id = decision_request.as_ref().map(|request| request.id.as_str());
+        comment.message.push('\n');
+        comment
+            .message
+            .push_str(&escalation.comment_line(decision_id));
+    }
+    let decision_entry = decision_request.map(|request| request.history_entry(SYSTEM_ACTOR_LABEL));
     let status_event_followup = if transition {
         decision_entry
     } else {

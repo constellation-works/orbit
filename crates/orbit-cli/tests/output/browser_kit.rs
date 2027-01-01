@@ -937,7 +937,11 @@ fn workspace_init_offers_the_kit_for_a_web_ui_without_installing_it() {
 
     let ready = WorkCheckout::new();
     crate::git_repo::init(&ready.work);
-    fs::write(ready.work.join("package.json"), "{}\n").unwrap();
+    fs::write(
+        ready.work.join("package.json"),
+        json!({ "name": "web-app", "dependencies": { "react": "^18.0.0" } }).to_string(),
+    )
+    .unwrap();
     write_kit(
         &ready.home,
         &FixtureKit {
@@ -949,4 +953,205 @@ fn workspace_init_offers_the_kit_for_a_web_ui_without_installing_it() {
     let kit = init(&ready);
     assert_eq!(kit["status"], "ready", "{kit}");
     assert_eq!(kit["web_ui"], "package.json", "{kit}");
+}
+
+/// Plain CLI, library and backend `package.json` files do not trigger the
+/// browser-kit offer; frontend dependencies and HTML files still do.
+#[test]
+fn web_ui_marker_ignores_cli_and_library_package_json() {
+    use orbit_core::app::host::browser_kit::web_ui_marker;
+
+    let temp = tempfile::tempdir().unwrap();
+    let check = |name: &str, package_json: &str, html: Option<&str>, expected: Option<&str>| {
+        let dir = temp.path().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("package.json"), package_json).unwrap();
+        if let Some(rel) = html {
+            let path = dir.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "<h1>hi</h1>\n").unwrap();
+        }
+        assert_eq!(
+            web_ui_marker(&dir).as_deref(),
+            expected,
+            "case {name}: {package_json}"
+        );
+    };
+
+    check(
+        "cli-only",
+        r#"{"name":"my-cli","bin":{"my-cli":"index.js"}}"#,
+        None,
+        None,
+    );
+    check(
+        "node-library",
+        r#"{
+            "name":"my-lib",
+            "main":"dist/index.js",
+            "exports":{".":"./dist/index.js"},
+            "dependencies":{"commander":"^12.0.0","express":"^5.0.0"},
+            "devDependencies":{"typescript":"^5.0.0","esbuild":"^0.25.0","vitest":"^3.0.0","@types/react":"^18.0.0"},
+            "peerDependencies":{"react":">=18"}
+        }"#,
+        None,
+        None,
+    );
+    check("empty-object", "{}", None, None);
+    check("invalid-json", "{not json", None, None);
+    check("oversized", &"x".repeat(1024 * 1024 + 1), None, None);
+    check(
+        "cli-with-html-fallback",
+        r#"{"name":"my-cli","bin":{"my-cli":"index.js"}}"#,
+        Some("site/index.html"),
+        Some("site/index.html"),
+    );
+    check(
+        "react-dependency",
+        r#"{"name":"app","dependencies":{"react":"^18.0.0"}}"#,
+        None,
+        Some("package.json"),
+    );
+    check(
+        "vite-dev-dependency",
+        r#"{"name":"app","devDependencies":{"vite":"^6.0.0"}}"#,
+        None,
+        Some("package.json"),
+    );
+    check(
+        "scoped-framework",
+        r#"{"name":"app","devDependencies":{"@sveltejs/kit":"^2.0.0"}}"#,
+        None,
+        Some("package.json"),
+    );
+    check(
+        "qwik-prefix",
+        r#"{"name":"app","dependencies":{"@builder.io/qwik":"^1.0.0"}}"#,
+        None,
+        Some("package.json"),
+    );
+    check(
+        "bin-plus-react-dom",
+        r#"{"name":"fullstack","bin":{"fs":"cli.js"},"dependencies":{"react-dom":"^18.0.0"}}"#,
+        None,
+        Some("package.json"),
+    );
+}
+
+/// CLI-only `package.json` reports `no_web_ui`, and a web-UI repository never
+/// hangs when `orbit workspace init` runs with closed stdin, an open silent
+/// stdin pipe, or `--non-interactive`.
+#[test]
+fn workspace_init_skips_cli_package_json_and_never_hangs_on_non_interactive_stdin() {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    if crate::isolated_test::run_in_child(
+        "browser_kit::workspace_init_skips_cli_package_json_and_never_hangs_on_non_interactive_stdin",
+    ) {
+        return;
+    }
+
+    let run_bounded = |fixture: &WorkCheckout, extra_args: &[&str], open_silent_stdin: bool| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("orbit"));
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(&fixture.work)
+            .env("HOME", &fixture.home)
+            .env("USERPROFILE", &fixture.home)
+            .env_remove("ORBIT_FORMAT")
+            .env("RUST_LOG", "off")
+            .args([
+                "workspace",
+                "init",
+                "--name",
+                "kit-non-interactive",
+                "--json",
+            ])
+            .args(extra_args)
+            .stdin(if open_silent_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        let held_stdin = child.stdin.take();
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() >= test_env::FIXTURE_STEP_DEADLINE {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "orbit workspace init hung with args={extra_args:?} open_silent_stdin={open_silent_stdin}"
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        drop(held_stdin);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut stdout)
+            .unwrap();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .unwrap();
+        assert!(
+            status.success(),
+            "args={extra_args:?} open_silent_stdin={open_silent_stdin}: status={status:?} stdout={} stderr={}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr),
+        );
+        serde_json::from_slice::<Value>(&stdout).unwrap()["browser_kit"].clone()
+    };
+
+    let cli = WorkCheckout::new();
+    crate::git_repo::init(&cli.work);
+    fs::write(
+        cli.work.join("package.json"),
+        r#"{"name":"my-cli","bin":{"my-cli":"index.js"}}"#,
+    )
+    .unwrap();
+    let cli_outcome = run_bounded(&cli, &[], false);
+    assert_eq!(cli_outcome["status"], "no_web_ui", "{cli_outcome}");
+    assert!(!KitLayout::for_home(&cli.home).root().exists());
+
+    for (label, extra_args, open_silent_stdin) in [
+        ("closed-stdin", &[][..], false),
+        ("open-silent-pipe", &[][..], true),
+        ("non-interactive-flag", &["--non-interactive"][..], true),
+    ] {
+        let web = WorkCheckout::new();
+        crate::git_repo::init(&web.work);
+        fs::write(
+            web.work.join("package.json"),
+            r#"{"name":"web-app","dependencies":{"react":"^18.0.0"}}"#,
+        )
+        .unwrap();
+        let outcome = run_bounded(&web, extra_args, open_silent_stdin);
+        assert_eq!(outcome["status"], "offered", "{label}: {outcome}");
+        assert_eq!(outcome["web_ui"], "package.json", "{label}: {outcome}");
+        assert_eq!(
+            outcome["next"], "orbit config browser-kit install",
+            "{label}: {outcome}"
+        );
+        assert!(
+            !KitLayout::for_home(&web.home).root().exists(),
+            "{label}: init installed a kit nobody asked for"
+        );
+    }
 }

@@ -70,11 +70,6 @@ pub(super) fn capture_logs<T>(f: impl FnOnce() -> T) -> (T, String) {
     (result, logs)
 }
 
-pub(super) fn warned_deprecated(logs: &str, key: &str) -> bool {
-    logs.lines()
-        .any(|line| line.contains(key) && line.contains("config key is deprecated"))
-}
-
 #[test]
 fn review_table_sets_timing_and_minutes_with_their_layer() {
     let (config, logs) = load_workspace("[review]\ntiming = \"before_pr\"\nminutes = 45\n");
@@ -94,93 +89,94 @@ fn review_table_sets_timing_and_minutes_with_their_layer() {
 }
 
 #[test]
-fn legacy_before_pr_policy_turns_before_pr_on_with_a_deprecation_warning() {
-    let (config, logs) = load_workspace("[operation]\nreview_policy = \"before-pr\"\n");
-
-    assert!(config.operation.review_before_pr.value);
-    assert_eq!(
-        config.operation.review_before_pr.source,
-        OperationLayerSource::Workspace
-    );
-    // The snapshot `orbit config get` reads sees the translation too.
-    assert_eq!(
-        config.snapshot.review_timing(),
-        orbit_config::ReviewTimingSetting::BeforePr
-    );
-    assert!(
-        warned_deprecated(&logs, "operation.review_policy"),
-        "legacy policy is warned as deprecated: {logs}"
-    );
-}
-
-#[test]
-fn deprecated_after_landing_policy_turns_before_pr_off_with_a_warning() {
-    let (config, logs) = load_workspace("[operation]\nreview_policy = \"after-landing\"\n");
-
-    assert!(!config.operation.review_before_pr.value);
-    assert!(
-        warned_deprecated(&logs, "operation.review_policy"),
-        "{logs}"
-    );
-}
-
-#[test]
-fn legacy_none_policy_turns_neither_on() {
-    let global = tempdir().expect("global tempdir");
-    let workspace = tempdir().expect("workspace tempdir");
-    review_layers_write_config(
-        global.path(),
-        "[operation]\nreview_policy = \"after-landing\"\n",
-    );
-    review_layers_write_config(workspace.path(), "[operation]\nreview_policy = \"none\"\n");
-
-    let config = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect("loads");
-
-    assert!(!config.operation.review_before_pr.value);
-}
-
-#[test]
-fn review_table_wins_over_its_legacy_spelling_in_the_same_file() {
-    let (config, _) = load_workspace(
-        "[review]\nbefore_pr = false\nminutes = 20\n[operation]\nreview_policy = \"before-pr\"\nreview_minutes = 90\n",
-    );
-
-    assert!(!config.operation.review_before_pr.value);
-    assert_eq!(config.operation.review_minutes.value, 20);
-}
-
-/// The ws_orbit config on the box when the enum was retired (on-call
-/// 2026-10-04): it must keep loading, keep its 120 minutes, and name every
-/// legacy key that still translates in a warning.
-#[test]
-fn box_ws_orbit_review_config_migrates_with_warnings() {
-    let (config, logs) = load_workspace(
-        r#"[operation]
-review_crew = "grok"
-review_policy = "none"
-review_minutes = 120
-"#,
-    );
-
-    let review = &config.operation;
-    assert!(!review.review_before_pr.value);
-    assert_eq!(review.review_minutes.value, 120);
-    assert_eq!(
-        review.review_minutes.source,
-        OperationLayerSource::Workspace
-    );
-    assert_eq!(review.review_crew.value, vec!["grok".to_string()]);
-    assert_eq!(config.snapshot.review_minutes, 120);
-    for key in [
-        "operation.review_policy",
-        "operation.review_minutes",
-        "operation.review_crew",
+fn retired_operation_and_review_boolean_keys_are_unknown_and_ignored() {
+    for (body, expected_key) in [
+        (
+            "[operation]\nreview_policy = \"after-landing\"\n",
+            "operation",
+        ),
+        ("[operation]\nreview_policy = \"none\"\n", "operation"),
+        ("[operation]\nreview_minutes = 120\n", "operation"),
+        ("[operation]\nreview_crew = \"grok\"\n", "operation"),
+        ("[review]\nbefore_pr = false\n", "review.before_pr"),
+        (
+            "[review]\nbefore_landing = false\n",
+            "review.before_landing",
+        ),
     ] {
-        assert!(warned_deprecated(&logs, key), "{key} warned: {logs}");
+        let (config, logs) = load_workspace(body);
+        assert!(
+            !config.operation.review_before_pr.value
+                && !config.operation.review_before_landing.value,
+            "purged key must have no effect: {body}"
+        );
+        assert!(
+            logs.contains("unknown config key") && logs.contains(expected_key),
+            "expected unknown warning for {expected_key}: {logs}"
+        );
+    }
+}
+
+#[test]
+fn retired_enabled_review_gate_keys_fail_closed_unless_canonical_timing_is_set() {
+    let refused = [
+        (
+            "[operation]\nreview_policy = \"before-pr\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"off\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_pr = true\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_pr = true\ntiming = \"off\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_landing = true\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_landing = true\ntiming = \"before_pr\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+    ];
+    for (body, expected) in refused {
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        review_layers_write_config(global.path(), body);
+        let err = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .expect_err(&format!("must fail closed for {body:?}"))
+        .to_string();
+        assert!(err.contains(expected), "{body:?}: {err}");
+
+        // The other layer setting `review.timing = "before_landing"` must not
+        // mask an unmigrated retired gate in the global layer.
+        review_layers_write_config(workspace.path(), "[review]\ntiming = \"before_landing\"\n");
+        let masked_err = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .expect_err(&format!("other layer must not mask {body:?}"))
+        .to_string();
+        assert!(masked_err.contains(expected), "{body:?}: {masked_err}");
+    }
+
+    for allowed in [
+        "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"before_pr\"\n",
+        "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"before_landing\"\n",
+        "[review]\nbefore_pr = true\ntiming = \"before_pr\"\n",
+        "[review]\nbefore_pr = true\ntiming = \"before_landing\"\n",
+        "[review]\nbefore_landing = true\ntiming = \"before_landing\"\n",
+    ] {
+        let (_config, _logs) = load_workspace(allowed);
     }
 }
 
@@ -195,35 +191,13 @@ fn retired_review_keys_are_not_settable() {
     ] {
         let error = admit_settable_config_key(key).expect_err("retired key refused");
         assert!(
-            error.to_string().contains("review.")
-                || error.to_string().contains("[review]")
-                || error.to_string().contains("workflow.purpose_crews.review"),
-            "{key} names its replacement: {error}"
+            error.to_string().contains("unknown config key"),
+            "{key} refused as unknown: {error}"
         );
     }
     admit_settable_config_key("review.timing").expect("live key");
     admit_settable_config_key("workflow.purpose_crews.review").expect("live key");
     admit_settable_config_key("review.minutes").expect("live key");
-}
-
-#[test]
-fn invalid_legacy_values_still_fail_closed() {
-    let global = tempdir().expect("global tempdir");
-    let workspace = tempdir().expect("workspace tempdir");
-    for body in [
-        "[operation]\nreview_policy = \"before_pr\"\n",
-        "[operation]\nreview_minutes = 0\n",
-    ] {
-        review_layers_write_config(workspace.path(), body);
-        assert!(
-            ResolvedConfig::load(
-                &orbit_common::Env::capture(),
-                &ConfigRoots::new(global.path(), workspace.path())
-            )
-            .is_err(),
-            "refused: {body}"
-        );
-    }
 }
 
 #[test]
@@ -290,7 +264,7 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         Some("CodeQL / Analyze (rust)")
     );
 
-    let (unset, _) = load_workspace("[review]\nbefore_pr = true\n");
+    let (unset, _) = load_workspace("[review]\nbefore_pr = false\n");
     assert!(unset.operation.review_host_evidence.value.is_empty());
 }
 

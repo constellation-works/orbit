@@ -286,9 +286,11 @@ fn a_decide_decision_opens_one_request_with_summary_options_and_recommendation()
         .expect("final recovery commented");
     let lines = comment.message.lines().collect::<Vec<_>>();
     assert!(lines[0].ends_with("outcome=escalated"), "{lines:?}");
-    assert!(lines[1].starts_with("diagnosis: "), "{lines:?}");
-    assert_eq!(lines[2], format!("decision: {request_id}"), "{lines:?}");
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines[1].ends_with(&format!(" decision: {request_id}")),
+        "{lines:?}"
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
 }
 
 /// A stopped run can hold a finished change with no pull request, kept by its

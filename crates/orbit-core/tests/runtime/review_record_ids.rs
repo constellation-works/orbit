@@ -150,6 +150,7 @@ fn store_report_artifacts(fixture: &Fixture, report_bytes: Vec<u8>, history_byte
             size_bytes: bytes.len() as u64,
             created_by: "reviewer-fixture".into(),
             created_at: Utc::now(),
+            payload_loss: None,
         });
     }
     std::fs::write(manifest_path, serde_yaml::to_string(&manifest).unwrap()).unwrap();

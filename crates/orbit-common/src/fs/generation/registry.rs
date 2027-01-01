@@ -34,7 +34,7 @@ use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
 const PARTICIPANTS_DIR: &str = ".generation-participants";
 
-const PENDING_RECORD: &str = ".generation-pending.json";
+pub(super) const PENDING_RECORD: &str = ".generation-pending.json";
 
 /// A registration being written, before it is renamed into place.
 const STAGED_EXTENSION: &str = "staged";
@@ -215,6 +215,21 @@ impl Drop for PendingClaim {
     }
 }
 
+struct StagedPending {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl Drop for StagedPending {
+    fn drop(&mut self) {
+        if let Some(file) = self.file.take() {
+            let _ = FileExt::unlock(&file);
+            drop(file);
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// One live participant under an authority root, as one read found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedParticipant {
@@ -264,7 +279,7 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
         return None;
     }
     io::create_private_dir_all(&dir).ok()?;
-    let _ = live_participants(&root, None, true);
+    let _ = live_participants(&root, true);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).ok()?;
     let name = format!("{}-{}.json", record.pid, lower_hex(nonce));
@@ -307,14 +322,10 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     registered
 }
 
-/// Every live participant under `root` other than `except`. With `collect`,
-/// records whose owner has exited are removed, as are staged records a
-/// crashed registration left behind.
-pub(super) fn live_participants(
-    root: &Path,
-    except: Option<&Registration>,
-    collect: bool,
-) -> Vec<ParticipantRecord> {
+/// Every live participant under `root`. With `collect`, records whose owner
+/// has exited are removed, as are staged records a crashed registration left
+/// behind.
+pub(super) fn live_participants(root: &Path, collect: bool) -> Vec<ParticipantRecord> {
     let Ok(root) = validated_generation_root(root) else {
         return Vec::new();
     };
@@ -348,9 +359,6 @@ pub(super) fn live_participants(
                 continue;
             }
             _ => continue,
-        }
-        if except.is_some_and(|own| own.path == path) {
-            continue;
         }
         let Ok(mut file) = io::open_read_only_no_follow(&path) else {
             continue;
@@ -528,11 +536,62 @@ fn read_record<T: for<'de> Deserialize<'de>>(file: &mut File) -> Option<T> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Ensure no live waiter holds `existing` before replacing the pending record.
+fn ensure_pending_unheld(existing: &File) -> Result<(), OrbitError> {
+    // A `pending_switch` reader holds the record shared briefly; only an
+    // exclusive claim that outlasts a short retry belongs to another waiter.
+    let settle = std::time::Instant::now() + CLAIM_SETTLE;
+    loop {
+        match FileExt::try_lock_shared(existing) {
+            Ok(()) => {
+                let _ = FileExt::unlock(existing);
+                return Ok(());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if std::time::Instant::now() >= settle {
+                    return Err(refusal::upgrade_admission_refusal(
+                        UpgradeAdmissionRefusalKind::Other,
+                        "another generation switch is already pending",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => {
+                return Err(refusal::upgrade_admission_refusal(
+                    UpgradeAdmissionRefusalKind::Other,
+                    format!("cannot probe the pending generation switch: {error}"),
+                ));
+            }
+        }
+    }
+}
+
 /// Record `switch` as pending. Call with exclusive admission held, after
 /// [`pending_switch`] found none.
+///
+/// The record is staged, locked, written, and synced under a private temp name
+/// before renaming onto [`PENDING_RECORD`], so a concurrent observer never
+/// sees a live lock over an earlier waiter's bytes or a partially written file.
 pub(super) fn claim_pending(
     root: &Path,
     switch: &PendingSwitch,
+) -> Result<PendingClaim, OrbitError> {
+    claim_pending_inner(root, switch, || {})
+}
+
+#[cfg(test)]
+pub(super) fn claim_pending_pausing(
+    root: &Path,
+    switch: &PendingSwitch,
+    paused: impl FnOnce(),
+) -> Result<PendingClaim, OrbitError> {
+    claim_pending_inner(root, switch, paused)
+}
+
+fn claim_pending_inner(
+    root: &Path,
+    switch: &PendingSwitch,
+    paused: impl FnOnce(),
 ) -> Result<PendingClaim, OrbitError> {
     let root = validated_generation_root(root)?;
     let path = root.join(PENDING_RECORD);
@@ -542,47 +601,82 @@ pub(super) fn claim_pending(
             "pending record path escapes the root",
         ));
     }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    let mut file = io::open_private_file(&path, &mut options).map_err(|error| {
+    match io::open_read_only_no_follow(&path) {
+        Ok(existing) => ensure_pending_unheld(&existing)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(refusal::upgrade_admission_refusal(
+                UpgradeAdmissionRefusalKind::Other,
+                format!("cannot inspect the pending generation switch: {error}"),
+            ));
+        }
+    }
+    let mut nonce = [0u8; 8];
+    getrandom::fill(&mut nonce).map_err(|error| {
         refusal::upgrade_admission_refusal(
             UpgradeAdmissionRefusalKind::Other,
             format!("cannot record the pending generation switch: {error}"),
         )
     })?;
-    // A `pending_switch` reader holds the record shared for an instant; only a
-    // claim that outlasts a short retry is another waiter's.
-    let settle = std::time::Instant::now() + CLAIM_SETTLE;
-    while FileExt::try_lock_exclusive(&file).is_err() {
-        if std::time::Instant::now() >= settle {
-            return Err(refusal::upgrade_admission_refusal(
-                UpgradeAdmissionRefusalKind::Other,
-                "another generation switch is already pending",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(1));
+    let staged_path = root.join(format!(
+        "{PENDING_RECORD}.{}-{}.{STAGED_EXTENSION}",
+        std::process::id(),
+        lower_hex(nonce)
+    ));
+    if !staged_path.starts_with(&root) {
+        return Err(refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            "pending record path escapes the root",
+        ));
     }
-    let claim = PendingClaim {
-        file: file.try_clone().map_err(|error| {
-            refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
-        })?,
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    let file = io::open_private_file(&staged_path, &mut options).map_err(|error| {
+        refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("cannot record the pending generation switch: {error}"),
+        )
+    })?;
+    let mut staged = StagedPending {
+        path: staged_path,
+        file: Some(file),
     };
     let encoded = serde_json::to_vec(switch).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    file.seek(SeekFrom::Start(0)).map_err(|error| {
-        refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
+    let Some(file) = staged.file.as_mut() else {
+        return Err(refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            "pending record handle missing",
+        ));
+    };
+    FileExt::try_lock_exclusive(file).map_err(|error| {
+        refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("cannot lock the pending generation switch: {error}"),
+        )
     })?;
     file.write_all(&encoded).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    file.set_len(encoded.len() as u64).map_err(|error| {
+    io::sync_file_data(file).map_err(|error| {
         refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
     })?;
-    io::sync_file_data(&file).map_err(|error| {
-        refusal::upgrade_admission_refusal(UpgradeAdmissionRefusalKind::Other, error)
+    // Publish only after the staged record is locked, written, and synced.
+    paused();
+    std::fs::rename(&staged.path, &path).map_err(|error| {
+        refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            format!("cannot publish the pending generation switch: {error}"),
+        )
     })?;
-    Ok(claim)
+    let Some(file) = staged.file.take() else {
+        return Err(refusal::upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::Other,
+            "pending record handle missing",
+        ));
+    };
+    Ok(PendingClaim { file })
 }
 
 /// The pending switch under `root`, if a live waiter holds one. A record that

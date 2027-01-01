@@ -160,7 +160,8 @@ your OS user name; pass `--human-name <name>` to choose another.
 | `--mcp` | Connects your agent clients with **operator** authority, so they can ship tasks and run governed operations. For an agent-only connection, see [Connect your agent](/how-to/mcp-integration/). |
 | `--base-branch <branch>` | Sets the branch pull requests target. The default is the branch checked out when you run the command, or `main`. |
 | `--ship-mode local` | Merges in place instead of opening pull requests. |
-| `--install-browser-kit` | Installs the [headless browser kit](#prepare-a-browser-kit-for-ui-tasks) without asking when the repository has a web UI (a `package.json` or HTML file). Without it, the command asks at a terminal and otherwise only says how. |
+| `--install-browser-kit` | Installs the [headless browser kit](#prepare-a-browser-kit-for-ui-tasks) without asking when the repository has a web UI (a root `package.json` declaring a frontend framework/UI dependency in `dependencies` or `devDependencies`, or an HTML file). Without it, the command asks at an interactive terminal (unless `--non-interactive`) and otherwise only says how. |
+| `--non-interactive` | Skips interactive prompts and never waits on stdin. |
 | `--preset <file>` | Applies a [workspace preset](/reference/config/#workspace-presets) that a distribution supplies. |
 
 ### Prepare the sandbox

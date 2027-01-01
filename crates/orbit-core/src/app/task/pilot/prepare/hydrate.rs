@@ -101,7 +101,7 @@ impl Prep<'_> {
         }
         if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
             snapshot[AGENT_CORPUS_MAPPING] =
-                corpus_mapping::effective_mapping(runtime.base().legacy_pilot_corpus_mapping());
+                corpus_mapping::effective_mapping(&std::collections::BTreeMap::new());
         }
         let creation = task::context_creation_state(runtime.stored(), &task)
             .map_err(|error| self.fail(error))?;

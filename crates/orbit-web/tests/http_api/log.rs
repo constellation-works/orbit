@@ -262,90 +262,73 @@ fn sse_restarts_after_rotation_with_live_and_stale_cursors() {
 }
 
 #[test]
-fn disconnected_rotation_replays_larger_replacements_in_both_feeds() {
+fn disconnected_rotation_replays_larger_replacement_in_operational_feed() {
     isolated(
-        "log::disconnected_rotation_replays_larger_replacements_in_both_feeds",
+        "log::disconnected_rotation_replays_larger_replacement_in_operational_feed",
         || {
-            for rotate_agent in [false, true] {
-                for use_event_id in [false, true] {
-                    let fixture = Fixture::new();
-                    let operational = fixture.path("orbit.jsonl");
-                    let agent = fixture.path("orbit-agent.jsonl");
-                    let old = format!("{}{}{}", line("old-1"), line("old-2"), line("old-3"));
-                    fs::write(&operational, &old).unwrap();
-                    fs::write(&agent, &old).unwrap();
-                    let server = fixture.split_log_server();
-                    let snapshot = json_ok(server.get("/api/log"));
-                    let mut cursor = snapshot["cursor"].as_str().map(str::to_owned);
-                    if use_event_id {
-                        let mut live = stream(server.get("/api/log/stream?from=0&agent_from=0"));
-                        for _ in 0..6 {
-                            cursor = Some(feed_event(&mut live).0);
-                        }
-                        drop(live);
+            for use_event_id in [false, true] {
+                let fixture = Fixture::new();
+                let operational = fixture.path("orbit.jsonl");
+                let old = format!("{}{}{}", line("old-1"), line("old-2"), line("old-3"));
+                fs::write(&operational, &old).unwrap();
+                let server = fixture.split_log_server();
+                let snapshot = json_ok(server.get("/api/log"));
+                let mut cursor = snapshot["cursor"].as_str().map(str::to_owned);
+                if use_event_id {
+                    let mut live = stream(server.get("/api/log/stream?from=0"));
+                    for _ in 0..3 {
+                        cursor = Some(feed_event(&mut live).0);
                     }
-                    let (rotated, unchanged) = if rotate_agent {
-                        (&agent, &operational)
-                    } else {
-                        (&operational, &agent)
-                    };
-                    fs::rename(rotated, rotated.with_extension("old")).unwrap();
-                    let prefix = line("replacement-prefix");
-                    let suffix = line(&format!("replacement-suffix-{}", "x".repeat(4096)));
-                    assert!(prefix.len() < old.len());
-                    assert!(prefix.len() + suffix.len() > old.len());
-                    fs::write(rotated, format!("{prefix}{suffix}")).unwrap();
-                    // Replacement is fully written before the new request, so no
-                    // live connection's remembered inode or shrink check can help.
-                    let mut request = server.request(
-                        "GET",
-                        &format!(
-                            "/api/log/stream?from={}&agent_from={}",
-                            if use_event_id {
-                                0
-                            } else {
-                                snapshot["offset"].as_u64().unwrap()
-                            },
-                            if use_event_id {
-                                0
-                            } else {
-                                snapshot["agent_offset"].as_u64().unwrap()
-                            }
-                        ),
-                    );
-                    if let Some(cursor) = cursor {
-                        request = if use_event_id {
-                            request.header("last-event-id", cursor)
-                        } else {
-                            request.query(&[("cursor", cursor)])
-                        };
-                    }
-                    let mut resumed = stream(
-                        request
-                            .timeout(std::time::Duration::from_secs(10))
-                            .send()
-                            .unwrap(),
-                    );
-                    let (_, value) = feed_event(&mut resumed);
-                    assert_step(&value, "replacement-prefix");
-                    let (_, value) = feed_event(&mut resumed);
-                    assert_step(&value, "replacement-suffix-");
-                    append(rotated, &line("replacement-sentinel"));
-                    let (_, value) = feed_event(&mut resumed);
-                    assert_step(&value, "replacement-sentinel");
-                    append(unchanged, &line("unchanged-sentinel"));
-                    let (_, value) = feed_event(&mut resumed);
-                    assert_step(&value, "unchanged-sentinel");
+                    drop(live);
                 }
+                fs::rename(&operational, operational.with_extension("old")).unwrap();
+                let prefix = line("replacement-prefix");
+                let suffix = line(&format!("replacement-suffix-{}", "x".repeat(4096)));
+                assert!(prefix.len() < old.len());
+                assert!(prefix.len() + suffix.len() > old.len());
+                fs::write(&operational, format!("{prefix}{suffix}")).unwrap();
+                // Replacement is fully written before the new request, so no
+                // live connection's remembered inode or shrink check can help.
+                let mut request = server.request(
+                    "GET",
+                    &format!(
+                        "/api/log/stream?from={}",
+                        if use_event_id {
+                            0
+                        } else {
+                            snapshot["offset"].as_u64().unwrap()
+                        },
+                    ),
+                );
+                if let Some(cursor) = cursor {
+                    request = if use_event_id {
+                        request.header("last-event-id", cursor)
+                    } else {
+                        request.query(&[("cursor", cursor)])
+                    };
+                }
+                let mut resumed = stream(
+                    request
+                        .timeout(std::time::Duration::from_secs(10))
+                        .send()
+                        .unwrap(),
+                );
+                let (_, value) = feed_event(&mut resumed);
+                assert_step(&value, "replacement-prefix");
+                let (_, value) = feed_event(&mut resumed);
+                assert_step(&value, "replacement-suffix-");
+                append(&operational, &line("replacement-sentinel"));
+                let (_, value) = feed_event(&mut resumed);
+                assert_step(&value, "replacement-sentinel");
             }
         },
     );
 }
 
 #[test]
-fn split_log_snapshot_stream_and_reconnect_preserve_agent_output() {
+fn log_api_and_stream_read_operational_feed_only_when_both_feeds_are_filled() {
     isolated(
-        "log::split_log_snapshot_stream_and_reconnect_preserve_agent_output",
+        "log::log_api_and_stream_read_operational_feed_only_when_both_feeds_are_filled",
         || {
             let fixture = Fixture::new();
             let path = fixture.path("orbit.jsonl");
@@ -356,131 +339,44 @@ fn split_log_snapshot_stream_and_reconnect_preserve_agent_output() {
                     json!({
                         "timestamp":"2026-10-07T01:00:00Z", "level":"INFO", "target":"orbit_engine::activity_job::cli_runner::supervisor",
                         "fields":{
-                            "provider":"codex", "stream":"stdout",
+                            "agent_output":true, "provider":"codex", "stream":"stdout",
                             "line":json!({"type": text}).to_string()
                         },
                     })
                 )
             };
-            fs::write(&path, line("operational")).unwrap();
-            fs::write(&agent, relay("initial-agent")).unwrap();
+            fs::write(&path, line("operational-initial")).unwrap();
+            fs::write(&agent, relay("agent-initial")).unwrap();
             let server = fixture.split_log_server();
             let snapshot = json_ok(server.get("/api/log?limit=20"));
+            assert!(snapshot.get("agent_offset").is_none(), "{snapshot}");
+            assert!(
+                !snapshot["cursor"].as_str().unwrap().contains(':'),
+                "operational cursor must be single-feed: {snapshot}"
+            );
             let events = snapshot["events"].as_array().unwrap();
-            assert_eq!(events.len(), 2);
-            assert_step(&events[0], "operational");
-            assert_eq!(events[1]["agent_stdout"], true);
-            assert_step(&events[1], "initial-agent");
-            append(&agent, &relay("snapshot-gap"));
-            let mut live = stream(server.get(&format!(
-                "/api/log/stream?from={}&agent_from={}",
-                snapshot["offset"], snapshot["agent_offset"]
-            )));
-            let (id, value) = feed_event(&mut live);
-            assert_step(&value, "snapshot-gap");
-            assert!(id.contains(':'));
-            // Byte-only compound IDs from older clients still seek both feeds.
-            let legacy_id = id
-                .split(':')
-                .map(|feed| feed.split('@').next().unwrap())
-                .collect::<Vec<_>>()
-                .join(":");
-            drop(live);
-            append(&path, &line("operational-gap"));
+            assert_eq!(events.len(), 1, "agent lines must be excluded: {snapshot}");
+            assert_step(&events[0], "operational-initial");
+
             append(&agent, &relay("agent-gap"));
-            let mut resumed = stream(
+            append(&path, &line("operational-gap"));
+            let mut live = stream(
                 server
-                    .request("GET", "/api/log/stream?from=0&agent_from=0")
-                    .header("last-event-id", legacy_id)
+                    .request("GET", "/api/log/stream")
+                    .query(&[("cursor", snapshot["cursor"].as_str().unwrap())])
                     .send()
                     .unwrap(),
             );
-            let (_, value) = feed_event(&mut resumed);
+            let (id, value) = feed_event(&mut live);
+            assert!(!id.contains(':'), "single-feed SSE cursor: {id}");
             assert_step(&value, "operational-gap");
-            let (_, value) = feed_event(&mut resumed);
-            assert_step(&value, "agent-gap");
-            // Replacement is larger than the previous file; inode detection must
-            // reset only this feed rather than relying on a size shrink.
-            fs::rename(&agent, fixture.path("orbit-agent.jsonl.old")).unwrap();
-            fs::write(
-                &agent,
-                relay(&format!("rotated-agent-{}", "x".repeat(4096))),
-            )
-            .unwrap();
-            let (_, value) = feed_event(&mut resumed);
-            assert_step(&value, "rotated-agent-");
-            append(&path, &line("operational-sentinel"));
-            let (_, value) = feed_event(&mut resumed);
-            assert_step(&value, "operational-sentinel");
-        },
-    );
-}
 
-#[test]
-fn split_log_reconnect_preserves_partial_records_in_either_feed() {
-    isolated(
-        "log::split_log_reconnect_preserves_partial_records_in_either_feed",
-        || {
-            for partial_agent in [true, false] {
-                let fixture = Fixture::new();
-                let operational = fixture.path("orbit.jsonl");
-                let agent = fixture.path("orbit-agent.jsonl");
-                let record = |is_agent: bool, text: &str| {
-                    if is_agent {
-                        format!(
-                            "{}\n",
-                            json!({
-                                "timestamp":"2026-10-07T01:00:00Z", "level":"INFO", "target":"orbit_engine::activity_job::cli_runner::supervisor",
-                                "fields":{
-                                    "provider":"codex", "stream":"stdout",
-                                    "line":json!({"type": text}).to_string()
-                                },
-                            })
-                        )
-                    } else {
-                        line(text)
-                    }
-                };
-                fs::write(&operational, record(false, "initial-operation")).unwrap();
-                fs::write(&agent, record(true, "initial-agent")).unwrap();
-                let server = fixture.split_log_server();
-                let snapshot = json_ok(server.get("/api/log"));
-                let mut live = stream(server.get(&format!(
-                    "/api/log/stream?from={}&agent_from={}",
-                    snapshot["offset"], snapshot["agent_offset"]
-                )));
-                let (partial, trigger) = if partial_agent {
-                    (&agent, &operational)
-                } else {
-                    (&operational, &agent)
-                };
-                let pending = record(partial_agent, "completed-after-reconnect");
-                let cut = pending.len() - 4;
-                append(partial, &pending[..cut]);
-                append(trigger, &record(!partial_agent, "first-handshake"));
-                let (_, value) = feed_event(&mut live);
-                assert_step(&value, "first-handshake");
-                // The second handshake crosses a complete polling cycle, so
-                // the companion's partial record has been scanned before its
-                // raw offset can enter an event ID.
-                append(trigger, &record(!partial_agent, "second-handshake"));
-                let (id, value) = feed_event(&mut live);
-                assert_step(&value, "second-handshake");
-                drop(live);
-                append(partial, &pending[cut..]);
-                let mut resumed = stream(
-                    server
-                        .request("GET", "/api/log/stream")
-                        .header("last-event-id", id)
-                        .send()
-                        .unwrap(),
-                );
-                let (_, value) = feed_event(&mut resumed);
-                assert_step(&value, "completed-after-reconnect");
-                append(trigger, &record(!partial_agent, "sentinel"));
-                let (_, value) = feed_event(&mut resumed);
-                assert_step(&value, "sentinel");
-            }
+            append(&agent, &relay("agent-live"));
+            fs::rename(&agent, fixture.path("orbit-agent.jsonl.old")).unwrap();
+            fs::write(&agent, relay("agent-rotated")).unwrap();
+            append(&path, &line("operational-live"));
+            let (_, value) = feed_event(&mut live);
+            assert_step(&value, "operational-live");
         },
     );
 }
@@ -1006,13 +902,14 @@ fn log_stream_gate_caps_concurrent_acquisitions() {
     });
 }
 
-/// A fresh stream anchors both feeds before the response is returned, so a
-/// record appended once the client holds the response is delivered however the
-/// worker thread is scheduled.
+/// A fresh stream anchors the operational feed before the response is
+/// returned, so a record appended once the client holds the response is
+/// delivered however the worker thread is scheduled, while agent appends stay
+/// excluded.
 #[test]
-fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
+fn fresh_stream_delivers_operational_records_appended_after_the_response() {
     isolated(
-        "log::fresh_stream_delivers_records_appended_after_the_response_in_both_feeds",
+        "log::fresh_stream_delivers_operational_records_appended_after_the_response",
         || {
             let fixture = Fixture::new();
             let path = fixture.path("orbit.jsonl");
@@ -1024,7 +921,7 @@ fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
                         "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
                         "target":"orbit_engine::activity_job::cli_runner::supervisor",
                         "fields":{
-                            "provider":"codex", "stream":"stdout",
+                            "agent_output":true, "provider":"codex", "stream":"stdout",
                             "line":json!({"type": text}).to_string()
                         },
                     })
@@ -1033,16 +930,98 @@ fn fresh_stream_delivers_records_appended_after_the_response_in_both_feeds() {
             fs::write(&path, line("old-operational")).unwrap();
             fs::write(&agent, relay("old-agent")).unwrap();
             let server = fixture.split_log_server();
-            // No cursors: both feeds start at their current end.
+            // No cursor: starts at the operational feed's current end.
             let mut live = stream(server.get("/api/log/stream"));
-            append(&path, &line("new-operational"));
             append(&agent, &relay("new-agent"));
+            append(&path, &line("new-operational"));
             let (_, first) = feed_event(&mut live);
-            let (_, second) = feed_event(&mut live);
-            let rendered = format!("{} {}", first["message_html"], second["message_html"]);
+            assert_step(&first, "new-operational");
             assert!(
-                rendered.contains("new-operational") && rendered.contains("new-agent"),
-                "both feeds deliver their post-response record: {rendered}"
+                !first["message_html"]
+                    .as_str()
+                    .unwrap()
+                    .contains("new-agent"),
+                "agent output must not reach the stream: {first}"
+            );
+        },
+    );
+}
+
+#[test]
+fn historical_pre_split_agent_relays_in_operational_log_are_skipped_by_api_stream_and_errors() {
+    isolated(
+        "log::historical_pre_split_agent_relays_in_operational_log_are_skipped_by_api_stream_and_errors",
+        || {
+            let fixture = Fixture::new();
+            fixture.seed_run("http-log-fixture", "fixture", JobRunState::Failed);
+            let path = fixture.path("orbit.jsonl");
+            let pre_split_stdout = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
+                    "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                    "fields":{
+                        "provider":"codex", "stream":"stdout",
+                        "line":"legacy-pre-split-stdout-secret"
+                    },
+                })
+            );
+            let pre_split_stderr = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:01Z", "level":"ERROR",
+                    "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                    "fields":{
+                        "agent_output":true, "provider":"codex", "stream":"stderr",
+                        "job_run_id":"http-log-fixture",
+                        "line":"legacy-pre-split-stderr-secret"
+                    },
+                })
+            );
+            let operational_error = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:02Z", "level":"ERROR",
+                    "target":"orbit.job.step_started",
+                    "fields":{"job_run_id":"http-log-fixture","step_id":"operational-error"},
+                })
+            );
+            let initial = format!(
+                "{pre_split_stdout}{}{pre_split_stderr}{operational_error}",
+                line("operational-before")
+            );
+            fs::write(&path, &initial).unwrap();
+            let server = fixture.split_log_server();
+
+            let snapshot = json_ok(server.get("/api/log?limit=20"));
+            let events = snapshot["events"].as_array().unwrap();
+            assert_eq!(events.len(), 2, "only operational events: {snapshot}");
+            assert_step(&events[0], "operational-before");
+            assert_step(&events[1], "operational-error");
+            let snapshot_text = snapshot.to_string();
+            assert!(!snapshot_text.contains("legacy-pre-split-stdout-secret"));
+            assert!(!snapshot_text.contains("legacy-pre-split-stderr-secret"));
+
+            let errors = json_ok(server.get("/api/diagnostics/errors?limit=20"));
+            let items = errors["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "only operational error: {errors}");
+            assert_eq!(items[0]["step"], "operational-error");
+
+            let mut live = stream(
+                server
+                    .request("GET", "/api/log/stream")
+                    .query(&[("cursor", snapshot["cursor"].as_str().unwrap())])
+                    .send()
+                    .unwrap(),
+            );
+            append(&path, &pre_split_stdout);
+            append(&path, &pre_split_stderr);
+            append(&path, &line("operational-after"));
+            let (cursor, received) = event(&mut live);
+            assert_step(&received, "operational-after");
+            assert!(
+                cursor > snapshot["offset"].as_u64().unwrap(),
+                "cursor must advance past skipped historical relay rows"
             );
         },
     );

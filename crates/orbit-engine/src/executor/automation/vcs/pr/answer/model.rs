@@ -8,8 +8,11 @@ use super::read::{
     base_failures, check_status_token, configured_required_checks, failed_check_history,
     number_selector, poll_token, reported, status_check_rollup,
 };
-use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::diagnostics;
+
+pub use crate::executor::automation::vcs::operations::{
+    ReviewedMergeOutcome, ReviewedMergeRefusal,
+};
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
 /// reports it.
@@ -450,75 +453,6 @@ impl MergeCapabilities {
             allow_merge_commit: capability("allow_merge_commit")?,
             requires_linear_history: capability("requires_linear_history")?,
         })
-    }
-}
-
-/// What a `pr.merge` request the provider answered without failing means.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::executor::automation::vcs) enum ReviewedMergeOutcome {
-    /// Accepted. A synchronous reviewed merge names the commit it landed.
-    Accepted { landed_commit: Option<String> },
-    /// The SHA-conditioned merge was refused because another merge moved the
-    /// base first; carries the provider's diagnostic.
-    BaseModified { diagnostic: String },
-    /// GitHub refused the request due to the repository merge throttle.
-    Throttled { diagnostic: String },
-    /// GitHub reports a merge already in flight. Only status reads are allowed.
-    InProgress { diagnostic: String },
-    /// The SHA-conditioned head conflicts with the base. Never authorizes
-    /// another mutation: an opted-in completion caller may read the pull
-    /// request once to confirm the conflict before conflict recovery.
-    Conflict { diagnostic: String },
-    /// A narrowly classified synchronous server failure: never authorizes
-    /// another mutation, only a fresh read by an opted-in completion caller.
-    Ambiguous { diagnostic: String },
-}
-
-impl ReviewedMergeOutcome {
-    /// Parse a `pr.merge` response.
-    pub(in crate::executor::automation::vcs) fn from_response(response: &Value) -> Self {
-        if let Some(diagnostic) = response.get("ambiguous_merge").and_then(Value::as_str) {
-            return Self::Ambiguous {
-                diagnostic: diagnostic.to_string(),
-            };
-        }
-        let diagnostic = || {
-            response
-                .get("stderr")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        };
-        match response.get("refusal").and_then(Value::as_str) {
-            Some(operations::BASE_MODIFIED_REFUSAL) => {
-                return Self::BaseModified {
-                    diagnostic: diagnostic(),
-                };
-            }
-            Some(operations::MERGE_THROTTLED_REFUSAL) => {
-                return Self::Throttled {
-                    diagnostic: diagnostic(),
-                };
-            }
-            Some(operations::MERGE_IN_PROGRESS_REFUSAL) => {
-                return Self::InProgress {
-                    diagnostic: diagnostic(),
-                };
-            }
-            Some(operations::MERGE_CONFLICT_REFUSAL) => {
-                return Self::Conflict {
-                    diagnostic: diagnostic(),
-                };
-            }
-            _ => {}
-        }
-        Self::Accepted {
-            landed_commit: response
-                .get("landed_commit")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned),
-        }
     }
 }
 

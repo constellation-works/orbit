@@ -94,9 +94,9 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
 tower-http = { version = "0.6", features = ["compression-gzip"] }
-jsonschema = { version = "0.64.1", default-features = false, features = ["idna"] }
+jsonschema = { version = "0.68.0", default-features = false, features = ["idna"] }
 libc = "0.2"
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint", "trace"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "trace"] }
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 # The code a phone scans to enrol on a dashboard; no dependencies of its own.
 qrcodegen = "1.8"

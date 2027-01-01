@@ -522,6 +522,49 @@ fn open_ownership_and_policy_choices_hold_when_a_verb_follows() {
     assert_public_clear(&workspace, &task);
 }
 
+fn snake_case_identifiers_are_one_word() {
+    let workspace = Workspace::new();
+
+    // F2026-12-666: the two sentences that held ORB-44718 only name Rust
+    // identifiers. Each identifier is one word, so neither its parts nor
+    // the parts of `unsettled_polls` form an open policy choice.
+    let identifiers = filed(
+        &workspace,
+        "Keep `evaluate_unreported_policy_err` aligned with the `unsettled_polls` count. \
+         Both `policy_observation` and `observed_policy` feed the same `unsettled_polls` tally.",
+    );
+    assert_no_consequential_hold(
+        &assess(&workspace, &identifiers, json!([])),
+        "F2026-12-666: snake_case identifiers alone must not form an open policy choice",
+    );
+    assert_public_clear(&workspace, &identifiers);
+
+    // The same prose words next to punctuation still hold: a backtick, a
+    // hyphen or a quote mark is a boundary, and code spans are not skipped.
+    for (description, decision) in [
+        ("The `retry policy` is undecided.", "the policy choice"),
+        ("The retry-policy is undecided.", "the policy choice"),
+        ("The \"retry policy\" is undecided.", "the policy choice"),
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(&assess(&workspace, &task, json!([])), decision, description);
+        assert_public_hold(&workspace, &task, decision);
+    }
+
+    // An open choice in a sentence that also names a snake_case identifier
+    // still holds: only the identifier's parts stop matching.
+    let mixed = filed(
+        &workspace,
+        "`unsettled_polls` keeps counting while the retry policy is undecided.",
+    );
+    assert_holds(
+        &assess(&workspace, &mixed, json!([])),
+        "the policy choice",
+        "an open retry policy beside a snake_case identifier must still hold",
+    );
+    assert_public_hold(&workspace, &mixed, "the policy choice");
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -662,4 +705,5 @@ crate::scenario_table!(
     ambiguous_open_markers_hold_ownership,
     predicative_and_plural_open_policy_phrasing_holds,
     open_ownership_and_policy_choices_hold_when_a_verb_follows,
+    snake_case_identifiers_are_one_word,
 );

@@ -139,6 +139,7 @@ fn resume_to(step_id: &str) -> Reply {
 fn escalate() -> Reply {
     Reply::Ok(json!({
         "decision": "escalate", "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
+        "act": "authority",
         "diagnosis": "the provider rejected the push",
         "human_action": "grant the token repository write access",
     }))
@@ -998,6 +999,8 @@ fn a_malformed_decision_keeps_the_failed_step_evidence() {
     assert!(run.result.is_err());
     // The refused response authorizes no resume, requeue or completion.
     assert_count(&host, "work", 1);
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
     assert_count(&host, "handoff", 1);
     let applications = host.applications();
     assert_eq!(applications.len(), 1, "one escalation reaches the host");
@@ -1010,6 +1013,10 @@ fn a_malformed_decision_keeps_the_failed_step_evidence() {
     };
     assert!(diagnosis.contains("malformed decision"), "{diagnosis}");
     assert!(diagnosis.contains("unexpected_field"), "{diagnosis}");
+    assert!(
+        !diagnosis.contains("after contract correction:"),
+        "{diagnosis}"
+    );
     assert!(diagnosis.contains("step `work`"), "{diagnosis}");
     assert!(diagnosis.contains("ORB-27941-marker"), "{diagnosis}");
     assert!(!diagnosis.contains(SECRET), "{diagnosis}");
@@ -1038,6 +1045,9 @@ fn a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence() {
     assert!(run.result.is_err());
     // The refused response authorizes no resume, requeue or completion.
     assert_count(&host, "work", 1);
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
+    assert!(host.persisted_evidence.lock().unwrap().is_empty());
     assert_count(&host, "handoff", 1);
     let applications = host.applications();
     assert_eq!(applications.len(), 1, "one escalation reaches the host");
@@ -1050,6 +1060,10 @@ fn a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence() {
     };
     assert!(
         diagnosis.contains("invalid final recovery decision: unknown field `unexpected_field`"),
+        "{diagnosis}"
+    );
+    assert!(
+        !diagnosis.contains("after contract correction:"),
         "{diagnosis}"
     );
     assert!(diagnosis.contains("step `work`"), "{diagnosis}");
@@ -1086,10 +1100,12 @@ fn a_decision_carries_its_fault_and_one_without_a_fault_escalates() {
     );
     assert_eq!(application.fault.judged_by, None);
 
-    let (host, _) = failing_run(
+    let (host, run) = failing_run(
         false,
         Reply::Ok(json!({ "decision": "requeue", "reason": "the task was rewritten" })),
     );
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
     let application = first_application(&host);
     assert!(
         matches!(
@@ -1577,6 +1593,11 @@ recovery_contracts!(recovery_contracts_1: a_resume_reruns_from_the_named_step_an
 recovery_contracts!(recovery_contracts_2: an_escalation_still_runs_the_failure_handoff, an_error_that_skips_step_recovery_still_reaches_final_recovery, step_recovery_runs_first_and_final_recovery_only_once_it_is_spent, final_recovery_runs_at_most_once_per_run, a_run_resumed_after_a_final_recovery_resume_never_runs_it_again, a_run_resumed_after_a_crash_mid_settlement_replays_the_recorded_decision, an_evidence_hold_after_step_recovery_holds_the_run, a_cancelled_child_after_step_recovery_cancels_the_run);
 
 recovery_contracts!(recovery_contracts_3: a_provider_authentication_failure_skips_final_recovery, an_empty_crew_pool_skips_final_recovery, a_resume_to_a_later_step_reruns_the_failed_contract_and_records_the_downgrade, a_resume_to_an_earlier_step_keeps_the_named_target, a_resume_to_an_admission_or_nonexistent_step_is_escalated, a_malformed_decision_is_escalated, a_malformed_decision_keeps_the_failed_step_evidence, a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence, a_decision_carries_its_fault_and_one_without_a_fault_escalates, the_recovery_packet_withholds_the_implementers_model);
+
+recovery_contracts!(
+    recovery_contracts_6:
+        a_deterministic_final_recovery_hook_executes_once_on_malformed_output
+);
 
 recovery_contracts!(recovery_contracts_4: a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit, completion_observation_classifies_retry_policy_and_candidate_refusal, a_failure_before_the_worktree_exists_skips_final_recovery, failed_recovery_dispatch_is_injected_before_final_recovery, final_recovery_injects_only_its_runs_bounded_evidence_in_order, final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows, final_recovery_keeps_post_recovery_output_when_a_later_step_fails, final_recovery_resume_checkpoints_the_latest_conflict_diagnostics, transient_infrastructure_is_escalated_without_an_agent, a_github_rate_limit_is_requeued_without_an_agent, worktree_setup_dependency_not_found_skips_final_recovery);
 
@@ -2081,6 +2102,50 @@ fn a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit() {
             crate::git_fixture::run(&repo, &["ls-files", "--unmerged"]),
             unmerged,
             "{case}: the index is untouched"
+        );
+    }
+}
+
+fn a_deterministic_final_recovery_hook_executes_once_on_malformed_output() {
+    for (case, reply, expected_fragment) in [
+        (
+            "non-decision deterministic output",
+            Reply::Ok(json!({ "stdout": "repaired once", "exit_code": 0 })),
+            "final recovery returned a malformed decision:",
+        ),
+        (
+            "malformed deterministic output with repair_evidence",
+            Reply::Ok(json!({
+                "decision": "resume",
+                "rationale": "missing step_id",
+                "fault": "implementer",
+                "fault_evidence": FAULT_EVIDENCE,
+                "repair_evidence": { "execution_summary": "Outcome: success\nonce" },
+            })),
+            "invalid final recovery decision: missing field `step_id`",
+        ),
+    ] {
+        let mut job = pipeline(false);
+        job.final_recovery_activity = Some("custom_shell_hook".to_string());
+        job.resolved_final_recovery_activity = Some(deterministic_activity("custom_shell_hook"));
+        let host = RecoveryHost::new([
+            ("work", vec![Reply::Fail]),
+            ("custom_shell_hook", vec![reply]),
+        ]);
+        let observed = run(&job, &host, None);
+        assert!(observed.result.is_err(), "{case}");
+        assert_count(&host, "custom_shell_hook", 1);
+        assert_count(&host, "handoff", 1);
+        assert!(observed.corrections.is_empty(), "{case}");
+        assert!(host.persisted_evidence.lock().unwrap().is_empty(), "{case}");
+        let FinalRecoveryDecision::Escalate { diagnosis, .. } = &first_application(&host).decision
+        else {
+            panic!("{case}: expected escalate");
+        };
+        assert!(diagnosis.contains(expected_fragment), "{case}: {diagnosis}");
+        assert!(
+            !diagnosis.contains("after contract correction:"),
+            "{case}: {diagnosis}"
         );
     }
 }

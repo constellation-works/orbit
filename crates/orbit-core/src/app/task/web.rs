@@ -31,7 +31,7 @@ use crate::app::task::{
     TaskWriteScreen, screened_task_write_response_json, with_task_write_provenance,
 };
 use crate::runtime::Run;
-use crate::runtime::record_actor::{actor_for_label, is_human_label};
+use crate::runtime::record_actor::actor_for_label;
 
 /// What one dashboard write produced, before its answer is rendered.
 enum Applied {
@@ -130,10 +130,7 @@ pub(super) fn write(
             // environment, so comment attribution follows the sanitized
             // comment author rather than the ambient process actor.
             let author = author.trim();
-            if is_human_attributed_task_actor(author)
-                && !matches!(author, "agent" | "workflow" | "unknown")
-                && !(author.starts_with("human:") && !is_human_label(author))
-            {
+            if is_human_attributed_task_actor(author) {
                 actor = RecordActor::new(RecordActorKind::Human, author);
             } else if actor.actor_kind == RecordActorKind::Human {
                 actor = actor_for_label(author);

@@ -32,6 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::TempDir;
 
+use crate::recovery_fixture::escalation_diagnoses;
+
 struct Fixture {
     // Shared with worker guards, which retain it if a worker outlives teardown.
     _root: Arc<TempDir>,
@@ -372,8 +374,8 @@ impl Fixture {
             .collect()
     }
 
-    /// The task's comments and the human actions of its decision requests,
-    /// where an escalation's ask lives.
+    /// The task's comments, its escalations' stored diagnoses, and what its
+    /// decision requests ask: where an escalation's text lives.
     fn comments_text(&self, task: &str) -> String {
         let requests =
             task::list_decision_requests(&self.runtime, None, Some(task), false).unwrap();
@@ -390,8 +392,10 @@ impl Fixture {
             .chain(
                 requests
                     .iter()
-                    .filter_map(|request| request.human_action.as_deref()),
+                    .flat_map(|request| [&request.human_action, &request.operator_detail])
+                    .filter_map(Option::as_deref),
             )
+            .chain([escalation_diagnoses(&self.runtime, task).as_str()])
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -427,7 +431,7 @@ fn fixture(pool: &str) -> Fixture {
     std::fs::write(
         repo.join(".orbit/config.toml"),
         format!(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
+            "[workflow]\ndefault_crew = \"sol\"\n[workflow.purpose_crews]\nfinal_recovery = {pool}\n\n\
              [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
              [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
         ),

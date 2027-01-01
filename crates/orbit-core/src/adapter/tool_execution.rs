@@ -1,7 +1,7 @@
 //! Shared entry adapter for CLI, Web, tool-host, and engine-host tool calls.
 
 use orbit_common::OrbitError;
-use orbit_common::security::redaction::{redact_all_error, redact_sensitive_env_json};
+use orbit_common::security::redaction::{redact_all_error, redact_sensitive_env_response_json};
 use orbit_tools::ToolContext;
 use orbit_types::record::OrbitEvent;
 use serde_json::Value;
@@ -407,7 +407,7 @@ fn execute_registered_tool_checked(
         }
         Err(error) => return Err(error),
     };
-    let output = redact_sensitive_env_json(output);
+    let output = redact_sensitive_env_response_json(output);
 
     rt.base().with_mutation(|| {
         Ok((
