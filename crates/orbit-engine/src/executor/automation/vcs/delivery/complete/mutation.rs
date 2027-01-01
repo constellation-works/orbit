@@ -461,8 +461,14 @@ pub(super) fn request_merge<H: RunLifecycle + HostEnvironment + ?Sized>(
             ));
         }
     };
+    let outcome = match ReviewedMergeOutcome::from_response(&response) {
+        ReviewedMergeOutcome::NotSent { diagnostic } => {
+            return Err(OrbitError::Execution(diagnostic));
+        }
+        outcome => outcome,
+    };
     Ok(RequestedMerge {
-        outcome: ReviewedMergeOutcome::from_response(&response),
+        outcome,
         preflight_bubblewrap,
     })
 }
