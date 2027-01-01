@@ -680,6 +680,16 @@
         "required": false
       },
       {
+        "name": "view",
+        "description": "View: full or short.",
+        "param_type": "string",
+        "required": false,
+        "enum": [
+          "full",
+          "short"
+        ]
+      },
+      {
         "name": "wait_grant",
         "description": "Mint `orbit attention wait` token.",
         "param_type": "boolean",

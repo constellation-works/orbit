@@ -56,7 +56,14 @@ impl Args for AttentionCommand {
                     .value_name("DURATION")
                     .help("Gap between polls (default 15s, minimum 5s)"),
             );
-        augment_operation_args(cmd, AttentionVerb::Query.spec()).subcommand(wait)
+        augment_operation_args(cmd, AttentionVerb::Query.spec())
+            .arg(
+                Arg::new("short")
+                    .long("short")
+                    .action(clap::ArgAction::SetTrue)
+                    .help("Print one line per item and a compact summary"),
+            )
+            .subcommand(wait)
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -68,11 +75,12 @@ impl FromArgMatches for AttentionCommand {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
         let spec = AttentionVerb::Query.spec();
         let wait = matches.subcommand_matches("wait");
+        let mut input = input_from_matches(spec, wait.unwrap_or(matches));
+        if wait.is_none() && matches.get_flag("short") {
+            input.insert("view".into(), serde_json::Value::String("short".into()));
+        }
         Ok(Self {
-            query: Invocation {
-                spec,
-                input: input_from_matches(spec, wait.unwrap_or(matches)),
-            },
+            query: Invocation { spec, input },
             wait: wait.map(|wait| AttentionWait {
                 timeout: wait
                     .get_one::<String>("timeout")

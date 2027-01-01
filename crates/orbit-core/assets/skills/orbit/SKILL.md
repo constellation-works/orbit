@@ -25,7 +25,7 @@ Other kinds cover red base CI, open friction records and unhealthy or unreachabl
 
 A pre-approved act whose run failed is `act_failed`.
 
-Read `degraded` before interpreting an empty result. See [Attention](references/attention-reading.md) for filters, local scopes, suggested actions and the delta cursor.
+Read `degraded` before interpreting an empty result. Prefer `view: "short"` (`orbit attention --short` in an operator shell) for routine reads. See [Attention](references/attention-reading.md) for filters, local scopes, suggested actions and the delta cursor.
 
 ## Connect and act
 

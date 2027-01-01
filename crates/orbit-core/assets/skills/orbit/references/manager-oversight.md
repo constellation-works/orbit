@@ -107,8 +107,9 @@ read the returned measures.
     (`orbit resident control <SEAT> pause --reason '<REASON>'`) until its
     configuration is fixed.
   - That pause is not the stalled-mandate wake, and the mandate wake is not
-    offered for an unfilled seat. Read `degraded` before trusting an empty
-    result; see [Attention](attention-reading.md).
+    offered for an unfilled seat. Prefer `view: "short"` for routine reads (omit
+    it when inspecting `next`, `detail`, or `reason_full`). Read `degraded`
+    before trusting an empty result; see [Attention](attention-reading.md).
 
 If the latest checkpoint is staler than the human wants, ask for a fresh one
 with `orbit.resident.control` action `wake` and `status_request: true`; the

@@ -162,6 +162,14 @@
           "minimum": 1,
           "maximum": 500
         },
+        "view": {
+          "type": "string",
+          "enum": [
+            "full",
+            "short"
+          ],
+          "description": "View: full or short."
+        },
         "wait_grant": {
           "type": "boolean",
           "description": "Mint `orbit attention wait` token."
