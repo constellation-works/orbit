@@ -1,6 +1,7 @@
 use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::app::workspace;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
@@ -306,18 +307,18 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
     lines.push(format!("  onboarding: {}", report.onboarding));
     if report.role == Some(WorkspaceCheckoutRole::Replica) {
         lines.push(match (&report.owner_host, report.owner_machine_id.as_deref()) {
-            (Some(host), Some(owner)) => format!(
-                "  next:      a replica executes through pull from its owner, registered here as \
-                 '{host}': run `orbit workspace readiness`, then \
-                 `orbit run auto --host {host} --pull {}` (selector `{owner}/{}`)",
-                report.id, report.id
-            ),
-            (Some(host), None) => format!(
-                "  next:      a replica executes through pull from its owner, registered here as \
-                 '{host}': run `orbit workspace readiness`, then \
-                 `orbit run auto --host {host} --pull {}`",
-                report.id
-            ),
+            (Some(host), owner) => {
+                let quoted_host = quote_posix_arg_if_needed(host);
+                let selector = owner
+                    .map(|owner| format!(" (selector `{owner}/{}`)", report.id))
+                    .unwrap_or_default();
+                format!(
+                    "  next:      a replica executes through pull from its owner, registered here as \
+                     '{host}': run `orbit workspace readiness`, then \
+                     `orbit run auto --host {quoted_host} --pull {}`{selector}",
+                    report.id
+                )
+            }
             (None, owner) => {
                 let owner = owner.unwrap_or("(unknown)");
                 format!(
