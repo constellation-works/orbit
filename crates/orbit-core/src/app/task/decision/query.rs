@@ -172,11 +172,14 @@ pub(super) fn get_task_decision_requests_for_scan(
         // A lightweight row deliberately defers payload validation. Decisions
         // historically warn for any corrupt blob, including unrelated evidence,
         // so authenticate its manifest entries without reopening the bundle.
+        // Entries with operator-acknowledged payload loss pass when absent,
+        // while containment violations, tampered blobs, and unacknowledged
+        // missing blobs still fail closed.
         for file in &row.artifacts {
             rt.stored()
                 .stores()
                 .task_artifacts()
-                .read_manifest_artifact(id, file)?;
+                .verify_manifest_artifact(id, file)?;
         }
         let observed_at = chrono::Utc::now();
         let projected = task_decision_requests_with_audit(

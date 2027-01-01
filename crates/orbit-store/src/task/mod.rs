@@ -9,6 +9,7 @@
 //! The `query` module owns in-memory, sidecar, and artifact query matching.
 //! The `relations` module owns relation construction and replacement helpers.
 
+mod artifact_repair;
 mod artifacts;
 mod audit_step;
 mod bundle_stamp;

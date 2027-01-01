@@ -24,6 +24,7 @@ mod child_guard;
 mod config_set_root;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod deployment_gc;
+mod doctor_artifact_blob;
 #[cfg(unix)]
 mod doctor_confirm;
 mod doctor_providers_tool_telemetry;

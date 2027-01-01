@@ -7,6 +7,7 @@ Usage: orbit doctor [OPTIONS]
 
 Commands:
   admission-receipts  Show admission receipt counts and logical payload bytes, with separate claim-mutation receipt usage
+  artifact-blobs      Preview or repair missing task artifact payload blobs
   providers           Show each executor's provider CLI, configured sandbox, Linux sandbox readiness, and usage limits
   fs-access           Dry-run a workspace-relative path against a filesystem profile's read and modify rules
 

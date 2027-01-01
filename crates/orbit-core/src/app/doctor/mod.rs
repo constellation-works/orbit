@@ -47,6 +47,7 @@
 
 mod activity_catalog;
 mod artifact;
+mod artifact_blob;
 mod audit_reservation;
 mod automation;
 mod browser_kit;
@@ -75,7 +76,7 @@ use fs2::FileExt;
 use orbit_common::governance::authorization::DASHBOARD_DOCTOR_REMEDIATION_RUN;
 use orbit_common::{Env, OrbitError};
 use orbit_exec::BwrapProbeOutcome;
-use orbit_store::contract::AdmissionReceiptStorage;
+use orbit_store::contract::{AdmissionReceiptStorage, ArtifactBlobRepairReport};
 use orbit_store::maintenance::migration::SUPPORTED_SCHEMA_VERSION;
 use orbit_types::policy::FsCheckResult;
 use orbit_types::task::{TASK_ENVELOPE_FILE_NAME, is_valid_orb_task_id};
@@ -107,6 +108,12 @@ pub use command::{
 pub use host::{
     BrowserKit, CrewSourceWarnings, Host, KitProblem, TaskStorePartition, TaskStorePartitions,
     UnreachableTaskStorePartition, UnreadableTaskStorePartition,
+};
+pub use orbit_store::contract::{
+    ArtifactBlobCondition as DoctorArtifactBlobCondition,
+    ArtifactBlobRepairAction as DoctorArtifactBlobRepairAction,
+    ArtifactBlobRepairEntry as DoctorArtifactBlobRepairEntry,
+    ArtifactBlobRepairReport as DoctorArtifactBlobRepairReport,
 };
 pub use permission::repair_state_directory_permissions;
 pub use provider_telemetry::{ToolTelemetry, ToolTelemetryStatus};
@@ -149,6 +156,20 @@ pub enum Command<'a> {
     AdmissionReceipts {
         /// Compact idle and settled receipts to tombstones first.
         compact: bool,
+    },
+    /// `orbit doctor artifact-blobs`: preview or apply operator-scoped repair
+    /// for missing task artifact payload blobs.
+    ArtifactBlobs {
+        /// Restrict inspection/repair to these task IDs; empty scans all registered bundles.
+        task_ids: Vec<String>,
+        /// Verified local files or directories to search for byte-identical recovery blobs.
+        source_paths: Vec<PathBuf>,
+        /// Mark unrecoverable missing blobs as operator-acknowledged lost in the manifest.
+        acknowledge_loss: bool,
+        /// Non-empty operator reason required when acknowledging unrecoverable loss.
+        reason: Option<String>,
+        /// Apply repairs; dry-run read-only preview when false.
+        confirm: bool,
     },
     /// `orbit doctor providers`: each executor's provider CLI and sandbox.
     Providers,
@@ -264,6 +285,8 @@ pub enum Outcome {
         /// The storage after any compaction.
         storage: AdmissionReceiptStorage,
     },
+    /// The missing artifact blob inspection or repair report.
+    ArtifactBlobs(ArtifactBlobRepairReport),
     /// The executor definitions and what dispatch would find for each.
     Providers(Providers),
     /// The policy's verdicts.
@@ -312,6 +335,34 @@ impl<'a> App for DoctorApp<'a> {
                 .target(Some("workspace"), None),
             Command::AdmissionReceipts { .. } => {
                 Operation::command("doctor", "admission-receipts").target(Some("workspace"), None)
+            }
+            Command::ArtifactBlobs {
+                task_ids,
+                source_paths,
+                acknowledge_loss,
+                reason,
+                confirm,
+            } => {
+                let args = serde_json::json!({
+                    "task_ids": task_ids,
+                    "source_count": source_paths.len(),
+                    "acknowledge_loss": acknowledge_loss,
+                    "has_reason": reason.as_deref().is_some_and(|value| !value.trim().is_empty()),
+                    "confirm": confirm,
+                });
+                let op = Operation::command("doctor", "artifact-blobs")
+                    .target(Some("workspace"), None)
+                    .arguments(&args)
+                    .require_native_operator(
+                        "inspecting or repairing task artifact blobs requires the local operator \
+                         outside an agent or managed session",
+                    );
+                if *confirm {
+                    op
+                } else {
+                    // Dry-run preview leaves durable state completely unchanged (STD-01 §R31).
+                    op.without_invocation_audit()
+                }
             }
             Command::Providers => {
                 Operation::command("doctor", "providers").target(Some("executor"), None)
@@ -367,6 +418,20 @@ impl<'a> App for DoctorApp<'a> {
                 },
             )?,
             Command::AdmissionReceipts { compact } => run::admission_receipts(core, compact)?,
+            Command::ArtifactBlobs {
+                task_ids,
+                source_paths,
+                acknowledge_loss,
+                reason,
+                confirm,
+            } => Outcome::ArtifactBlobs(artifact_blob::artifact_blobs(
+                core,
+                task_ids,
+                source_paths,
+                acknowledge_loss,
+                reason,
+                confirm,
+            )?),
             Command::Providers => Outcome::Providers(run::providers(core)?),
             Command::FsAccess { profile, path } => run::fs_access(core, &profile, &path)?,
             Command::Probe { probe, env, host } => {

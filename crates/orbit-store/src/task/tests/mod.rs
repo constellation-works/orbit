@@ -1,3 +1,4 @@
+mod artifact_repair;
 mod bundle_receipt;
 mod concurrency;
 mod coordination;

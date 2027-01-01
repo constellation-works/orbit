@@ -484,6 +484,16 @@ impl Commands {
                             RuntimeNeed::ReadOnly
                         },
                     ),
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) => (
+                        Some("artifact-blobs"),
+                        "workspace",
+                        None,
+                        if args.confirm {
+                            RuntimeNeed::Required
+                        } else {
+                            RuntimeNeed::Inspection
+                        },
+                    ),
                     Some(DoctorSubcommand::Providers(_)) => {
                         (Some("providers"), "executor", None, RuntimeNeed::ReadOnly)
                     }
@@ -494,17 +504,27 @@ impl Commands {
                         RuntimeNeed::ReadOnly,
                     ),
                 };
-                let mut operation = CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
+                let audit_meta = match &command.command {
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm => None,
+                    _ => Some(admin_meta(
                         "doctor",
                         subcommand,
                         Some(target_type),
                         target_id,
                     )),
+                };
+                let mut operation = CommandOperation::new(
+                    runtime_need,
+                    audit_meta,
                     None,
                     core_env_dispatch!(Doctor),
                 );
+                if matches!(
+                    &command.command,
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm
+                ) {
+                    operation.generation_pin_read_only = true;
+                }
                 operation.doctor_degraded = Some(|command, env, root, error| match command {
                     Commands::Doctor(doctor) => doctor.degraded_report(env, root, error),
                     _ => None,
@@ -512,6 +532,7 @@ impl Commands {
                 operation.reads_when(match &command.command {
                     None => !command.repairs.any_requested(),
                     Some(DoctorSubcommand::AdmissionReceipts(args)) => !args.compact,
+                    Some(DoctorSubcommand::ArtifactBlobs(_)) => false,
                     Some(DoctorSubcommand::Providers(_) | DoctorSubcommand::FsAccess(_)) => true,
                 })
             }

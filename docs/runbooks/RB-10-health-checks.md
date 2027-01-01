@@ -55,7 +55,7 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 | The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row whose message warns against `orbit task list` as recovery: running it recreates the registry empty and does not recover the tasks | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
 
-Only the `--fix-*` repairs, `--remove-graph`, and `doctor admission-receipts --compact` open the writable runtime.
+Only the `--fix-*` repairs, `--remove-graph`, `doctor admission-receipts --compact`, and `doctor artifact-blobs --confirm` open the writable runtime.
 
 The default report shows one line per finding (errors, warnings, and actionable skipped checks), counts ok, skipped, and info rows separately, and names any check deferred to `--deep`. Run `orbit doctor --check <name>` for the full finding and its remedy, or `orbit doctor --all` to run all regular checks and print their table.
 
@@ -294,6 +294,14 @@ It then measures the last 7 UTC days of hours and task-hours with no admission w
 In `store-retention`, candidate bytes are payload estimates, not allocated pages, and workspace payload excludes indexes and other tables. Host estimates use the current workspace's retention windows. Blob candidates are an upper bound until the reference scan, and `VACUUM` returns only free pages.
 
 ## Run an `orbit doctor` repair
+
+### `artifact-blobs` preview, restore, and acknowledged loss
+
+`orbit doctor artifact-blobs` is an operator-scoped, audited subcommand for inspecting and repairing missing task artifact payload blobs:
+
+- Without `--confirm`, it opens read-only and previews missing, acknowledged-lost, or damaged artifact blob entries across registered task bundles (`--task <ID>` narrows to specific tasks, `--source <PATH>` checks local files or directories for byte-identical SHA-256 and byte-size matches without modifying disk).
+- With `--confirm` and `--source <PATH>`, it restores verified byte-identical missing blobs under each task's native exclusive bundle lock, rejecting any SHA-256/size mismatch or symbolic-link/path escape on either source reads or bundle writes.
+- With `--confirm`, `--acknowledge-loss`, and `--reason <TEXT>`, it marks unrecoverable missing payloads as operator-acknowledged lost in `artifacts/manifest.yaml` while preserving full task history, original SHA-256, byte size, and metadata, and appends an `artifact_blobs_repaired` audit event. `orbit decision list`, `orbit search`, and bundle reads then stop failing on acknowledged lost payloads while explicit `orbit task artifact get` still refuses honestly without fabricating bytes.
 
 ### `state-directory-permissions` scan and repair
 

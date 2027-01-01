@@ -3,6 +3,7 @@ use orbit_common::Env;
 use orbit_core::Core;
 
 use super::admission_receipts::{self, AdmissionReceiptsArgs};
+use super::artifact_blob::{self, ArtifactBlobsArgs};
 use super::fs_access::{self, FsAccessArgs};
 use super::providers::{self, ProvidersArgs};
 use crate::command::CommandOut;
@@ -51,6 +52,9 @@ impl DoctorCommand {
         match self.command {
             Some(DoctorSubcommand::AdmissionReceipts(args)) => {
                 return admission_receipts::admission_receipts(core, args.compact);
+            }
+            Some(DoctorSubcommand::ArtifactBlobs(args)) => {
+                return artifact_blob::artifact_blobs(core, args);
             }
             Some(DoctorSubcommand::Providers(_)) => {
                 return providers::provider_diagnostics(core);
@@ -114,6 +118,8 @@ impl DoctorRepairFlags {
 pub enum DoctorSubcommand {
     /// Show admission receipt counts and logical payload bytes, with separate claim-mutation receipt usage
     AdmissionReceipts(AdmissionReceiptsArgs),
+    /// Preview or repair missing task artifact payload blobs
+    ArtifactBlobs(ArtifactBlobsArgs),
     /// Show each executor's provider CLI, configured sandbox, Linux sandbox readiness, and usage limits
     Providers(ProvidersArgs),
     /// Dry-run a workspace-relative path against a filesystem profile's read and modify rules

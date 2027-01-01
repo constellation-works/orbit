@@ -437,6 +437,9 @@ pub fn task_artifact_manifest_json(files: &[ArtifactManifestFileV2]) -> Value {
                 if let Some(actor) = &file.actor {
                     value["actor"] = json!(actor);
                 }
+                if let Some(payload_loss) = &file.payload_loss {
+                    value["payload_loss"] = json!(payload_loss);
+                }
                 value
             })
             .collect(),

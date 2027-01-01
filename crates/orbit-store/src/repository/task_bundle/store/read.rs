@@ -19,11 +19,12 @@ use super::{
 #[cfg(any(test, feature = "test-support"))]
 use super::{CANONICAL_BUNDLE_READS, LIGHTWEIGHT_BUNDLE_READS, LISTING_BUNDLE_READS};
 use crate::driver::file::task_bundle::{
-    EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, bundle_lock_target,
-    bundle_writer_holds, check_envelope_pending_write, is_unpublished_stub,
+    EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, acknowledged_loss_error,
+    bundle_lock_target, bundle_writer_holds, check_envelope_pending_write, is_unpublished_stub,
     manifest_payload_fault_message, read_artifact_manifest_at, read_bundle_at,
     read_bundle_lightweight_at, read_comments_at, read_envelope_at, read_events_at,
     read_search_docs_at, read_task_search_fields_at, read_verified_manifest_blob,
+    verify_manifest_blob_entry,
 };
 #[cfg(feature = "test-support")]
 use crate::repository::task_bundle::lock_timeout_hook;
@@ -132,6 +133,49 @@ impl TaskBundleStoreV2 {
                 refuse_interrupted_commit(&bundle_dir)?;
                 let artifact_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
                 read_verified_manifest_blob(&artifact_dir, file).map_err(|failure| match failure {
+                    ManifestBlobReadFailure::Payload(
+                        orbit_common::ArtifactPayloadFault::Missing,
+                    ) if file.payload_loss.is_some() => match &file.payload_loss {
+                        Some(loss) => acknowledged_loss_error(task_id, file, loss),
+                        None => unreachable!("checked above"),
+                    },
+                    ManifestBlobReadFailure::Payload(fault) => OrbitError::TaskBundleCorrupt {
+                        task_id: task_id.to_string(),
+                        path: bundle_dir.to_string_lossy().into_owned(),
+                        reason: OrbitError::Store(manifest_payload_fault_message(
+                            fault,
+                            &artifact_dir.join(&file.blob),
+                        ))
+                        .to_string(),
+                        payload_fault: Some(fault),
+                    },
+                    ManifestBlobReadFailure::Error(error) => error.into(),
+                })
+            })
+        })
+    }
+
+    /// Authenticate one manifest entry under the shared bundle lock without
+    /// requiring bytes for an entry whose missing payload is already
+    /// operator-acknowledged lost. Containment violations, tampered files on
+    /// disk, and unacknowledged missing blobs still fail closed.
+    pub(crate) fn verify_manifest_blob(
+        &self,
+        task_id: &str,
+        file: &ArtifactManifestFileV2,
+    ) -> Result<(), OrbitError> {
+        let bundle_dir = self.bundle_path(task_id)?;
+        if !bundle_dir.try_exists()? {
+            return Err(OrbitError::not_found(
+                orbit_common::NotFoundKind::Task,
+                task_id.to_string(),
+            ));
+        }
+        hold_step(ARTIFACT_BLOB_READ_STEP, || {
+            with_shared_file_lock(&bundle_lock_target(&bundle_dir), "task artifact v2", || {
+                refuse_interrupted_commit(&bundle_dir)?;
+                let artifact_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+                verify_manifest_blob_entry(&artifact_dir, file).map_err(|failure| match failure {
                     ManifestBlobReadFailure::Payload(fault) => OrbitError::TaskBundleCorrupt {
                         task_id: task_id.to_string(),
                         path: bundle_dir.to_string_lossy().into_owned(),
