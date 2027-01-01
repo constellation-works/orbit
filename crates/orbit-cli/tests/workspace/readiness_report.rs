@@ -577,6 +577,52 @@ fn replica_init_with_owner_host_entry_names_readiness_and_concrete_pull() {
 }
 
 #[test]
+fn replica_init_quotes_owner_host_name_with_spaces_or_shell_metacharacters() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+    for (index, (host_name, expected_arg)) in [
+        ("alpha", "alpha"),
+        ("Mac Studio", "'Mac Studio'"),
+        ("Daniel's Mac;id", "'Daniel'\\''s Mac;id'"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            fleet.json(&["host", "rename", &alpha.machine_id, host_name, "--json"]);
+        }
+        let name = format!("quoted-replica-{index}");
+        let replica = fleet.temp.path().join(&name);
+        git_repo::init(&replica);
+        let output = fleet.orbit_ok(
+            &replica,
+            &[
+                "workspace",
+                "init",
+                "--name",
+                &name,
+                "--role",
+                "replica",
+                "--owner",
+                &alpha.machine_id,
+            ],
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let next = init_next_line(&stdout);
+        let id = init_workspace_id(&stdout);
+        assert!(!id.is_empty(), "{stdout}");
+        assert!(
+            next.contains(&format!(
+                "`orbit run auto --host {expected_arg} --pull {id}`"
+            )),
+            "host {host_name:?}: {next}"
+        );
+    }
+}
+
+#[test]
 fn an_owner_checkout_is_refused_with_its_role() {
     let owner = Fixture::new(None, &[]);
     let before = owner.state();
