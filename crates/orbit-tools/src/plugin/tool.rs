@@ -76,7 +76,10 @@ pub struct PluginTool {
 }
 
 impl PluginTool {
-    fn validate_input(&self, input: &Value) -> Result<(), OrbitError> {
+    /// The declared `input_schema`'s verdict on `input`, before any backend
+    /// starts. A conformance run asks it too, so a golden whose input the
+    /// schema refuses is refused as a real call is.
+    pub fn validate_input(&self, input: &Value) -> Result<(), OrbitError> {
         let Some(schema) = &self.compiled_input_schema else {
             return Ok(());
         };
