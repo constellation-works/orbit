@@ -225,12 +225,15 @@ Briefs can rank by `reports` and show how widespread an incident is. A retried p
 Cost: a corroborating agent cannot add what it learned to the notice; it has to comment on the linked
 task instead.
 
-## Brief delivery is a workspace switch, not the toolset
+## Brief delivery used a workspace switch, not the toolset (superseded)
 
 **Recorded:** 2026-11-02 · [ORB-21207]
 
 **Code anchors:** the planned `notice.brief_delivery` setting in `crates/orbit-config` and its
 check in the `notices_for_agent_input` host method.
+
+**Status:** Superseded. [Current brief delivery](./specs/notice-delivery.md#no-switch) is controlled
+by the activity declaration; there is no workspace switch.
 
 ### Context
 
@@ -249,10 +252,12 @@ Rejected: delivery follows the toolset; delivery always on with no switch.
 
 ### Consequences
 
-A workspace can stop briefs (for example during an injection investigation) without touching any
-host's MCP configuration, and enabling the toolset on one host changes nothing for runs.
+At the time, a workspace could stop briefs (for example during an injection investigation) without
+touching any host's MCP configuration, and enabling the toolset on one host changed nothing for
+runs. ORB-22808 removed the workspace switch; the current activity-declaration behavior is linked
+above.
 
-Cost: two settings to explain where operators might expect one.
+Historical cost: two settings to explain where operators might expect one.
 
 ## The maintenance dispatch hold is a named extension, not v1
 

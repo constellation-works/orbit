@@ -91,7 +91,8 @@ What a reader actually sees of a global notice depends on what it reads:
 
 | Reader | Global notices seen |
 |---|---|
-| `orbit notice list` / dashboard / `orbit attention` with all hosts | every reachable owner's |
+| CLI/MCP list without a workspace; `orbit attention` with all hosts | every reachable owner's |
+| Dashboard aggregate | notices in active owner-local workspaces from the dashboard's pinned workspace entries |
 | A managed run's brief | those homed on the owner of the run's workspace ([notice-delivery](./notice-delivery.md#which-notices)) |
 
 The brief deliberately reads one owner: dispatch must not fan out across hosts or wait on an
