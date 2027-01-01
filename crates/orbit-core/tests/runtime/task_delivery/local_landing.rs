@@ -198,3 +198,242 @@ pub(super) fn completion_held_local_merge_is_observed_as_no_landing() {
         }
     }
 }
+
+/// Direct and combined observation pages stay within 50 deliveries. Landings
+/// that do not fit stay unresolved and are observed on the next tick.
+fn direct_landings_beyond_one_page_advance_across_ticks() {
+    observe_bounded_page(0, 51);
+}
+
+fn combined_pull_request_and_direct_landings_advance_across_ticks() {
+    observe_bounded_page(5, 46);
+}
+
+crate::scenario_table!(
+    local_landing_observation_bounds,
+    direct_landings_beyond_one_page_advance_across_ticks,
+    combined_pull_request_and_direct_landings_advance_across_ticks,
+);
+
+fn observe_bounded_page(pull_requests: usize, directs: usize) {
+    use chrono::Utc;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+    use orbit_types::workflow::automation::{
+        CoverageClass, DeliveryAssociation, DeliveryTrigger, DirectLandingRequest,
+    };
+    use orbit_types::workflow::{
+        AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate,
+        DedupePolicy,
+    };
+    use std::time::Instant;
+
+    use crate::dispatch_admission::PressureProbe;
+
+    assert!(
+        pull_requests + directs > 50,
+        "the fixture must exceed one delivery page"
+    );
+    let root = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+    std::fs::create_dir_all(repo.join("docs")).unwrap();
+    std::fs::write(
+        repo.join(".orbit/config.toml"),
+        "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
+         [workflow]\ndefault_crew = \"fixture\"\n",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&repo)
+            .env("GIT_AUTHOR_NAME", "Orbit Test")
+            .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
+            .env("GIT_COMMITTER_NAME", "Orbit Test")
+            .env("GIT_COMMITTER_EMAIL", "orbit-test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let head = || git(&["rev-parse", "HEAD"]).trim().to_string();
+    git(&["init", "-b", "main"]);
+    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
+    std::fs::write(repo.join("docs/landed.md"), "baseline\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "baseline"]);
+
+    let runtime = orbit_core::runtime::with_automation_machine_identity(
+        orbit_core::runtime::with_host_resource_probe(
+            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+            PressureProbe::calm(),
+        ),
+        Some("fixture-machine".into()),
+    );
+    let task_id = orbit_core::app::task::add_task(
+        &runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "Landed note".into(),
+            description: "A documentation landing.".into(),
+            acceptance_criteria: vec!["The note is updated.".into()],
+            tags: vec![orbit_types::task::SKIP_REVIEW_TAG.into()],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id;
+    let now = Utc::now();
+    let definition = AutoTaskDefinition {
+        schema_version: AUTO_TASK_SCHEMA_VERSION,
+        name: "landed-doc-review".into(),
+        description: "Review landed documentation.".into(),
+        enabled: true,
+        schedule: AutoTaskSchedule::deliveries(DeliveryTrigger {
+            owner_machine: Some("fixture-machine".into()),
+            branch: "main".into(),
+            threshold: 50,
+            max_wait_minutes: 10_080,
+            coverage: CoverageClass::LandedCodeReviewV1,
+            max_items: 50,
+            retries: 0,
+            security_policy: None,
+        }),
+        skip_if_unchanged: None,
+        skip_unless_blocked_candidates: false,
+        completion: None,
+        template: AutoTaskTemplate {
+            title: "Review landed deliveries".into(),
+            description: "Review landed documentation.".into(),
+            acceptance_criteria: vec!["Review is recorded.".into()],
+            task_type: TaskType::Chore,
+            tags: vec![],
+            context_files: vec![],
+            required_tools: vec![],
+            crew: Some("fixture".into()),
+            priority: TaskPriority::Medium,
+            complexity: None,
+            status: TaskStatus::Backlog,
+        },
+        dedupe: DedupePolicy::SkipIfOpen,
+        granted_tools: vec![],
+        created_by: Some("system".into()),
+        created_at: now.to_rfc3339(),
+        updated_by: Some("system".into()),
+        updated_at: now.to_rfc3339(),
+    };
+    let evaluate = || {
+        let started = Instant::now();
+        orbit_core::test_support::with_delivery_source_clock(
+            move || started,
+            || {
+                orbit_core::app::automation::evaluate_auto_task(
+                    &runtime,
+                    &definition,
+                    false,
+                    Utc::now(),
+                )
+                .unwrap()
+            },
+        )
+    };
+    let baseline = evaluate();
+    assert_eq!(baseline.reason, "baselined", "{baseline:?}");
+    let consumer = baseline.state.unwrap().consumer;
+
+    let mut pull_request_shas = Vec::with_capacity(pull_requests);
+    for index in 0..pull_requests {
+        std::fs::write(
+            repo.join("docs/landed.md"),
+            format!("pull request {index}\n"),
+        )
+        .unwrap();
+        git(&["add", "docs/landed.md"]);
+        git(&["commit", "-m", &format!("pull request {index}")]);
+        pull_request_shas.push(head());
+    }
+    let host = orbit_core::test_support::EngineHost::new(&runtime);
+    for index in 0..directs {
+        let before = head();
+        std::fs::write(repo.join("docs/landed.md"), format!("direct {index}\n")).unwrap();
+        git(&["add", "docs/landed.md"]);
+        git(&["commit", "-m", &format!("direct {index}")]);
+        let after = head();
+        host.record_direct_landing_intent(&DirectLandingRequest {
+            run_id: format!("run-{index}"),
+            branch: "main".into(),
+            before_commit: before,
+            after_commit: after,
+            task_ids: vec![task_id.clone()],
+            handoff_id: Some(format!("handoff-{index:02}")),
+        })
+        .unwrap();
+    }
+    if !pull_request_shas.is_empty() {
+        let store = runtime.stored().sqlite_store().unwrap();
+        let previous = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .unwrap();
+        let mut next = previous.clone();
+        next.generation = previous.generation + 1;
+        for (index, sha) in pull_request_shas.iter().enumerate() {
+            let number = index + 1;
+            next.associations.insert(
+                sha.clone(),
+                Some(DeliveryAssociation {
+                    key: format!("pr:{}:main:{number}", previous.repository),
+                    anchor: sha.clone(),
+                    reference: format!("pull-{number}"),
+                    landed_at: Utc::now(),
+                    head: Some(sha.clone()),
+                }),
+            );
+        }
+        assert!(
+            store
+                .write(|tx| tx.automation().replace_state(&previous, &next))
+                .unwrap(),
+            "association seed did not replace the checkpoint"
+        );
+    }
+
+    let tip = head();
+    let remainder = pull_requests + directs - 50;
+    let first = evaluate();
+    let first_state = first.state.as_ref().unwrap();
+    assert_eq!(first_state.observed.commit, tip, "{first:?}");
+    assert!(first_state.active.is_none(), "{first:?}");
+    assert_eq!(first_state.pending.len(), pull_requests, "{first:?}");
+    assert_eq!(first_state.unresolved.len(), remainder, "{first:?}");
+    // An all-excluded prefix is retired, so those landings leave `excluded`.
+    // Pull-request deliveries stay pending and keep the prefix in place.
+    if pull_requests == 0 {
+        assert!(first_state.excluded.is_empty(), "{first:?}");
+        assert_eq!(first_state.pending_commits.len(), remainder, "{first:?}");
+    } else {
+        assert_eq!(first_state.excluded.len(), 50 - pull_requests, "{first:?}");
+    }
+    assert_eq!(first.reason, "evidence_unavailable", "{first:?}");
+
+    let second = evaluate();
+    let second_state = second.state.as_ref().unwrap();
+    assert_eq!(second_state.observed.commit, tip, "{second:?}");
+    assert!(second_state.active.is_none(), "{second:?}");
+    assert_eq!(second_state.pending.len(), pull_requests, "{second:?}");
+    assert!(second_state.unresolved.is_empty(), "{second:?}");
+    if pull_requests == 0 {
+        assert_eq!(second_state.covered.commit, tip, "{second:?}");
+        assert!(second_state.pending_commits.is_empty(), "{second:?}");
+    } else {
+        assert_eq!(second_state.excluded.len(), directs, "{second:?}");
+    }
+    assert_eq!(second.reason, "not_due", "{second:?}");
+}
