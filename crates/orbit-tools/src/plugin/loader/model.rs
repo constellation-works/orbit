@@ -64,6 +64,8 @@ pub struct ResolvedPluginTool {
     /// empty-object default). An `mcp` backend's server is held to a
     /// declared schema only.
     pub input_schema_declared: bool,
+    /// Declared input schema compiled once at load for call validation.
+    pub compiled_input_schema: Option<CompiledSchema>,
     /// The declared `output_schema`, compiled at load: every call validates
     /// its backend's output against this validator without recompiling.
     pub output_schema: Option<CompiledSchema>,

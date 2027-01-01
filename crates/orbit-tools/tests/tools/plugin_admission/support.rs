@@ -159,6 +159,7 @@ pub(super) fn tool(spec: Arc<PluginBackendSpec>, output_schema: Option<Value>) -
         parameters: vec![],
         input_schema: None,
         execution_kind: PluginExecutionKind::ReadOnly,
+        compiled_input_schema: None,
         output_schema: output_schema
             .map(|schema| CompiledSchema::compile(schema).expect("compile output_schema")),
         binding: Arc::new(PluginToolBinding {

@@ -886,6 +886,8 @@ the only client; the plugin never listens on a socket.
 - **One lock per session.** The backend lock covers only the session map, so a long call in
   one workspace does not block another workspace's call or liveness check.
 
+**Input validation.** Orbit compiles each declared `input_schema` at load and validates calls before dispatch to either backend. Violations return an invalid-input error with schema diagnostics and declared top-level argument names. A tool without an input schema passes its input through; plugin backends remain responsible for their own checks. JSON Schema controls whether extra properties are allowed.
+
 **Advertised input schema.** MCP `tools/list` advertises a tool's declared `input_schema` as
 written — `enum`, `const`, `default`, bounds, `minLength`, `description`, `required`,
 `additionalProperties`, `$defs`/`$ref` and combinators included — not the flat parameter list
