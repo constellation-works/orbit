@@ -68,7 +68,9 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                 (Some(WorkspaceCheckoutRole::Replica), None) => format!(
                     "orbit workspace init --role replica --name {name} --owner <owner-machine-id>"
                 ),
-                _ => format!("orbit workspace init --name {name}"),
+                (Some(WorkspaceCheckoutRole::Owner) | None, _) => {
+                    format!("orbit workspace init --name {name}")
+                }
             };
             text.push_str(&format!(
                 "\nKept task store at {} ({}). Its task IDs stay reserved. \

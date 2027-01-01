@@ -503,9 +503,11 @@ orbit workspace remove my-project
 If the task-store partition exists, the command prints its path, even when it
 is empty. Any task IDs in the store stay reserved. The command also retains the
 checkout binding as evidence. To delete that data, run `teardown` before
-`remove`. After `remove`, teardown refuses the name, ID and path until
-`orbit workspace init --name <name>` registers the checkout again under its
-original workspace name, which `remove` prints.
+`remove`. After `remove`, teardown refuses the name, ID and path until you
+register the checkout again under its original workspace name. `remove` prints
+`orbit workspace init --name <name>` for owner checkouts and
+`orbit workspace init --role replica --name <name> --owner <owner-machine-id>`
+for replica checkouts.
 
 ### Delete artifacts with teardown
 

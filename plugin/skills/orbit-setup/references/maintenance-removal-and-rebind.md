@@ -23,9 +23,14 @@ Choose by intent:
   keeps the checkout's `.orbit/` directory and task-store partition, including
   task bundles; the publication Git repository is unchanged. It has no
   `--confirm` or `--dry-run`. Require the user's explicit authorization first.
-  - To delete that data later, run `teardown` before `remove`: after `remove`,
-    teardown refuses the workspace until `orbit workspace init --name <name>`
-    registers the checkout again under its original workspace name.
+  - To delete that data later, run `teardown` before `remove`. After `remove`,
+    teardown refuses the workspace until the checkout is registered again under
+    its original name; the teardown refusal itself prints only
+    `orbit workspace init --name <name>`.
+  - `remove` prints `orbit workspace init --name <name>` for owner checkouts and
+    `orbit workspace init --role replica --name <name> --owner <owner-machine-id>`
+    for replica checkouts; keep `--role replica --owner <owner-machine-id>` when
+    re-registering a removed replica checkout.
 - **Delete Orbit data:** `orbit workspace teardown <workspace> --confirm`
   deletes the task-store partitions bound to that checkout, Orbit-owned skill
   links under `.agents/skills/` and `.claude/skills/`, and its `.orbit/`
