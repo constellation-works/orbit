@@ -146,9 +146,10 @@ dashboard assets (`crates/orbit-web/assets/dashboard`), not from the installed
 `orbit` binary, which serves an older build. It shows the current For you
 destination and Attention under Work, with no Leases item. At its 1440px
 desktop capture width, the Drain rail link is hidden because the Tasks dock
-sits beside the list; the link appears at 1315px and below. The Tasks image is
-still the 2026-12-23 capture. Its dock tabs are Drain, Notices, Residents and
-Log. The `--fixture-core` fixture answers
+sits beside the list; the link appears at 1315px and below. The Tasks image was
+regenerated on 2027-01-01 from this checkout's dashboard assets with
+`--fixture-core`; it shows For you ahead of Tasks in the rail. Its dock tabs
+are Drain, Notices, Residents and Log. The `--fixture-core` fixture answers
 `/api/tasks?group=status` with one section per status, as the Tasks board reads
 it, and gives the in-progress job the demo host's `machine_id`. It supplies
 three Backlog rows, and its drain readiness lists all three, so the Approve and
