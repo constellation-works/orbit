@@ -73,7 +73,7 @@ Each row reports the relevant readiness evidence; the drain row also verifies th
 | `owner-host` | doctor's `hosts` row, judging the selected owner alone | this host has a host entry for the owner, reaches it, and matches its protocol; another owner's skew or absence does not count against this replica, and `orbit doctor` still reports every host |
 | `owner-probe` | `orbit.drain.probe` | the owner admits this replica |
 | `forge` | doctor's `forge-remote` row | a workspace that delivers by pull request has a Git remote naming a network host |
-| `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; skipped when no row is reported (before a drain has judged provider auth) |
+| `providers` | doctor's `provider-auth` rows | never reports `pass`: `provider-auth` emits only warning rows for active pull-drain exclusions or inspection errors, so the row reports `skipped` whenever no exclusion is active (before, during, and after healthy drains) and `warn` on exclusions or inspection errors |
 | `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
 | `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol, `workflow.required_validation_commands`, `review.baseline_commands` and owner-decided `pr.*` settings, and owes no delivery; skipped before the first one |
 | `drain` | the replica workspace's running pull-drain records, worker process identities and stored state; the report retains the public `fleet-drains` check label | informational: whether a pull window is verified live; unknown liveness or worker identity warns only when no verified live window is found, and exited workers do not count |
@@ -188,7 +188,7 @@ Verification:
 - **The checkout must already exist.** The flow clones nothing. The one onboarding this design is drawn from had a checkout in place; a clone would need the target's git credentials and a decision on where repositories live.
 - **The path is typed by the operator.** The remote check catches a wrong repository, not a second checkout of the right one, such as a worktree.
 - **It registers and does not undo.** Removing a replica, re-pointing it at another owner, and anything needing `--force` stay with the command line.
-- **A missing provider login shows late.** Doctor reports a provider account only after a pull drain has excluded it, so the `providers` row is empty until the first drain has run.
+- **A missing provider login shows late.** Doctor's `provider-auth` probe emits only warning rows for active pull-drain exclusions (or inspection errors) and returns nothing otherwise, so the `providers` row reports `skipped` whenever no active pull drain excludes an account — before, during, and after healthy drains — and never reports `pass`.
 - **Readiness is not correctness.** A replica can pass every row and still build differently from the owner, with another compiler version for instance. The `pull` row sees drift in the two validation command lists, and in the `pr.*` settings the owner decides, and nothing below them. Each claim captures both from the owner. A drain record from an older build can lack the owner's `pr.*` settings, and the row then does not compare them.
 - **The scheduler unit is not installed by the flow.** It is a system change on the target, shown as a row with its command.
 
