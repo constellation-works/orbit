@@ -33,9 +33,9 @@ const FOREIGN_OBSERVATION_DENIED_CONTROL: &str = "ORBIT_TEST_FOREIGN_OBSERVATION
 const FOREIGN_OBSERVATION_UNAVAILABLE: &str =
     "foreign-process observation denied: process-start identity unreadable on this host";
 
-/// Force the Linux Bubblewrap probe to report a refusal, so a control can
-/// observe the script rows' deferral notices on a host with Bubblewrap.
-#[cfg(target_os = "linux")]
+/// Force the script sandbox probe to report a refusal, so a control can observe
+/// the script rows' reporting on a host that can apply one: the Bubblewrap
+/// deferral notice on Linux, the unavailable capability on macOS.
 const SCRIPT_SANDBOX_REFUSED_CONTROL: &str = "ORBIT_TEST_SCRIPT_SANDBOX_REFUSED";
 
 #[cfg(target_os = "linux")]
@@ -199,19 +199,35 @@ fn start_shell_step(fx: &Fixture, job: &str, script: &str) -> (String, Marks) {
     (start_job(fx, job, &step, &marks), marks)
 }
 
-/// As [`start_shell_step`], for a workspace script the operator granted.
-/// `None` where this host has no script sandbox.
-fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Option<(String, Marks)> {
+/// As [`start_shell_step`], for a workspace script the operator granted. Where
+/// this host cannot confine a script it starts nothing and returns the row's
+/// outcome: a Bubblewrap refusal on Linux is deferred with its notice, and any
+/// other refusal (such as a start nested in a Seatbelt lane) is unavailable.
+fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Result<(String, Marks), RowOutcome> {
     #[cfg(target_os = "linux")]
     {
         if std::env::var(SCRIPT_SANDBOX_REFUSED_CONTROL).as_deref() == Ok("1") {
             orbit_exec::report_bwrap_deferral(SCRIPT_STEP_TEST, SCRIPT_SANDBOX_REFUSED_DETAIL);
-            return None;
+            return Err(RowOutcome::Deferred);
         }
         let probe = orbit_exec::probe_bwrap();
         if !probe.available {
             orbit_exec::report_bwrap_deferral(SCRIPT_STEP_TEST, &probe.detail);
-            return None;
+            return Err(RowOutcome::Deferred);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        {
+            if std::env::var(SCRIPT_SANDBOX_REFUSED_CONTROL).as_deref() == Ok("1") {
+                orbit_exec::force_seatbelt_refusal_for_test();
+            }
+        }
+        // The probe production dispatch applies: it names the profile that
+        // cannot run here, and nothing is spawned when it refuses.
+        if let Err(reason) = orbit_exec::probe_script_sandbox() {
+            return Err(RowOutcome::Unavailable(reason));
         }
     }
     let marks = Marks::new(fx, job);
@@ -237,7 +253,7 @@ fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Option<(String, M
         .expect("grant the script");
     assert!(granted.status.success(), "{granted:?}");
     let step = format!("      target: script:{job}\n");
-    Some((start_job(fx, job, &step, &marks), marks))
+    Ok((start_job(fx, job, &step, &marks), marks))
 }
 
 fn assert_cancel_stops_the_child(fx: &Fixture, run_id: &str, marks: &Marks) {
@@ -468,6 +484,46 @@ fn script_rows_report_only_bwrap_deferral_without_a_pass() {
     );
 }
 
+/// Control for the script-step rows on macOS: when the script profile's apply
+/// is refused, as inside a Seatbelt lane, each row names the unavailable
+/// capability with a visible `test-note:`, earns no pass marker and starts no
+/// child. The refusal is forced, so this holds on any Mac.
+#[cfg(target_os = "macos")]
+#[test]
+fn script_rows_report_unavailable_capability_without_a_pass() {
+    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step";
+    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    let lines: Vec<&str> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(str::trim_start)
+        .collect();
+    for row in [
+        "a_script_that_ignores_sigterm_is_stopped",
+        "a_program_that_outlives_its_script_is_stopped",
+    ] {
+        let note = format!("test-note: {row}: ");
+        assert!(
+            lines.iter().any(|line| line.starts_with(&note)),
+            "{row} must name the unavailable capability: {context}"
+        );
+        let pass = format!("qa-scenario-pass: {row}");
+        assert!(
+            !lines.contains(&pass.as_str()),
+            "unavailable script row {row} must earn no pass marker: {context}"
+        );
+    }
+    orbit_common::test_env::assert_child_test_passed(
+        TEST,
+        output.status,
+        &output.stdout,
+        &output.stderr,
+    );
+}
+
 fn a_shell_child_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
     let (run_id, marks) = start_shell_step(fx, "stubborn_shell", STUBBORN);
     assert_cancel_stops_the_child(fx, &run_id, &marks);
@@ -650,21 +706,21 @@ fn a_shell_child_that_stops_on_sigterm_may_clean_up(fx: &Fixture) -> RowOutcome 
 
 fn a_script_that_ignores_sigterm_is_stopped(fx: &Fixture) -> RowOutcome {
     match start_script_step(fx, "stubborn_script", STUBBORN) {
-        Some((run_id, marks)) => {
+        Ok((run_id, marks)) => {
             assert_cancel_stops_the_child(fx, &run_id, &marks);
             RowOutcome::Passed
         }
-        None => RowOutcome::Deferred,
+        Err(outcome) => outcome,
     }
 }
 
 fn a_program_that_outlives_its_script_is_stopped(fx: &Fixture) -> RowOutcome {
     match start_script_step(fx, "abandoning_script", ABANDONING) {
-        Some((run_id, marks)) => {
+        Ok((run_id, marks)) => {
             assert_cancel_stops_the_child(fx, &run_id, &marks);
             RowOutcome::Passed
         }
-        None => RowOutcome::Deferred,
+        Err(outcome) => outcome,
     }
 }
 
