@@ -10,6 +10,7 @@ use super::{
 };
 use crate::OrbitError;
 use crate::governance::automation::EXPLAIN_DEFINITION_MISSING_HINT;
+use crate::governance::drain::CLAIM_OBSERVE_SWEEP_CLOCK_HINT;
 use crate::protocol::tool_input::{
     self, TOOL_INPUT_IDENTITY_KEYS, TOOL_INPUT_TRANSPORT_WRAPPER_KEYS,
 };
@@ -355,6 +356,14 @@ impl<V: 'static> OperationSpec<V> {
                 return Err(OrbitError::InvalidInput(
                     EXPLAIN_DEFINITION_MISSING_HINT.to_string(),
                 ));
+            }
+            if self.tool_name == "orbit.drain.claim.observe"
+                && matches!(missing.name, "claim_id" | "run_id")
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "missing `{}`: {CLAIM_OBSERVE_SWEEP_CLOCK_HINT}",
+                    missing.name
+                )));
             }
             return Err(tool_input::missing_tool_field(input, missing.name));
         }

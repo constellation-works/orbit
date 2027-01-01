@@ -427,13 +427,18 @@ const CLAIM_EFFORT: OperationSpec<DrainVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
+/// Refusal hint for `orbit.drain.claim.observe` calls that omit `claim_id` or `run_id`.
+pub const CLAIM_OBSERVE_SWEEP_CLOCK_HINT: &str =
+    "the host's sweep clock sends this report; agents do not call it";
+
 const CLAIM_OBSERVE: OperationSpec<DrainVerb> = OperationSpec {
     verb: DrainVerb::ClaimObserve,
     cli_path: &[],
     tool_name: "orbit.drain.claim.observe",
     tool_description: concat!(
         "Report that a claimed leaf is still running on this machine, and whether it is stalled ",
-        "on its own memory limit (diagnostic only). Rules: the orbit skill's ",
+        "on its own memory limit (diagnostic only). The host's sweep clock sends this report; ",
+        "agents do not call it. Rules: the orbit skill's ",
         "tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     ),
     cli_about: "",
