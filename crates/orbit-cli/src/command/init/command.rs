@@ -1,6 +1,6 @@
 use clap::Args;
 use orbit_common::OrbitError;
-use orbit_common::fs::generation::{GenerationGuard, ParticipantRole};
+use orbit_common::fs::generation::{Access, GenerationGuard, ParticipantRole};
 use orbit_common::{Env, env_vars};
 use orbit_core::app::workspace::{
     InitOptions, allocated_task_prefix, ensure_exclusive_maintenance_root, init_global_tx,
@@ -253,7 +253,7 @@ impl InitCommand {
                 env,
                 resolved,
                 root_override,
-                false,
+                Access::Write,
                 ParticipantRole::Command,
                 None,
             )?);
