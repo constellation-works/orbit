@@ -118,6 +118,7 @@ fn delivery_from_answer_keeps_unconfirmed_merge_readiness_unconfirmed() {
             "headRefName": "orbit/task",
             "baseRef": {
                 "branchProtectionRule": {"requiredStatusChecks": protection},
+                "rules": {"pageInfo": {"hasNextPage": false}, "nodes": []},
                 "target": {"statusCheckRollup": null}
             },
             "commits": {"nodes": [{"commit": {
@@ -162,9 +163,98 @@ fn delivery_from_answer_keeps_unconfirmed_merge_readiness_unconfirmed() {
     let pending = |required: &[&str], nodes| {
         read(Some(false), Some("MERGEABLE"), required, nodes).pending_required_checks
     };
-    assert!(!pending(&["Test"], passed()));
-    assert!(pending(&["Test"], check("IN_PROGRESS", None)));
-    assert!(pending(&["Test", "Unreported"], passed()));
+    assert_eq!(pending(&["Test"], passed()), Some(false));
+    assert_eq!(pending(&["Test"], check("IN_PROGRESS", None)), Some(true));
+    assert_eq!(pending(&["Test", "Unreported"], passed()), Some(true));
+    for (conclusion, expected) in [("SUCCESS", false), ("SKIPPED", true), ("NEUTRAL", true)] {
+        let nodes = check("COMPLETED", Some(conclusion));
+        let head = read(Some(false), Some("MERGEABLE"), &["Test"], nodes);
+        assert_eq!(head.inconclusive_required_checks, expected, "{conclusion}");
+        assert_eq!(head.pending_required_checks, Some(false), "{conclusion}");
+    }
+
+    // On a base without classic protection, a check only a ruleset requires has
+    // no context on the head until it reports: the rules are its only witness.
+    use serde_json::Value;
+
+    // A `github.pr.delivery` answer as GitHub shapes it: `Build` is required
+    // by a ruleset and has passed; whatever else the ruleset names has not run.
+    const ANSWER: &str = r#"{
+        "number": 42,
+        "repository": "acme/orbit",
+        "pull_request": {
+            "state": "OPEN",
+            "isDraft": false,
+            "headRefOid": "c6165c18daee7bd3b401965daa2a49f445283e37",
+            "headRefName": "orbit/task",
+            "headRepository": {"nameWithOwner": "acme/orbit"},
+            "mergeable": "MERGEABLE",
+            "baseRef": {
+                "branchProtectionRule": null,
+                "rules": {"pageInfo": {"hasNextPage": false}, "nodes": [
+                    {"type": "DELETION", "parameters": null},
+                    {"type": "REQUIRED_STATUS_CHECKS", "parameters": {
+                        "requiredStatusChecks": [{"context": "Build"}, {"context": "Test"}]
+                    }}
+                ]},
+                "target": {"statusCheckRollup": null}
+            },
+            "commits": {"nodes": [{"commit": {
+                "oid": "c6165c18daee7bd3b401965daa2a49f445283e37",
+                "statusCheckRollup": {"contexts": {
+                    "pageInfo": {"hasNextPage": false},
+                    "nodes": [{"__typename": "CheckRun", "name": "Build", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "completedAt": "2026-12-30T10:00:00Z",
+                        "isRequired": true}]
+                }}
+            }}]}
+        },
+        "head_push": null
+    }"#;
+    let pending = |edit: &dyn Fn(&mut Value)| {
+        let mut answer: Value = serde_json::from_str(ANSWER).unwrap();
+        edit(&mut answer["pull_request"]);
+        match delivery_from_answer(42, &answer).unwrap() {
+            ReviewDelivery::Open(head) => head.pending_required_checks,
+            ReviewDelivery::Closed => panic!("expected open PR"),
+        }
+    };
+    let required = "/baseRef/rules/nodes/1/parameters/requiredStatusChecks";
+
+    assert_eq!(pending(&|_| {}), Some(true), "`Test` has not reported");
+    assert_eq!(
+        pending(&|pull| {
+            *pull.pointer_mut(required).unwrap() = json!([{"context": "Build"}]);
+        }),
+        Some(false),
+        "every required check passed"
+    );
+    assert_eq!(
+        pending(&|pull| pull["baseRef"]["rules"]["nodes"] = json!([])),
+        Some(false),
+        "nothing is required"
+    );
+
+    // Each answer leaves a required check possibly unnamed.
+    type Edit<'a> = &'a dyn Fn(&mut Value);
+    let unsaid: [(&str, Edit); 5] = [
+        ("omitted", &|pull| {
+            pull["baseRef"].as_object_mut().unwrap().remove("rules");
+        }),
+        ("null", &|pull| pull["baseRef"]["rules"] = Value::Null),
+        ("truncated", &|pull| {
+            pull["baseRef"]["rules"]["pageInfo"]["hasNextPage"] = json!(true);
+        }),
+        ("unreadable parameters", &|pull| {
+            pull["baseRef"]["rules"]["nodes"][1]["parameters"] = Value::Null;
+        }),
+        ("required workflow", &|pull| {
+            pull["baseRef"]["rules"]["nodes"] = json!([{"type": "WORKFLOWS", "parameters": {}}]);
+        }),
+    ];
+    for (case, edit) in unsaid {
+        assert_eq!(pending(edit), None, "{case}");
+    }
 }
 
 /// Lane L3: a forge `gh` child runs under the cleared `gh` environment, not
