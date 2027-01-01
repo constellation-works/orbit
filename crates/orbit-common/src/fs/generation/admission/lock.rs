@@ -74,13 +74,22 @@ pub fn quiesce_bound(env: &crate::Env) -> Duration {
 }
 
 /// Acquire exclusive admission and generation locks without waiting.
-/// Refuses immediately if another live participant holds the generation or
-/// admission lock, listing registered live participants when known.
+///
+/// Refuses at once when a generation switch is pending, naming that waiter's
+/// pid and the identity it is migrating to. The check runs once exclusive
+/// admission is held, and also when admission is already held: a
+/// breaking-migration waiter keeps its pending claim across each quiesce
+/// poll, including the interval when it holds neither lock. Also refuses if
+/// another live participant holds the generation or admission lock, listing
+/// registered live participants when known.
 pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenanceGuard, OrbitError> {
     let admission = open(root, ADMISSION_LOCK)?;
     match FileExt::try_lock_exclusive(&admission.file) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            // A breaking-migration waiter holds admission while it rechecks
+            // the generation lock, and its pending claim is already live.
+            refusal::refuse_pending_switch(root)?;
             return Err(OrbitError::InvalidInput(format!(
                 "cannot run destructive init on '{}': another Orbit operation holds the \
                  admission lock; stop active Orbit commands/daemons and retry",
@@ -94,6 +103,9 @@ pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenance
             ));
         }
     }
+    // During each quiesce poll the waiter releases admission and keeps the
+    // pending claim. Exclusive admission is not proof the switch is gone.
+    refusal::refuse_pending_switch(root)?;
     let generation = open(root, GENERATION_LOCK)?;
     if !lock_generation_exclusive(&generation) {
         let live = live_participants(root, None, false);

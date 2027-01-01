@@ -1,10 +1,11 @@
 //! Refusal errors and the remedies they name.
 
+use std::path::Path;
 use std::time::Duration;
 
 use super::QUIESCE_TIMEOUT_ENV;
 use super::handoff::HandoverCandidate;
-use super::registry::{ParticipantRecord, ParticipantRole, PendingSwitch};
+use super::registry::{ParticipantRecord, ParticipantRole, PendingSwitch, pending_switch};
 use super::update::{Standing, standing};
 use crate::{OrbitError, UpgradeAdmissionRefusal, UpgradeAdmissionRefusalKind};
 
@@ -90,6 +91,23 @@ pub(super) fn switch_pending(switch: &PendingSwitch) -> String {
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         switch.target
     )
+}
+
+/// Refuse while a live waiter holds a pending generation switch.
+///
+/// The message names that waiter's pid and the identity it is migrating to.
+/// `Ok` when no live claim is visible, including when the record cannot be read.
+pub(super) fn refuse_pending_switch(root: &Path) -> Result<(), OrbitError> {
+    match pending_switch(root) {
+        Some(switch) => Err(upgrade_admission_refusal(
+            UpgradeAdmissionRefusalKind::SwitchPending,
+            format!(
+                "{SWITCH_PENDING} (pid {} is waiting to migrate to {})",
+                switch.pid, switch.target
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// An upgrade holds admission: `pending`, a switch waiting for the live

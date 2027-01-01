@@ -45,11 +45,9 @@ use super::identity::{Access, CompatibilityIdentity, Envelope};
 use super::paths::{GENERATION_LOCK, validated_generation_root};
 use super::records::{Record, open, read_generation, write_compat};
 use super::refusal::{
-    self, SWITCH_PENDING, handover_outlasted, holders_outlasted, holders_refused, refresh_outlasted,
+    self, handover_outlasted, holders_outlasted, holders_refused, refresh_outlasted,
 };
-use super::registry::{
-    self, ParticipantRecord, ParticipantRole, PendingClaim, PendingSwitch, pending_switch,
-};
+use super::registry::{self, ParticipantRecord, ParticipantRole, PendingClaim, PendingSwitch};
 use crate::fs::io;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
 
@@ -145,7 +143,7 @@ impl GenerationUpdate {
         // New joiners queue behind this from here on, so the participants
         // already live are the only ones left to wait for.
         let admission = admission(root, Admission::Exclusive, bound, None)?;
-        refuse_pending_switch(root)?;
+        refusal::refuse_pending_switch(root)?;
         let mut generation = open(root, GENERATION_LOCK)?;
         let handover = quiesce_holders(bound, root, &generation, candidate, installed)?;
         read_generation(&mut generation.file)?;
@@ -182,7 +180,7 @@ impl GenerationUpdate {
             Ok(admission) => admission,
             Err(error) => return Err(FenceRefusal::boxed(Some(pin), error)),
         };
-        if let Err(error) = refuse_pending_switch(root) {
+        if let Err(error) = refusal::refuse_pending_switch(root) {
             return Err(FenceRefusal::boxed(Some(pin), error));
         }
         let (generation, validated) = match open(root, GENERATION_LOCK).and_then(|generation| {
@@ -220,7 +218,7 @@ impl GenerationUpdate {
 
     /// Refuse while a generation switch is pending on this authority.
     pub(super) fn refuse_pending_switch(&self) -> Result<(), OrbitError> {
-        refuse_pending_switch(&self.root)
+        refusal::refuse_pending_switch(&self.root)
     }
 
     /// Whether this process still holds both locks of this admission
@@ -555,19 +553,6 @@ pub(super) fn standing(
             Standing::HandsOver
         }
         _ => Standing::Blocks,
-    }
-}
-
-fn refuse_pending_switch(root: &Path) -> Result<(), OrbitError> {
-    match pending_switch(root) {
-        Some(switch) => Err(refusal::upgrade_admission_refusal(
-            UpgradeAdmissionRefusalKind::SwitchPending,
-            format!(
-                "{SWITCH_PENDING} (pid {} is waiting to migrate to {})",
-                switch.pid, switch.target
-            ),
-        )),
-        None => Ok(()),
     }
 }
 
