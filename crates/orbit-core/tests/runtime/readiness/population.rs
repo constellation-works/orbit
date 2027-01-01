@@ -669,3 +669,124 @@ crate::scenario_table!(
     readiness_not_backlog_detail_scenarios,
     readiness_names_status_and_next_step_for_tasks_outside_the_backlog,
 );
+
+/// Readiness projections of held source-repair runs read settled task status
+/// without recovering a pending `task_commit_journal` row, preserving the
+/// `in-progress` and `review` recovery routes.
+fn readiness_source_repair_delivery_hold_leaves_pending_journal_unchanged() {
+    for code in [
+        "delivery_forge_observation_unavailable",
+        "delivery_merge_quota_unsent",
+    ] {
+        for (status, expect_in_progress) in
+            [(TaskStatus::InProgress, true), (TaskStatus::Review, false)]
+        {
+            let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+            let global = root.path().join("global");
+            let workspace = root.path().join("repo/.orbit");
+            std::fs::create_dir_all(&workspace).unwrap();
+            let runtime = orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &workspace).unwrap(),
+                PressureProbe::calm(),
+            );
+            let tid = add(
+                &runtime,
+                "Held source repair",
+                status,
+                None,
+                &[],
+                &["file:src/repair.rs"],
+            );
+            let now = Utc::now();
+            let mut input = json!({ "task_ids": [tid] });
+            input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+            let jobs = runtime.stored().stores().jobs();
+            let run = jobs
+                .insert_job_run("task_pr_pipeline", 1, now, Some(input), None)
+                .unwrap();
+            jobs.mark_job_run_running(&run.run_id, now, std::process::id())
+                .unwrap();
+            jobs.complete_job_run_step(
+                &run.run_id,
+                &orbit_store::contract::JobRunStepParams {
+                    step_index: 0,
+                    target_type: orbit_types::workflow::JobTargetType::Job,
+                    target_id: "task_pr_pipeline".into(),
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: None,
+                    lock_wait_ms: None,
+                    agent_response_json: None,
+                    state: JobRunState::Held,
+                    error_code: Some(code.into()),
+                    error_message: Some("held".into()),
+                },
+            )
+            .unwrap();
+            jobs.finalize_job_run(&run.run_id, JobRunState::Held, now, None)
+                .unwrap();
+
+            let db_path = global.join("orbit.db");
+            let ws_id = runtime.base().workspace_id().unwrap();
+            let jid = format!("readiness-hold-{code}-{status}");
+            rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .execute(
+                    "INSERT INTO task_commit_journal (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+                     VALUES (?1, ?2, ?3, 'prepared', '{}', ?4)",
+                    rusqlite::params![jid, ws_id, tid, now.to_rfc3339()],
+                )
+                .unwrap();
+            let before = task::observe_task_metadata(runtime.stored()).unwrap();
+
+            let report = readiness(&runtime, std::slice::from_ref(&tid)).unwrap();
+
+            let state: String = rusqlite::Connection::open(&db_path)
+                .unwrap()
+                .query_row(
+                    "SELECT state FROM task_commit_journal WHERE journal_id = ?1",
+                    [&jid],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                state, "prepared",
+                "{code}/{status}: readiness must not recover a pending task-commit journal"
+            );
+            assert_eq!(
+                task::observe_task_metadata(runtime.stored()).unwrap(),
+                before
+            );
+            let next = entry(&report, &tid)["latest_delivery_hold"]["next"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{code}/{status}: missing hold next: {report}"));
+            assert!(
+                !next.contains("orbit job resume"),
+                "{code}/{status}: {next}"
+            );
+            if expect_in_progress {
+                assert!(
+                    next.contains(
+                        "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`"
+                    ) && !next.contains("source-repair request"),
+                    "{code}/{status}: {next}"
+                );
+            } else {
+                assert!(
+                    next.contains("source-repair request")
+                        && next.contains(
+                            "`orbit task update <task-id> --status backlog --discard-candidate`"
+                        )
+                        && !next.contains("orbit task requeue"),
+                    "{code}/{status}: {next}"
+                );
+            }
+        }
+    }
+}
+
+crate::scenario_table!(
+    readiness_source_repair_hold_observation_scenarios,
+    readiness_source_repair_delivery_hold_leaves_pending_journal_unchanged,
+);

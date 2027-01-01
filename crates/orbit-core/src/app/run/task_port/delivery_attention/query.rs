@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{ExecutionClaimPhase, JobRunQuery};
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskStatus, is_valid_orb_task_id};
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -224,14 +224,29 @@ pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<Value> {
 /// True while the task a source-repair run carries is still `in-progress`: the
 /// run held before promoting it, where a new repair request and a status
 /// update that discards the candidate are both refused.
+///
+/// Observational: reads each task's settled envelope without entering the
+/// commit boundary or triggering pending-write or journal recovery.
 fn source_repair_task_in_progress(rt: &Stored, run: &JobRun) -> bool {
-    app::run::job_run_task_ids(run).iter().any(|id| {
-        task::get_task(rt, id)
-            .inspect_err(|error| {
-                tracing::warn!(%error, task_id = %id, "Could not read a held source-repair task");
-            })
-            .is_ok_and(|task| task.status == TaskStatus::InProgress)
-    })
+    app::run::job_run_task_ids(run)
+        .into_iter()
+        .filter(|id| is_valid_orb_task_id(id))
+        .any(|id| {
+            let ids = BTreeSet::from([id.clone()]);
+            task::observe_task_metadata_for_ids(rt, &ids)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        %error,
+                        task_id = %id,
+                        "Could not observe a held source-repair task"
+                    );
+                })
+                .is_ok_and(|tasks| {
+                    tasks
+                        .iter()
+                        .any(|task| task.status == TaskStatus::InProgress)
+                })
+        })
 }
 
 /// Attention for one task row, using the same lookup and projection as lists.
