@@ -1324,8 +1324,7 @@ A failed pull request check, owed or not, is classified from its failed-step log
 error signature [ORB-15956]: `inherited` (the signature also fails on the candidate's base, or the
 same job passes on the moved landing tip) updates the pull request branch from the landing branch
 within the inherited-recovery budget below. Logged infrastructure/transient failures use the
-configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its
-exponential backoff, when the complete authenticated failed-job set is eligible; a candidate
+fixed budget of 3 reruns per PR head and its exponential backoff, when the complete authenticated failed-job set is eligible; a candidate
 failure in the set vetoes that shared action. Flaky failures and sets transient solely because jobs
 concluded `cancelled` or `timed_out` retain one shared rerun. A job with either conclusion is in
 that single-rerun set even when its log cannot be read, as is a failure job whose log is only a

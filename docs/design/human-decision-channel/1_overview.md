@@ -147,7 +147,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Triggers, digest routine and noise control | [2_design.md §7–8](./2_design.md#7-triggers-and-the-digest-routine) | [ORB-17979] |
 | Precedent-answered decisions | [2_design.md §11](./2_design.md#11-precedent-answered-decisions) | [ORB-17979] |
 | Persisted plugin requests: apply handling and remaining delivery slices | [2_design.md §12](./2_design.md#12-persisted-plugin-requests-and-their-apply-callback) | [ORB-22824] |
-| Standing `warn` notices: proposal [ORB-29992], trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
+| Standing `warn` notices: proposal [ORB-29992], trigger, 60-minute wait, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (built, [ORB-30030]) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Who answers a request: kinds, Stage 1 final-recovery waits and both carve-outs built; §3 resident-consensus routing removed in v0.62.0 | [specs/decision-routing.md](./specs/decision-routing.md) | [ORB-33806], [ORB-34717], [ORB-34718] |
 | A review pull request the owner landing cannot merge raises one request per pull request and head | [specs/landing-stop.md](./specs/landing-stop.md) | [ORB-34192], [ORB-34235] |
@@ -158,7 +158,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 - [ORB-34235] — built landing stop requests.
 - [ORB-34192] — designed landing stop requests: a stopped owner landing asks.
 - [ORB-33806] — designed decision routing: who answers a request.
-- [ORB-29998] — implements the `NoticeStanding` trigger and `notice_after` (§13 slice 1).
+- [ORB-29998] — implements the `NoticeStanding` trigger and its wait (§13 slice 1).
 - [ORB-29999] — builds the standing-notice digest listing.
 - [ORB-30000] — builds resident wording for standing notices.
 - [ORB-30021] — proposes listing closed requests under Knowledge and a `decision` search kind.

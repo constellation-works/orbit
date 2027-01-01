@@ -34,7 +34,6 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.delivery_authors` | `[]` | Forge logins, case-insensitive, whose PRs count as Orbit-authored. See [Name the logins that author Orbit's PRs](#name-the-logins-that-author-orbits-prs) |
 | `pr.title_template` | unset | Template for a single-task PR title. Unset: the task title. See [Placeholders](#placeholders) |
 | `pr.body_template` | unset | `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. See [Body template lookup](#body-template-lookup) |
-| `pr.publish_held_task_text` | `false` | **Advanced.** Publish the description, the criteria and the reviewer's findings of a task [held for a person](04-workflow-tags.md#hold-proposals-for-a-person). See [Keep a held task's text off the pull request](#keep-a-held-tasks-text-off-the-pull-request) |
 | `pr.agent_sections` | `[]` | Body headings the implementer may fill through the `pr-sections.json` task artifact. See [Require sections in the pull request body](#require-sections-in-the-pull-request-body) |
 | `pr.required_sections` | `[]` | Body headings the implementer must fill. A gap follows `pr.missing_required_section` |
 | `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
@@ -54,11 +53,11 @@ A follower is another machine that pulls work from this one, the owner. When a f
 - `pr.title_template`, `pr.body_template` and `pr.task_url_template`
 - `pr.agent_sections`, `pr.required_sections`, `pr.missing_required_section` and `pr.required_fields`
 - `pr.labels`, `pr.task_tag_labels`, `pr.task_type_labels` and `pr.reviewers`
-- `pr.publish_held_task_text`, with the owner's `workflow.approval_hold_tags` deciding which tasks are held
+- The owner's `workflow.approval_hold_tags`, which decides which tasks' text stays off the PR
 
 The follower's own values for them are ignored, and a key the owner leaves unset stays unset. `pr.body_template` travels as its configured value; the template is still read at the delivery's base revision. `pr.delivery_authors` and every other `pr.*` and `commit.*` key stay each host's own.
 
-A claim from an owner on an older build carries no settings, so the follower uses its own. A held task's text is then published only if the follower's own `pr.publish_held_task_text` allows it. A follower on an older build ignores the owner's settings and uses its own.
+A claim from an owner on an older build carries no settings, so the follower uses its own. A held task's text stays off the PR either way; the follower's own `workflow.approval_hold_tags` decides which tasks are held. The same list applies when an older owner still sets the removed `pr.publish_held_task_text`. A follower on an older build ignores the owner's settings and uses its own.
 
 On a follower, the `pull-gates` row of `orbit doctor` names each of these keys whose local value differs from the owner's.
 
@@ -72,7 +71,7 @@ An authenticated same-PR continuation may link its verified target when this key
 
 A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security`, `security-review` or `breaking-change`. Its PR carries the title, the execution summary, the validation results and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
 
-Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. On a follower the owner's setting applies; see [Which host's settings apply](#which-hosts-settings-apply).
+No setting publishes them. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. On a follower the owner's tag list applies; see [Which host's settings apply](#which-hosts-settings-apply).
 
 ### Name the logins that author Orbit's PRs
 

@@ -1242,6 +1242,37 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     assert!(upd2["workflow"].get("base_branc").is_none());
     has(&read_str(&cfg2.ws), "# keep this note");
     assert!(read_toml(&cfg2.ws).get("future").is_none());
+    // Case 3: removed tuning keys go, and the live key beside them stays.
+    let fx3 = Fx::new();
+    let gl3 = "[machine.github_quota]\nagent_reserve_percent = 0\n\n\
+        [decision_channel]\nnotice_after = \"off\"\n";
+    let ws3 = "[pr]\npublish_held_task_text = true\n\n\
+        [workflow.ci_infrastructure_retry]\nmax_attempts = 0\nhandoff_steps = [\"Await *\"]\n";
+    let cfg3 = fx3.cfg(gl3, ws3);
+    let diags3 = fx3.rows("");
+    for (key, file) in [
+        ("machine.github_quota.agent_reserve_percent", &cfg3.global),
+        ("decision_channel.notice_after", &cfg3.global),
+        ("pr.publish_held_task_text", &cfg3.ws),
+        ("workflow.ci_infrastructure_retry.max_attempts", &cfg3.ws),
+    ] {
+        let removed = |en: &Value| {
+            let label = en["message"].as_str().unwrap_or_default();
+            mentions(en, key, file) && label.contains("removed and ignored")
+        };
+        assert!(diags3.iter().any(removed), "missing {key}: {diags3:?}");
+    }
+    let rep3 = fx3.fix();
+    expect_status(&rep3, "fix-retired-config-keys", "ok");
+    expect_status(&rep3, "retired-config-keys", "ok");
+    cfg3.assert_backups(gl3, ws3);
+    lacks(&read_str(&cfg3.global), "agent_reserve_percent");
+    lacks(&read_str(&cfg3.global), "notice_after");
+    lacks(&read_str(&cfg3.ws), "publish_held_task_text");
+    let retry = &read_toml(&cfg3.ws)["workflow"]["ci_infrastructure_retry"];
+    assert!(retry.get("max_attempts").is_none(), "{retry}");
+    assert_eq!(retry["handoff_steps"][0].as_str(), Some("Await *"));
+    let _ = cfg3.assert_settled(&fx3);
 }
 
 /// Live `[[review.host_evidence]]` rules survive repair; unknown neighbours are removed.

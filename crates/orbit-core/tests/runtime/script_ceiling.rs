@@ -1,6 +1,5 @@
-//! Script step resource ceilings at the runtime's script-step boundary:
-//! a script runs under its granted timeout limit, and built-in
-//! `ScriptGrantLimits::default()` caps timeout and scratch across the host.
+//! A script step's time limit at the runtime's script-step boundary: a step
+//! that asks for longer than its grant records still stops at the grant's limit.
 #![cfg(unix)]
 
 use orbit_core::runtime::scripts::ScriptGrantOptions;
@@ -8,13 +7,13 @@ use orbit_engine::Dispatch;
 use orbit_engine::ScriptStepEnd;
 use orbit_engine::ScriptStepRequest;
 use orbit_engine::ScriptStepRun;
-use orbit_types::workflow::activity_job::{ScriptGrantLimits, script_refusal};
+use orbit_types::workflow::activity_job::script_refusal;
 use serde_json::json;
 
 #[test]
-fn host_ceilings_cap_a_granted_scripts_timeout_and_scratch() {
+fn a_grants_timeout_caps_a_longer_step_request() {
     if !super::dispatch_admission::isolated(
-        "script_ceiling::host_ceilings_cap_a_granted_scripts_timeout_and_scratch",
+        "script_ceiling::a_grants_timeout_caps_a_longer_step_request",
     ) {
         return;
     }
@@ -25,11 +24,6 @@ fn host_ceilings_cap_a_granted_scripts_timeout_and_scratch() {
     let scripts = repo.join(".orbit/resources/scripts");
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(&scripts).unwrap();
-
-    // Built-in host ceilings stay fixed at `ScriptGrantLimits::default()`.
-    let defaults = ScriptGrantLimits::default();
-    assert_eq!(defaults.timeout_max_seconds, 3600);
-    assert_eq!(defaults.scratch_max_bytes, 1024 * 1024 * 1024);
 
     std::fs::write(repo.join("slow.sh"), "sleep 20\n").unwrap();
     std::fs::write(
@@ -53,7 +47,7 @@ fn host_ceilings_cap_a_granted_scripts_timeout_and_scratch() {
     let run = Dispatch::run_script_step(
         &orbit_core::test_support::EngineHost::new(&runtime),
         &ScriptStepRequest {
-            run_id: "run-ceilings".to_string(),
+            run_id: "run-timeout".to_string(),
             step_id: "slow".to_string(),
             script: "slow".to_string(),
             input: json!({}),
@@ -67,7 +61,7 @@ fn host_ceilings_cap_a_granted_scripts_timeout_and_scratch() {
             if code == script_refusal::SANDBOX_UNAVAILABLE =>
         {
             orbit_exec::report_bwrap_deferral(
-                "host_ceilings_cap_a_granted_scripts_timeout_and_scratch",
+                "a_grants_timeout_caps_a_longer_step_request",
                 &message,
             );
             return;

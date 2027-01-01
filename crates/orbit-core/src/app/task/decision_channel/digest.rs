@@ -6,7 +6,6 @@ use orbit_types::task::{
 use std::collections::BTreeSet;
 
 use super::model::{DecisionDigest, DecisionDigestNotice, DecisionSubmitCaller};
-use crate::app::notice::DECISION_CHANNEL_NOTICE_AFTER_SECONDS;
 use crate::app::port::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
@@ -141,23 +140,19 @@ pub fn decision_digest(
     };
     let listing = list_notices(rt.stored(), &filter)?;
     warnings.extend(listing.degraded);
-    let notices = select_standing_notices(
-        listing.notices,
-        now,
-        Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
-    )
-    .into_iter()
-    .map(|notice| DecisionDigestNotice {
-        id: notice.id,
-        title: notice.title,
-        workspace: notice.workspace,
-        linked_task: notice.linked_task,
-        age_seconds: now
-            .signed_duration_since(notice.opened_at)
-            .num_seconds()
-            .max(0) as u64,
-    })
-    .collect();
+    let notices = select_standing_notices(listing.notices, now)
+        .into_iter()
+        .map(|notice| DecisionDigestNotice {
+            id: notice.id,
+            title: notice.title,
+            workspace: notice.workspace,
+            linked_task: notice.linked_task,
+            age_seconds: now
+                .signed_duration_since(notice.opened_at)
+                .num_seconds()
+                .max(0) as u64,
+        })
+        .collect();
     Ok(DecisionDigest {
         requests,
         raised,

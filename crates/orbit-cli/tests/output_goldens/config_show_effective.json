@@ -197,13 +197,6 @@
       "path": null,
       "shadowed_by": []
     },
-    "decision_channel.notice_after": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
     "execution.codex.approval_policy": {
       "scope": "built-in",
       "state": "unset",
@@ -308,34 +301,6 @@
       "path": null,
       "shadowed_by": []
     },
-    "machine.github_quota.agent_reserve_percent": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.github_quota.background_reserve_percent": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.github_quota.delivery_reserve_percent": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.github_quota.refresh_interval_seconds": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
     "machine.id": {
       "scope": "built-in",
       "state": "unset",
@@ -368,20 +333,6 @@
       "scope": "built-in",
       "state": "unset",
       "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.script_scratch_max_bytes": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
-    "machine.script_timeout_max_seconds": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
       "path": null,
       "shadowed_by": []
     },
@@ -484,13 +435,6 @@
       "shadowed_by": []
     },
     "pr.missing_required_section": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
-    "pr.publish_held_task_text": {
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
@@ -679,13 +623,6 @@
         }
       ]
     },
-    "workflow.ci_infrastructure_retry.backoff_seconds": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
     "workflow.ci_infrastructure_retry.handoff_steps": {
       "scope": "built-in",
       "state": "default",
@@ -693,21 +630,7 @@
       "path": null,
       "shadowed_by": []
     },
-    "workflow.ci_infrastructure_retry.max_attempts": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
     "workflow.ci_infrastructure_signatures": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
-      "path": null,
-      "shadowed_by": []
-    },
-    "workflow.ci_sweep_resolution_runs": {
       "scope": "built-in",
       "state": "default",
       "tier": "advanced",
@@ -733,13 +656,6 @@
       "scope": "built-in",
       "state": "default",
       "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
-    "workflow.final_recovery_wait_hours": {
-      "scope": "built-in",
-      "state": "default",
-      "tier": "advanced",
       "path": null,
       "shadowed_by": []
     },

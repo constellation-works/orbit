@@ -19,6 +19,7 @@ mod post_deploy;
 mod pr_auto_fix_base_red;
 mod pr_auto_fix_ledger;
 mod pr_completion_provenance;
+mod pull_request;
 mod review_history;
 mod review_report;
 mod stale_branch_guidance;

@@ -71,27 +71,6 @@ impl Base {
             bound.use_personal_github()
         };
         let persistence = &runtime_config.persistence;
-        // The host's GitHub quota guard reserves come from the machine config; the
-        // guard itself is on only in the `orbit` binary.
-        orbit_tools::github_quota::configure_host_policy(
-            orbit_tools::github_quota::GithubQuotaPolicy {
-                agent_reserve_percent: runtime_config
-                    .snapshot
-                    .machine_github_quota_agent_reserve_percent,
-                background_reserve_percent: runtime_config
-                    .snapshot
-                    .machine_github_quota_background_reserve_percent,
-                delivery_reserve_percent: runtime_config
-                    .snapshot
-                    .machine_github_quota_delivery_reserve_percent,
-                refresh_interval: std::time::Duration::from_secs(u64::from(
-                    runtime_config
-                        .snapshot
-                        .machine_github_quota_refresh_interval_seconds,
-                )),
-            },
-        );
-
         // Every footprint-overlap check this handle makes (reservations, claims,
         // owner admission) applies the owner's `workflow.lock_modes`.
         let footprint_lock_modes = runtime_config.snapshot.footprint_lock_modes()?;
@@ -124,7 +103,7 @@ impl Base {
             close_superseded: orbit_types::workflow::PR_CLOSE_ON_TERMINAL,
             delivery_authors: runtime_config.pr.delivery_authors.clone(),
             ci_infrastructure_signatures: runtime_config.pr.ci_infrastructure_signatures.clone(),
-            ci_infrastructure_retry: runtime_config.pr.ci_infrastructure_retry,
+            ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy::default(),
             ci_handoff_steps: runtime_config.pr.ci_handoff_steps.clone(),
             conventions: runtime_config.pr.conventions.clone(),
         };
@@ -169,7 +148,6 @@ impl Base {
                 resource_throttle: runtime_config.resource_throttle.clone(),
                 auto_concurrency: runtime_config.auto_concurrency.clone(),
                 worker_containment: runtime_config.snapshot.worker_containment(),
-                script_ceilings: runtime_config.snapshot.script_ceilings(),
                 worktree_reclaim: runtime_config.snapshot.worktree_reclaim.clone(),
                 worktree_reclaim_below_free_mib: runtime_config
                     .snapshot
@@ -188,14 +166,10 @@ impl Base {
             },
             WorkflowRuntimeSettings {
                 workflow_base_branch,
-                ci_sweep_resolution_runs: runtime_config.snapshot.workflow_ci_sweep_resolution_runs,
                 workflow_required_validation_commands,
                 review_baseline_commands: runtime_config.snapshot.review_baseline_commands.clone(),
                 validation_env,
                 workflow_distributed_completion,
-                final_recovery_wait_hours: runtime_config
-                    .snapshot
-                    .workflow_final_recovery_wait_hours,
                 task_pilot_freshness: runtime_config.snapshot.task_pilot_freshness(),
                 operation,
                 mid_run_steering: runtime_config.snapshot.mid_run_steering(),
@@ -220,9 +194,6 @@ impl Base {
                     .clone(),
                 completion_hold: runtime_config.snapshot.completion_hold.clone(),
                 decision_channel_enabled: runtime_config.snapshot.decision_channel_enabled,
-                decision_channel_notice_after: runtime_config
-                    .snapshot
-                    .decision_channel_notice_after,
                 resident_shortfall_deferral_warn_cycles: runtime_config
                     .snapshot
                     .resident_shortfall_deferral_warn_cycles,

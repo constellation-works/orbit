@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::automation::AutomationNoticePort;
 use crate::app::automation::members::Host;
-use crate::app::notice::DECISION_CHANNEL_NOTICE_AFTER_SECONDS;
 use crate::app::port::AutomationNotice;
 
 /// Why a retained notice member is admitted or released.
@@ -231,11 +230,7 @@ impl Host<'_> {
             EffectiveStatus::Expired => NoticeDisposition::Expired,
             EffectiveStatus::Open => {
                 if !AutomationNotice(self.runtime.stored())
-                    .standing_notices(
-                        vec![notice],
-                        now,
-                        Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
-                    )
+                    .standing_notices(vec![notice], now)
                     .is_empty()
                 {
                     NoticeDisposition::Standing
@@ -248,10 +243,7 @@ impl Host<'_> {
 
     fn standing_notices(&self, now: DateTime<Utc>) -> Result<Vec<Notice>, AutomationError> {
         let now = self.notice_clock(now);
-        Ok(AutomationNotice(self.runtime.stored()).standing_notices(
-            self.effective_notices(now)?,
-            now,
-            Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
-        ))
+        Ok(AutomationNotice(self.runtime.stored())
+            .standing_notices(self.effective_notices(now)?, now))
     }
 }

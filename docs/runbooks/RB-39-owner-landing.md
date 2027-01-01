@@ -181,7 +181,7 @@ The owner merges that head only when it is a clean merge of the accepted candida
 
 ### Transient failures
 
-When the log shows the network or runner giving out, landing reruns the failed jobs within `workflow.ci_infrastructure_retry.max_attempts` (default 3) with exponential backoff from `workflow.ci_infrastructure_retry.backoff_seconds` (default 60). Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
+When the log shows the network or runner giving out, landing reruns the failed jobs up to 3 times per PR head, with exponential backoff from 60 seconds. Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
 
 ### Base-suspect failures
 

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings,
-    ResourceThrottleSettings, ScriptCeilingSettings, WorkerContainmentSettings,
+    ResourceThrottleSettings, WorkerContainmentSettings,
 };
 use super::resolve::resolve_default_crew;
 use super::table::ConfigSnapshot;
@@ -369,14 +369,6 @@ impl ConfigSnapshot {
             cpu_quota_percent: self.machine_worker_cpu_quota,
         }
     }
-
-    /// The admitted `machine.script_*` ceilings.
-    pub fn script_ceilings(&self) -> ScriptCeilingSettings {
-        ScriptCeilingSettings {
-            timeout_max_seconds: self.machine_script_timeout_max_seconds,
-            scratch_max_bytes: self.machine_script_scratch_max_bytes,
-        }
-    }
 }
 
 impl Default for ConfigSnapshot {
@@ -530,11 +522,7 @@ impl ConfigSnapshot {
                 .as_deref()
                 .and_then(|raw| ConventionTemplate::parse_branch("branch.name_template", raw).ok())
                 .unwrap_or(defaults.branch_name),
-            withheld_text_tags: if self.pr_publish_held_task_text {
-                Vec::new()
-            } else {
-                self.workflow_approval_hold_tags.clone()
-            },
+            withheld_text_tags: self.workflow_approval_hold_tags.clone(),
         }
     }
 }

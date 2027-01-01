@@ -355,7 +355,7 @@ The owner's landing merges the pull request only after that check reports an exp
 Landing recovers or stops as for any failed pull request check. The cases below are for a failure on a pull request the owner is landing.
 
 - **Failure inherited from the base.** Landing updates the branch. The owner waits within the landing deadline for a newer passing base, up to three updates per handoff.
-- **Logged infrastructure or transient failure.** This uses the configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its exponential backoff. It applies when the complete authenticated failed-job set is eligible. A candidate failure in the set vetoes that shared action.
+- **Logged infrastructure or transient failure.** This uses the fixed budget of 3 reruns per PR head and its exponential backoff. It applies when the complete authenticated failed-job set is eligible. A candidate failure in the set vetoes that shared action.
 - **Flaky failure, or a set transient solely because jobs concluded `cancelled` or `timed_out`.** It keeps one shared rerun.
 - **Untouched-path failure.** A successful same-check push run on the accepted base ancestry authorizes one rerun of the original `pull_request` run. This base run may predate the candidate failure. A base pass alone does not attribute the failure to the candidate.
 - **Set with no cause evidence.** It has no aggregate, no changed-file citation, and no transient, inherited, unknown or inconclusive job. An eligible set on a head with no prior rerun first gets one classification rerun on the unchanged head. A repeated candidate failure returns the task to the backlog.

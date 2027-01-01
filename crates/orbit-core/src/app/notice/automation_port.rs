@@ -24,12 +24,7 @@ impl AutomationNoticePort for AutomationPort<'_> {
         Ok(list_notices(self.0, &filter)?.notices)
     }
 
-    fn standing_notices(
-        &self,
-        notices: Vec<Notice>,
-        now: DateTime<Utc>,
-        wait: Option<u64>,
-    ) -> Vec<Notice> {
-        select_standing_notices(notices, now, wait)
+    fn standing_notices(&self, notices: Vec<Notice>, now: DateTime<Utc>) -> Vec<Notice> {
+        select_standing_notices(notices, now)
     }
 }
