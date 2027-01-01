@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use super::stores::OrbitStores;
 use crate::base::binding::{
     UNBOUND_DATA_DIR_PARTITION_ID, is_explicit_data_dir, selected_explicit_root_workspace_id,
+    unregistered_workspace_error,
 };
 use crate::stored::job_runs::JobRuns;
 use crate::{Base, OrbitRuntimeRoots, Stored, WorkspaceRuntimeBinding};
@@ -234,10 +235,7 @@ fn build_v2_task_backends(
         // data directory writes to, so refuse with the registration hint
         // instead of opening it [ORB-19676].
         let Some(partition_id) = partition_id else {
-            return Err(OrbitError::WorkspaceError(format!(
-                "current directory is not inside a registered workspace ({}); run `orbit workspace init` first or pass `--workspace <name>` or `--root <path/to/.orbit>`",
-                paths.repo_root.display()
-            )));
+            return Err(unregistered_workspace_error(&paths.repo_root));
         };
         return compose_task_backends(registry, partition_id, store, access);
     }

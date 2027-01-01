@@ -13,6 +13,10 @@ use orbit_common::process::identity::{
     probe_process_start_identity_for_token, stable_tokens_match,
 };
 use orbit_common::{Env, OrbitError};
+use orbit_runtime::{is_explicit_data_dir, unregistered_workspace_error};
+use orbit_store::maintenance::task_registry::{
+    TaskRegistryStore, read_workspace_config_optional, task_registry_path,
+};
 use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::Serialize;
@@ -138,6 +142,7 @@ pub(super) fn report(
     env: &Env,
     host: &dyn Host,
 ) -> Result<ReplicaReadiness, OrbitError> {
+    refuse_fresh_uninitialized_checkout(core)?;
     let Some((workspace, checkout)) = super::registry::bound_registration(core)? else {
         return Err(OrbitError::NotReplicaCheckout {
             role: "unregistered".to_string(),
@@ -288,6 +293,34 @@ pub(super) fn report(
         pull_selector: selector,
         rows: std::iter::once(registered).chain(rows).collect(),
     })
+}
+
+/// Refuse a fresh, uninitialized checkout before `bound_registration` (or CLI
+/// command-row admission) opens the host stores, so the operator is pointed at
+/// `orbit workspace init` instead of `orbit task list`.
+///
+/// Leaves registered checkouts, explicit data directories, deregistered
+/// checkouts with retained state, lost registries with remaining partitions,
+/// and hosts that already have a task registry on the normal write-free open.
+pub fn refuse_fresh_uninitialized_checkout(core: &Core) -> Result<(), OrbitError> {
+    let base = core.base();
+    if base.workspace_runtime_binding().is_some() {
+        return Ok(());
+    }
+    let global_root = base.global_root();
+    let paths = base.paths();
+    if is_explicit_data_dir(&global_root, &paths.orbit_dir) {
+        return Ok(());
+    }
+    let registry_path = task_registry_path(&global_root);
+    if !matches!(registry_path.try_exists(), Ok(false)) {
+        return Ok(());
+    }
+    TaskRegistryStore::refuse_lost(&registry_path)?;
+    if read_workspace_config_optional(&paths.orbit_dir)?.is_some() {
+        return Ok(());
+    }
+    Err(unregistered_workspace_error(&paths.repo_root))
 }
 
 /// The refusal a checkout registered with `role` earns from the report, or

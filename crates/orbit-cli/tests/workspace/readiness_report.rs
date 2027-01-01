@@ -1112,3 +1112,83 @@ fn a_missing_host_store_does_not_hide_a_lost_task_registry() {
     assert_first_time_setup();
     assert!(!registry.exists(), "no registry is created");
 }
+
+/// A fresh uninitialized checkout on a host with no task registry yet fails
+/// with `workspace_error` naming `orbit workspace init`, while a registered
+/// checkout missing `index.sqlite` with no partitions still fails with
+/// `store_error` naming `orbit task list`.
+#[test]
+fn readiness_distinguishes_fresh_checkout_from_registered_missing_registry() {
+    let root = tempdir_in(test_env::unenclosed_temp_dir()).expect("fixture root");
+    let home = root.path().join("home");
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&home).expect("home");
+    SeededRepo::new(&repo).readme("fixture\n").build();
+    crate::git_repo::run(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/readiness.git",
+        ],
+    );
+    let host = Fixture {
+        _root: root,
+        home,
+        repo,
+    };
+    let global = host.home.join(".orbit");
+    let registry = global.join("tasks").join("index.sqlite");
+
+    // After `orbit init`, `orbit.db` exists while `tasks/index.sqlite` still does not.
+    let init = host.orbit(&[
+        "init",
+        "--non-interactive",
+        "--skip-host-prerequisites",
+        "--machine-name",
+        "readiness-host",
+        "--task-prefix",
+        "RDY",
+    ]);
+    assert!(init.status.success(), "{init:?}");
+    assert!(global.join("orbit.db").exists(), "init creates host store");
+    assert!(
+        !registry.exists(),
+        "init does not create the task registry before any workspace opens"
+    );
+    let before = host.state();
+    let error = refusal(&host.orbit(&["workspace", "readiness", "--json"]));
+    let text = error["error"].as_str().expect("error text");
+    assert_eq!(error["code"], "workspace_error", "{error}");
+    assert!(text.contains("orbit workspace init"), "{error}");
+    assert!(!text.contains("orbit task list"), "{error}");
+    assert!(!registry.exists(), "must not create task registry");
+    assert_eq!(changed(&before, &host.state()), Vec::<PathBuf>::new());
+
+    // Once registered, removing `index.sqlite` with no partitions keeps the
+    // first-time-setup store refusal naming `orbit task list`.
+    let workspace_init = host.orbit(&[
+        "workspace",
+        "init",
+        "--name",
+        "readiness",
+        "--role",
+        "replica",
+        "--owner",
+        OWNER_MACHINE,
+    ]);
+    assert!(workspace_init.status.success(), "{workspace_init:?}");
+    assert!(registry.exists(), "workspace init creates task registry");
+    lose_store(&registry);
+    let before = host.state();
+    let error = refusal(&host.orbit(&["workspace", "readiness", "--json"]));
+    let text = error["error"].as_str().expect("error text");
+    assert_eq!(error["code"], "store_error", "{error}");
+    assert!(text.contains("task registry"), "{error}");
+    assert!(text.contains("does not exist"), "{error}");
+    assert!(text.contains("orbit task list"), "{error}");
+    assert!(!text.contains("orbit workspace init"), "{error}");
+    assert!(!registry.exists(), "must not recreate task registry");
+    assert_eq!(changed(&before, &host.state()), Vec::<PathBuf>::new());
+}

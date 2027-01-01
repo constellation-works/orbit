@@ -87,7 +87,8 @@ pub use register::{
     register_replica,
 };
 pub use replica_report::{
-    READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
+    READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness,
+    refuse_fresh_uninitialized_checkout, refuse_non_replica,
 };
 pub(crate) use sync::reconcile_workspace_catalog_copies;
 pub use sync::{
