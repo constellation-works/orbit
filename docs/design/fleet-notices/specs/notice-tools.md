@@ -63,8 +63,8 @@ corroborator.
 | `linked_task` | string | Task id; resolved on the home owner. |
 | `close_on_linked_done` | boolean | Default `true` with `linked_task`. |
 | `evidence` | array of `{type, value}` | Optional. |
-| `hosts` | array of machine ids or names | `maintenance` only; names resolve against the host registry and are stored as ids. |
-| `expires_in_hours` | number | Mutually exclusive with `expires_at`. |
+| `hosts` | array of machine IDs | `maintenance` only; trimmed and deduplicated without host-name resolution. |
+| `expires_in_hours` | positive integer | Relative expiry in hours; mutually exclusive with `expires_at`. |
 | `expires_at` | RFC 3339 | Mutually exclusive with `expires_in_hours`. |
 | `model` | string | Writer provenance, as on other governed writes. |
 
@@ -94,8 +94,10 @@ Effect: write. MCP scope: workspace required.
 | `workspace` | selector | Home workspace. |
 
 Output: the notice with `closed` set, including `reports` committed before the close write.
-Close does not bump `revision`. Closing a closed or expired notice returns it unchanged with
-`already_inactive: true`; it is not an error and writes no second close. Rights:
+Close does not bump `revision`. If `id` selects a closed or expired notice, close returns it
+unchanged with `already_inactive: true`; it is not an error and writes no second close. A
+`dedupe_key` selects only an open notice, so if none is open (including when only inactive notices
+hold the key), close returns `notice_not_found`. Rights:
 [notice-authority](./notice-authority.md#rights).
 
 ## `orbit.notice.list`
@@ -105,7 +107,7 @@ the answering server reaches, [notice-federation](./notice-federation.md#reads))
 
 | Filter | Type | Default | Meaning |
 |---|---|---|---|
-| `workspace` | selector or list | session binding, else all | Home workspaces to read. Global notices homed elsewhere are included when `include_global` is true. |
+| `workspace` | one selector | session binding, else all reachable owners | Home workspace to read. Global notices homed elsewhere are included when `include_global` is true. |
 | `all` | boolean | `false` | Owner-local aggregate: every workspace homed on the answering owner, not only the selected one. Without a `limit`, every match is returned; a federated caller issues one such read per owner and limits once after merging. |
 | `include_global` | boolean | `true` | Also return effective `global` notices from every reachable home, deduplicated by `id`. |
 | `scope` | `workspace` \| `global` | both | |
@@ -113,7 +115,7 @@ the answering server reaches, [notice-federation](./notice-federation.md#reads))
 | `status` | `open` \| `closed` \| `expired` \| `all` | `open` | Effective state. |
 | `linked_task` | task id | — | |
 | `author_class` | enum | all | |
-| `host` | machine id or name | — | `maintenance` notices whose `hosts` include it. |
+| `host` | machine ID | — | `maintenance` notices whose `hosts` include it; matched literally. |
 | `limit` | 1–200 | 50 | |
 
 Order: `warn`, `incident`, `maintenance`, `info`; then `updated_at` descending. Output:
