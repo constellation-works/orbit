@@ -1,7 +1,11 @@
 use clap::Args;
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::{GenerationGuard, ParticipantRole};
 use orbit_common::{Env, env_vars};
-use orbit_core::app::workspace::{InitOptions, allocated_task_prefix, init_global};
+use orbit_core::app::workspace::{
+    InitOptions, allocated_task_prefix, ensure_exclusive_maintenance_root, init_global_tx,
+    init_global_tx_locked, prepare_destructive_init_root,
+};
 use orbit_registry::{
     MachineIdentityOutcome, MachineIdentityState, NewMachineIdentity, ensure_machine_identity,
     inspect_machine_identity, os_hostname,
@@ -30,7 +34,14 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                   linux-bwrap dispatch stays blocked until `orbit doctor providers` reports \
                   the sandbox ready. Fix the cause named in the warning, then retry with \
                   `orbit init --host-prerequisites-only`.",
-    after_long_help = "On Linux, sandbox preparation failures warn and initialization \
+    after_long_help = "--force resets shipped defaults (config outside [machine], skills, \
+                       activities, jobs, executors, and policies) atomically while preserving \
+                       bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and \
+                       [machine] identity.\n\n\
+                       --wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no \
+                       stdin, and always requires --confirm, --machine-name, and \
+                       --task-prefix.\n\n\
+                       On Linux, sandbox preparation failures warn and initialization \
                        continues. linux-bwrap dispatch stays blocked until `orbit doctor \
                        providers` reports the sandbox ready. Fix the cause named in the \
                        warning, then retry with `orbit init --host-prerequisites-only`.\n\n\
@@ -39,9 +50,17 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                        orbit-setup skill `references/linux-sandbox.md`."
 )]
 pub struct InitCommand {
-    /// Reset the global Orbit root (~/.orbit/) to shipped defaults first
+    /// Reset shipped defaults atomically; preserves operator state and identity
     #[arg(long)]
     pub force: bool,
+
+    /// Delete all state in ~/.orbit/ and re-initialize (requires --confirm)
+    #[arg(long)]
+    pub wipe_all: bool,
+
+    /// Confirm a destructive --wipe-all reset
+    #[arg(long)]
+    pub confirm: bool,
 
     /// Only prepare the Linux host; write no identity or Orbit state
     #[arg(long)]
@@ -75,17 +94,23 @@ pub struct InitCommand {
 impl InitCommand {
     /// Prepare the Linux sandbox prerequisites unless the operator opted out.
     #[cfg(target_os = "linux")]
-    fn prepare_linux_host(&self, env: &Env) -> Result<LinuxSandboxReadiness, OrbitError> {
+    fn prepare_linux_host(
+        &self,
+        env: &Env,
+        non_interactive: bool,
+    ) -> Result<LinuxSandboxReadiness, OrbitError> {
         if self.skip_host_prerequisites {
             Ok(LinuxSandboxReadiness::skipped(
                 "host preparation skipped; `orbit doctor providers` reports readiness",
             ))
         } else {
-            orbit_cmd::linux_host::prepare(self.non_interactive, sink::stderr_is_terminal(), env)
-                .map(|reason| LinuxSandboxReadiness {
+            let can_prompt = !non_interactive && sink::stderr_is_terminal();
+            orbit_cmd::linux_host::prepare(non_interactive, can_prompt, env).map(|reason| {
+                LinuxSandboxReadiness {
                     status: LinuxSandboxStatus::Ready,
                     reason,
-                })
+                }
+            })
         }
     }
 
@@ -94,55 +119,156 @@ impl InitCommand {
         root_override: Option<&Path>,
         env: &Env,
         resolved: &Resolved,
+        generation: &mut Option<GenerationGuard>,
     ) -> CommandOut {
-        self.run(root_override, env, resolved)
+        self.run(root_override, env, resolved, generation)
     }
 
-    fn run(self, root_override: Option<&Path>, env: &Env, resolved: &Resolved) -> CommandOut {
+    fn run(
+        mut self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+        generation: &mut Option<GenerationGuard>,
+    ) -> CommandOut {
         if self.host_prerequisites_only {
             if root_override.is_some()
                 || self.force
+                || self.wipe_all
+                || self.confirm
                 || self.machine_name.is_some()
                 || self.task_prefix.is_some()
                 || self.human_name.is_some()
             {
                 return Err(OrbitError::InvalidInput(
-                    "--host-prerequisites-only cannot be combined with --root, --force, --machine-name, --task-prefix, or --human-name"
+                    "--host-prerequisites-only cannot be combined with --root, --force, \
+                     --wipe-all, --confirm, --machine-name, --task-prefix, or --human-name"
                         .to_string(),
                 ));
             }
             #[cfg(target_os = "linux")]
-            eprintln!("Linux sandbox: {}", self.prepare_linux_host(env)?.reason);
+            let notice = format!(
+                "Linux sandbox: {}",
+                self.prepare_linux_host(env, self.non_interactive)?.reason
+            );
+            #[cfg(not(target_os = "linux"))]
+            let notice = format!(
+                "Linux sandbox preparation is a no-op on {}; this host has no Linux sandbox prerequisites to prepare.",
+                std::env::consts::OS
+            );
+            eprintln!("{notice}");
             return Ok(CommandOutput::Silent);
         }
-        // Reject a malformed or (non-interactively) missing --machine-name/
+        if self.confirm && !self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "--confirm requires --wipe-all".to_string(),
+            ));
+        }
+        let global_root_for_preflight = resolve_global_root(root_override, resolved)?;
+        if self.wipe_all && !self.confirm {
+            return Err(OrbitError::InvalidInput(
+                "`--wipe-all` requires `--confirm` (permanently deletes bin/, tasks/, \
+                 hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity). \
+                 Use `--force` to reset shipped defaults while preserving operator state."
+                    .to_string(),
+            ));
+        }
+        let global_root_for_preflight = if self.force || self.wipe_all {
+            prepare_destructive_init_root(&global_root_for_preflight)?
+        } else {
+            crate::entry::validate_explicit_root_for_command(env, resolved, root_override)?;
+            global_root_for_preflight
+        };
+        let effective_root_override = if self.force || self.wipe_all {
+            Some(global_root_for_preflight.as_path())
+        } else {
+            root_override
+        };
+        // `--wipe-all` never reads stdin (STD-01 R5) and requires explicit
+        // `--machine-name` and `--task-prefix` upfront. `--force` never reads
+        // stdin after the swap and never triggers interactive host auth.
+        let wipe_non_interactive = self.non_interactive || self.wipe_all;
+        let no_post_swap_stdin = self.non_interactive || self.force || self.wipe_all;
+        let requested_machine_name = self.machine_name.clone();
+        let requested_task_prefix = self.task_prefix.clone();
+        // Reject a malformed or (non-interactively / under --wipe-all / when
+        // --force would need a fresh identity) missing --machine-name/
         // --task-prefix before anything is written: skills, activities, jobs,
-        // executors, and config.toml all seed ahead of the machine identity,
-        // so a late validation error left a half-initialized root behind
-        // [ORB-12112].
-        reject_invalid_fresh_identity_inputs(
-            root_override,
+        // executors, and config.toml all seed ahead of the machine identity
+        // [ORB-12112]. Only `--wipe-all` discards an existing identity;
+        // `--force` resets shipped defaults while preserving `[machine]`.
+        let needs_fresh_identity = reject_invalid_fresh_identity_inputs(
+            effective_root_override,
             resolved,
-            self.force,
-            self.non_interactive,
+            self.wipe_all,
+            no_post_swap_stdin,
             self.machine_name.as_deref(),
             self.task_prefix.as_deref(),
         )?;
         human_crew::reject_unusable_human_name(
-            &resolve_global_root(root_override, resolved)?.join("config.toml"),
-            self.force,
-            self.non_interactive,
+            &global_root_for_preflight.join("config.toml"),
+            self.force || self.wipe_all,
+            no_post_swap_stdin,
             self.human_name.as_deref(),
             env,
         )?;
+        let config_seed = collect_config_seed_for_init(
+            effective_root_override,
+            resolved,
+            self.force || self.wipe_all,
+            wipe_non_interactive,
+            env,
+        )?;
+        // Collect any missing interactive identity answers before pinning the
+        // generation or seeding the root, so a closed, stalled, or invalid
+        // stdin leaves an empty root untouched.
+        let (machine_name, task_prefix) = if needs_fresh_identity && !no_post_swap_stdin {
+            let machine_name = match self.machine_name.take() {
+                Some(name) => Some(name),
+                None => Some(prompt_machine_name()?),
+            };
+            let task_prefix = match self.task_prefix.take() {
+                Some(prefix) => Some(prefix),
+                None => Some(prompt_task_prefix()?),
+            };
+            reject_prefix_contradicting_minted_ids(
+                &resolve_global_root(effective_root_override, resolved)?,
+                task_prefix.as_deref(),
+            )?;
+            (machine_name, task_prefix)
+        } else {
+            (self.machine_name.take(), self.task_prefix.take())
+        };
+        // Hold exclusive maintenance locks over `.generation-admission.lock`
+        // and `.generation.lock` across host prerequisite preparation and the
+        // entire `--force` / `--wipe-all` transaction — including when the
+        // root is initially absent — so concurrent participants cannot observe
+        // mixed state or split lock inodes. Ordinary init joins the shared
+        // generation only after every pre-write check and prompt succeeds.
+        let maintenance_guard = if self.force || self.wipe_all {
+            let (guard, _) = ensure_exclusive_maintenance_root(&global_root_for_preflight)?;
+            Some(guard)
+        } else {
+            *generation = Some(crate::entry::pin_command_generation(
+                env,
+                resolved,
+                root_override,
+                false,
+                ParticipantRole::Command,
+                None,
+            )?);
+            None
+        };
         // A custom root is used for isolated fixtures and does not authorize
         // changes to the machine's package/security policy. Normal init and
-        // the shell installer share this preparation path.
+        // the shell installer share this preparation path. For `--force` and
+        // `--wipe-all`, this runs strictly AFTER exclusive maintenance is held
+        // and with forced non-interactive auth (no interactive `sudo -v`).
         #[cfg(target_os = "linux")]
         let linux_sandbox = if root_override.is_some() {
             LinuxSandboxReadiness::skipped("host preparation skipped for a custom Orbit root")
         } else {
-            self.prepare_linux_host(env)
+            self.prepare_linux_host(env, no_post_swap_stdin)
                 .unwrap_or_else(|error| LinuxSandboxReadiness {
                     status: LinuxSandboxStatus::NotReady,
                     reason: error.to_string(),
@@ -150,60 +276,75 @@ impl InitCommand {
         };
         #[cfg(target_os = "linux")]
         linux_sandbox.report();
-        let config_seed = collect_config_seed_for_init(
-            root_override,
-            resolved,
-            self.force,
-            self.non_interactive,
-            env,
-        )?;
-        let result = init_global(
-            env,
-            root_override,
-            InitOptions {
-                force: self.force,
-                refresh_defaults: true,
-                config_seed: Some(config_seed),
-                ..Default::default()
-            },
-        )?;
-        // Machine identity is seeded into the global config.toml here —
-        // `orbit init` is its sole writer. This runs after `init_global` has
-        // written that file so the `[machine]` table joins an existing
-        // document rather than replacing one.
-        let identity = ensure_machine_identity_for_init(
-            env,
-            root_override,
-            resolved,
-            self.non_interactive,
-            self.machine_name,
-            self.task_prefix,
-        )?;
-        // After the identity, like it a `config.toml` edit init alone makes:
-        // the operator's own crew for work no agent picks up.
-        let human_crew = human_crew::ensure_human_crew_for_init(
-            &resolve_global_root(root_override, resolved)?.join("config.toml"),
-            self.non_interactive,
-            self.human_name,
-            env,
-        )?;
-        // First-run creation of the scheduler store belongs to init, so the
-        // routine reads that follow find it (STD-01 R31). The store rejects
-        // parent-relative paths, so it takes the canonical root.
-        let global_root = std::fs::canonicalize(resolve_global_root(root_override, resolved)?)?;
-        orbit_core::app::routine::RoutineStore {
-            env,
-            opener: orbit_core::app::workspace::store_opener(),
-            global_root: &global_root,
-        }
-        .ensure()?;
+        let init_options = InitOptions {
+            force: self.force,
+            wipe_all: self.wipe_all,
+            refresh_defaults: true,
+            config_seed: Some(config_seed),
+            ..Default::default()
+        };
+        let (result, reset_tx) = match maintenance_guard {
+            Some(guard) => {
+                init_global_tx_locked(env, effective_root_override, init_options, guard)?
+            }
+            None => init_global_tx(env, root_override, init_options)?,
+        };
+        // Hold any `--force` / `--wipe-all` backup live until identity,
+        // human-crew, and routine-store creation all succeed.
+        let post_init: Result<(IdentityReport, HumanCrewReport), OrbitError> = (|| {
+            let identity = ensure_machine_identity_for_init(
+                env,
+                effective_root_override,
+                resolved,
+                no_post_swap_stdin,
+                IdentityInputs {
+                    machine_name,
+                    task_prefix,
+                    requested_name: requested_machine_name,
+                    requested_prefix: requested_task_prefix,
+                },
+            )?;
+            let human_crew = human_crew::ensure_human_crew_for_init(
+                &resolve_global_root(effective_root_override, resolved)?.join("config.toml"),
+                no_post_swap_stdin,
+                self.human_name,
+                env,
+            )?;
+            // First-run creation of the scheduler store belongs to init, so the
+            // routine reads that follow find it (STD-01 R31). The store rejects
+            // parent-relative paths, so it takes the canonical root.
+            let global_root =
+                std::fs::canonicalize(resolve_global_root(effective_root_override, resolved)?)?;
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root: &global_root,
+            }
+            .ensure()?;
+            Ok((identity, human_crew))
+        })();
+        let (identity, human_crew, commit_warnings) = match post_init {
+            Ok((identity, human_crew)) => {
+                let commit_warnings = reset_tx
+                    .map(orbit_core::app::workspace::GlobalResetTx::commit)
+                    .unwrap_or_default();
+                (identity, human_crew, commit_warnings)
+            }
+            Err(error) => {
+                if let Some(tx) = reset_tx {
+                    return Err(tx.rollback(format!("post-init step failed: {error}")));
+                }
+                return Err(error);
+            }
+        };
         // A release that ships a workspace routine or auto-task must reach
         // every registered workspace here, not only at the next `workspace sync`.
         let registered = seed_registered_workspaces(
-            &resolve_global_root(root_override, resolved)?,
+            &resolve_global_root(effective_root_override, resolved)?,
             &identity.id,
         );
         let mut managed_asset_warnings = result.managed_asset_warnings;
+        managed_asset_warnings.extend(commit_warnings);
         managed_asset_warnings.extend(registered.warnings);
         let paths = reported_init_paths(root_override, env);
         Ok(init_payload(
@@ -303,6 +444,15 @@ struct ReportedInitPaths {
     config_path: &'static str,
 }
 
+/// Resolved identity values (from flags or pre-write prompts) alongside the
+/// original CLI flag values used for unchanged-identity warnings.
+struct IdentityInputs {
+    machine_name: Option<String>,
+    task_prefix: Option<String>,
+    requested_name: Option<String>,
+    requested_prefix: Option<String>,
+}
+
 fn resolve_global_root(
     root_override: Option<&Path>,
     resolved: &Resolved,
@@ -368,20 +518,21 @@ fn reject_invalid_fresh_identity_inputs(
     non_interactive: bool,
     machine_name: Option<&str>,
     task_prefix: Option<&str>,
-) -> Result<(), OrbitError> {
+) -> Result<bool, OrbitError> {
     let global_root = resolve_global_root(root_override, resolved)?;
     let identity = inspect_machine_identity(&global_root)?;
     if !force && !matches!(identity, MachineIdentityState::Absent) {
-        return Ok(());
+        return Ok(false);
     }
     validate_fresh_identity_flags(non_interactive, machine_name, task_prefix)?;
     if force {
         // The reset deletes the task registry that holds the minted ids, so
         // they cannot contradict the replacement prefix; the identity-creation
         // closure re-checks against the reseeded root.
-        return Ok(());
+        return Ok(true);
     }
-    reject_prefix_contradicting_minted_ids(&global_root, task_prefix)
+    reject_prefix_contradicting_minted_ids(&global_root, task_prefix)?;
+    Ok(true)
 }
 
 /// Refuse to create an identity whose task prefix contradicts ids this machine
@@ -437,12 +588,15 @@ fn ensure_machine_identity_for_init(
     root_override: Option<&Path>,
     resolved: &Resolved,
     non_interactive: bool,
-    machine_name: Option<String>,
-    task_prefix: Option<String>,
+    inputs: IdentityInputs,
 ) -> Result<IdentityReport, OrbitError> {
+    let IdentityInputs {
+        machine_name,
+        task_prefix,
+        requested_name,
+        requested_prefix,
+    } = inputs;
     let global_root = resolve_global_root(root_override, resolved)?;
-    let requested_name = machine_name.clone();
-    let requested_prefix = task_prefix.clone();
     let closure_root = global_root.clone();
     let outcome = ensure_machine_identity(env, &global_root, move || {
         validate_fresh_identity_flags(

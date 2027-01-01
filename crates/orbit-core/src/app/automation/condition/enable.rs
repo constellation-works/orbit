@@ -5,7 +5,10 @@ use orbit_types::workflow::automation::{ConditionAudit, ConditionOnEnable, Condi
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-use super::evaluate::{ConditionDefinition, condition_consumer};
+use super::evaluate::{
+    ConditionDefinition, condition_consumer, optional_condition_consumer,
+    unregistered_condition_consumer,
+};
 use super::host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
@@ -56,8 +59,8 @@ pub(crate) fn enable_preview(
     // A host without a registered identity never fires the definition, but
     // its enable is still previewed against an empty history.
     let (consumer, state) =
-        match condition_consumer(runtime.stored(), definition.carrier, definition.name) {
-            Ok(consumer) => {
+        match optional_condition_consumer(runtime.stored(), definition.carrier, definition.name)? {
+            Some(consumer) => {
                 let state = runtime
                     .stored()
                     .sqlite_store()?
@@ -65,12 +68,8 @@ pub(crate) fn enable_preview(
                     .and_then(|snapshot| snapshot.condition().state(&consumer))?;
                 (consumer, state)
             }
-            Err(_) => (
-                format!(
-                    "unregistered/{}/{}",
-                    definition.carrier.kind(),
-                    definition.name
-                ),
+            None => (
+                unregistered_condition_consumer(definition.carrier, definition.name),
                 None,
             ),
         };
@@ -155,23 +154,38 @@ pub(crate) fn enable_preview(
 /// if no clock pass saw it disabled. Best effort: a pass that sees the
 /// disable records the same.
 pub(crate) fn record_condition_disabled(runtime: &Stored, carrier: ConditionCarrier, name: &str) {
+    const MAX_ATTEMPTS: usize = 4;
     let result = (|| -> Result<(), OrbitError> {
-        let consumer = condition_consumer(runtime, carrier, name)?;
-        let store = runtime.sqlite_store()?;
-        let Some(state) = store
-            .read()
-            .and_then(|snapshot| snapshot.condition().state(&consumer))?
-        else {
+        let Some(consumer) = optional_condition_consumer(runtime, carrier, name)? else {
             return Ok(());
         };
-        if !state.enabled {
-            return Ok(());
+        let store = runtime.sqlite_store()?;
+        for _ in 0..MAX_ATTEMPTS {
+            let Some(state) = store
+                .read()
+                .and_then(|snapshot| snapshot.condition().state(&consumer))?
+            else {
+                return Ok(());
+            };
+            if !state.enabled {
+                return Ok(());
+            }
+            let mut next = state.clone();
+            next.enabled = false;
+            next.lap_after = None;
+            for subject in next.subjects.values_mut() {
+                subject.true_since = None;
+                subject.deferred = None;
+                subject.deferred_since = None;
+            }
+            next.generation += 1;
+            if store.write(|tx| orbit_automation::condition::commit_state(tx, &state, &next))? {
+                return Ok(());
+            }
         }
-        let mut next = state.clone();
-        next.enabled = false;
-        next.generation += 1;
-        store.write(|tx| orbit_automation::condition::commit_state(tx, &state, &next))?;
-        Ok(())
+        Err(OrbitError::InvalidInput(
+            "condition state changed concurrently while recording disable".into(),
+        ))
     })();
     if let Err(error) = result {
         tracing::warn!(%name, %error, "condition disable not recorded; the next pass records it");

@@ -14,19 +14,19 @@ use crate::executor::automation::vcs::{ImplementerLane, check_named_base_ci_test
 /// steering round's.
 const ENGINE_CONTEXT_KEYS: [&str; 2] = ["final_recovery_resume", STEERING_ROUND_KEY];
 
-/// Input key of the one correction dispatch of an implementer whose response
+/// Input key of the one correction dispatch of an activity whose response
 /// failed only the output contract.
-const CONTRACT_CORRECTION_KEY: &str = "contract_correction";
+pub(super) const CONTRACT_CORRECTION_KEY: &str = "contract_correction";
 
 /// Output key naming the declared failure of a reviewer whose report the
 /// host admitted to settlement as evidence-only [ORB-25667].
 const REVIEWER_DECLARED_FAILURE_KEY: &str = "reviewer_declared_failure";
 
 /// Longest refusal text an audit event carries.
-const CONTRACT_CORRECTION_AUDIT_BYTES: usize = 1_024;
+pub(super) const CONTRACT_CORRECTION_AUDIT_BYTES: usize = 1_024;
 
 /// Longest refused value the correction input quotes back.
-const CONTRACT_CORRECTION_VALUE_BYTES: usize = 4_096;
+pub(super) const CONTRACT_CORRECTION_VALUE_BYTES: usize = 4_096;
 
 /// One dispatch of the step's activity.
 struct Dispatched {

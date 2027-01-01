@@ -154,7 +154,10 @@ fn task_call(
                 return Ok(RoutedCall {
                     name: invocation.spec.tool_name.into(),
                     input: Value::Object(input),
-                    render: if invocation.spec.verb == TaskVerb::RecoverClaim {
+                    render: if matches!(
+                        invocation.spec.verb,
+                        TaskVerb::RecoverClaim | TaskVerb::RetryHandoff
+                    ) {
                         Render::DocumentWithHost
                     } else {
                         Render::Document

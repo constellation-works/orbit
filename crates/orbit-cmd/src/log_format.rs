@@ -174,6 +174,24 @@ impl Filters {
     }
 }
 
+/// Whether a JSONL log record is an agent-output relay row (from
+/// `orbit-agent.jsonl` or a pre-split historical `orbit.jsonl`).
+pub fn is_agent_output_event(event: &Value) -> bool {
+    let fields = event.get("fields");
+    if fields
+        .and_then(|fields| fields.get("agent_output"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return true;
+    }
+    event.get("target").and_then(Value::as_str) == Some(AGENT_OUTPUT_TARGET)
+        && fields
+            .and_then(|fields| fields.get("line"))
+            .and_then(Value::as_str)
+            .is_some()
+}
+
 pub fn format_source(target: &str, fields: &Value) -> String {
     // High-value targets get short, fixed labels for the source column.
     if let Some(label) = match target {

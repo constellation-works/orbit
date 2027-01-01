@@ -58,7 +58,9 @@ pub use self::listing::{
 pub use self::migrate::MigrateStatus;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::bootstrap::init::{
-    InitOptions, allocated_task_prefix, init_global, init_workspace_at_root,
+    GlobalResetTx, InitOptions, allocated_task_prefix, ensure_exclusive_maintenance_root,
+    init_global, init_global_tx, init_global_tx_locked, init_workspace_at_root,
+    prepare_destructive_init_root,
 };
 pub use crate::bootstrap::task_migration::seed_task_id_start;
 pub use crate::composition::{
@@ -87,7 +89,8 @@ pub use register::{
     register_replica,
 };
 pub use replica_report::{
-    READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
+    READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness,
+    refuse_fresh_uninitialized_checkout, refuse_non_replica,
 };
 pub(crate) use sync::reconcile_workspace_catalog_copies;
 pub use sync::{

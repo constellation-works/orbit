@@ -143,7 +143,7 @@ fn open_pull_requests(forge: &Path) -> Vec<String> {
 fn a_before_landing_evidence_hold_leaves_its_task_one_open_pull_request() {
     let mut leaf = ReviewedLeaf::admit_from(
         &format!(
-            "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n{}",
+            "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n{}",
             macos_codeql_rule()
         ),
         "",
@@ -293,7 +293,7 @@ fn a_before_landing_evidence_hold_preserves_reviewer_fixes_for_next_claim() {
     for (reject_evidence, reject_carry) in [(false, false), (true, false), (true, true)] {
         let mut leaf = ReviewedLeaf::admit_from(
             &format!(
-                "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n{}",
+                "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n{}",
                 macos_codeql_rule()
             ),
             "",

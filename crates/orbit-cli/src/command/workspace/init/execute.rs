@@ -30,6 +30,12 @@ impl WorkspaceInitArgs {
             RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(env, &cwd, root_override)?;
         let orbit_dir = roots.shared_root;
         let global_root = roots.global_root;
+        RegisteredRuntimeFactory::ensure_workspace_init_directory(
+            env,
+            &cwd,
+            &orbit_dir,
+            root_override,
+        )?;
 
         // Registry path validation canonicalizes its parent before reading or
         // locking the registry. Create a fresh global root here so first-time
@@ -45,6 +51,7 @@ impl WorkspaceInitArgs {
         let inject_rules = self.inject_agent_rules;
         let task_id_start = self.task_id_start;
         let install_browser_kit = self.install_browser_kit;
+        let non_interactive = self.non_interactive;
         // The whole preset is validated against this workspace before init
         // writes anything.
         let preset = self
@@ -68,7 +75,8 @@ impl WorkspaceInitArgs {
             .transpose()?;
         // Offered after registration, so a declined or failed install never
         // undoes the workspace.
-        let browser_kit = offer_browser_kit(&init_result.root, install_browser_kit, env);
+        let browser_kit =
+            offer_browser_kit(&init_result.root, install_browser_kit, non_interactive, env);
         let exit_code = i32::from(browser_kit.failed());
         let report = collect_init_report(
             init_result,

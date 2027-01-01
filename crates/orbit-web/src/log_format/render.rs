@@ -1,13 +1,10 @@
 //! HTML rendering and context shortening for web log events.
 
-use orbit_cmd::log_format::{AGENT_OUTPUT_TARGET, format_code, format_source};
+use orbit_cmd::log_format::{format_code, format_source};
 use orbit_common::security::redaction::redact_all;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
-
-/// Characters of a stderr line that its row keeps before the rest is cut.
-const AGENT_STDERR_KEPT_CHARS: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct RenderedLogEvent {
@@ -17,7 +14,6 @@ pub(crate) struct RenderedLogEvent {
     pub code: String,
     pub level: String,
     pub message_html: String,
-    pub agent_stdout: bool,
 }
 
 pub(crate) fn render_log_event_for_web(event: &Value, home: Option<&str>) -> RenderedLogEvent {
@@ -40,8 +36,6 @@ pub(crate) fn render_log_event_for_web(event: &Value, home: Option<&str>) -> Ren
         code: format_code(target, level_raw, &fields),
         level: normalize_level(level_raw).to_string(),
         message_html: format_message_html(target, &fields, home),
-        agent_stdout: is_agent_relay(target, &fields)
-            && fields.get("stream").and_then(Value::as_str) == Some("stdout"),
     }
 }
 
@@ -173,87 +167,7 @@ pub(crate) fn format_message_html(target: &str, fields: &Value, home: Option<&st
             code_value(getf("step_id").to_string(), home),
             code_value(getn("max_iterations"), home),
         ),
-        _ if is_agent_relay(target, fields) => format_agent_message(fields, home),
         _ => format_generic_fields(fields, home),
-    }
-}
-
-fn is_agent_relay(target: &str, fields: &Value) -> bool {
-    target == AGENT_OUTPUT_TARGET && fields.get("line").and_then(Value::as_str).is_some()
-}
-
-/// The row of one agent relay line. A stdout line's raw text never reaches the
-/// row: it names the provider's event kind, or says the line's length when the
-/// line has no kind. A stderr line keeps its first characters. The complete
-/// line stays in the log file and the run's own output.
-fn format_agent_message(fields: &Value, home: Option<&str>) -> String {
-    let line = fields.get("line").and_then(Value::as_str).unwrap_or("");
-    let stream = fields
-        .get("stream")
-        .and_then(Value::as_str)
-        .unwrap_or("output");
-    let mut context = fields.clone();
-    let (head, item_kind) = if stream == "stderr" {
-        if let Some(map) = context.as_object_mut() {
-            map.insert(
-                "line".to_string(),
-                Value::String(cut_chars(line, AGENT_STDERR_KEPT_CHARS)),
-            );
-        }
-        ("agent stderr".to_string(), None)
-    } else {
-        if let Some(map) = context.as_object_mut() {
-            map.remove("line");
-        }
-        let event = serde_json::from_str::<Value>(line).ok();
-        let head = match event.as_ref().and_then(agent_event_kind) {
-            Some(kind) => kind.to_string(),
-            None => format!("agent output ({} chars)", line.chars().count()),
-        };
-        let item_kind = event
-            .as_ref()
-            .and_then(|event| event.get("item"))
-            .and_then(|item| item.get("type"))
-            .and_then(Value::as_str)
-            .filter(|kind| !kind.is_empty())
-            .map(str::to_string);
-        (head, item_kind)
-    };
-    // The kind and abbreviated run fit ahead of the context in the narrow dock
-    // and status bar. The complete run remains in the tooltip and fields.
-    let mut summary = escape_html(&head);
-    if let Some(run) = fields.get("job_run_id").and_then(Value::as_str) {
-        summary.push_str(" · ");
-        summary.push_str(&code_value(run.to_string(), home));
-    }
-    // After the run so the first 60 characters still carry kind and run.
-    if let Some(item_kind) = item_kind {
-        summary.push(' ');
-        summary.push_str(&escape_html(&item_kind));
-    }
-    let context = format_generic_fields(&context, home);
-    if !context.is_empty() {
-        summary.push(' ');
-        summary.push_str(&context);
-    }
-    summary
-}
-
-/// The provider's kind for a structured line: its `type`, else its `event`.
-fn agent_event_kind(event: &Value) -> Option<&str> {
-    ["type", "event"].into_iter().find_map(|key| {
-        event
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|kind| !kind.is_empty())
-    })
-}
-
-/// The first `max` characters of `text`, with an ellipsis when anything was cut.
-fn cut_chars(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
     }
 }
 

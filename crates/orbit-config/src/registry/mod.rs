@@ -18,8 +18,8 @@ use orbit_common::env_vars::CONSTELLATION_DEFAULT_PROVIDER as CONSTELLATION_DEFA
 
 pub use allowed::ConfigAllowedValues;
 pub(crate) use key::{
-    DEPRECATED_CONFIG_KEYS, DEPRECATED_VALUE_FORMS, REMOVED_CONFIG_KEYS,
-    is_compatibility_config_key, is_machine_identity_key, parse_crew_field_key,
+    DEPRECATED_CONFIG_KEYS, REMOVED_CONFIG_KEYS, is_compatibility_config_key,
+    is_machine_identity_key, parse_crew_field_key,
 };
 pub(crate) use key::{GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX};
 pub use key::{

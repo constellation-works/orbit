@@ -288,10 +288,6 @@ env_vars! {
         "Session grant for `orbit attention wait`.",
         "Unset. The wait requires a token.",
     );
-    const ORBIT_BACKEND: orbit_backend = (
-        "Retired backend selector retained for compatibility diagnostics.",
-        "Unset.",
-    );
     const ORBIT_BIN: orbit_bin = (
         "Explicit Orbit executable pinned for tools launched by an agent.",
         "The dispatching Orbit executable.",

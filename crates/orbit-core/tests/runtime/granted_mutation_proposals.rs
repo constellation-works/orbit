@@ -936,3 +936,57 @@ crate::scenario_table!(
     delegated_floor_refusal_scenarios,
     delegated_floor_refusals_advise_the_callable_act
 );
+
+fn auto_task_bounded_view_refusal_tells_agent_to_omit_view() {
+    use orbit_runtime::host::exec::tool_exec::CapabilityEnforcement;
+    use orbit_types::tool::{McpCapability, ToolSessionContext};
+
+    let fixture = Fixture::new();
+    let agent = ToolSessionContext {
+        effective_capabilities: [McpCapability::Agent].into_iter().collect(),
+        ..Default::default()
+    };
+    let error = fixture
+        .runtime
+        .host()
+        .authorize_input_floors(
+            "orbit.auto_task.list",
+            &json!({"view": "bounded"}),
+            &agent,
+            CapabilityEnforcement::McpSessionOnly,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Omit `view`"), "{error}");
+    assert!(!error.contains('\n'), "{error}");
+    // Omitting `view` needs no operator capability.
+    fixture
+        .runtime
+        .host()
+        .authorize_input_floors(
+            "orbit.auto_task.list",
+            &json!({}),
+            &agent,
+            CapabilityEnforcement::McpSessionOnly,
+        )
+        .unwrap();
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into_iter().collect(),
+        ..Default::default()
+    };
+    fixture
+        .runtime
+        .host()
+        .authorize_input_floors(
+            "orbit.auto_task.list",
+            &json!({"view": "bounded"}),
+            &operator,
+            CapabilityEnforcement::McpSessionOnly,
+        )
+        .unwrap();
+}
+
+crate::scenario_table!(
+    auto_task_bounded_view_floor_scenarios,
+    auto_task_bounded_view_refusal_tells_agent_to_omit_view
+);

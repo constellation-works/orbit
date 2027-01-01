@@ -3,6 +3,7 @@ use orbit_cmd::workspace_removal;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::Core;
 use orbit_core::app::workspace::{Command, exec};
+use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::json;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
@@ -58,17 +59,30 @@ impl ExecuteCore for WorkspaceRemoveArgs {
                      access to the partition, then run `orbit doctor` again."
                 }
             };
+            let reregister_cmd = match (result.checkout_role, result.owner_machine_id.as_deref()) {
+                (Some(WorkspaceCheckoutRole::Replica), Some(owner)) => format!(
+                    "orbit workspace init --role replica --name {} --owner {}",
+                    name,
+                    quote_posix_arg_if_needed(owner),
+                ),
+                (Some(WorkspaceCheckoutRole::Replica), None) => format!(
+                    "orbit workspace init --role replica --name {name} --owner <owner-machine-id>"
+                ),
+                (Some(WorkspaceCheckoutRole::Owner) | None, _) => {
+                    format!("orbit workspace init --name {name}")
+                }
+            };
             text.push_str(&format!(
                 "\nKept task store at {} ({}). Its task IDs stay reserved. \
                  When you no longer need the task records, you can delete the store and \
                  checkout-local Orbit files with `orbit workspace teardown {} --confirm`. \
-                 First re-register the checkout with `orbit workspace init --name {}`. \
+                 First re-register the checkout with `{}`. \
                  The task-registry workspace binding is retained as checkout evidence \
                  so `orbit doctor` can classify it. {}",
                 partition.path.display(),
                 bundles,
                 name,
-                name,
+                reregister_cmd,
                 recovery,
             ));
         }

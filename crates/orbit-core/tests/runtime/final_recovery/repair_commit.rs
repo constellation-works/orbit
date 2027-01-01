@@ -63,8 +63,8 @@ fn fixture_with_command(command: &str) -> Fixture {
     let mut fixture = Fixture::new_with_required_commands(&[command]);
     let path = fixture.repo.join(".orbit/config.toml");
     let config = std::fs::read_to_string(&path).unwrap().replace(
-        "default_crew = \"reviewers\"",
-        "default_crew = \"reviewers\"\nfinal_recovery_crews = [\"reviewers\"]",
+        "[workflow.purpose_crews]\n",
+        "[workflow.purpose_crews]\nfinal_recovery = [\"reviewers\"]\n",
     );
     std::fs::write(path, config).unwrap();
     fixture.runtime = orbit_core::composition::from_roots(

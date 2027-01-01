@@ -208,7 +208,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     let config = f.repo.join(".orbit/config.toml");
     let policy = std::fs::read_to_string(&config)
         .unwrap()
-        .replace("before_landing = false", "before_landing = true");
+        .replace("timing = \"off\"", "timing = \"before_landing\"");
     std::fs::write(config, policy).unwrap();
     reload(&mut f);
     let original = orbit_core::app::run::read_run_state(f.runtime.stored(), &f.source.run_id)

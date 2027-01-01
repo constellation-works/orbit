@@ -1,7 +1,9 @@
 use clap::Args;
 use orbit_common::Env;
 use orbit_core::Core;
-use orbit_core::app::workspace::{Command, Outcome, ReadinessState, ReplicaReadiness, exec};
+use orbit_core::app::workspace::{
+    Command, Outcome, ReadinessState, ReplicaReadiness, exec, refuse_fresh_uninitialized_checkout,
+};
 use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
@@ -21,6 +23,9 @@ pub struct WorkspaceReadinessArgs {}
 
 impl WorkspaceReadinessArgs {
     pub(crate) fn execute_with_env(self, core: &Core, env: &Env) -> CommandOut {
+        // Check before `exec` runs command-row admission, which otherwise opens
+        // the absent task registry and suggests `orbit task list`.
+        refuse_fresh_uninitialized_checkout(core)?;
         let Outcome::Readiness(report) = exec(
             core,
             Command::Readiness {

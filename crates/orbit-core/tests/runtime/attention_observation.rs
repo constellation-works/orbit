@@ -22,7 +22,7 @@ use orbit_store::contract::{
 };
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionStatus;
-use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::tool::{
     ATTENTION_REASON_FULL_MAX_CHARS, ATTENTION_REASON_MAX_CHARS, AttentionItem, McpCapability,
     ToolSessionContext,
@@ -46,6 +46,14 @@ const ATTENTION_HOST: &str = "attention-host";
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
      [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
      [crews.dk]\nkind = \"human\"\ndescription = \"Operator work\"\n";
+
+const LOCAL_DELIVERY_CODE: &str = "delivery_source_repair_decision";
+
+const CURRENT_HOLD_RULE: &str = "orbit-security-paths";
+
+const FOLLOWER_HOLD_RUN: &str = "jrun-follower-hold";
+
+const OPEN_HANDOFF_RUN: &str = "open-handoff";
 
 struct PausingHost {
     runtime: Run,
@@ -3269,8 +3277,221 @@ fn attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason() {
     assert_eq!(decoded.reason_full, None);
 }
 
+fn append_review_history(rt: &Run, task_id: &str, entries: Vec<TaskHistoryEntry>) {
+    orbit_core::test_support::EngineHost::new(rt)
+        .apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                append_history: entries,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn review_event(at: DateTime<Utc>, event: &str) -> TaskHistoryEntry {
+    TaskHistoryEntry::new(at, "system", event)
+}
+
+fn current_hold_entry(at: DateTime<Utc>) -> TaskHistoryEntry {
+    TaskHistoryEntry::new(at, "system", COMPLETION_HELD_EVENT).with_decision(Some(
+        TaskDecision::CompletionHeld(CompletionHold {
+            rule: CURRENT_HOLD_RULE.into(),
+            field: CompletionHoldField::Paths,
+            pattern: "src/**".into(),
+            matched: "src/lib.rs".into(),
+            matched_task_id: None,
+            run_id: FOLLOWER_HOLD_RUN.into(),
+        }),
+    ))
+}
+
+fn seed_held_local_delivery(rt: &Run, task_id: &str, at: DateTime<Utc>) -> String {
+    let run_id = seed_job_run(
+        rt,
+        "task_pr_pipeline",
+        at,
+        Some(json!({"task_ids": [task_id]})),
+        None,
+    );
+    record_step(
+        rt,
+        &run_id,
+        (1, "complete", JobRunState::Held),
+        (at, at),
+        Some((LOCAL_DELIVERY_CODE, "held".into())),
+        None,
+    );
+    rt.stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run_id, JobRunState::Held, at, None)
+        .unwrap();
+    run_id
+}
+
+fn open_handed_off_claim(rt: &Run, task_id: &str) -> String {
+    seed_bound_claim(
+        rt,
+        task_id,
+        OPEN_HANDOFF_RUN,
+        ExecutionClaimPhase::HandedOff,
+        ATTENTION_HOST,
+    );
+    format!("claim-{OPEN_HANDOFF_RUN}")
+}
+
+fn assert_current_completion_hold(rt: &Run, task_id: &str, claim_id: Option<&str>, ctx: &str) {
+    let response = op_kind(rt, "review_waiting");
+    let item = one_item(&response, ctx);
+    let detail = &item["detail"];
+    assert_eq!(detail["waiting_on"], "completion_hold", "{ctx}: {item}");
+    assert_eq!(detail["rule"], CURRENT_HOLD_RULE, "{ctx}: {item}");
+    assert_eq!(detail["field"], "paths", "{ctx}: {item}");
+    assert_eq!(detail["run_id"], FOLLOWER_HOLD_RUN, "{ctx}: {item}");
+    assert!(detail["code"].is_null(), "{ctx}: {item}");
+    let next = &item["next"];
+    if let Some(claim_id) = claim_id {
+        assert_eq!(item["refs"]["claim_id"], claim_id, "{ctx}: {item}");
+        assert_eq!(
+            next["summary"], "Review it, then merge it on GitHub.",
+            "{ctx}: {item}"
+        );
+        assert_eq!(next["command"], "", "{ctx}: {item}");
+        assert!(next.get("tool").is_none(), "{ctx}: {item}");
+    } else {
+        let ws = rt.base().workspace_id().unwrap();
+        assert_eq!(
+            next["command"],
+            format!("orbit --workspace '{ws}' task update {task_id} --approve"),
+            "{ctx}: {item}"
+        );
+        assert_eq!(next["tool"], "orbit.task.update", "{ctx}: {item}");
+    }
+}
+
+fn assert_own_delivery_hold(rt: &Run, run_id: &str, ctx: &str) {
+    let response = op_kind(rt, "review_waiting");
+    let item = one_item(&response, ctx);
+    let detail = &item["detail"];
+    assert_eq!(detail["waiting_on"], "delivery_hold", "{ctx}: {item}");
+    assert_eq!(detail["code"], LOCAL_DELIVERY_CODE, "{ctx}: {item}");
+    assert_eq!(detail["run_id"], run_id, "{ctx}: {item}");
+    assert!(detail["rule"].is_null(), "{ctx}: {item}");
+    let command = item["next"]["command"].as_str().unwrap_or_default();
+    assert!(
+        command.contains("run show") && command.contains(run_id),
+        "{ctx}: {command}"
+    );
+}
+
+/// A local held run is not the current review hold once history after it
+/// finished records a discard, a requeue or a claim hand-off. The same
+/// refusal still wins when nothing later retires it, when the run itself
+/// is later than those events, and when the newest run is live. An
+/// unreadable delivery run stays an error.
+fn a_superseded_local_delivery_hold_yields_the_current_completion_hold() {
+    let finished = Utc::now() - Duration::hours(2);
+    let later = |seconds: i64| finished + Duration::seconds(seconds);
+
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Superseded local delivery hold", TaskStatus::Review);
+    seed_held_local_delivery(&rt, &tid, finished);
+    append_review_history(
+        &rt,
+        &tid,
+        vec![
+            review_event(later(60), CANDIDATE_DISCARDED_EVENT),
+            review_event(later(120), "operator_requeued"),
+            review_event(later(180), "claim_handed_off"),
+            current_hold_entry(later(240)),
+        ],
+    );
+    let claim_id = open_handed_off_claim(&rt, &tid);
+    assert_current_completion_hold(&rt, &tid, Some(&claim_id), "discard, requeue and hand-off");
+
+    for (event, with_claim) in [
+        (CANDIDATE_DISCARDED_EVENT, false),
+        ("operator_requeued", false),
+        ("claim_handed_off", true),
+    ] {
+        let (_root, rt) = base_runtime();
+        let tid = add_named_task(&rt, event, TaskStatus::Review);
+        seed_held_local_delivery(&rt, &tid, finished);
+        append_review_history(
+            &rt,
+            &tid,
+            vec![
+                review_event(later(60), event),
+                current_hold_entry(later(120)),
+            ],
+        );
+        let claim_id = with_claim.then(|| open_handed_off_claim(&rt, &tid));
+        assert_current_completion_hold(&rt, &tid, claim_id.as_deref(), event);
+    }
+
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Standing delivery hold", TaskStatus::Review);
+    let run_id = seed_held_local_delivery(&rt, &tid, finished);
+    append_review_history(&rt, &tid, vec![current_hold_entry(later(60))]);
+    assert_own_delivery_hold(&rt, &run_id, "no later discard, requeue or hand-off");
+
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Delivery hold after hand-off", TaskStatus::Review);
+    let before = finished - Duration::hours(1);
+    let run_id = seed_held_local_delivery(&rt, &tid, finished);
+    append_review_history(
+        &rt,
+        &tid,
+        vec![
+            review_event(before, "operator_requeued"),
+            review_event(before + Duration::seconds(1), "claim_handed_off"),
+            current_hold_entry(later(60)),
+        ],
+    );
+    open_handed_off_claim(&rt, &tid);
+    assert_own_delivery_hold(&rt, &run_id, "held after hand-off and requeue");
+
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Live delivery run", TaskStatus::Review);
+    let now = Utc::now();
+    seed_job_run(
+        &rt,
+        "task_pr_pipeline",
+        now,
+        Some(json!({"task_ids": [tid]})),
+        None,
+    );
+    append_review_history(&rt, &tid, vec![current_hold_entry(now)]);
+    let live = op_kind(&rt, "review_waiting");
+    empty(&live["items"], "live newest delivery run");
+    empty(&live["degraded"], "live newest delivery run");
+
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Unreadable delivery run", TaskStatus::Review);
+    let run_id = seed_held_local_delivery(&rt, &tid, finished);
+    append_review_history(&rt, &tid, vec![current_hold_entry(later(60))]);
+    open_db(&rt)
+        .execute(
+            "UPDATE job_runs SET state = 'not-a-state' WHERE run_id = ?1",
+            rusqlite::params![run_id],
+        )
+        .unwrap();
+    let unread = op_kind(&rt, "review_waiting");
+    empty(&unread["items"], "unreadable delivery run");
+    let degraded = unread["degraded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["kind"] == "review_waiting")
+        .collect::<Vec<_>>();
+    assert_eq!(degraded.len(), 1, "{unread}");
+    assert_eq!(degraded[0]["code"], "source_unavailable", "{unread}");
+}
+
 crate::scenario_table!(
     attention_observation,
+    a_superseded_local_delivery_hold_yields_the_current_completion_hold,
     revoked_completion_authority_routes_a_dischargeable_partial_to_claim_recovery,
     attention_keeps_short_reason_bounded_and_exposes_bounded_full_reason,
     attention_does_not_recover_a_pending_task_commit,

@@ -117,7 +117,7 @@ fn leaf_with_candidate_files(
     let mut leaf = if before_landing {
         ReviewedLeaf::admit_from(
             &format!(
-                "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{}\"\n",
+                "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{}\"]\n",
                 super::claimed_review::REVIEW_CREW
             ),
             &follower_config,

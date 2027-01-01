@@ -38,7 +38,10 @@ pub use host::exec::scripts;
 pub use host::exec::tool_exec;
 // Preserve the public forge path without exposing task runtime internals.
 pub use base::Base;
-pub use base::binding::{WorkspaceRuntimeBinding, workspace_runtime_binding};
+pub use base::binding::{
+    WorkspaceRuntimeBinding, is_explicit_data_dir, unregistered_workspace_error,
+    workspace_runtime_binding,
+};
 pub use base::config::{CONFIG_TOML_FILE, existing_config_file_path};
 pub use base::managed_env::managed_workspace_selector_from_env;
 pub use base::path::resolve::{resolve_bootstrap_roots, resolve_initialize_roots};

@@ -39,6 +39,7 @@ struct Fixture {
     _root: TempDir,
     home: PathBuf,
     repo: PathBuf,
+    init_stdout: String,
 }
 
 impl Fixture {
@@ -64,10 +65,11 @@ impl Fixture {
             bare.to_str().unwrap()
         });
         crate::git_repo::run(&repo, &["remote", "add", "origin", origin]);
-        let fixture = Self {
+        let mut fixture = Self {
             _root: root,
             home,
             repo,
+            init_stdout: String::new(),
         };
         fixture.orbit(&[
             "init",
@@ -83,10 +85,14 @@ impl Fixture {
             args.extend_from_slice(&["--name", name]);
         }
         args.extend_from_slice(workspace);
+        let output = fixture.orbit(&args);
         assert!(
-            fixture.orbit(&args).status.success(),
-            "workspace init {workspace:?}"
+            output.status.success(),
+            "workspace init {workspace:?}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
+        fixture.init_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         fixture
     }
 
@@ -487,6 +493,133 @@ fn owner_host_row_of(fleet: &Fleet, name: &str) -> Value {
     let output = fleet.orbit(&replica, &["workspace", "readiness", "--json"]);
     let report: Value = serde_json::from_slice(&output.stdout).expect("readiness JSON");
     row(report["rows"].as_array().expect("rows"), "owner-host").clone()
+}
+
+/// The `next:` line of a human `workspace init` report.
+fn init_next_line(stdout: &str) -> String {
+    stdout
+        .lines()
+        .find(|line| line.contains("next:"))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The workspace id a human `workspace init` report prints.
+fn init_workspace_id(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("id:"))
+                .then(|| parts.next())
+                .flatten()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn replica_init_without_owner_host_entry_names_host_add_readiness_then_pull() {
+    let replica = Fixture::new(None, &["--role", "replica", "--owner", OWNER_MACHINE]);
+    let next = init_next_line(&replica.init_stdout);
+    let id = init_workspace_id(&replica.init_stdout);
+    assert!(!id.is_empty(), "{}", replica.init_stdout);
+    assert!(next.contains("orbit host add <ssh-target>"), "{next}");
+    assert!(next.contains("orbit workspace readiness"), "{next}");
+    assert!(
+        next.contains(&format!("orbit run auto --pull {OWNER_MACHINE}/{id}")),
+        "{next}"
+    );
+    assert!(!next.contains("<selector>"), "{next}");
+    let host_add = next.find("orbit host add").unwrap_or(usize::MAX);
+    let readiness = next.find("orbit workspace readiness").unwrap_or(usize::MAX);
+    let pull = next.find("orbit run auto").unwrap_or(usize::MAX);
+    assert!(host_add < readiness && readiness < pull, "{next}");
+}
+
+#[test]
+fn replica_init_with_owner_host_entry_names_readiness_and_concrete_pull() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+    let replica = fleet.temp.path().join("alpha-replica");
+    git_repo::init(&replica);
+    let output = fleet.orbit_ok(
+        &replica,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "alpha-replica",
+            "--role",
+            "replica",
+            "--owner",
+            &alpha.machine_id,
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let next = init_next_line(&stdout);
+    let id = init_workspace_id(&stdout);
+    assert!(!id.is_empty(), "{stdout}");
+    assert!(next.contains("orbit workspace readiness"), "{next}");
+    assert!(
+        next.contains(&format!("orbit run auto --host alpha --pull {id}")),
+        "{next}"
+    );
+    assert!(
+        next.contains(&format!("{}/{}", alpha.machine_id, id)),
+        "{next}"
+    );
+    assert!(!next.contains("<selector>"), "{next}");
+    let readiness = next.find("orbit workspace readiness").unwrap_or(usize::MAX);
+    let pull = next.find("orbit run auto").unwrap_or(usize::MAX);
+    assert!(readiness < pull, "{next}");
+}
+
+#[test]
+fn replica_init_quotes_owner_host_name_with_spaces_or_shell_metacharacters() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+    for (index, (host_name, expected_arg)) in [
+        ("alpha", "alpha"),
+        ("Mac Studio", "'Mac Studio'"),
+        ("Daniel's Mac;id", "'Daniel'\\''s Mac;id'"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            fleet.json(&["host", "rename", &alpha.machine_id, host_name, "--json"]);
+        }
+        let name = format!("quoted-replica-{index}");
+        let replica = fleet.temp.path().join(&name);
+        git_repo::init(&replica);
+        let output = fleet.orbit_ok(
+            &replica,
+            &[
+                "workspace",
+                "init",
+                "--name",
+                &name,
+                "--role",
+                "replica",
+                "--owner",
+                &alpha.machine_id,
+            ],
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let next = init_next_line(&stdout);
+        let id = init_workspace_id(&stdout);
+        assert!(!id.is_empty(), "{stdout}");
+        assert!(
+            next.contains(&format!(
+                "`orbit run auto --host {expected_arg} --pull {id}`"
+            )),
+            "host {host_name:?}: {next}"
+        );
+    }
 }
 
 #[test]
@@ -1111,4 +1244,85 @@ fn a_missing_host_store_does_not_hide_a_lost_task_registry() {
     fs::remove_dir(&partition).expect("remove the partition");
     assert_first_time_setup();
     assert!(!registry.exists(), "no registry is created");
+}
+
+/// A fresh uninitialized checkout on a host with no task registry yet fails
+/// with `workspace_error` naming `orbit workspace init`, while a registered
+/// checkout missing `index.sqlite` with no partitions still fails with
+/// `store_error` naming `orbit task list`.
+#[test]
+fn readiness_distinguishes_fresh_checkout_from_registered_missing_registry() {
+    let root = tempdir_in(test_env::unenclosed_temp_dir()).expect("fixture root");
+    let home = root.path().join("home");
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&home).expect("home");
+    SeededRepo::new(&repo).readme("fixture\n").build();
+    crate::git_repo::run(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/readiness.git",
+        ],
+    );
+    let host = Fixture {
+        _root: root,
+        home,
+        repo,
+        init_stdout: String::new(),
+    };
+    let global = host.home.join(".orbit");
+    let registry = global.join("tasks").join("index.sqlite");
+
+    // After `orbit init`, `orbit.db` exists while `tasks/index.sqlite` still does not.
+    let init = host.orbit(&[
+        "init",
+        "--non-interactive",
+        "--skip-host-prerequisites",
+        "--machine-name",
+        "readiness-host",
+        "--task-prefix",
+        "RDY",
+    ]);
+    assert!(init.status.success(), "{init:?}");
+    assert!(global.join("orbit.db").exists(), "init creates host store");
+    assert!(
+        !registry.exists(),
+        "init does not create the task registry before any workspace opens"
+    );
+    let before = host.state();
+    let error = refusal(&host.orbit(&["workspace", "readiness", "--json"]));
+    let text = error["error"].as_str().expect("error text");
+    assert_eq!(error["code"], "workspace_error", "{error}");
+    assert!(text.contains("orbit workspace init"), "{error}");
+    assert!(!text.contains("orbit task list"), "{error}");
+    assert!(!registry.exists(), "must not create task registry");
+    assert_eq!(changed(&before, &host.state()), Vec::<PathBuf>::new());
+
+    // Once registered, removing `index.sqlite` with no partitions keeps the
+    // first-time-setup store refusal naming `orbit task list`.
+    let workspace_init = host.orbit(&[
+        "workspace",
+        "init",
+        "--name",
+        "readiness",
+        "--role",
+        "replica",
+        "--owner",
+        OWNER_MACHINE,
+    ]);
+    assert!(workspace_init.status.success(), "{workspace_init:?}");
+    assert!(registry.exists(), "workspace init creates task registry");
+    lose_store(&registry);
+    let before = host.state();
+    let error = refusal(&host.orbit(&["workspace", "readiness", "--json"]));
+    let text = error["error"].as_str().expect("error text");
+    assert_eq!(error["code"], "store_error", "{error}");
+    assert!(text.contains("task registry"), "{error}");
+    assert!(text.contains("does not exist"), "{error}");
+    assert!(text.contains("orbit task list"), "{error}");
+    assert!(!text.contains("orbit workspace init"), "{error}");
+    assert!(!registry.exists(), "must not recreate task registry");
+    assert_eq!(changed(&before, &host.state()), Vec::<PathBuf>::new());
 }

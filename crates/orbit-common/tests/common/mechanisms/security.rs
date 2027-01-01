@@ -11,7 +11,8 @@ use orbit_common::security::operator_env::{
 use orbit_common::security::redaction::{
     argv_redactor, is_high_confidence_single_token_credential, is_sensitive_env_name, redact_all,
     redact_all_json_with_keys, redact_home_dir, redact_secret_values_text,
-    redact_secret_values_with_redactor, redact_sensitive_env_text, register_process_secret,
+    redact_secret_values_with_redactor, redact_sensitive_env_json,
+    redact_sensitive_env_response_json, redact_sensitive_env_text, register_process_secret,
 };
 use orbit_common::security::release::{
     TrustedReleaseKey, checksum_for_asset, sha256_hex, verify_checksum_signature,
@@ -390,6 +391,32 @@ fn a_file_backed_crew_entry_sets_only_its_target_and_an_unusable_file_leaves_it_
         &[variable],
     );
     assert!(child.contains(&("ANTHROPIC_API_KEY".to_string(), "from-variable".to_string())));
+}
+
+/// A tool response hands the holder its own `claim_token` unmasked, so the
+/// holder can present it on later calls. Persisted and other walks still mask
+/// it, and every other credential key stays masked in a response.
+#[test]
+fn a_tool_response_keeps_the_holder_claim_token_while_persisted_copies_mask_it() {
+    let token = "claim-token-tok123";
+    let response = json!({
+        "acquired": true,
+        "claim_token": token,
+        "claim": { "actor": "claude" },
+    });
+    let returned = redact_sensitive_env_response_json(response.clone());
+    assert_eq!(returned["claim_token"], json!(token));
+    assert_eq!(returned["claim"]["actor"], json!("claude"));
+
+    let masked = redact_sensitive_env_json(response);
+    assert_ne!(masked["claim_token"], json!(token));
+    let audited = redact_all_json_with_keys(json!({ "claim_token": token }));
+    assert_ne!(audited["claim_token"], json!(token));
+    let nested = redact_all_json_with_keys(json!({ "args": [{ "claim_token": token }] }));
+    assert!(!nested.to_string().contains(token), "{nested}");
+
+    let other = redact_sensitive_env_response_json(json!({ "authorization": "tok123" }));
+    assert_ne!(other["authorization"], json!("tok123"));
 }
 
 /// Credential/session classification and the numeric floor prevent the owner
@@ -940,6 +967,16 @@ fn segment_tracking_pattern_redactor_matches_apply_str_across_all_rule_shapes() 
         "Authorization: tok123",
         "X-Api-Key: tok123",
         "Api_Key: tok123",
+        r#"{"x-orbit-press-token" : "tok123"}"#,
+        "X-Orbit-Press-Token: tok123",
+        "sent x-orbit-press-token: tok123 now",
+        r#"{"claim_token": "tok123"}"#,
+        r#"{\"claim_token\":\"tok123\"}"#,
+        r#"{"cookie": "sid=tok123"}"#,
+        "Cookie: sid=tok123; theme=dark",
+        "Set-Cookie: sid=tok123; HttpOnly",
+        "\"Cookie: sid=tok123\"",
+        "http://127.0.0.1:4123/#press-ticket=abc123.def456",
         "https://example.test/?key=tok123&alt=1",
         &ssh_keygen,
         &ssh_offer,

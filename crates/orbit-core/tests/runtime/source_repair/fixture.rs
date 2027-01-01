@@ -296,16 +296,15 @@ impl Fixture {
         orbit_common::test_env::harden_dir_chain(root.path(), "global/state");
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         let review = match timing {
-            "before-landing" => "before_landing = true",
-            "before-pr" => "before_pr = true",
-            _ => "before_pr = false\nbefore_landing = false",
+            "before-landing" => "timing = \"before_landing\"",
+            "before-pr" => "timing = \"before_pr\"",
+            _ => "timing = \"off\"",
         };
-        let fixture_crew =
-            "[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\nbackend = \"cli\"\n";
+        let fixture_crew = "[crews.fixture]\nprovider = \"codex\"\nmodel = \"fixture-model\"\n";
         let config = format!(
             "{fixture_crew}[workflow]\ndefault_crew = \"fixture\"\n\
              required_validation_commands = [{command}]\n{workflow_extra}\
-             [operation]\nreview_crew = \"fixture\"\n[review]\n{review}\n{crews_extra}"
+             [workflow.purpose_crews]\nreview = [\"fixture\"]\n[review]\n{review}\n{crews_extra}"
         );
         std::fs::write(repo.join(".orbit/config.toml"), config).unwrap();
         let jobs = global.join("resources/jobs");
@@ -594,12 +593,7 @@ impl Fixture {
     /// Require review before a pull request and reopen the runtime on that
     /// configuration. The store is unchanged.
     pub(super) fn require_review_before_pr(&mut self) {
-        self.reconfigure(|text| {
-            text.replace(
-                "before_pr = false\nbefore_landing = false",
-                "before_pr = true",
-            )
-        });
+        self.reconfigure(|text| text.replace("timing = \"off\"", "timing = \"before_pr\""));
     }
 
     /// Admit final recovery on this fixture's runtime: give it a crew pool
@@ -607,8 +601,8 @@ impl Fixture {
     pub(super) fn enable_final_recovery(&mut self) {
         self.reconfigure(|text| {
             text.replacen(
-                "[workflow]\n",
-                "[workflow]\nfinal_recovery_crews = [\"fixture\"]\n",
+                "[workflow.purpose_crews]\n",
+                "[workflow.purpose_crews]\nfinal_recovery = [\"fixture\"]\n",
                 1,
             )
         });

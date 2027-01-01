@@ -22,7 +22,7 @@ use crate::command::{CommandOut, Payload};
                        orbit clock install\n  \
                        orbit clock install --dry-run"
 )]
-pub struct ClockInstallArgs {
+pub(crate) struct ClockInstallArgs {
     /// Print this machine's name and ID and install nothing
     #[arg(long)]
     pub dry_run: bool,

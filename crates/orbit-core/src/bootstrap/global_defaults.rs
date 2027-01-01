@@ -65,15 +65,24 @@ pub(crate) fn global_defaults_are_current(global_root: &Path) -> bool {
 /// defaults into `global_root`. Callers invoke this only after every default
 /// landed, so a partial or failed seed leaves the next open reconciling.
 pub(crate) fn record_global_defaults_reconciled(global_root: &Path) -> Result<(), OrbitError> {
+    record_global_defaults_reconciled_at(global_root, global_root)
+}
+
+/// Write the defaults stamp beneath `target_root` using the digest computed for
+/// `display_root`, so staged resets commit the stamp before swapping.
+pub(crate) fn record_global_defaults_reconciled_at(
+    target_root: &Path,
+    display_root: &Path,
+) -> Result<(), OrbitError> {
     let stamp = GlobalDefaultsStamp {
         schema_version: GLOBAL_DEFAULTS_STAMP_SCHEMA_VERSION,
-        defaults_digest: installed_defaults_digest(global_root),
+        defaults_digest: installed_defaults_digest(display_root),
     };
     let mut encoded = serde_json::to_string_pretty(&stamp)
         .map_err(|error| OrbitError::Store(format!("serialize global defaults stamp: {error}")))?;
     encoded.push('\n');
 
-    let path = validated_stamp_path(global_root)?;
+    let path = validated_stamp_path(target_root)?;
     atomic_write_text(&path, &encoded).map_err(|error| {
         OrbitError::io_with_context(
             &error,

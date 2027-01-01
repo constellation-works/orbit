@@ -174,6 +174,16 @@ fn an_mcp_call_whose_answer_is_lost_after_the_host_acted_is_an_unknown_outcome()
         "Applied once."
     );
 
+    // The task-tool half above does not need nested plugin isolation. Defer
+    // only the plugin half when this host cannot apply its native sandbox;
+    // the shared guard emits a named notice that the gate records as skipped.
+    if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
+        "an_mcp_call_whose_answer_is_lost_after_the_host_acted_is_an_unknown_outcome",
+    ) {
+        return;
+    }
+
     let mut plugins = workspace.serve_with_args_and_env(&["--toolset", "plugins"], &env);
     let error = plugins.call_tool_err("lostfix_touch", json!({}));
     assert_lost_after_the_host_acted(&workspace, PLUGIN_TOOL, &error);

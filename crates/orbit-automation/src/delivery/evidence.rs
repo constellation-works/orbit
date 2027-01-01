@@ -10,6 +10,29 @@ use crate::AutomationError;
 /// Shortest rationale settlement accepts for one delivery's verdict.
 pub const MIN_RATIONALE_CHARS: usize = 40;
 
+/// First frozen identity field where coverage evidence differs from its batch attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityMismatch {
+    /// Settlement's typed refusal code for this mismatch group.
+    pub reason: &'static str,
+    /// Exact field path that differed (for example `from_exclusive.commit`).
+    pub field: &'static str,
+    /// Value frozen on the batch attempt (or `"<none>"` when `action_id` is unset).
+    pub expected: String,
+    /// Value supplied in the coverage evidence.
+    pub given: String,
+}
+
+impl std::fmt::Display for IdentityMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "`{}` expected `{}`, got `{}`",
+            self.field, self.expected, self.given
+        )
+    }
+}
+
 /// Facts supplied by Core after task/run authority, provenance and object checks.
 pub struct EvidenceFacts {
     pub bytes: Vec<u8>,
@@ -25,6 +48,142 @@ pub struct EvidenceFacts {
     /// Every path the `before..after` diff of each frozen delivery changes,
     /// keyed by delivery key, as Core read it from the verified source.
     pub changed_paths: BTreeMap<String, Vec<String>>,
+}
+
+/// Compare the frozen identity fields of `evidence` against `attempt`.
+///
+/// Returns the first field that differs, with both the expected and given
+/// values, or `Ok(())` when every frozen field matches. Both attachment
+/// screening and settlement call this single check.
+pub fn check_frozen_identity(
+    attempt: &BatchAttempt,
+    evidence: &CoverageEvidence,
+) -> Result<(), IdentityMismatch> {
+    let batch = &attempt.batch;
+    let mismatch = |reason, field, expected: String, given: String| {
+        Err(IdentityMismatch {
+            reason,
+            field,
+            expected,
+            given,
+        })
+    };
+
+    // The evidence must name the exact batch and attempt whose input it was frozen against.
+    // Version 1 named commits only, which a reviewer can produce without
+    // reading anything; receipts accepted under it stay settled.
+    if evidence.schema_version != COVERAGE_EVIDENCE_SCHEMA_VERSION {
+        return mismatch(
+            "unsupported_schema_version",
+            "schema_version",
+            COVERAGE_EVIDENCE_SCHEMA_VERSION.to_string(),
+            evidence.schema_version.to_string(),
+        );
+    }
+
+    if evidence.batch_id != batch.id {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "batch_id",
+            batch.id.clone(),
+            evidence.batch_id.clone(),
+        );
+    }
+
+    if evidence.consumer != batch.consumer {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "consumer",
+            batch.consumer.clone(),
+            evidence.consumer.clone(),
+        );
+    }
+
+    if evidence.epoch != batch.epoch {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "epoch",
+            batch.epoch.clone(),
+            evidence.epoch.clone(),
+        );
+    }
+
+    if evidence.input_digest != attempt.input_digest {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "input_digest",
+            attempt.input_digest.clone(),
+            evidence.input_digest.clone(),
+        );
+    }
+
+    if attempt.action_id.as_deref() != Some(evidence.action_id.as_str()) {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "action_id",
+            attempt
+                .action_id
+                .clone()
+                .unwrap_or_else(|| "<none>".to_string()),
+            evidence.action_id.clone(),
+        );
+    }
+
+    if evidence.attempt != attempt.attempt {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "attempt",
+            attempt.attempt.to_string(),
+            evidence.attempt.to_string(),
+        );
+    }
+
+    if evidence.coverage != batch.coverage {
+        return mismatch(
+            "batch_or_attempt_mismatch",
+            "coverage",
+            batch.coverage.to_string(),
+            evidence.coverage.to_string(),
+        );
+    }
+
+    if evidence.from_exclusive.commit != batch.from_exclusive.commit {
+        return mismatch(
+            "revision_mismatch",
+            "from_exclusive.commit",
+            batch.from_exclusive.commit.clone(),
+            evidence.from_exclusive.commit.clone(),
+        );
+    }
+
+    if evidence.from_exclusive.tree != batch.from_exclusive.tree {
+        return mismatch(
+            "revision_mismatch",
+            "from_exclusive.tree",
+            batch.from_exclusive.tree.clone(),
+            evidence.from_exclusive.tree.clone(),
+        );
+    }
+
+    if evidence.through_inclusive.commit != batch.through_inclusive.commit {
+        return mismatch(
+            "revision_mismatch",
+            "through_inclusive.commit",
+            batch.through_inclusive.commit.clone(),
+            evidence.through_inclusive.commit.clone(),
+        );
+    }
+
+    if evidence.through_inclusive.tree != batch.through_inclusive.tree {
+        return mismatch(
+            "revision_mismatch",
+            "through_inclusive.tree",
+            batch.through_inclusive.tree.clone(),
+            evidence.through_inclusive.tree.clone(),
+        );
+    }
+
+    Ok(())
 }
 
 pub fn validate(
@@ -59,29 +218,7 @@ pub fn validate(
         return Err(invalid("provenance_mismatch"));
     }
 
-    // The evidence must name the exact batch and attempt whose input it was frozen against.
-    // Version 1 named commits only, which a reviewer can produce without
-    // reading anything; receipts accepted under it stay settled.
-    if evidence.schema_version != COVERAGE_EVIDENCE_SCHEMA_VERSION {
-        return Err(invalid("unsupported_schema_version"));
-    }
-
-    if evidence.batch_id != batch.id
-        || evidence.consumer != batch.consumer
-        || evidence.epoch != batch.epoch
-        || evidence.input_digest != attempt.input_digest
-        || attempt.action_id.as_deref() != Some(&evidence.action_id)
-        || evidence.attempt != attempt.attempt
-        || evidence.coverage != batch.coverage
-    {
-        return Err(invalid("batch_or_attempt_mismatch"));
-    }
-
-    if evidence.from_exclusive != batch.from_exclusive
-        || evidence.through_inclusive != batch.through_inclusive
-    {
-        return Err(invalid("revision_mismatch"));
-    }
+    check_frozen_identity(attempt, &evidence).map_err(|mismatch| invalid(mismatch.reason))?;
 
     if !evidence.examination_complete
         || evidence.examined_commits != batch.commits

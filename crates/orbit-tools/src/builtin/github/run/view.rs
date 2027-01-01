@@ -2,9 +2,9 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::TIMEOUT_DEFAULT_MS;
 use crate::builtin::github;
 use crate::builtin::github::{push_attempt_flag, tool_param, without_attempt_suffix};
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh run view --json` fields this tool projects.
 const RUN_VIEW_FIELDS: &str = "databaseId,number,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url,jobs";
@@ -45,8 +45,8 @@ crate::builtin::github::gh_tool! {
         build_exec_request(input)
             .map(|request| github::in_tool_workspace(request, ctx))
     }
-    response: |_ctx, _input, result| {
-        check_exec_result(result, "gh run view")?;
+    response: |ctx, input, result| {
+        github::check_gh_result(ctx, input, result, "gh run view")?;
 
         let run = github::parse_gh_json(&result.stdout, "gh run view")?;
         Ok(project_run_view(&run))

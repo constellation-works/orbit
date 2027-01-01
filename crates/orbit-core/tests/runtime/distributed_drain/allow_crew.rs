@@ -23,7 +23,7 @@ fn declared_crews(pull: &Value) -> BTreeSet<String> {
 }
 
 fn before_pr_owner(crew: &str) -> String {
-    format!("[review]\nbefore_pr = true\n\n[operation]\nreview_crew = \"{crew}\"\n")
+    format!("[review]\ntiming = \"before_pr\"\n\n[workflow.purpose_crews]\nreview = [\"{crew}\"]\n")
 }
 
 /// A drain restricted to `sol` and `luna` claims only their tasks, on every

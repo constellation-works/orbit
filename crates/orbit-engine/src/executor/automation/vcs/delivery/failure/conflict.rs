@@ -33,21 +33,6 @@ pub(super) fn checkpoint_base_sha(input: &Value, step: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-pub(super) fn conflicts_from_error(error: &str) -> Vec<String> {
-    let Some((_, paths)) = error.split_once("conflicting paths: ") else {
-        return Vec::new();
-    };
-    paths
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .split(", ")
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
-}
-
 /// Keep the NUL-separated reader's paths inside a single Markdown list item.
 /// Mark control characters and backticks with U+FFFD [ORB-38173].
 fn render_conflict_path(path: &str) -> String {

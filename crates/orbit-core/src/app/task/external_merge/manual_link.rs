@@ -23,9 +23,9 @@
 //! none) and how its writer was admitted; the entry itself names
 //! the writer. A task mention, a URL, a branch name or any other free text
 //! links nothing. The link gives no authority to merge and is no review:
-//! settlement only follows a merge the forge reports, after it matches every
-//! bound field, the required checks of that head pass, and any review the
-//! workspace or the task requires covers exactly that head. The base is
+//! settlement only follows a merge the forge reports after it matches every
+//! bound field (and, for a session link, was written while the pull request
+//! was open), moving any still-owed criteria to a follow-up task. The base is
 //! never stated: a link binds only a pull request into the task's own
 //! delivery branch.
 
@@ -286,7 +286,7 @@ impl LinkedManualDelivery {
     /// The clause a settlement's landing note adds for this link.
     pub(super) fn landing_clause(&self) -> String {
         format!(
-            " (manual delivery linked by {} {} at head {}, {}; required checks verified)",
+            " (manual delivery linked by {} {} at head {}, {})",
             self.by,
             self.link.authority.summary(),
             self.link.head_sha,

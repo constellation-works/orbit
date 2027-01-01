@@ -10,7 +10,6 @@ use super::document::{empty_document, merge_tables, parse_config_document, read_
 use super::provenance::{effective_values, source_for_crew_field};
 use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 use crate::ConfigRoots;
-use crate::alias::translate_deprecated_keys;
 use crate::config_document;
 use crate::config_io::read_config_file;
 use crate::crew_pools::{TYPE_COMPLEXITY_CREWS_KEY, reject_unpoolable_crew_names_in_document};
@@ -22,7 +21,10 @@ use crate::plugin_enablement::{
 use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
-use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
+use crate::resolved::{
+    LayeredInputs, ResolvedConfig, reject_retired_strict_or_review_gate_keys,
+    warn_compatibility_keys,
+};
 use crate::run_binding::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
 
 pub(super) struct ConfigDocument {
@@ -211,14 +213,14 @@ pub(crate) fn resolve_workspace_file_document(
     workspace_path: &Path,
     raw: &str,
 ) -> Result<ResolvedConfig, OrbitError> {
-    let mut workspace = parse_config_document(workspace_path, raw)?;
+    let workspace = parse_config_document(workspace_path, raw)?;
     reject_workspace_machine_table(&workspace.value, workspace_path)?;
     reject_workspace_acts_table(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
-    let mut global = parse_config_document(global_path, global_raw)?;
+    let global = parse_config_document(global_path, global_raw)?;
     reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
-    translate_layers(Some(&mut global), Some(&mut workspace))?;
     for document in [&global, &workspace] {
+        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
 
@@ -291,8 +293,6 @@ fn load_layered_resolved_from_documents(
         }
     }
     let persistence = PersistenceConfig::default_for_roots(roots.global(), roots.workspace());
-    let mut global = global;
-    translate_layers(global.as_mut(), workspace.as_mut())?;
 
     let global_memory_high_percent = match global.as_ref() {
         Some(document) => resolve_bounded_range(
@@ -307,10 +307,11 @@ fn load_layered_resolved_from_documents(
         None => 90,
     };
 
-    // Merging erases which file a crew came from, and a colon-named crew is
-    // only repairable by hand-editing that file, so each layer is checked
-    // while its own path is still known.
+    // Merging erases which file a crew or retired gate key came from, and a
+    // colon-named crew or unmigrated strict/review key is only repairable by
+    // editing that file, so each layer is checked while its path is known.
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
+        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
     if let Some(workspace_document) = &workspace {
@@ -454,26 +455,6 @@ fn load_layered_resolved_from_documents(
         workspace,
         acts_crews,
     })
-}
-
-/// Translate each layer's deprecated spellings ([`crate::alias`]). The
-/// workspace file goes first, against the global file as written, so a
-/// deprecated switch it states alone keeps the half it inherited.
-fn translate_layers(
-    global: Option<&mut ConfigDocument>,
-    workspace: Option<&mut ConfigDocument>,
-) -> Result<(), OrbitError> {
-    if let Some(workspace) = workspace {
-        translate_deprecated_keys(
-            &mut workspace.value,
-            global.as_deref().map(|global| &global.value),
-            &workspace.path,
-        )?;
-    }
-    if let Some(global) = global {
-        translate_deprecated_keys(&mut global.value, None, &global.path)?;
-    }
-    Ok(())
 }
 
 /// Resolve the review preferences from the exact layers rather than the

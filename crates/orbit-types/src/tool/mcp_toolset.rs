@@ -474,7 +474,6 @@ impl McpToolsetSelection {
                 }
                 "all" => self.enabled.extend(McpToolset::selectable()),
                 "default" => self.enabled.extend(McpToolset::DEFAULT_TIER),
-                name if McpToolset::is_retired_toolset_name(name) => {}
                 name => {
                     // `local` parses, so stored configs keep loading, but it
                     // is never enabled: see `McpToolset::selectable`.

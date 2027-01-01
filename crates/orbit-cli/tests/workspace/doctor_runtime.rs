@@ -854,6 +854,70 @@ fn standing_drain_warns_when_the_drain_intent_row_is_unreadable() {
     );
 }
 
+#[cfg(target_os = "macos")]
+fn claude_worker_token_checks_routed_crews_at_any_effort() {
+    for (case, workflow_config) in [
+        ("default_crew", "default_crew = \"claude@high\"\n"),
+        (
+            "complexity_pool",
+            "default_crew = \"other\"\nlow_complexity_crews = [\"claude@high\"]\n",
+        ),
+        (
+            "auto_effort_complexity_pool",
+            "default_crew = \"other\"\nlow_complexity_crews = [\"claude@auto\"]\n\n\
+             [[workflow.auto_effort.bands.claude]]\neffort = \"low\"\n\
+             complexity = [\"low\"]\n\n\
+             [[workflow.auto_effort.bands.claude]]\neffort = \"high\"\n\
+             complexity = [\"hard\", \"xhard\"]\n",
+        ),
+    ] {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let global_root = temp.path().join("global");
+        let workspace_root = temp.path().join("repo").join(".orbit");
+        fs::create_dir_all(&global_root).expect("create global root");
+        fs::create_dir_all(&workspace_root).expect("create workspace root");
+        fs::write(
+            workspace_root.join("config.toml"),
+            format!(
+                "[crews.claude]\nprovider = \"claude\"\nmodel = \"claude-opus-4-6\"\n\n\
+                 [crews.other]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+                 [workflow]\n{workflow_config}"
+            ),
+        )
+        .expect("write config");
+        let runtime = orbit_core::composition::from_roots(&global_root, &workspace_root)
+            .expect("build runtime");
+        let mut rows = doctor_report_probes()
+            .find(|probe| probe.name == "claude-worker-token")
+            .expect("claude-worker-token probe")
+            .run(
+                &runtime,
+                &orbit_common::Env::default(),
+                false,
+                orbit_cmd::doctor_host().as_ref(),
+            );
+        assert_eq!(rows.len(), 1, "{case}: {rows:?}");
+        let row = rows.remove(0);
+        assert_eq!(
+            row.status,
+            WorkspaceDoctorStatus::Warning,
+            "{case}: {}",
+            row.message
+        );
+        assert!(
+            row.message.contains("CLAUDE_CODE_OAUTH_TOKEN"),
+            "{case}: {}",
+            row.message
+        );
+        assert!(
+            row.remediation
+                .as_deref()
+                .is_some_and(|text| !text.trim().is_empty()),
+            "{case}: {row:?}"
+        );
+    }
+}
+
 #[test]
 fn doctor_runtime_contracts() {
     if crate::isolated_test::run_in_child("doctor_runtime::doctor_runtime_contracts") {
@@ -883,6 +947,11 @@ fn doctor_runtime_contracts() {
         (
             "standing_drain_warns_when_the_drain_intent_row_is_unreadable",
             standing_drain_warns_when_the_drain_intent_row_is_unreadable as fn(),
+        ),
+        #[cfg(target_os = "macos")]
+        (
+            "claude_worker_token_checks_routed_crews_at_any_effort",
+            claude_worker_token_checks_routed_crews_at_any_effort as fn(),
         ),
         #[cfg(unix)]
         (

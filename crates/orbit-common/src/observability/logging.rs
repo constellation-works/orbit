@@ -7,7 +7,10 @@
 //! `init_default_subscriber` writes human-readable fmt output to stderr and,
 //! when possible, also appends machine-readable JSON Lines to
 //! `$HOME/.orbit/state/logs/orbit.jsonl`. Agent stdout/stderr uses the separately
-//! budgeted `orbit-agent.jsonl` beside it. Readers merge both feeds. Logging is
+//! budgeted `orbit-agent.jsonl` beside it. Operational readers (`/api/log`,
+//! `/api/log/stream`, the dashboard Log tab and status bar, and `orbit log`)
+//! read `orbit.jsonl` only; `orbit run logs --follow` still reads
+//! `orbit-agent.jsonl`. Logging is
 //! global rather than workspace-local because logging starts before CLI argument parsing and
 //! runtime root resolution. The one exception is a managed child that carries
 //! an explicit `--root`/`ORBIT_ROOT` different from its managed registry root:
@@ -39,7 +42,10 @@
 //! Redaction integration: both the stderr formatter and global JSONL formatter
 //! use [`RedactingFields`], which applies [`redact_all`](crate::security::redaction::redact_all) to
 //! string field values, `Error` chains, byte slices, `Debug`-formatted values,
-//! and unstructured `message` text before output is written.
+//! unstructured `message` text, and span attributes before output is written.
+//! Operational JSONL lines (`orbit.jsonl`) are then bounded to
+//! [`MAX_OPERATIONAL_LOG_LINE_BYTES`] (2 KiB) while staying valid JSON with
+//! fixed keys and `"truncated": true` when cut.
 //! [`redact_event_text`] remains available for non-tracing surfaces that must
 //! scrub text before writing it elsewhere.
 
@@ -91,12 +97,59 @@ const AGENT_OUTPUT_FIELD: &str = "agent_output";
 /// every line.
 pub const JSONL_QUEUE_LINES: usize = 4_096;
 
+/// Maximum length in bytes of one operational JSONL line, including its
+/// trailing newline. Operational lines are cut after secret redaction while
+/// remaining valid JSON with their fixed keys and `"truncated": true`.
+pub const MAX_OPERATIONAL_LOG_LINE_BYTES: usize = 2048;
+
+const MAX_OPERATIONAL_JSON_BYTES: usize = MAX_OPERATIONAL_LOG_LINE_BYTES - 1;
+
+/// Fields queried by operational log readers (`/api/log`,
+/// `/api/diagnostics/errors`, `orbit log`), retained ahead of arbitrary extra
+/// fields if a line still exceeds [`MAX_OPERATIONAL_JSON_BYTES`] after
+/// shrinking string values.
+const READER_QUERY_FIELDS: &[&str] = &[
+    "job_run_id",
+    "run_id",
+    "event_id",
+    "step_id",
+    "step",
+    "activity_id",
+    "task_id",
+    "provider",
+    "tool",
+    "path",
+    "profile",
+    "matched_rule",
+    "agent",
+    "model",
+    "summary",
+    "outcome",
+    "success",
+    "attempt",
+    "next_backoff_ms",
+    "reason",
+    "phase",
+    "worker_count",
+    "collected",
+    "failed",
+    "worker_index",
+    "state",
+    "iteration",
+    "max_iterations",
+    "error_message",
+    "error",
+    "message",
+    "cwd",
+];
+
 /// Field formatter that redacts string-valued and `Debug`-formatted tracing
-/// event fields before they are written to stderr or the JSONL tracing feed.
+/// event fields and span attributes before they are written to stderr or the
+/// JSONL tracing feed.
 ///
 /// Field names and typed numeric/boolean values are preserved. Span attributes
-/// use the same formatter for structural compatibility, but Orbit's redaction
-/// contract is intentionally scoped to event fields for now.
+/// recorded at span creation (`format_fields`) and via `Span::record`
+/// (`add_fields`) go through the same redacting pass as event fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RedactingFields {
     format: RedactingFieldFormat,
@@ -216,8 +269,14 @@ where
             Value::String(metadata.target().to_string()),
         );
 
-        let line = serde_json::to_string(&line).map_err(|_| std_fmt::Error)?;
-        writeln!(writer, "{line}")
+        let is_agent_output = metadata.fields().field(AGENT_OUTPUT_FIELD).is_some();
+        let serialized = serde_json::to_string(&line).map_err(|_| std_fmt::Error)?;
+        let serialized = if !is_agent_output && serialized.len() > MAX_OPERATIONAL_JSON_BYTES {
+            truncate_operational_json_line(line, MAX_OPERATIONAL_JSON_BYTES)?
+        } else {
+            serialized
+        };
+        writeln!(writer, "{serialized}")
     }
 }
 
@@ -260,23 +319,41 @@ where
     }
 
     fn record_str(&mut self, field: &Field, value: &str) {
+        if is_credential_field(field) && !value.is_empty() {
+            self.inner.record_str(field, "[REDACTED_AUTH]");
+            return;
+        }
         let redacted = redaction::redact_all(value);
         self.inner.record_str(field, &redacted);
     }
 
     fn record_bytes(&mut self, field: &Field, value: &[u8]) {
+        if is_credential_field(field) && !value.is_empty() {
+            self.inner.record_str(field, "[REDACTED_AUTH]");
+            return;
+        }
         let decoded = String::from_utf8_lossy(value);
         let redacted = redaction::redact_all(decoded.as_ref());
         self.inner.record_str(field, &redacted);
     }
 
     fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
+        if is_credential_field(field) {
+            self.inner.record_str(field, "[REDACTED_AUTH]");
+            return;
+        }
         let redacted = redaction::redact_all(&format_error_chain(value));
         self.inner.record_str(field, &redacted);
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn std_fmt::Debug) {
-        let redacted = redaction::redact_all(&format!("{value:?}"));
+        let formatted = format!("{value:?}");
+        if is_credential_field(field) && !formatted.is_empty() && formatted != "\"\"" {
+            self.inner
+                .record_debug(field, &RedactedDebug("[REDACTED_AUTH]".to_string()));
+            return;
+        }
+        let redacted = redaction::redact_all(&formatted);
         self.inner.record_debug(field, &RedactedDebug(redacted));
     }
 }
@@ -487,6 +564,179 @@ pub fn format_error_chain(value: &dyn std::error::Error) -> String {
 
 fn json_field_name(field: &Field) -> &str {
     field.name().strip_prefix("r#").unwrap_or(field.name())
+}
+
+fn is_credential_field(field: &Field) -> bool {
+    let name = json_field_name(field);
+    redaction::is_credential_json_key(name)
+        || name.eq_ignore_ascii_case("x_orbit_press_token")
+        || name.eq_ignore_ascii_case("set_cookie")
+}
+
+fn truncate_operational_json_line(
+    mut line: serde_json::Map<String, Value>,
+    max_bytes: usize,
+) -> Result<String, std_fmt::Error> {
+    line.insert("truncated".to_string(), Value::Bool(true));
+
+    if let Some(Value::Object(fields)) = line.get_mut("fields") {
+        // Pre-cap already-redacted strings to `max_bytes` so binary search
+        // never rescans megabyte payloads.
+        for value in fields.values_mut() {
+            if let Value::String(text) = value {
+                *text = truncate_json_string_to_encoded_budget(text, max_bytes);
+            }
+        }
+    }
+
+    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(serialized);
+    }
+
+    // Keys or non-string scalars alone exceed the budget. Drop non-reader
+    // fields first, longest key first, then remaining fields if still over.
+    drop_excess_fields(&mut line, max_bytes, false)?;
+    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(serialized);
+    }
+    drop_excess_fields(&mut line, max_bytes, true)?;
+    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(serialized);
+    }
+
+    // Last resort: an abnormally long target string prevents even empty fields
+    // from fitting. Truncate target while preserving every fixed key.
+    if let Some(Value::Object(fields)) = line.get_mut("fields") {
+        fields.clear();
+    }
+    let current = serde_json::to_string(&line).map_err(|_| std_fmt::Error)?;
+    if current.len() > max_bytes
+        && let Some(Value::String(target)) = line.get_mut("target")
+    {
+        let target_encoded = json_encoded_str_len(target);
+        let budget = target_encoded.saturating_sub(current.len() - max_bytes);
+        *target = truncate_json_string_to_encoded_budget(target, budget);
+    }
+    serde_json::to_string(&line).map_err(|_| std_fmt::Error)
+}
+
+fn fit_fields_by_string_cap(
+    line: &mut serde_json::Map<String, Value>,
+    max_bytes: usize,
+) -> Result<Option<String>, std_fmt::Error> {
+    let original_fields = match line.get("fields") {
+        Some(Value::Object(map)) => map.clone(),
+        _ => {
+            let serialized = serde_json::to_string(line).map_err(|_| std_fmt::Error)?;
+            return Ok((serialized.len() <= max_bytes).then_some(serialized));
+        }
+    };
+
+    let mut try_cap = |cap: usize| -> Result<Option<String>, std_fmt::Error> {
+        let mut candidate = serde_json::Map::with_capacity(original_fields.len());
+        for (key, value) in &original_fields {
+            let capped = match value {
+                Value::String(text) => {
+                    Value::String(truncate_json_string_to_encoded_budget(text, cap))
+                }
+                other => other.clone(),
+            };
+            candidate.insert(key.clone(), capped);
+        }
+        line.insert("fields".to_string(), Value::Object(candidate));
+        let serialized = serde_json::to_string(line).map_err(|_| std_fmt::Error)?;
+        Ok((serialized.len() <= max_bytes).then_some(serialized))
+    };
+
+    let Some(mut best) = try_cap(2)? else {
+        line.insert("fields".to_string(), Value::Object(original_fields));
+        return Ok(None);
+    };
+
+    let mut lo = 2usize;
+    let mut hi = max_bytes;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if let Some(serialized) = try_cap(mid)? {
+            best = serialized;
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Ok(Some(best))
+}
+
+fn drop_excess_fields(
+    line: &mut serde_json::Map<String, Value>,
+    max_bytes: usize,
+    allow_reader_fields: bool,
+) -> Result<(), std_fmt::Error> {
+    let mut removable: Vec<String> = match line.get("fields") {
+        Some(Value::Object(map)) => map
+            .keys()
+            .filter(|key| allow_reader_fields || !READER_QUERY_FIELDS.contains(&key.as_str()))
+            .cloned()
+            .collect(),
+        _ => return Ok(()),
+    };
+    removable.sort_by_key(|key| std::cmp::Reverse(key.len()));
+
+    for key in removable {
+        if let Some(Value::Object(map)) = line.get_mut("fields") {
+            map.remove(&key);
+        }
+        if fits_with_empty_strings(line, max_bytes)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn fits_with_empty_strings(
+    line: &serde_json::Map<String, Value>,
+    max_bytes: usize,
+) -> Result<bool, std_fmt::Error> {
+    let mut probe = line.clone();
+    if let Some(Value::Object(map)) = probe.get_mut("fields") {
+        for value in map.values_mut() {
+            if matches!(value, Value::String(_)) {
+                *value = Value::String(String::new());
+            }
+        }
+    }
+    let serialized = serde_json::to_string(&probe).map_err(|_| std_fmt::Error)?;
+    Ok(serialized.len() <= max_bytes)
+}
+
+fn truncate_json_string_to_encoded_budget(raw: &str, max_encoded_bytes: usize) -> String {
+    if max_encoded_bytes <= 2 {
+        return String::new();
+    }
+    let content_budget = max_encoded_bytes - 2;
+    let mut used = 0usize;
+    let mut end = 0usize;
+    for (idx, ch) in raw.char_indices() {
+        let encoded = json_encoded_char_len(ch);
+        if used + encoded > content_budget {
+            break;
+        }
+        used += encoded;
+        end = idx + ch.len_utf8();
+    }
+    raw[..end].to_string()
+}
+
+fn json_encoded_str_len(raw: &str) -> usize {
+    2 + raw.chars().map(json_encoded_char_len).sum::<usize>()
+}
+
+fn json_encoded_char_len(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\x08' | '\x0c' | '\n' | '\r' | '\t' => 2,
+        c if (c as u32) < 0x20 => 6,
+        c => c.len_utf8(),
+    }
 }
 
 /// Install the default fmt + env-filter subscriber. Safe to call multiple

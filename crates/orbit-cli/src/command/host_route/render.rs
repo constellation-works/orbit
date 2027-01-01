@@ -94,7 +94,11 @@ pub(super) fn render(render: Render, value: Value, holder: &HostEntry) -> Comman
             warn_task_write(&TaskWriteMetadata::from_tool_answer(&value), &value);
             write_output("Updated", value, holder)
         }
-        Render::ArtifactPut => write_output("Stored an artifact on", value, holder),
+        Render::ArtifactPut => {
+            // The holder's answer already carries the write's advisories.
+            warn_task_write(&TaskWriteMetadata::from_tool_answer(&value), &value);
+            write_output("Stored an artifact on", value, holder)
+        }
         Render::ArtifactGet { out } => artifact_output(value, out, holder),
         Render::ReviewReset => {
             Ok(Payload::detail(with_host(value, holder), REVIEW_RESET_TEXT).into())

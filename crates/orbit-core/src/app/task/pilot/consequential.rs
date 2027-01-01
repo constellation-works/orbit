@@ -273,12 +273,14 @@ fn sentence_has_open_marker(lower: &str) -> bool {
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
+/// Underscores stay inside a word, matching [`contains_term`], so a
+/// snake_case identifier is one modifier.
 fn ownership_choice_identity(lower: &str, name: &str) -> String {
     if name == "the ownership choice" {
         return name.to_string();
     }
     let mut modifiers = Vec::new();
-    for word in lower.split(|c: char| !c.is_alphanumeric() && c != '-') {
+    for word in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
         if matches!(word, "policy" | "policies") {
             break;
         }
@@ -671,13 +673,21 @@ fn push_sentence(current: &mut String, sentences: &mut Vec<String>) {
     current.clear();
 }
 
+/// Whether `term` occurs in `haystack` as whole words. `_` is a word
+/// character, so a snake_case identifier is one word and its parts do not
+/// match alone [F2026-12-666]; punctuation, hyphens, quotes and backticks
+/// still bound a term.
 fn contains_term(haystack: &str, term: &str) -> bool {
     haystack.match_indices(term).any(|(at, matched)| {
-        let before = at == 0 || !haystack.as_bytes()[at - 1].is_ascii_alphanumeric();
+        let before = at == 0 || !is_word_byte(haystack.as_bytes()[at - 1]);
         let end = at + matched.len();
-        let after = end >= haystack.len() || !haystack.as_bytes()[end].is_ascii_alphanumeric();
+        let after = end >= haystack.len() || !is_word_byte(haystack.as_bytes()[end]);
         before && after
     })
+}
+
+fn is_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

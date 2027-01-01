@@ -32,7 +32,6 @@ const LOG_STREAM_RETRY_MIN_MS = 1000;
 const LOG_STREAM_RETRY_MAX_MS = 15000;
 const LOG_STREAM_UNAVAILABLE = "log stream unavailable, retrying";
 let logStreamOffset = 0;
-let logAgentStreamOffset = 0;
 let logStreamCursor = null;
 let logStreamRetryTimer = null;
 let logStreamRetryMs = LOG_STREAM_RETRY_MIN_MS;
@@ -63,10 +62,9 @@ function loadLogPanelPrefs() {
     // `status` is the Drain mode's name before ORB-12898; a stored one opens as Drain.
     const dockMode = ["status", "start"].includes(parsed.dockMode) ? "drain" : parsed.dockMode;
     const known = DOCK_MODES.includes(dockMode);
-    // Agent stdout stays hidden until the operator turns it on; only a stored `true` shows it.
-    return { dockMode: known ? dockMode : "drain", showAgent: parsed.showAgent === true };
+    return { dockMode: known ? dockMode : "drain" };
   } catch (_) {
-    return { dockMode: "drain", showAgent: false };
+    return { dockMode: "drain" };
   }
 }
 
@@ -621,18 +619,21 @@ function wireDockModeToggle() {
   });
 }
 
-// ORB-10972: the bottom status bar carries the newest line on every tab, not
-// just Tasks where the full tail is mounted. The SSE connection is opened
-// once at boot and never torn down on a tab change, so mirroring here is
-// enough to keep the bar live everywhere.
-//
-// Agent stdout relays never reach the bar, whatever the Agent toggle says: the
-// bar holds the newest other line, so a drain's raw agent traffic never shows
-// there and an Orbit event is not hidden behind it.
+const AGENT_OUTPUT_TARGET = "orbit_engine::activity_job::cli_runner::supervisor";
+
+function isLegacyAgentLogEvent(ev) {
+  return !ev || ev.agent_stdout === true || ev.target === AGENT_OUTPUT_TARGET;
+}
+
+// ORB-10972: the bottom status bar carries the newest operational log line on
+// every tab, not just Tasks where the full tail is mounted. The SSE connection
+// is opened once at boot and never torn down on a tab change, so mirroring here
+// is enough to keep the bar live everywhere.
 let statusEvent = null;
 
 function trackLogStatusEvent(ev) {
-  if (ev.agent_stdout !== true) statusEvent = ev;
+  if (isLegacyAgentLogEvent(ev)) return;
+  statusEvent = ev;
 }
 
 function noteLogStatusEvent(ev) {
@@ -748,18 +749,17 @@ function getLogClass(level, code) {
   return "info";
 }
 
-// The task a line is about, when its fields name one (`task_id=<id>` in
-// an agent relay's context); the row links it into the Tasks list.
+// The task a line is about, when its fields name one (`task_id=<id>`); the row
+// links it into the Tasks list.
 const LOG_TASK_ID = /\btask_id=([A-Z][A-Z0-9]*-\d+)\b/;
 
-// A row is the time beside two lines: a badge (AGENT for an agent's stdout,
-// else the event code), the task it names and its source, then the message,
-// cut to one line until the row is expanded or Wrap is on.
+// A row is the time beside two lines: a badge (the event code), the task it
+// names and its source, then the message, cut to one line until the row is
+// expanded or Wrap is on.
 function renderLogEvent(ev, isFresh) {
   const row = el("div", { class: "log-line" + (isFresh ? " fresh" : "") });
   row.dataset.code = ev.code || "";
   row.dataset.level = ev.level || "info";
-  row.dataset.agentStdout = String(ev.agent_stdout === true);
   row.dataset.ts = ev.ts || "";
 
   const { text: timeStr, title: timeTitle } = logTime(ev.ts);
@@ -769,8 +769,7 @@ function renderLogEvent(ev, isFresh) {
   // The filters read the level back out of dataset; the class colours the
   // row's badge and keyline.
   row.classList.add(`lv-${lvClass}`);
-  const agent = ev.agent_stdout === true;
-  const lvSpan = el("span", { class: `lv ${agent ? "agent" : lvClass}`, title: ev.code || "", text: agent ? "AGENT" : ev.code || "" });
+  const lvSpan = el("span", { class: `lv ${lvClass}`, title: ev.code || "", text: ev.code || "" });
   const mSpan = el("span", { class: "m" });
   setLogMessage(mSpan, ev.message_html);
   const taskId = LOG_TASK_ID.exec(mSpan.textContent || "")?.[1];
@@ -816,7 +815,8 @@ function applyLogSnapshot(payload) {
   if (!inner) return false;
   inner.innerHTML = "";
   logRows = [];
-  const events = payload && Array.isArray(payload.events) ? payload.events : [];
+  const events = (payload && Array.isArray(payload.events) ? payload.events : [])
+    .filter((ev) => !isLegacyAgentLogEvent(ev));
   if (
     payload &&
     typeof payload.offset === "number" &&
@@ -824,8 +824,6 @@ function applyLogSnapshot(payload) {
     payload.offset >= 0
   ) {
     logStreamOffset = payload.offset;
-    logAgentStreamOffset = Number.isFinite(payload.agent_offset) && payload.agent_offset >= 0
-      ? payload.agent_offset : 0;
   }
   logStreamCursor = typeof payload?.cursor === "string" ? payload.cursor : null;
   events.slice().reverse().forEach(ev => {
@@ -880,7 +878,6 @@ function restartLogTailForHost() {
   logStreamWanted = false;
   logSnapshotReady = false;
   logStreamOffset = 0;
-  logAgentStreamOffset = 0;
   logStreamCursor = null;
   logBuffered = [];
   logBufferedDropped = 0;
@@ -946,16 +943,6 @@ export function initLogTail() {
   if (btnBuffered) {
     btnBuffered.addEventListener("click", () => {
       if (!logFollowTail) flushBufferedLogs();
-    });
-  }
-
-  const agentBtn = $("log-show-agent");
-  if (agentBtn) {
-    agentBtn.addEventListener("click", () => {
-      logPanelPrefs = { ...logPanelPrefs, showAgent: !logPanelPrefs.showAgent };
-      saveLogPanelPrefs(logPanelPrefs);
-      syncLogFilterPills();
-      applyLogFilters();
     });
   }
 
@@ -1058,10 +1045,6 @@ function syncLogFilterPills() {
     const on = activeLogFilters.has(pill.dataset.filter);
     pill.setAttribute("aria-pressed", String(on));
   }
-  const agentBtn = $("log-show-agent");
-  if (agentBtn) {
-    agentBtn.setAttribute("aria-pressed", String(logPanelPrefs.showAgent));
-  }
 }
 
 function applyLogFilters() {
@@ -1085,7 +1068,6 @@ function applyLogFilters() {
       if (activeLogFilters.has("deny") && lvClass === "deny") show = true;
       if (activeLogFilters.has("warn") && lvClass === "warn") show = true;
     }
-    if (!logPanelPrefs.showAgent && row.dataset.agentStdout === "true") show = false;
     row.style.display = show ? "" : "none";
     if (show) visibleCount++;
   }
@@ -1123,11 +1105,8 @@ function rememberStreamOffset(lastEventId) {
   // Event IDs are opaque generation-bearing cursors. Retain the whole ID
   // across explicit close/open; EventSource handles it on automatic retries.
   logStreamCursor = lastEventId;
-  const [operational, agent] = lastEventId.split(":").map(part => part.split("@")[0]);
-  const parsed = Number(operational);
+  const parsed = Number(lastEventId.split("@")[0]);
   if (Number.isFinite(parsed) && parsed >= 0) logStreamOffset = parsed;
-  const agentParsed = Number(agent);
-  if (Number.isFinite(agentParsed) && agentParsed >= 0) logAgentStreamOffset = agentParsed;
 }
 
 function setLogStreamConnected(connected) {
@@ -1201,7 +1180,7 @@ function connectLogStream() {
     return;
   }
   // compat-until: 2026-11-21 (86ff53dff4a8)
-  const query = new URLSearchParams({ from: String(logStreamOffset), agent_from: String(logAgentStreamOffset) });
+  const query = new URLSearchParams({ from: String(logStreamOffset) });
   if (logStreamCursor !== null) query.set("cursor", logStreamCursor);
   logStream = new EventSource(withHost(`/api/log/stream?${query}`));
   logStream.onopen = () => {
@@ -1216,6 +1195,10 @@ function connectLogStream() {
       ev = JSON.parse(e.data);
     } catch (err) {
       console.error("Failed to parse SSE event", err);
+      rememberStreamOffset(e.lastEventId);
+      return;
+    }
+    if (isLegacyAgentLogEvent(ev)) {
       rememberStreamOffset(e.lastEventId);
       return;
     }

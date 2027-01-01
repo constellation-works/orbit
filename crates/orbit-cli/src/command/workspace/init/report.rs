@@ -1,6 +1,7 @@
 use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::app::workspace;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
@@ -306,16 +307,27 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
     lines.push(format!("  onboarding: {}", report.onboarding));
     if report.role == Some(WorkspaceCheckoutRole::Replica) {
         lines.push(match (&report.owner_host, report.owner_machine_id.as_deref()) {
-            (Some(host), _) => format!(
-                "  next:      a replica executes through pull from its owner, registered here as \
-                 '{host}': run `orbit run auto --pull <selector>`"
-            ),
-            (None, owner) => format!(
-                "  next:      a replica executes through pull, and owner {} has no host entry \
-                 here: register it with `orbit host add <ssh-target>`, then run \
-                 `orbit run auto --pull <selector>`",
-                owner.unwrap_or("(unknown)")
-            ),
+            (Some(host), owner) => {
+                let quoted_host = quote_posix_arg_if_needed(host);
+                let selector = owner
+                    .map(|owner| format!(" (selector `{owner}/{}`)", report.id))
+                    .unwrap_or_default();
+                format!(
+                    "  next:      a replica executes through pull from its owner, registered here as \
+                     '{host}': run `orbit workspace readiness`, then \
+                     `orbit run auto --host {quoted_host} --pull {}`{selector}",
+                    report.id
+                )
+            }
+            (None, owner) => {
+                let owner = owner.unwrap_or("(unknown)");
+                format!(
+                    "  next:      a replica executes through pull, and owner {owner} has no host \
+                     entry here: register it with `orbit host add <ssh-target>`, then run \
+                     `orbit workspace readiness`, then `orbit run auto --pull {owner}/{}`",
+                    report.id
+                )
+            }
         });
     }
     if !report.checkout_files.is_empty() {
@@ -349,7 +361,13 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
             lines.push("  mcp:       skipped (pass --mcp to set up integrations)".to_string());
         }
         McpOutcome::NoneDetected => {
-            lines.push("  mcp:       no providers auto-detected".to_string());
+            lines.push(
+                "  mcp:       no providers auto-detected (no client config files found; \
+                 detection checks client configs, not PATH). Run the client once to create \
+                 its config, or run `orbit mcp init --client <client> --operator` \
+                 (e.g. `orbit mcp init --client claude --operator`)"
+                    .to_string(),
+            );
         }
         McpOutcome::Configured(providers) => lines.push(format!(
             "  mcp:       {} (operator-authorized: orbit.workflow ship, orbit.run observe/resume, orbit.command.exec)",

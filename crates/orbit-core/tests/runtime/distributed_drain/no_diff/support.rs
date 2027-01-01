@@ -398,7 +398,7 @@ impl CleanLeaf {
             follower_os,
         } = hosts;
         let config = format!(
-            "[workflow]\ndistributed_completion = \"{completion}\"\nrequired_validation_commands = [\"{required}\"]\n[review]\nbefore_pr = true\n[operation]\nreview_crew = \"sol\"\n"
+            "[workflow]\ndistributed_completion = \"{completion}\"\nrequired_validation_commands = [\"{required}\"]\n[review]\ntiming = \"before_pr\"\n[workflow.purpose_crews]\nreview = [\"sol\"]\n"
         );
         let config = if required.is_empty() {
             config.replace(
@@ -411,9 +411,9 @@ impl CleanLeaf {
         let gate = gated.map(|_| Gate::new());
         let naming = |named: bool| match (&gate, named) {
             (Some(gate), true) => config.replace(
-                "before_pr = true\n",
+                "timing = \"before_pr\"\n",
                 &format!(
-                    "before_pr = true\nbaseline_commands = [\"{}\"]\n",
+                    "timing = \"before_pr\"\nbaseline_commands = [\"{}\"]\n",
                     gate.command()
                 ),
             ),

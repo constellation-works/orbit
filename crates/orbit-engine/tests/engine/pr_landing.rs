@@ -1138,6 +1138,72 @@ fn failure_comments_keep_diagnostics_in_the_run(sandbox: &Path) {
     assert_failure_comment(&last_comment(&host));
 }
 
+/// An owned rebase abort with no unmerged index entries reports the typed
+/// activity input, including a path that contains `", "`. A failure that is
+/// not a conflict reports none, even when its message names paths.
+fn typed_conflict_paths_survive_an_aborted_rebase_without_unmerged_entries(sandbox: &Path) {
+    let paths = ["docs/a, b.md", "src/lib.rs"];
+    let split_message = format!("conflicting paths: {}", paths.join(", "));
+    let (fx, host) = fx_host(sandbox);
+    let out = handoff_after_cleared_rebase(&fx, &host, Some(&paths), &split_message);
+    fields!(out, "typed"; "decision" => "blocked_conflict_pr", "failed_step_id" => "sync_base");
+    fields!(out, "typed"; "conflicting_paths" => json!(paths));
+
+    let (fx, host) = fx_host(sandbox);
+    let out = handoff_after_cleared_rebase(
+        &fx,
+        &host,
+        None,
+        "pipeline failed; conflicting paths: README.md, src/lib.rs",
+    );
+    fields!(out, "other"; "decision" => "blocked_failure_pr", "failed_step_id" => "sync_base");
+    fields!(out, "other"; "conflicting_paths" => json!([]));
+}
+
+fn handoff_after_cleared_rebase(
+    fx: &Fixture,
+    host: &DeliveryHost,
+    paths: Option<&[&str]>,
+    message: &str,
+) -> Value {
+    let path = "feature.txt";
+    let candidate = fx.commit(path, "candidate\n");
+    fx.commit_on_base(path, "base\n");
+    let base = fx.git(&["rev-parse", BASE]);
+    let rebase = crate::git_test_support::command()
+        .current_dir(&fx.repo)
+        .args(["rebase", BASE])
+        .output()
+        .unwrap();
+    assert!(
+        !rebase.status.success(),
+        "rebase must stop on the conflict: {}",
+        String::from_utf8_lossy(&rebase.stderr)
+    );
+    fx.git(&["add", "--", path]);
+    assert_eq!(
+        fx.git(&["diff", "--name-only", "--diff-filter=U"]),
+        "",
+        "the index must have no unmerged paths before handoff"
+    );
+    let code = if paths.is_some() {
+        "recoverable_vcs_conflict"
+    } else {
+        "pipeline_step_failed"
+    };
+    let mut input = failure_input(fx, "sync_base", code, message);
+    (
+        input["job_input"]["base_branch"],
+        input["job_input"]["base_sync"],
+    ) = (json!(BASE), json!("local"));
+    input["pipeline"]["prepare_branch"] =
+        json!({"head": BRANCH, "head_sha": candidate, "base_sha": base});
+    if let Some(paths) = paths {
+        input["conflicting_paths"] = json!(paths);
+    }
+    handoff_ok(host, &input)
+}
+
 fn conflict_handoff_keeps_structured_conflict_details(fx: &Fixture, host: &DeliveryHost) {
     let path = " 東京.rs ";
     let candidate = fx.commit(path, "candidate\n");
@@ -5555,6 +5621,7 @@ test_groups! {
     ],
     pr_create_retry_contracts => [
         @fx conflict_handoff_keeps_structured_conflict_details,
+        typed_conflict_paths_survive_an_aborted_rebase_without_unmerged_entries,
         failure_comments_keep_diagnostics_in_the_run,
         pr_open_permanent_create_failures_never_retry_or_look_up_again,
         pr_open_recovers_a_transient_create_and_reuses_an_ambiguously_created_pr,

@@ -1,7 +1,8 @@
 use chrono::{Duration, Utc};
-use orbit_automation::condition::{CheckedCondition, ConditionEvaluator, TaskFacts};
+use orbit_automation::condition::{ConditionEvaluator, TaskFacts};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::workflow::automation::{CONDITION_SUBJECTS_PER_PASS, ConditionScope};
+use std::collections::BTreeSet;
 
 use super::WORKSPACE_SUBJECT;
 use super::job::explain_job_auto_task_steps;
@@ -12,7 +13,8 @@ use super::report::{
 use super::subjects::{Report, SubjectState, subject_tree};
 use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
-    Host, condition_consumer, condition_definition_for, condition_status,
+    Host, condition_definition_for, condition_status, optional_condition_consumer,
+    unregistered_condition_consumer,
 };
 use crate::app::automation::resolve_delivery_ownership;
 use crate::runtime::Run;
@@ -63,12 +65,21 @@ fn explain_automation_condition(
             ))
         })?;
     let now = Utc::now();
-    let consumer = condition_consumer(rt.stored(), found.carrier, &found.name)?;
-    let state = rt
-        .stored()
-        .sqlite_store()?
-        .read()
-        .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+    let (consumer, state) =
+        match optional_condition_consumer(rt.stored(), found.carrier, &found.name)? {
+            Some(consumer) => {
+                let state = rt
+                    .stored()
+                    .sqlite_store()?
+                    .read()
+                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+                (consumer, state)
+            }
+            None => (
+                unregistered_condition_consumer(found.carrier, &found.name),
+                None,
+            ),
+        };
     let host = Host {
         runtime: rt,
         checked: &checked,
@@ -118,13 +129,7 @@ fn explain_automation_condition(
         ),
     }
     let subject = explained_subject(
-        rt.stored(),
-        &evaluator,
-        &checked,
-        &gathered,
-        &subjects,
-        &report,
-        subject,
+        &host, &own, &evaluator, &gathered, &subjects, &report, subject,
     )?;
     Ok(ConditionExplain {
         definition: ExplainedDefinition {
@@ -181,14 +186,16 @@ fn condition_ownership(rt: &Stored) -> ExplainOwnership {
 }
 
 fn explained_subject(
-    rt: &Stored,
+    host: &Host<'_>,
+    own: &BTreeSet<String>,
     evaluator: &ConditionEvaluator,
-    checked: &CheckedCondition,
     gathered: &facts::GatheredFacts,
     subjects: &[TaskFacts],
     report: &Report,
     requested: Option<&str>,
 ) -> Result<Option<ExplainSubject>, OrbitError> {
+    let checked = host.checked;
+    let rt = host.runtime.stored();
     let requested = requested.map(str::trim).filter(|key| !key.is_empty());
     if checked.scope != ConditionScope::Task {
         if let Some(key) = requested
@@ -236,10 +243,9 @@ fn explained_subject(
             facts::task_facts(rt, task, &checked.reads)?.0
         }
     };
-    let in_prefilter = gathered
-        .tasks
-        .get(&key)
-        .is_some_and(|task| facts::passes_prefilter(task, &checked.prefilter));
+    let in_prefilter = gathered.tasks.get(&key).is_some_and(|task| {
+        !host.is_own(task, own) && facts::passes_prefilter(task, &checked.prefilter)
+    });
     Ok(Some(subject_tree(
         evaluator,
         checked,

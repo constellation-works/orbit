@@ -27,6 +27,7 @@ struct Host<'a> {
     coverage: CoverageClass,
     classifies_security_risk: bool,
     dry_run: bool,
+    now: DateTime<Utc>,
     source: source::Source<'a>,
 }
 
@@ -52,7 +53,7 @@ impl DeliveryHost for Host<'_> {
         };
         if let Some(when) = guard
             && let Some(held) =
-                evaluate_guard(self.runtime, when, clause, carrier, chrono::Utc::now()).describe()
+                evaluate_guard(self.runtime, when, clause, carrier, self.now).describe()
         {
             return Ok(Some(held));
         }
@@ -331,6 +332,7 @@ fn evaluate(
         coverage: request.trigger.coverage,
         classifies_security_risk: request.trigger.classifies_security_risk(),
         dry_run: request.dry_run,
+        now: request.now,
         source: match cache {
             Some(cache) => source::Source::with_cache(
                 &runtime.base().paths().repo_root,
@@ -388,6 +390,7 @@ pub(super) fn auto_task_action_liveness(
         coverage,
         classifies_security_risk,
         dry_run: true,
+        now,
         source: source::Source::read_only(&runtime.base().paths().repo_root, runtime.base().env()),
     };
 
@@ -401,7 +404,7 @@ pub(super) fn auto_task_action_liveness(
     })
 }
 
-pub(super) fn auto_task_admission_deferral(
+fn auto_task_admission_deferral(
     runtime: &crate::runtime::Host,
     definition: &AutoTaskDefinition,
 ) -> Result<Option<String>, OrbitError> {

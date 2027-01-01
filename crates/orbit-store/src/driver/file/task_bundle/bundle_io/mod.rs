@@ -22,8 +22,9 @@ use jsonl::scan_jsonl_records;
 use read::{read_required_bytes, read_required_text};
 
 pub(crate) use artifacts::{
-    ManifestBlobReadFailure, copy_artifact_blobs, manifest_payload_fault_message,
-    read_verified_manifest_blob, write_inline_artifact_blobs,
+    ManifestBlobReadFailure, acknowledged_loss_error, copy_artifact_blobs,
+    manifest_payload_fault_message, read_verified_manifest_blob, verify_manifest_blob_entry,
+    write_inline_artifact_blobs,
 };
 pub(crate) use commit::{
     BundleWriteLedger, EnvelopeSettlement, PENDING_WRITE_FILE_NAME, PendingWriteGuard,

@@ -346,6 +346,17 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             409,
             "host_name_conflict",
         ),
+        (
+            json!({ "ssh": "beta", "name": " ALPHA " }),
+            409,
+            "host_name_conflict",
+        ),
+        (json!({ "ssh": "beta", "name": "" }), 400, "invalid_input"),
+        (
+            json!({ "ssh": "beta", "name": "   " }),
+            400,
+            "invalid_input",
+        ),
         (json!({ "ssh": "myself" }), 409, "host_is_local"),
         (json!({ "ssh": "nowhere" }), 502, "unreachable_destination"),
     ] {
@@ -363,11 +374,20 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
         );
         assert_eq!(fleet.hosts_bytes(), before, "{body} leaves the file intact");
     }
-    ok(dashboard.send(
+    let (null_status, added_null) = dashboard.send(
         "POST",
         "/api/hosts",
-        Some(json!({ "ssh": "beta", "name": "build-box" })),
+        Some(json!({ "ssh": "beta", "name": null })),
+    );
+    assert_eq!(null_status, 201, "{added_null}");
+    assert_eq!(added_null["entry"]["name"], "beta", "{added_null}");
+    ok(dashboard.send("DELETE", "/api/hosts/beta", None));
+    let added_beta = ok(dashboard.send(
+        "POST",
+        "/api/hosts",
+        Some(json!({ "ssh": "beta", "name": " build-box " })),
     ));
+    assert_eq!(added_beta["entry"]["name"], "build-box", "{added_beta}");
 
     // List and show: the rows `orbit host list|show --json` prints.
     let listed = ok(dashboard.get("/api/hosts"));
@@ -524,6 +544,31 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     applied(row("add", "alpha", None));
     refused_with(row("add", "alpha-again", None), "host_exists");
     refused_with(row("add", "ALPHA", None), "host_name_conflict");
+    for (raw_name, expected_target, expected_error) in [
+        ("", "beta", "machine_name must not be empty"),
+        ("   ", "beta", "machine_name must not be empty"),
+        (" ALPHA ", "ALPHA", "host_name_conflict"),
+    ] {
+        let matching: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                let arguments: Value =
+                    serde_json::from_str(row["arguments_json"].as_str().unwrap_or("null"))
+                        .unwrap_or_default();
+                arguments["operation"] == "add"
+                    && arguments["ssh"] == "beta"
+                    && arguments["name"] == raw_name
+            })
+            .collect();
+        assert_eq!(
+            matching.len(),
+            1,
+            "expected one add audit row for name {raw_name:?}, got {matching:?}"
+        );
+        let audit_row = matching[0];
+        assert_eq!(audit_row["target_id"], expected_target, "{audit_row}");
+        refused_with(audit_row, expected_error);
+    }
     refused_with(row("add", "myself", None), "host_is_local");
     refused_with(row("add", "nowhere", None), "unreachable");
     applied(row("add", "build-box", None));

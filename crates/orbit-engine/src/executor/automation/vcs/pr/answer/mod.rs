@@ -11,11 +11,11 @@ mod read;
 
 pub(in crate::executor::automation::vcs::pr) use model::classify_check_fields;
 pub use model::{
-    CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
+    CheckState, PullRequestStatus, ReviewedMergeOutcome, ReviewedMergeRefusal,
+    classify_owed_rollup_context, classify_rollup_context,
 };
 pub(in crate::executor::automation::vcs) use model::{
-    MergeCapabilities, PullRequestSummary, RequiredChecks, RequiredChecksQuota,
-    ReviewedMergeOutcome, SeparatePass,
+    MergeCapabilities, PullRequestSummary, RequiredChecks, RequiredChecksQuota, SeparatePass,
 };
 pub(crate) use model::{ReviewDecision, StatusCheck};
 pub(in crate::executor::automation::vcs::pr) use read::poll_token;

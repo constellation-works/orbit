@@ -1370,3 +1370,581 @@ fn exact_older_stock_missing_shipped_rule_keeps_dotenv_upgrade_path() {
         "upgrade must record orbit.stock-dotenv-sidecars: \"1\""
     );
 }
+
+#[test]
+fn force_swap_rolls_back_on_error_and_persists_backup_on_rollback_failure() {
+    use orbit_core::bootstrap::init::{SwapFaults, swap_paths_with_rollback_for_test};
+    use std::cell::Cell;
+    use std::io;
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+
+    // Case 1: backup-dir mkdir fails on item #2 after item #1 was swapped -> item #1 restored.
+    {
+        let root = temp.path().join("case1/root");
+        let stage = temp.path().join("case1/stage");
+        fs::create_dir_all(root.join("resources")).expect("root resources");
+        fs::create_dir_all(stage.join("resources")).expect("stage resources");
+        fs::write(root.join("a.txt"), b"orig-a").expect("orig a");
+        fs::write(stage.join("a.txt"), b"new-a").expect("new a");
+        fs::write(root.join("resources/b.txt"), b"orig-b").expect("orig b");
+        fs::write(stage.join("resources/b.txt"), b"new-b").expect("new b");
+        let backup = tempfile::Builder::new()
+            .prefix(".bk-")
+            .tempdir_in(&root)
+            .expect("backup");
+        let calls = Cell::new(0usize);
+        let err = swap_paths_with_rollback_for_test(
+            &root,
+            &stage,
+            backup,
+            &["a.txt", "resources/b.txt"],
+            SwapFaults {
+                rename: Box::new(|src, dst| fs::rename(src, dst)),
+                mkdir: Box::new(move |dir| {
+                    let n = calls.get();
+                    calls.set(n + 1);
+                    if n == 1 {
+                        Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "simulated mkdir failure",
+                        ))
+                    } else {
+                        fs::create_dir_all(dir)
+                    }
+                }),
+            },
+        )
+        .expect_err("second backup mkdir must fail");
+        assert!(
+            err.to_string().contains("previous state restored"),
+            "clean rollback should report restoration: {err}"
+        );
+        assert_eq!(fs::read(root.join("a.txt")).expect("a restored"), b"orig-a");
+        assert_eq!(
+            fs::read(root.join("resources/b.txt")).expect("b untouched"),
+            b"orig-b"
+        );
+    }
+
+    // Case 2: install of item #2 fails AND rollback rename of item #1 fails ->
+    // backup directory is preserved on disk and named in the error message.
+    {
+        let root = temp.path().join("case2/root");
+        let stage = temp.path().join("case2/stage");
+        fs::create_dir_all(&root).expect("root");
+        fs::create_dir_all(&stage).expect("stage");
+        fs::write(root.join("a.txt"), b"orig-a").expect("orig a");
+        fs::write(stage.join("a.txt"), b"new-a").expect("new a");
+        fs::write(root.join("b.txt"), b"orig-b").expect("orig b");
+        fs::write(stage.join("b.txt"), b"new-b").expect("new b");
+        let backup = tempfile::Builder::new()
+            .prefix(".bk-")
+            .tempdir_in(&root)
+            .expect("backup");
+        let backup_path = backup.path().to_path_buf();
+        let err = swap_paths_with_rollback_for_test(
+            &root,
+            &stage,
+            backup,
+            &["a.txt", "b.txt"],
+            SwapFaults {
+                rename: Box::new(|src, dst| {
+                    // Fail installing staged b.txt into live root.
+                    if src.ends_with("b.txt") && dst.ends_with("b.txt") && !src.starts_with(dst) {
+                        let s = src.to_string_lossy();
+                        if s.contains("stage") {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "simulated install failure",
+                            ));
+                        }
+                        if s.contains(".bk-") {
+                            return Err(io::Error::new(
+                                io::ErrorKind::PermissionDenied,
+                                "simulated rollback failure",
+                            ));
+                        }
+                    }
+                    // Fail restoring a.txt from backup.
+                    if src.to_string_lossy().contains(".bk-") && dst.ends_with("a.txt") {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "simulated a.txt restore failure",
+                        ));
+                    }
+                    fs::rename(src, dst)
+                }),
+                mkdir: Box::new(|dir| fs::create_dir_all(dir)),
+            },
+        )
+        .expect_err("install + rollback failure must error");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains("previous state restored"),
+            "failed rollback must never claim restoration: {msg}"
+        );
+        assert!(
+            msg.contains(&backup_path.display().to_string()),
+            "error must name preserved backup path: {msg}"
+        );
+        assert!(
+            backup_path.is_dir(),
+            "backup dir must remain on disk when rollback fails: {}",
+            backup_path.display()
+        );
+        assert_eq!(
+            fs::read(backup_path.join("a.txt")).expect("preserved orig-a"),
+            b"orig-a"
+        );
+        assert_eq!(
+            fs::read(backup_path.join("b.txt")).expect("preserved orig-b"),
+            b"orig-b"
+        );
+    }
+}
+
+#[test]
+fn init_global_tx_rollback_restores_state_for_force_and_wipe_all() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_global_tx_rollback_restores_state_for_force_and_wipe_all",
+    ) {
+        return;
+    }
+
+    use orbit_core::bootstrap::init::init_global_tx;
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let global_root = temp.path().join("global/.orbit");
+        init_workspace_at_root(
+            &env,
+            &global_root,
+            InitOptions {
+                global_only: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .expect("seed initial global root");
+
+        let bin_file = global_root.join("bin/sentinel");
+        let tasks_file = global_root.join("tasks/sentinel.db");
+        let hosts_file = global_root.join("hosts.toml");
+        let workspaces_file = global_root.join("workspaces.json");
+        let gen_lock = global_root.join(".generation.lock");
+        let policy_file = global_root.join("resources/policies/default.yaml");
+        let config_file = global_root.join("config.toml");
+        for (path, bytes) in [
+            (&bin_file, b"binary".as_slice()),
+            (&tasks_file, b"tasks".as_slice()),
+            (&hosts_file, b"hosts".as_slice()),
+            (&workspaces_file, b"workspaces".as_slice()),
+            (&gen_lock, b"gen-lock".as_slice()),
+        ] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+            fs::write(path, bytes).expect("write sentinel");
+        }
+        let mut policy = fs::read_to_string(&policy_file).expect("read policy");
+        policy.push_str("\n# custom-rollback-marker\n");
+        fs::write(&policy_file, &policy).expect("write customized policy");
+        let config_before = fs::read(&config_file).expect("read original config");
+        #[cfg(unix)]
+        let gen_ino_before = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&gen_lock).expect("gen lock meta").ino()
+        };
+
+        let (_, reset_tx) = init_global_tx(
+            &env,
+            Some(&global_root),
+            InitOptions {
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{label} init_global_tx failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{label} must return a live GlobalResetTx"));
+
+        // While the transaction is open, the swap has already landed.
+        let swapped_policy = fs::read_to_string(&policy_file).expect("read swapped policy");
+        assert!(
+            !swapped_policy.contains("# custom-rollback-marker"),
+            "{label}: swap should have replaced customized policy"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock).expect("gen lock meta mid-tx").ino(),
+                gen_ino_before,
+                "{label}: .generation.lock inode must survive swap in place"
+            );
+        }
+
+        let err = tx.rollback("simulated post-init failure".to_string());
+        assert!(
+            err.to_string().contains("previous state restored"),
+            "{label}: clean rollback should report restoration: {err}"
+        );
+        assert_eq!(fs::read(&bin_file).expect("bin restored"), b"binary");
+        assert_eq!(fs::read(&tasks_file).expect("tasks restored"), b"tasks");
+        assert_eq!(fs::read(&hosts_file).expect("hosts restored"), b"hosts");
+        assert_eq!(
+            fs::read(&workspaces_file).expect("workspaces restored"),
+            b"workspaces"
+        );
+        assert_eq!(
+            fs::read(&config_file).expect("config restored"),
+            config_before
+        );
+        assert_eq!(
+            fs::read_to_string(&policy_file).expect("policy restored"),
+            policy
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock)
+                    .expect("gen lock meta after rollback")
+                    .ino(),
+                gen_ino_before,
+                "{label}: .generation.lock inode must survive rollback in place"
+            );
+        }
+    }
+}
+
+#[test]
+fn absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap",
+    ) {
+        return;
+    }
+
+    use orbit_common::fs::generation::acquire_exclusive_maintenance;
+    use orbit_core::bootstrap::init::{ensure_exclusive_maintenance_root, init_global_tx_locked};
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let absent_root = temp.path().join("fresh/.orbit");
+        assert!(!absent_root.exists(), "{label}: root starts absent");
+
+        let (guard, normalized) =
+            ensure_exclusive_maintenance_root(&absent_root).expect("create and lock absent root");
+        assert_eq!(normalized, absent_root);
+        let gen_lock = absent_root.join(".generation.lock");
+        assert!(gen_lock.is_file(), "{label}: lock created with root");
+        #[cfg(unix)]
+        let lock_ino_initial = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&gen_lock).expect("lock meta").ino()
+        };
+
+        // A competing join / maintenance caller must refuse immediately while
+        // the absent-root guard is held.
+        let competing = acquire_exclusive_maintenance(&absent_root);
+        assert!(
+            competing.is_err(),
+            "{label}: competing maintenance lock must refuse while guard is held"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let lock_file = fs::OpenOptions::new()
+                .read(true)
+                .open(&gen_lock)
+                .expect("open generation lock");
+            // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+            let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+            assert_ne!(
+                rc, 0,
+                "{label}: competing shared join must block while absent-root guard is held"
+            );
+        }
+
+        let (_, reset_tx) = init_global_tx_locked(
+            &env,
+            Some(&normalized),
+            InitOptions {
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+            guard,
+        )
+        .unwrap_or_else(|error| panic!("{label} init_global_tx_locked failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{label} must return GlobalResetTx"));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock).expect("lock meta after swap").ino(),
+                lock_ino_initial,
+                "{label}: .generation.lock inode must stay identical across swap"
+            );
+        }
+        // Still exclusively locked while `tx` is live, even though `guard` was
+        // moved into `tx`.
+        assert!(
+            acquire_exclusive_maintenance(&absent_root).is_err(),
+            "{label}: lock remains held while GlobalResetTx is live"
+        );
+        assert!(tx.commit().is_empty(), "{label}: commit warnings");
+        assert!(
+            acquire_exclusive_maintenance(&absent_root).is_ok(),
+            "{label}: lock releases cleanly when GlobalResetTx commits"
+        );
+    }
+}
+
+#[test]
+fn prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch",
+    ) {
+        return;
+    }
+
+    use orbit_core::bootstrap::init::prepare_destructive_init_root;
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    // Foreign product marker must fail BEFORE any lock files are created.
+    let foreign = temp.path().join("foreign");
+    fs::create_dir_all(&foreign).expect("foreign dir");
+    fs::write(foreign.join(".orbit-product"), "other-product:v1\n").expect("foreign marker");
+    let err = prepare_destructive_init_root(&foreign).expect_err("foreign product must refuse");
+    assert!(
+        err.to_string().contains("product"),
+        "expected product ownership error: {err}"
+    );
+    assert!(
+        !foreign.join(".generation.lock").exists(),
+        "product mismatch must fail before creating lock files"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        let alias = temp.path().join("alias");
+        symlink(&outside, &alias).expect("symlink alias -> outside");
+        for suffix in ["", "/", "/."] {
+            let candidate = PathBuf::from(format!("{}{suffix}", alias.display()));
+            let err =
+                prepare_destructive_init_root(&candidate).expect_err("symlink alias must refuse");
+            assert!(
+                err.to_string().contains("symlink"),
+                "expected symlink error for {candidate:?}: {err}"
+            );
+        }
+        assert!(
+            !outside.join(".generation.lock").exists(),
+            "symlink refusal must not create locks in target"
+        );
+    }
+}
+
+#[test]
+fn init_global_tx_holds_lock_until_finish_and_rejects_wrong_root_guard() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_global_tx_holds_lock_until_finish_and_rejects_wrong_root_guard",
+    ) {
+        return;
+    }
+
+    use orbit_common::fs::generation::acquire_exclusive_maintenance;
+    use orbit_core::bootstrap::init::{
+        ensure_exclusive_maintenance_root, init_global_tx, init_global_tx_locked,
+    };
+
+    let env = orbit_common::Env::capture();
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+
+    // (a) Guard bound to root A must be refused when passed for root B.
+    let root_a = temp.path().join("root-a/.orbit");
+    let root_b = temp.path().join("root-b/.orbit");
+    fs::create_dir_all(&root_b).expect("root B dir");
+    let (guard_a, _) = ensure_exclusive_maintenance_root(&root_a).expect("lock root A");
+    let err = init_global_tx_locked(
+        &env,
+        Some(&root_b),
+        InitOptions {
+            wipe_all: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+        guard_a,
+    )
+    .err()
+    .expect("wrong-root guard must be rejected");
+    assert!(
+        err.to_string().contains("maintenance guard is bound to"),
+        "expected root-binding error: {err}"
+    );
+    assert!(
+        !root_b.join("config.toml").exists() && !root_b.join("resources").exists(),
+        "rejected wrong-root call must not modify target root"
+    );
+
+    // (b) Returned `GlobalResetTx` from `init_global_tx` keeps exclusive lock
+    // held against a competing shared join (`flock(LOCK_SH|LOCK_NB)`) until
+    // commit, rollback, or Drop finishes.
+    #[cfg(unix)]
+    fn assert_shared_join_blocked(root: &Path, expected_blocked: bool, label: &str) {
+        use std::os::unix::io::AsRawFd;
+        let lock_file = fs::OpenOptions::new()
+            .read(true)
+            .open(root.join(".generation.lock"))
+            .expect("open generation lock");
+        // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+        let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+        if expected_blocked {
+            assert_ne!(
+                rc, 0,
+                "{label}: competing shared join must be blocked while GlobalResetTx is live"
+            );
+        } else {
+            assert_eq!(
+                rc, 0,
+                "{label}: competing shared join must succeed after GlobalResetTx finishes"
+            );
+        }
+    }
+
+    for (mode, action) in [("commit", 0u8), ("rollback", 1u8), ("drop", 2u8)] {
+        let root = temp.path().join(format!("tx-{mode}/.orbit"));
+        let (_, reset_tx) = init_global_tx(
+            &env,
+            Some(&root),
+            InitOptions {
+                wipe_all: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{mode} init_global_tx failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{mode} must return live GlobalResetTx"));
+
+        assert!(
+            acquire_exclusive_maintenance(&root).is_err(),
+            "{mode}: lock must stay held while GlobalResetTx is live"
+        );
+        #[cfg(unix)]
+        assert_shared_join_blocked(&root, true, mode);
+
+        match action {
+            0 => {
+                assert!(tx.commit().is_empty(), "{mode}: commit warnings");
+            }
+            1 => {
+                let err = tx.rollback("simulated failure".to_string());
+                assert!(
+                    err.to_string().contains("previous state restored"),
+                    "{mode}: clean rollback expected: {err}"
+                );
+            }
+            _ => drop(tx),
+        }
+
+        #[cfg(unix)]
+        assert_shared_join_blocked(&root, false, mode);
+        assert!(
+            acquire_exclusive_maintenance(&root).is_ok(),
+            "{mode}: lock must release cleanly after GlobalResetTx finishes"
+        );
+    }
+}
+
+#[test]
+fn init_workspace_at_root_global_force_and_wipe_on_absent_root_use_maintenance_lock() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_workspace_at_root_global_force_and_wipe_on_absent_root_use_maintenance_lock",
+    ) {
+        return;
+    }
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let absent_root = temp.path().join("fresh/.orbit");
+        assert!(!absent_root.exists(), "{label}: root starts absent");
+
+        init_workspace_at_root(
+            &env,
+            &absent_root,
+            InitOptions {
+                global_only: true,
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{label} init_workspace_at_root failed: {error}"));
+
+        assert!(
+            absent_root.join(".generation.lock").is_file(),
+            "{label}: absent-root global init_workspace_at_root must acquire .generation.lock"
+        );
+        assert!(
+            absent_root.join(".generation-admission.lock").is_file(),
+            "{label}: absent-root global init_workspace_at_root must acquire admission lock"
+        );
+        assert!(absent_root.join("config.toml").is_file());
+        assert!(absent_root.join("resources/executors").is_dir());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        let alias = temp.path().join("alias");
+        symlink(&outside, &alias).expect("symlink alias -> outside");
+        let err = init_workspace_at_root(
+            &env,
+            &PathBuf::from(format!("{}/", alias.display())),
+            InitOptions {
+                global_only: true,
+                force: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .expect_err("symlinked global_only force root must refuse");
+        assert!(
+            err.to_string().contains("symlink"),
+            "expected symlink error: {err}"
+        );
+        assert!(
+            !outside.join(".generation.lock").exists(),
+            "symlink refusal must not create locks in target"
+        );
+    }
+}

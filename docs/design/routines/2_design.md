@@ -332,10 +332,13 @@ policy:
 `owner_machine` is required and only that machine admits new work. State routines
 require `overlap: forbid` and the job fixed by their kind:
 `preparation_eligible` targets `job:task_pilot_pipeline`.
-`finding_unverified` ([ORB-15662] added it; [finding verification](../_archived/finding-verification/2_design.md#7-state-trigger))
-and `pilot_warnings_held` ([pilot warning holds](../automation-triggers/2_design.md#61-pilot-warning-holds-pilot_warnings_held))
-are retired [ORB-22844]: they still parse, observe nothing, and a routine on either loads as
-retired.
+`pilot_warnings_held` ([pilot warning holds](../automation-triggers/2_design.md#61-pilot-warning-holds-pilot_warnings_held))
+is retired [ORB-22844] at trigger load. `finding_unverified` ([ORB-15662] added it; [finding
+verification](../_archived/finding-verification/2_design.md#7-state-trigger)) still parses and
+observes no members, but the loader does not retire it by trigger kind. Its removed stock target
+`finding_verification_pipeline` is retired only when no valid job of that name resolves in the
+workspace catalog; a workspace definition can make the routine load active, though it still has
+no members.
 `resident_due` targets `job:resident_cycle_pipeline`, takes `batch_size: 1` only and uses the
 [resident cycle rule](../resident-orchestrator/2_design.md#51-slice-3-as-implemented).
 `act_requested` ([ORB-34938]) targets `job:act_council_pipeline`, takes `batch_size: 1` only
@@ -343,16 +346,20 @@ and yields one member per open act request a council may approve
 ([operator acts](../operator-act/2_design.md#63-the-council)).
 `block_escalated` is retired: [ORB-17744] moved blocked-task triage from an
 auto-task to a state routine, and [ORB-20629] retired that routine because final
-recovery now decides blocked tasks. The loader skips a routine on that trigger
-as inert and the seeding catalog lists `blocked_task_triage` as retired.
+recovery now decides blocked tasks. The loader retires a routine using this
+trigger before target catalog lookup, so a workspace job override cannot make
+it active. The seeding catalog lists `blocked_task_triage` as retired.
 State-trigger kinds own separate consumers and member sets, so enabling several
 is supported. [ORB-17918] narrowed the duplicate-ownership guard: enabled
 state routines with the same source and target conflict only when their kinds
 match, while a state routine still conflicts with a non-state routine on that
 target. Status reports `duplicate_routine_ownership` for a skipped definition.
-`execution_failed` still parses for compatibility, but its retired target is
-skipped and dispatches nothing. These are domain eligibility checks, not arbitrary
-status-change subscriptions.
+`execution_failed` still parses and observes qualifying blocked incidents. Its
+former stock target, `task_triage_pipeline`, is a retired job: without a valid
+job of that name in the workspace catalog, the routine is retired by the
+missing-stock-job rule. A workspace job with that name makes the target resolve,
+so the routine loads and can dispatch it. These are domain eligibility checks,
+not arbitrary status-change subscriptions.
 
 State timing requires positive `debounce_minutes <= max_wait_minutes`,
 `max_items` in 1–50, `retries` in 0–5 and `deadline_minutes` in 1–1440.

@@ -921,7 +921,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
         format!(
-            "{CONFIG}\n[review]\nbefore_landing = true\n\n[workflow.purpose_crews]\nreview = [\"sol\"]\n"
+            "{CONFIG}\n[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"sol\"]\n"
         ),
     )
     .unwrap();

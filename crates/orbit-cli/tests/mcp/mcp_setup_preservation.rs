@@ -37,19 +37,30 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) {
+        self.run_output(args);
+    }
+
+    fn run_output(&self, args: &[&str]) -> std::process::Output {
         let mut command = cargo_bin_cmd!("orbit");
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
         });
-        command
+        let output = command
             .current_dir(&self.repo)
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join("xdg"))
             .env_remove("RUST_LOG")
             .args(args)
-            .assert()
-            .success();
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "orbit {args:?} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
     }
 
     fn records(&self) -> Vec<Value> {
@@ -319,4 +330,52 @@ fn migration_retains_operator_launch_from_claude_and_shared_grok_legacy_configs(
         assert_eq!(config["mcpServers"]["orbit"]["args"], json!(args));
         assert!(!legacy.exists());
     }
+}
+
+#[test]
+fn workspace_init_mcp_explains_empty_detection_and_ignores_bare_claude_dir() {
+    if crate::isolated_test::run_in_child(
+        "mcp_setup_preservation::workspace_init_mcp_explains_empty_detection_and_ignores_bare_claude_dir",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    // Bare ~/.claude (as `orbit init` may create for skill links) must not
+    // count as an installed Claude Code config.
+    fs::create_dir_all(fixture.home.join(".claude").join("skills")).unwrap();
+    fixture.run(&[
+        "init",
+        "--non-interactive",
+        "--skip-host-prerequisites",
+        "--machine-name",
+        "empty-mcp",
+        "--task-prefix",
+        "EMP",
+    ]);
+    let output = fixture.run_output(&["workspace", "init", "--name", "empty-mcp", "--mcp"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mcp_line = stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("mcp:"))
+        .unwrap_or_else(|| panic!("missing mcp line in workspace init output:\n{stdout}"));
+    assert!(
+        mcp_line.contains("no providers auto-detected"),
+        "expected empty-detection status in: {mcp_line}"
+    );
+    assert!(
+        mcp_line.contains("client config") && mcp_line.contains("PATH"),
+        "expected explanation of config-file detection vs PATH in: {mcp_line}"
+    );
+    assert!(
+        mcp_line.contains("Run the client once"),
+        "expected guidance to run the client once in: {mcp_line}"
+    );
+    assert!(
+        mcp_line.contains("orbit mcp init --client claude --operator"),
+        "expected explicit example command in: {mcp_line}"
+    );
+    assert!(
+        !fixture.repo.join(".mcp.json").exists(),
+        "bare ~/.claude directory must not trigger Claude MCP config creation"
+    );
 }

@@ -334,11 +334,16 @@ fn process_error_row(event: &Value, home: Option<&str>) -> Value {
             })
         });
 
+    let line_truncated = event
+        .get("truncated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
     json!({
         "ts": ts,
         "source": "process",
         "message": message.text,
-        "truncated": message.truncated,
+        "truncated": message.truncated || line_truncated,
         "event_id": optional_log_field(fields, &["event_id"]),
         "job_run": job_run,
         "step": optional_log_field(fields, &["step_id", "step", "activity_id"]),

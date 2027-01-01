@@ -4,7 +4,7 @@ Review waits: `review_waiting`, `review_delivery_stalled` and `merge_settlement_
 
 ## Review waits
 
-`review_waiting` also lists a `review` task, checked in order: a newest delivery run ended `held` on a `delivery_*` refusal, else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields an item even without a settled review certificate.
+`review_waiting` also lists a `review` task, checked in order: a newest delivery run ended `held` on a `delivery_*` refusal, unless history after that run finished records that its candidate was discarded, that the task was requeued, or that a claim was handed off (that local refusal is then ignored), else a current `completion.hold` rule, else a current unmet-criteria hold. Each yields an item even without a settled review certificate.
 
 A live newest delivery run (`pending`/`running`/`retrying`) suppresses `delivery_hold`/`completion_hold` checks (`current_review_hold` returns no hold) but not a separately checked unmet-criteria hold. A `review` task with no hold and no settled certificate awaiting approval/reset yields no `review_waiting` item.
 
@@ -22,7 +22,9 @@ For `delivery_task_held`, check `reason`; release only when due. Unclaimed tasks
 
 If the read failed, restore access. With no hold, inspect the run; an authorized single-task PR or handoff retries on the next eligible pass (fresh checks, reservation guard). Never resume the held run.
 
-A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, delivery holds precede completion holds, which precede unmet-criteria holds.
+A completion hold names `detail.rule`, `detail.field`, `detail.pattern`, and `detail.matched`; `next` merges the PR and approves the task when no claim is open. On one task, a delivery hold that still stands precedes a completion hold, which precedes an unmet-criteria hold.
+
+A local `delivery_*` refusal does not stand when history after that run finished records a candidate discard (`candidate_discarded`), a requeue (`operator_requeued`) or a claim hand-off (`claim_handed_off`). A run held after those events still reports its own delivery hold. A live newest delivery run still yields no hold, and an unreadable delivery run is still an error.
 
 For a `completion_hold` on a pull request with an open `handed_off` claim, `next` asks the operator to review and merge it on GitHub and `also` shows the task. A non-PR/local candidate names `recover_claim` after landing.
 

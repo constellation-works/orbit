@@ -8,7 +8,7 @@ use super::support::{BEFORE_PR, gated_fixture};
 /// start reviewing that run either.
 #[test]
 fn before_pr_is_captured_at_submission_and_an_in_flight_run_keeps_it() {
-    let before_pr_off = BEFORE_PR.replace("before_pr = true", "before_pr = false");
+    let before_pr_off = BEFORE_PR.replace("timing = \"before_pr\"", "timing = \"off\"");
     let mut gated = gated_fixture(BEFORE_PR);
 
     gated.reconfigure(&before_pr_off);

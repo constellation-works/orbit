@@ -34,7 +34,6 @@ pub(super) struct Cluster {
     last_ts: DateTime<Utc>,
     run_ids: Vec<String>,
     task_ids: Vec<String>,
-    sample_events: Vec<IncidentEventRef>,
     events: Vec<IncidentEventRef>,
     has_tool_identity: bool,
 }
@@ -52,16 +51,12 @@ impl Cluster {
         }
         push_unique(&mut self.run_ids, event.job_run_id.as_deref());
         push_unique(&mut self.task_ids, event.task_id.as_deref());
-        let reference = event_ref(event);
-        self.events.push(reference.clone());
-        if self.sample_events.len() < MAX_SAMPLE_EVENTS {
-            self.sample_events.push(reference);
-        }
+        self.events.push(event_ref(event));
         self.has_tool_identity |= has_tool_identity(event);
     }
 
     fn into_link(mut self) -> PropagationLink {
-        sort_samples(&mut self.sample_events);
+        sort_samples(&mut self.events);
         PropagationLink {
             signature: self.signature,
             surface: self.surface,
@@ -70,7 +65,7 @@ impl Cluster {
             first_ts: self.first_ts,
             last_ts: self.last_ts,
             message: self.message,
-            sample_events: self.sample_events,
+            sample_events: newest_samples(&self.events),
         }
     }
 }
@@ -173,6 +168,17 @@ fn sort_samples(samples: &mut [IncidentEventRef]) {
     samples.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.id.cmp(&a.id)));
 }
 
+/// The newest `MAX_SAMPLE_EVENTS` rows of an already newest-first slice.
+fn newest_samples(events: &[IncidentEventRef]) -> Vec<IncidentEventRef> {
+    events.iter().take(MAX_SAMPLE_EVENTS).cloned().collect()
+}
+
+/// Lexicographic order, so a cluster that spans several ids does not keep
+/// the order the input slice happened to arrive in.
+fn sort_ids(ids: &mut [String]) {
+    ids.sort();
+}
+
 /// Groups failed audit rows into incidents. Pure and order-independent: the
 /// same rows in any input order produce the same incidents.
 pub fn group_failure_incidents(failures: &[AuditEvent]) -> Vec<FailureIncident> {
@@ -212,7 +218,6 @@ fn group_run_cascades(failures: &[AuditEvent]) -> Vec<FailureIncident> {
                     last_ts: event.timestamp,
                     run_ids: Vec::new(),
                     task_ids: Vec::new(),
-                    sample_events: Vec::new(),
                     events: Vec::new(),
                     has_tool_identity: false,
                 };
@@ -275,8 +280,8 @@ fn partition_by_class(clusters: Vec<Cluster>) -> BTreeMap<FailureClass, Vec<Clus
 
 fn incident_from(run_scope: &str, root: Cluster, chain: Vec<Cluster>) -> FailureIncident {
     let mut root = root;
-    sort_samples(&mut root.sample_events);
     sort_samples(&mut root.events);
+    let sample_events = newest_samples(&root.events);
     let mut event_count = root.event_count;
     let mut last_ts = root.last_ts;
     let mut run_ids = root.run_ids.clone();
@@ -302,6 +307,8 @@ fn incident_from(run_scope: &str, root: Cluster, chain: Vec<Cluster>) -> Failure
             .cmp(&b.first_ts)
             .then_with(|| a.signature.cmp(&b.signature))
     });
+    sort_ids(&mut run_ids);
+    sort_ids(&mut task_ids);
     sort_samples(&mut events);
     let cause = cause_for(&CauseInput {
         class: root.class,
@@ -325,7 +332,7 @@ fn incident_from(run_scope: &str, root: Cluster, chain: Vec<Cluster>) -> Failure
         last_ts,
         run_ids,
         task_ids,
-        sample_events: root.sample_events,
+        sample_events,
         events,
         has_tool_identity,
         propagation,
@@ -474,6 +481,8 @@ fn merge_incident_into(root: &mut FailureIncident, child: FailureIncident) {
     for task_id in &child.task_ids {
         push_unique(&mut root.task_ids, Some(task_id));
     }
+    sort_ids(&mut root.run_ids);
+    sort_ids(&mut root.task_ids);
     root.events.extend(child.events);
     let child_root_last = child
         .sample_events

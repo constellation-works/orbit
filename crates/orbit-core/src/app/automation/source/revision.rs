@@ -347,11 +347,11 @@ impl<'a> Source<'a> {
         &self,
         pinned: &str,
     ) -> Result<PinnedReleaseSurvey, AutomationError> {
-        self.revision(pinned)?;
+        let pinned_commit = self.revision(pinned)?.commit;
         let tags = self.git(&[
             "tag",
             "--merged",
-            pinned,
+            &pinned_commit,
             "--list",
             "v*",
             "--sort=-version:refname",
@@ -364,15 +364,17 @@ impl<'a> Source<'a> {
             });
         };
         let latest_tag = latest_tag.to_string();
-        let latest_tag_revision = Some(self.revision(&latest_tag)?.commit);
-        let range = format!("{latest_tag}..{pinned}");
+        let latest_tag_commit = self.revision(&latest_tag)?.commit;
+        let range = format!("{latest_tag_commit}..{pinned_commit}");
         let log = self.git(&[
             "log",
             "--no-merges",
             "--reverse",
             "--pretty=%H%x09%s",
+            "--end-of-options",
             &range,
         ])?;
+        let latest_tag_revision = Some(latest_tag_commit);
         let commits = log
             .lines()
             .filter(|line| !line.is_empty())

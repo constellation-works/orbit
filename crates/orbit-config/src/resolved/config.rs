@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::compatibility::{
-    CompatibilityKeys, deprecated_keys_present, legacy_pilot_corpus_mapping,
-    reject_retired_backend_overrides, removed_keys_present,
+    CompatibilityKeys, deprecated_keys_present, reject_retired_strict_or_review_gate_keys,
+    removed_keys_present,
 };
 use super::crew::{
     IgnoredCrewProperty, InvalidCrewModel, crews_from_raw, crews_from_raw_filtered,
@@ -139,8 +139,6 @@ pub struct ResolvedConfig {
     pub plugin_enablement: BTreeMap<String, bool>,
     /// Trusted repository files mapped by `[workflow.tag_instructions.<tag>]`.
     pub tag_instructions: crate::TagInstructionSettings,
-    /// Compatibility lookup for workspace-local corpus audits.
-    pub legacy_pilot_corpus_mapping: BTreeMap<String, String>,
     /// `[workflow.pilot_notes.<label>]`: repository instruction files mapped
     /// for the `task_pilot` prompt.
     pub pilot_notes: crate::PilotNoteSettings,
@@ -186,7 +184,6 @@ impl ResolvedConfig {
             plugins: BTreeMap::new(),
             plugin_enablement: BTreeMap::new(),
             tag_instructions: crate::TagInstructionSettings::default(),
-            legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
         }
@@ -209,9 +206,9 @@ impl ResolvedConfig {
         persistence: PersistenceConfig,
         operation_layer_source: OperationLayerSource,
     ) -> Result<Self, OrbitError> {
-        let mut document = toml::from_str::<toml::Value>(raw)
+        let document = toml::from_str::<toml::Value>(raw)
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
-        crate::alias::translate_deprecated_keys(&mut document, None, config_path)?;
+        reject_retired_strict_or_review_gate_keys(&document, config_path)?;
         let resolved = Self::from_document_with_warnings(
             env,
             document,
@@ -314,10 +311,6 @@ impl ResolvedConfig {
             .try_into::<RawRuntimeConfig>()
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
 
-        reject_retired_backend_overrides(
-            &document,
-            env.orbit_backend().and_then(std::ffi::OsStr::to_str),
-        )?;
         let human_crews = human_crews_from_raw(parsed.crews.as_ref(), config_path)?;
         let (crews, crew_diagnostics) =
             crews_from_raw(parsed.crews.as_ref(), config_path, crew_field_path)?;
@@ -413,7 +406,6 @@ impl ResolvedConfig {
             plugins,
             plugin_enablement,
             tag_instructions,
-            legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
         })

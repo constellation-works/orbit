@@ -11,8 +11,8 @@ mod status_rollup;
 pub(super) use create::pr_create;
 pub(super) use edit_body::edit_pr_body;
 pub(super) use labels::add_labels;
-pub use merge::is_base_modified_refusal;
 pub(super) use merge::pr_merge;
+pub use merge::{ReviewedMergeOutcome, ReviewedMergeRefusal, is_base_modified_refusal};
 pub(super) use mutations::{pr_close, pr_update_branch};
 pub(in crate::executor::automation::vcs) use queries::PR_LIST_OPEN_LIMIT;
 pub(super) use queries::{

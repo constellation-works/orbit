@@ -4,6 +4,7 @@
 
 - [Tag instructions](#tag-instructions)
 - [Review-skip tags](#review-skip-tags)
+- [Approval-hold tags](#approval-hold-tags)
 - [Per-task pilot notes](#per-task-pilot-notes)
 
 ## Tag instructions
@@ -98,6 +99,24 @@ guard = "scripts/check-comment-only-diff.sh"
   candidate's decision is recorded once in task history as
   `light_delivery_applied` or `light_delivery_ignored`, naming the tag and the
   failed condition.
+
+## Approval-hold tags
+
+`workflow.approval_hold_tags` lists task tags whose `proposed` tasks no drain,
+CI sweep, resident or act council approves until a person approves them. It
+defaults to `["security", "security-review", "breaking-change"]`. Tags match
+trimmed and ignoring case, and an explicit list replaces the default whole
+(`[]` holds no tag).
+
+That setting holds only proposals. If a worker adds `breaking-change` during a
+run (after proposal approval has already passed), add a `[[completion.hold]]`
+rule in `config.toml` to keep the task in `review` before merge:
+
+```toml
+[[completion.hold]]
+name = "breaking-change"
+tags = ["breaking-change"]
+```
 
 ## Per-task pilot notes
 

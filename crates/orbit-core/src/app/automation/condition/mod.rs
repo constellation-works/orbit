@@ -14,8 +14,8 @@ mod status;
 pub use enable::{ConditionEnablePreview, ConditionStallCleared};
 pub(crate) use enable::{enable_preview, forget_condition_state, record_condition_disabled};
 pub(crate) use evaluate::{
-    ConditionDefinition, condition_consumer, condition_refusal, evaluate_auto_task_condition,
-    evaluate_guard, evaluate_routine_condition,
+    ConditionDefinition, condition_refusal, evaluate_auto_task_condition, evaluate_guard,
+    evaluate_routine_condition, optional_condition_consumer, unregistered_condition_consumer,
 };
 pub(crate) use host::{Host, render_placeholders};
 pub(crate) use runtime::{auto_task_enable_preview, clear_condition_stall};

@@ -39,6 +39,34 @@ impl PullDrains for UnusedPullDrains {
     }
 }
 
+struct BetaProbe;
+
+impl Probe for BetaProbe {
+    fn remote_row(&self, _target: &HostEntry, _caller_machine_id: &str) -> HostRow {
+        panic!("remote_row should not be called")
+    }
+
+    fn doctor_row(&self, _target: &HostEntry, _caller_machine_id: &str) -> HostRow {
+        panic!("doctor_row should not be called")
+    }
+
+    fn probe_ssh(&self, ssh: &str, _caller_machine_id: &str) -> Result<ProbedHost, OrbitError> {
+        assert_eq!(ssh, "beta");
+        Ok(ProbedHost {
+            machine_id: "hm_0000000000000100".into(),
+            machine_name: Some("beta".into()),
+            task_prefix: Some("BB".into()),
+            binary_version: None,
+            source_commit: None,
+            build_dirty: None,
+            protocol_fingerprint: None,
+            host_os: None,
+            skew_fields: Vec::new(),
+            workspaces: Vec::new(),
+        })
+    }
+}
+
 fn host_edit_audits(global_root: &Path, env: &Env) -> Vec<orbit_types::telemetry::AuditEvent> {
     let audit_db = orbit_config::resolved_audit_db_path(
         env,
@@ -285,4 +313,88 @@ fn dashboard_edit_allows_operator_session_and_records_outcome() {
     assert_eq!(rows[0].status, AuditEventStatus::Success);
     assert_eq!(rows[0].target_id.as_deref(), Some("alpha"));
     assert_eq!(rows[0].session_id.as_deref(), Some("web-operator-1"));
+}
+
+#[test]
+fn dashboard_edit_add_failure_normalizes_audit_target_and_keeps_raw_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let global_root = temp.path();
+    let env = Env::default();
+    orbit_registry::ensure_machine_identity(&env, global_root, || {
+        Ok(orbit_registry::NewMachineIdentity {
+            name: "local-box".into(),
+            task_prefix: "LB".into(),
+        })
+    })
+    .expect("machine identity");
+    let initial_hosts = concat!(
+        "schema_version = 1\n\n",
+        "[[hosts]]\n",
+        "name = \"alpha\"\n",
+        "machine_id = \"hm_0000000000000099\"\n",
+        "ssh = \"alpha.example\"\n",
+        "task_prefix = \"AA\"\n",
+    );
+    let hosts_path = orbit_registry::hosts::hosts_path(global_root);
+    std::fs::write(&hosts_path, initial_hosts).expect("write hosts.toml");
+
+    let probe = BetaProbe;
+    let pull_drains = UnusedPullDrains;
+    let ports = Ports {
+        probe: &probe,
+        pull_drains: &pull_drains,
+    };
+
+    for (raw_name, expected_target, expected_error) in [
+        ("", "beta", "machine_name must not be empty"),
+        ("   ", "beta", "machine_name must not be empty"),
+        (" ALPHA ", "ALPHA", "host_name_conflict"),
+    ] {
+        let err = dashboard_edit(
+            ports,
+            global_root,
+            &env,
+            Session::new(true),
+            DashboardOrigin {
+                session: Some("web-operator-2".into()),
+                ..Default::default()
+            },
+            DashboardHostEdit::Add {
+                ssh: "beta",
+                name: Some(raw_name),
+            },
+        )
+        .expect_err("add should fail");
+        assert!(
+            err.to_string().contains(expected_error),
+            "expected {expected_error:?} in {err:?}"
+        );
+
+        let rows = host_edit_audits(global_root, &env);
+        let latest = rows.first().expect("recorded failure row");
+        assert_eq!(latest.command, "dashboard.operations");
+        assert_eq!(latest.status, AuditEventStatus::Failure);
+        assert_eq!(latest.target_type.as_deref(), Some("host.edit"));
+        assert_eq!(latest.target_id.as_deref(), Some(expected_target));
+        assert!(
+            latest
+                .error_message
+                .as_deref()
+                .is_some_and(|message| message.contains(expected_error)),
+            "unexpected error_message: {:?}",
+            latest.error_message
+        );
+        let args: serde_json::Value =
+            serde_json::from_str(latest.arguments_json.as_deref().expect("arguments_json"))
+                .expect("valid json");
+        assert_eq!(args["operation"], "add");
+        assert_eq!(args["ssh"], "beta");
+        assert_eq!(args["name"], raw_name);
+    }
+
+    assert_eq!(host_edit_audits(global_root, &env).len(), 3);
+    assert_eq!(
+        std::fs::read_to_string(&hosts_path).expect("read hosts.toml"),
+        initial_hosts
+    );
 }

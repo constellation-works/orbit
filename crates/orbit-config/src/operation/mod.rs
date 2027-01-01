@@ -46,7 +46,6 @@ mod crew;
 mod hosts;
 mod keys;
 mod layer;
-mod legacy;
 mod minutes;
 mod policy;
 mod timing;
@@ -54,15 +53,11 @@ mod timing;
 pub use crew::ReviewCrewPool;
 pub(crate) use crew::{ReviewCrewSetting, pre_landing_review_crew, review_crew};
 pub(crate) use hosts::before_landing_hosts;
-pub(crate) use keys::{
-    BEFORE_PR_VALUE_DEPRECATION_NOTE, LEGACY_REVIEW_BEFORE_LANDING_KEY,
-    LEGACY_REVIEW_BEFORE_PR_KEY, LEGACY_REVIEW_CREW_KEY, REVIEW_HOST_EVIDENCE_KEY,
-};
+pub(crate) use keys::{BEFORE_PR_VALUE_DEPRECATION_NOTE, REVIEW_HOST_EVIDENCE_KEY};
 pub use keys::{
     PRE_LANDING_REVIEW_CREW_KEY, REVIEW_CREW_KEY, REVIEW_MINUTES_KEY, REVIEW_TIMING_KEY,
 };
 pub use layer::{OperationField, OperationLayer, OperationLayerSource};
-pub(crate) use legacy::legacy_policy_before_pr;
-pub(crate) use minutes::{MAX_REVIEW_MINUTES, review_minutes, translate_legacy_review_minutes};
+pub(crate) use minutes::{MAX_REVIEW_MINUTES, review_minutes};
 pub use policy::{OPERATION_POLICY_VERSION, OperationPolicy};
 pub use timing::ReviewTimingSetting;

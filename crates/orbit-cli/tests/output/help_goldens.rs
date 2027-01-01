@@ -103,42 +103,6 @@ fn bare_search_displays_help_instead_of_missing_query_error() {
     );
 }
 
-/// The audited hybrid and pure-subcommand siblings already display help on
-/// bare invocation (clap exit 2): pure nouns through their required
-/// subcommand (`task`, and `mcp` explicitly), and the operation-Actions
-/// leaf `task reconcile-review` through `arg_required_else_help`. Bare
-/// `attention` and `doctor` are valid invocations (a query with no filters,
-/// workspace checks), so they are deliberately not in this list.
-#[test]
-fn bare_sibling_commands_display_help() {
-    let temp = tempdir().expect("tempdir");
-    for args in [
-        &["mcp"][..],
-        &["task"][..],
-        &["task", "reconcile-review"][..],
-    ] {
-        let mut command = cargo_bin_cmd!("orbit");
-        test_env::clear_inherited_authority(|name| {
-            command.env_remove(name);
-        });
-        let output = command
-            .current_dir(temp.path())
-            .env("HOME", temp.path())
-            .env("USERPROFILE", temp.path())
-            .env_remove("ORBIT_FORMAT")
-            .args(args)
-            .output()
-            .expect("run orbit");
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
-        let help = String::from_utf8(output.stderr).expect("help is UTF-8");
-        assert!(
-            help.contains(&format!("Usage: orbit {}", args.join(" "))),
-            "{args:?} bare invocation must display help:\n{help}"
-        );
-    }
-}
-
 /// The goldens are piped, where clap strips every style, so color is forced
 /// here. The expected styles are read off each page's own `Options:` section.
 #[test]

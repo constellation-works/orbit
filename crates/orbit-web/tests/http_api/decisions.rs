@@ -726,9 +726,30 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
             };
             refuse("task_id=", "task_id must not be empty");
             refuse("task_id=%20", "task_id must not be empty");
-            refuse("gate=", "gate must not be empty");
-            refuse("gate=block_triage,", "gate must not be empty");
-            refuse("state=", "state must not be empty");
+            for bad_gate in [
+                "gate=",
+                "gate=%20",
+                "gate=,",
+                "gate=%20,%20",
+                "gate=block_triage,",
+                "gate=,block_triage",
+                "gate=block_triage,,act_request",
+                "gate=block_triage&gate=",
+            ] {
+                refuse(bad_gate, "gate must not be empty");
+            }
+            for bad_state in [
+                "state=",
+                "state=%20",
+                "state=,",
+                "state=%20,%20",
+                "state=open,",
+                "state=,open",
+                "state=open,,answered",
+                "state=open&state=",
+            ] {
+                refuse(bad_state, "state must not be empty");
+            }
             refuse("projection=", "projection must not be empty");
             refuse("include_closed=", "include_closed must be true or false");
             refuse(

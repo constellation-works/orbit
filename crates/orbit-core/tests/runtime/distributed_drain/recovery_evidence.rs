@@ -333,7 +333,7 @@ struct ClaimedRecoveryFixture {
 fn setup_claimed_recovery_fixture(refuse_artifact_put: bool) -> ClaimedRecoveryFixture {
     let pair = Pair::with_configs(
         "",
-        "[workflow]\nfinal_recovery_crews = [\"sol\"]\n",
+        "[workflow.purpose_crews]\nfinal_recovery = [\"sol\"]\n",
         &[None, None],
     );
     let drain = pair.run_drain();

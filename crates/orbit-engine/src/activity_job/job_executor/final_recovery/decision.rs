@@ -1,11 +1,44 @@
 use orbit_types::workflow::{
-    FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
+    FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, FinalRecoveryError, JobRunState,
+    PipelineState,
 };
 
 use super::types;
 use crate::activity_job::job_executor::*;
 use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
 use crate::executor::automation::vcs::git::git_output;
+
+const FINAL_RECOVERY_CORRECTION_INSTRUCTION: &str = "\
+Contract correction
+
+An earlier invocation of this same final recovery already inspected the failure \
+and finished any repair work, then returned a reply the engine's strict parser \
+refused. `input.contract_correction` gives `field` (the offending field or \
+`decision`), `refusal` (what is wrong), and `refused_value` (the bounded reply \
+that was refused).
+
+Your worktree edits, friction records and any `repair_evidence` from a `resume` \
+reply stand: do not inspect, edit, validate or file anything again. Return \
+exactly one Orbit response envelope whose `result` is the complete corrected \
+decision, limited to `input.decisions` when listed, with `\"fault\"` and \
+`\"fault_evidence\"` beside its fields and no unknown fields:
+- {\"decision\": \"resume\", \"step_id\": \"<a step id from allowed_resume_step_ids>\", \"rationale\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"complete_no_diff\", \"evidence_commit\": \"<sha on base_ref>\", \"rationale\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"reject\", \"reason\": \"...\", \"evidence\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"archive\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"requeue\", \"reason\": \"...\", \"after\": \"<optional: base_green, task: <id>, or provider: <name>>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"escalate\", \"diagnosis\": \"...\", \"human_action\": \"<the one next step>\", \"act\": \"<reversible or authority>\", \"summary\": \"<optional>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"decide\", \"summary\": \"...\", \"options\": [{\"summary\": \"...\", \"consequence\": \"...\", \"rewrite\": {\"description\": \"...\", \"acceptance_criteria\": [\"...\"]}, \"action\": {\"kind\": \"requeue\"}}], \"recommended\": 1, \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"resume_run\", \"run_id\": \"<the blocking run>\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"rerun_ci\", \"head_sha\": \"<the head the failed checks ran on>\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"friction_reported\", \"friction_id\": \"<existing id>\" or \"friction_title\" and \"friction_body\", \"human_action\": \"...\", \"act\": \"<reversible or authority>\", \"summary\": \"<optional>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+
+Valid `fault` values: `implementer`, `specification`, `review`, `infrastructure`, `orbit`, `external`, `unknown`.
+
+If your previous `resume` reply carried `repair_evidence` and you still return \
+`resume`, you do not need to repeat it unless you are replacing it; never attach \
+`repair_evidence` to any other decision. You are asked once; a reply still \
+malformed afterwards escalates with both errors.";
 
 /// What a dispatched final recovery answered.
 pub(super) struct RecoveryDispatch {
@@ -18,6 +51,18 @@ pub(super) struct RecoveryDispatch {
     /// The resume's `repair_evidence`, held until the engine admits the resume
     /// step and any repair commit ([`persist_repair_evidence`]).
     pub(super) repair_evidence: Option<Value>,
+    /// Present when the first reply failed the strict parser and the single
+    /// contract-correction turn also failed or stayed malformed:
+    /// `(first_error, correction_error, had_repair_evidence)`.
+    pub(super) malformed_after_correction: Option<(String, String, bool)>,
+}
+
+struct CorrectionState {
+    model: Option<String>,
+    judge: Option<String>,
+    payload: Value,
+    repair_evidence: Option<Value>,
+    first_error: FinalRecoveryError,
 }
 
 /// Dispatch the activity under its configured crew.
@@ -52,36 +97,299 @@ pub(super) fn dispatch_final_recovery(
     })
     .map_err(|error| error.to_string())?;
     persist_dispatch_invocation(ctx, &activity.name, input, &dispatch);
-    if dispatch.success {
-        let mut payload = decision_payload(&dispatch.output);
-        let repair_evidence = payload
-            .as_object_mut()
-            .and_then(|object| object.remove("repair_evidence"));
-        if repair_evidence.is_some() {
+    if !dispatch.success {
+        return Err(dispatch
+            .message
+            .unwrap_or_else(|| "the activity reported failure without a diagnostic".to_string()));
+    }
+    let judge = dispatch
+        .output
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let (payload, repair_evidence) = split_repair_evidence(&dispatch.output);
+    if repair_evidence.is_some()
+        && payload
+            .get("decision")
+            .and_then(Value::as_str)
+            .is_some_and(|decision| decision != "resume")
+    {
+        return Err("evidence handoff requires a repair resume decision".into());
+    }
+    let first_error = match FinalRecoveryDecision::parse_attributed(&payload) {
+        Ok((decision, _fault)) => {
             // Only a well-formed, fault-attributed resume may carry evidence. The
             // write itself waits for admission: a resume the engine refuses must
             // not replace the task's summary or attach artifacts.
-            let (decision, _fault) = FinalRecoveryDecision::parse_attributed(&payload)
-                .map_err(|error| format!("invalid final recovery decision: {error}"))?;
-            if !matches!(decision, FinalRecoveryDecision::Resume { .. }) {
+            if repair_evidence.is_some()
+                && !matches!(decision, FinalRecoveryDecision::Resume { .. })
+            {
                 return Err("evidence handoff requires a repair resume decision".into());
             }
+            return Ok(RecoveryDispatch {
+                payload,
+                model: recovery_model,
+                judge,
+                repair_evidence,
+                malformed_after_correction: None,
+            });
         }
-        let judge = dispatch
-            .output
-            .get("provider")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        Ok(RecoveryDispatch {
-            payload,
+        Err(error) => error,
+    };
+    if !matches!(spec, ActivityV2Spec::AgentLoop(_)) || input.get(CONTRACT_CORRECTION_KEY).is_some()
+    {
+        return if repair_evidence.is_some() {
+            Err(format!("invalid final recovery decision: {first_error}"))
+        } else {
+            Ok(RecoveryDispatch {
+                payload,
+                model: recovery_model,
+                judge,
+                repair_evidence: None,
+                malformed_after_correction: None,
+            })
+        };
+    }
+    if let Some(state) = ctx.terminal_run_state().ok().flatten() {
+        return Err(format!(
+            "run '{}' became terminal ({state:?}) before contract correction",
+            ctx.run_id
+        ));
+    }
+    let repair_evidence = if payload.get("decision").and_then(Value::as_str) == Some("resume") {
+        repair_evidence
+    } else {
+        None
+    };
+    request_contract_correction(
+        ctx,
+        step,
+        activity,
+        &spec,
+        input,
+        CorrectionState {
             model: recovery_model,
             judge,
+            payload,
             repair_evidence,
-        })
+            first_error,
+        },
+    )
+}
+
+fn request_contract_correction(
+    ctx: &ExecCtx<'_>,
+    step: &JobV2Step,
+    activity: &ResolvedRecoveryActivity,
+    spec: &ActivityV2Spec,
+    input: &Value,
+    state: CorrectionState,
+) -> Result<RecoveryDispatch, String> {
+    let CorrectionState {
+        model: recovery_model,
+        judge,
+        payload,
+        repair_evidence,
+        first_error,
+    } = state;
+    let field = refused_decision_field(&first_error);
+    let first_error_text = bounded_refusal_text(&ctx.run_id, &first_error.to_string());
+    let refusal = bounded_refusal_text(
+        &ctx.run_id,
+        &format!("invalid final recovery decision: {first_error}"),
+    );
+    emit_job_event_lossy(
+        &ctx.audit,
+        ctx.task_id(),
+        V2AuditEventKind::StepContractCorrection {
+            step_id: activity.name.clone(),
+            field: field.clone(),
+            refusal: refusal.clone(),
+            outcome: "requested".to_string(),
+        },
+    );
+    let refused_value = bounded_refused_value(&ctx.run_id, &field, &payload);
+    let mut corrected_input = input.clone();
+    if let Some(object) = corrected_input.as_object_mut() {
+        object.insert(
+            CONTRACT_CORRECTION_KEY.to_string(),
+            serde_json::json!({
+                "field": field,
+                "refusal": refusal,
+                "refused_value": refused_value,
+            }),
+        );
+    }
+    let correction_spec = final_recovery_correction_spec(spec, input);
+    let corrected_dispatch = match dispatch_v2_activity_without_run_id_injection(V2DispatchInput {
+        activity_name: &activity.name,
+        spec: &correction_spec,
+        fs_profile: step_fs_profile(step),
+        input: corrected_input.clone(),
+        audit: ctx.audit.clone(),
+        run_id: &ctx.run_id,
+        host: Some(ctx.host),
+    }) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let correction_error = bounded_refusal_text(&ctx.run_id, &error.to_string());
+            return Ok(RecoveryDispatch {
+                payload,
+                model: recovery_model,
+                judge,
+                repair_evidence: None,
+                malformed_after_correction: Some((
+                    first_error_text,
+                    format!("correction dispatch failed: {correction_error}"),
+                    repair_evidence.is_some(),
+                )),
+            });
+        }
+    };
+    persist_dispatch_invocation(ctx, &activity.name, &corrected_input, &corrected_dispatch);
+    let corrected_judge = corrected_dispatch
+        .output
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or(judge);
+    if !corrected_dispatch.success {
+        let correction_error = bounded_refusal_text(
+            &ctx.run_id,
+            corrected_dispatch
+                .message
+                .as_deref()
+                .unwrap_or("the activity reported failure without a diagnostic"),
+        );
+        return Ok(RecoveryDispatch {
+            payload,
+            model: recovery_model,
+            judge: corrected_judge,
+            repair_evidence: None,
+            malformed_after_correction: Some((
+                first_error_text,
+                format!("correction failed: {correction_error}"),
+                repair_evidence.is_some(),
+            )),
+        });
+    }
+    let (corrected_payload, corrected_evidence) = split_repair_evidence(&corrected_dispatch.output);
+    match FinalRecoveryDecision::parse_attributed(&corrected_payload) {
+        Ok((decision, _fault)) => {
+            if corrected_evidence.is_some()
+                && !matches!(decision, FinalRecoveryDecision::Resume { .. })
+            {
+                return Ok(RecoveryDispatch {
+                    payload: corrected_payload,
+                    model: recovery_model,
+                    judge: corrected_judge,
+                    repair_evidence: None,
+                    malformed_after_correction: Some((
+                        first_error_text,
+                        "evidence handoff requires a repair resume decision".to_string(),
+                        true,
+                    )),
+                });
+            }
+            let repair_evidence = if matches!(decision, FinalRecoveryDecision::Resume { .. }) {
+                corrected_evidence.or(repair_evidence)
+            } else {
+                None
+            };
+            Ok(RecoveryDispatch {
+                payload: corrected_payload,
+                model: recovery_model,
+                judge: corrected_judge,
+                repair_evidence,
+                malformed_after_correction: None,
+            })
+        }
+        Err(second_error) => {
+            let second_error_text = bounded_refusal_text(&ctx.run_id, &second_error.to_string());
+            Ok(RecoveryDispatch {
+                payload: corrected_payload,
+                model: recovery_model,
+                judge: corrected_judge,
+                repair_evidence: None,
+                malformed_after_correction: Some((
+                    first_error_text,
+                    second_error_text,
+                    repair_evidence.is_some() || corrected_evidence.is_some(),
+                )),
+            })
+        }
+    }
+}
+
+fn final_recovery_correction_spec(spec: &ActivityV2Spec, input: &Value) -> ActivityV2Spec {
+    let mut correction_spec = spec.clone();
+    if let ActivityV2Spec::AgentLoop(agent) = &mut correction_spec {
+        agent.instruction = format!(
+            "{FINAL_RECOVERY_CORRECTION_INSTRUCTION}\n\nAllowed resume step ids: {}",
+            input["allowed_resume_step_ids"]
+        );
+        agent.steering_instruction = None;
+        agent.steering_guidance = false;
+        agent.fleet_notices = orbit_types::workflow::activity_job::FleetNoticeGuidance::None;
+        agent.notice_instruction = None;
+        agent.notice_posting_instruction = None;
+        agent.provider_denial_guidance = false;
+    }
+    correction_spec
+}
+
+fn split_repair_evidence(output: &Value) -> (Value, Option<Value>) {
+    let mut payload = decision_payload(output);
+    let repair_evidence = payload
+        .as_object_mut()
+        .and_then(|object| object.remove("repair_evidence"));
+    (payload, repair_evidence)
+}
+
+fn refused_decision_field(error: &FinalRecoveryError) -> String {
+    match error {
+        FinalRecoveryError::EmptyField { field } | FinalRecoveryError::FieldTooLong { field } => {
+            (*field).to_string()
+        }
+        FinalRecoveryError::EvidenceCommit { .. } => "evidence_commit".to_string(),
+        FinalRecoveryError::Malformed { reason } => {
+            for prefix in ["missing field `", "unknown field `", "`"] {
+                if let Some(rest) = reason.strip_prefix(prefix)
+                    && let Some((field, _)) = rest.split_once('`')
+                    && !field.is_empty()
+                    && field.len() <= 64
+                    && field
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                {
+                    return field.to_string();
+                }
+            }
+            "decision".to_string()
+        }
+    }
+}
+
+fn bounded_refusal_text(run_id: &str, text: &str) -> String {
+    bounded_recovery_text(
+        "refusal",
+        run_id,
+        &redacted_recovery_diagnostic(text),
+        CONTRACT_CORRECTION_AUDIT_BYTES,
+    )
+}
+
+fn bounded_refused_value(run_id: &str, field: &str, value: &Value) -> Value {
+    let text = value.to_string();
+    if text.len() > CONTRACT_CORRECTION_VALUE_BYTES {
+        Value::String(bounded_recovery_text(
+            field,
+            run_id,
+            &text,
+            CONTRACT_CORRECTION_VALUE_BYTES,
+        ))
     } else {
-        Err(dispatch
-            .message
-            .unwrap_or_else(|| "the activity reported failure without a diagnostic".to_string()))
+        value.clone()
     }
 }
 

@@ -41,13 +41,21 @@ impl Commands {
                 core_dispatch!(Act),
             )
             .beside_run_broker(BesideRunBroker::Reads),
-            Commands::Init(_) => CommandOperation::new(
-                RuntimeNeed::Forbidden,
-                Some(admin_meta("init", None, Some("config"), None)),
-                None,
-                dispatch_init,
-            )
-            .beside_run_broker(BesideRunBroker::RefusedOnHost),
+            Commands::Init(_) => {
+                let mut operation = CommandOperation::new(
+                    RuntimeNeed::Forbidden,
+                    Some(admin_meta("init", None, Some("config"), None)),
+                    None,
+                    dispatch_init,
+                )
+                .beside_run_broker(BesideRunBroker::RefusedOnHost);
+                // `orbit init` validates inputs and collects prompts before
+                // pinning its generation (or, for `--force` / `--wipe-all`,
+                // acquiring exclusive maintenance locks) so a refused init
+                // leaves an empty root untouched.
+                operation.skip_generation_pin = true;
+                operation
+            }
             Commands::Workspace(command) => workspace_operation(command),
             Commands::Config(command) => {
                 use crate::command::config::ConfigSubcommand;
@@ -478,6 +486,16 @@ impl Commands {
                             RuntimeNeed::ReadOnly
                         },
                     ),
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) => (
+                        Some("artifact-blobs"),
+                        "workspace",
+                        None,
+                        if args.confirm {
+                            RuntimeNeed::Required
+                        } else {
+                            RuntimeNeed::Inspection
+                        },
+                    ),
                     Some(DoctorSubcommand::Providers(_)) => {
                         (Some("providers"), "executor", None, RuntimeNeed::ReadOnly)
                     }
@@ -488,17 +506,27 @@ impl Commands {
                         RuntimeNeed::ReadOnly,
                     ),
                 };
-                let mut operation = CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
+                let audit_meta = match &command.command {
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm => None,
+                    _ => Some(admin_meta(
                         "doctor",
                         subcommand,
                         Some(target_type),
                         target_id,
                     )),
+                };
+                let mut operation = CommandOperation::new(
+                    runtime_need,
+                    audit_meta,
                     None,
                     core_env_dispatch!(Doctor),
                 );
+                if matches!(
+                    &command.command,
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm
+                ) {
+                    operation.generation_pin_read_only = true;
+                }
                 operation.doctor_degraded = Some(|command, env, root, error| match command {
                     Commands::Doctor(doctor) => doctor.degraded_report(env, root, error),
                     _ => None,
@@ -506,6 +534,7 @@ impl Commands {
                 operation.reads_when(match &command.command {
                     None => !command.repairs.any_requested(),
                     Some(DoctorSubcommand::AdmissionReceipts(args)) => !args.compact,
+                    Some(DoctorSubcommand::ArtifactBlobs(_)) => false,
                     Some(DoctorSubcommand::Providers(_) | DoctorSubcommand::FsAccess(_)) => true,
                 })
             }

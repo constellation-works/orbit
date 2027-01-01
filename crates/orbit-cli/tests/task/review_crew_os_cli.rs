@@ -466,3 +466,175 @@ fn parked_compatible_crews_hold_the_batch_until_a_positive_member_is_added() {
     assert_eq!(state["active"]["action_key"], active["action_key"]);
     assert!(state["active"]["action_id"].is_string(), "{resumed}");
 }
+
+#[test]
+fn crew_os_ineligible_stalls_scope_by_consumer_and_reopen_after_resolution() {
+    const TEST: &str = concat!(
+        "review_crew_os_cli::",
+        "crew_os_ineligible_stalls_scope_by_consumer_and_reopen_after_resolution",
+    );
+    if !in_isolated_child(TEST) {
+        return;
+    }
+
+    let fixture = linux_tagged_consumer();
+    set_policy(&fixture, POOL_KEY, r#"["muse-wonder", "muse-calm"]"#);
+    let runtime = open_runtime(&fixture);
+    assert_eq!(
+        land_and_evaluate(&fixture, &runtime, "landed\n"),
+        None,
+        "no review task is minted when every pool member is excluded"
+    );
+
+    let alpha_def = orbit_core::app::auto_task::auto_task_show(runtime.base(), CONSUMER)
+        .unwrap()
+        .unwrap();
+    let t0 = Utc::now();
+    let held_alpha_1 =
+        evaluate_auto_task(&runtime, &alpha_def, false, t0).expect("initial hold must not fail");
+    assert_eq!(held_alpha_1.reason, "stalled: crew_os_ineligible");
+
+    let alpha_escalated_at = t0 + Duration::minutes(61);
+    let esc_alpha_1 = evaluate_auto_task(&runtime, &alpha_def, false, alpha_escalated_at)
+        .expect("escalated hold must not fail");
+    assert_eq!(esc_alpha_1.reason, "stalled: crew_os_ineligible");
+    let alpha_1 = esc_alpha_1
+        .state
+        .as_ref()
+        .and_then(|state| state.stall.as_ref())
+        .and_then(|stall| stall.friction_id.clone())
+        .expect("escalated alpha stall files a friction");
+
+    // Retrying alpha during the open episode reuses the same friction.
+    let retry_alpha_1 = evaluate_auto_task(
+        &runtime,
+        &alpha_def,
+        false,
+        alpha_escalated_at + Duration::minutes(1),
+    )
+    .expect("retry hold must not fail");
+    assert_eq!(
+        retry_alpha_1
+            .state
+            .as_ref()
+            .and_then(|state| state.stall.as_ref())
+            .and_then(|stall| stall.friction_id.as_deref()),
+        Some(alpha_1.as_str()),
+        "retries during an open episode must reuse the open friction"
+    );
+
+    // A distinct consumer (second owning machine on the same repo/branch and
+    // workspace friction store) files a separate friction instead of conflating.
+    let beta_runtime = orbit_core::runtime::with_automation_machine_identity(
+        open_runtime(&fixture),
+        Some("second-host".into()),
+    );
+    let mut beta_def = alpha_def.clone();
+    if let orbit_types::workflow::AutoTaskSchedule::Deliveries {
+        deliveries_landed, ..
+    } = &mut beta_def.schedule
+    {
+        deliveries_landed.owner_machine = Some("second-host".into());
+    }
+    let beta_base = evaluate_auto_task(&beta_runtime, &beta_def, false, t0).expect("beta baseline");
+    assert_eq!(beta_base.reason, "baselined", "{beta_base:?}");
+    let beta_state = beta_base.state.as_ref().expect("beta state");
+    let beta_landed = commit(&fixture, "beta landed\n");
+    beta_runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            tx.automation()
+                .insert_delivery_intent(&orbit_types::workflow::automation::Delivery {
+                    key: format!(
+                        "direct:{}:fixture-delivery:{}",
+                        beta_state.repository, beta_landed.commit
+                    ),
+                    repository: beta_state.repository.clone(),
+                    branch: "fixture-delivery".into(),
+                    before: beta_state.observed.clone(),
+                    after: beta_landed.clone(),
+                    commits: vec![beta_landed.commit.clone()],
+                    task_ids: vec![],
+                    unattributed: Some(
+                        orbit_types::workflow::automation::UNATTRIBUTED_NO_LANDING_TASK.into(),
+                    ),
+                    evidence_reference: format!("run:beta-fixture:{}", beta_landed.commit),
+                    evidence_digest: "beta-fixture-digest".into(),
+                    landed_at: t0 + Duration::seconds(10),
+                })
+        })
+        .unwrap();
+    let beta_held = evaluate_auto_task(&beta_runtime, &beta_def, false, t0 + Duration::seconds(10))
+        .expect("beta hold");
+    assert_eq!(
+        beta_held.reason, "stalled: crew_os_ineligible",
+        "{beta_held:?}"
+    );
+    let esc_beta = evaluate_auto_task(&beta_runtime, &beta_def, false, alpha_escalated_at)
+        .expect("beta escalated hold");
+    assert_eq!(
+        esc_beta.reason, "stalled: crew_os_ineligible",
+        "{esc_beta:?}"
+    );
+    let beta_1 = esc_beta
+        .state
+        .as_ref()
+        .and_then(|state| state.stall.as_ref())
+        .and_then(|stall| stall.friction_id.clone())
+        .expect("escalated beta stall files a friction");
+    assert_ne!(
+        alpha_1, beta_1,
+        "distinct consumers on the same repo/branch must not conflate non-divergence holds"
+    );
+
+    // Resolving alpha's first friction and clearing/re-triggering the hold
+    // means the recurring stall episode must open a fresh open friction instead
+    // of silently reusing the resolved record.
+    fixture
+        .command(&["friction", "update", &alpha_1, "--status", "resolved"])
+        .assert()
+        .success();
+    set_policy(&fixture, POOL_KEY, r#"["muse-wonder", "sonnet"]"#);
+    let runtime = open_runtime(&fixture);
+    assert_eq!(minted_crew(&fixture, &runtime), "sonnet");
+    set_policy(&fixture, POOL_KEY, r#"["muse-wonder", "muse-calm"]"#);
+    let runtime = open_runtime(&fixture);
+    reclaim(&runtime, "automation:fixture-recurring-held:1");
+    let t2 = alpha_escalated_at + Duration::minutes(5);
+    let held_alpha_2 = evaluate_auto_task(&runtime, &alpha_def, false, t2).expect("recurring hold");
+    assert_eq!(held_alpha_2.reason, "stalled: crew_os_ineligible");
+    let esc_alpha_2 = evaluate_auto_task(&runtime, &alpha_def, false, t2 + Duration::minutes(61))
+        .expect("recurring escalated hold must not fail");
+    let alpha_2 = esc_alpha_2
+        .state
+        .as_ref()
+        .and_then(|state| state.stall.as_ref())
+        .and_then(|stall| stall.friction_id.clone())
+        .expect("recurring alpha stall files a fresh friction");
+    assert_ne!(
+        alpha_1, alpha_2,
+        "recurring non-divergence stall must not reuse a resolved friction"
+    );
+    let retry_alpha_2 = evaluate_auto_task(&runtime, &alpha_def, false, t2 + Duration::minutes(62))
+        .expect("retry of recurring episode");
+    assert_eq!(
+        retry_alpha_2
+            .state
+            .as_ref()
+            .and_then(|state| state.stall.as_ref())
+            .and_then(|stall| stall.friction_id.as_deref()),
+        Some(alpha_2.as_str()),
+        "retries of the new episode must reuse the new open friction"
+    );
+
+    let shown_alpha_2 = fixture.json(&["friction", "show", &alpha_2, "--json"]);
+    assert_eq!(shown_alpha_2["status"], "open", "{shown_alpha_2}");
+    let all = fixture.json(&["friction", "list", "--status", "all", "--json"]);
+    assert_eq!(
+        all.as_array().unwrap().len(),
+        3,
+        "expected alpha_1 (resolved), beta_1 (open), alpha_2 (open): {all}"
+    );
+}

@@ -1021,7 +1021,7 @@ fn landing_note(
                 |cert| format!("accepted review {}", cert.attempt_id),
             );
             format!(
-                " ({authority} by run {} replaced {} on base {} with {}, required checks passed)",
+                " ({authority} by run {} replaced {} on base {} with {})",
                 proof.publisher,
                 proof.recorded,
                 proof.base_sha,

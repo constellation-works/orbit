@@ -34,8 +34,8 @@ fn mac_landing_leaf(extra: &str) -> ReviewedLeaf {
     let mut leaf = ReviewedLeaf::admit_from(
         &format!(
             "[workflow]\nrequired_validation_commands = [\"{CI_FAST}\"]\n\n\
-             [review]\nbefore_landing = true\n\n\
-             [operation]\nreview_crew = \"{REVIEW_CREW}\"\n{extra}"
+             [review]\ntiming = \"before_landing\"\n\n\
+             [workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n{extra}"
         ),
         "",
     );
@@ -308,7 +308,7 @@ fn a_mac_before_landing_review_records_hosted_linux_codeql_as_owner_owed() {
 fn the_owner_accepts_only_owner_owed_codeql_its_rule_declared_hosted() {
     let mut leaf = ReviewedLeaf::admit_from(
         &format!(
-            "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n{}",
+            "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n{}",
             hosted_codeql_rule("**/*.rs")
         ),
         "",

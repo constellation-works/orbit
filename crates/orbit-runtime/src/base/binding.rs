@@ -81,7 +81,7 @@ pub(crate) fn selected_explicit_root_workspace_id<'a>(
         .map(|binding| binding.logical_workspace_id.as_str())
 }
 
-pub(crate) fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
+pub fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool {
     if global_root == orbit_dir {
         return true;
     }
@@ -92,4 +92,13 @@ pub(crate) fn is_explicit_data_dir(global_root: &Path, orbit_dir: &Path) -> bool
         (Ok(left), Ok(right)) => left == right,
         _ => false,
     }
+}
+
+/// Refusal when an observation runs inside a checkout that is not registered
+/// in this host's workspace or task registry.
+pub fn unregistered_workspace_error(repo_root: &Path) -> OrbitError {
+    OrbitError::WorkspaceError(format!(
+        "current directory is not inside a registered workspace ({}); run `orbit workspace init` first or pass `--workspace <name>` or `--root <path/to/.orbit>`",
+        repo_root.display()
+    ))
 }

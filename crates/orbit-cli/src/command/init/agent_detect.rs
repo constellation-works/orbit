@@ -31,7 +31,6 @@ pub struct DetectedAgents {
     /// A detected `muse` is evidence of the Muse execution lane only; the
     /// model it runs is a separate crew choice. [ORB-16577]
     pub muse_cli: bool,
-    pub ollama_cli: bool,
 }
 
 /// Returns true when an executable named `name` is found on `PATH`.
@@ -62,14 +61,13 @@ pub fn detect(env: &Env) -> DetectedAgents {
         grok_cli: binary_on_path("grok", env),
         copilot_cli: binary_on_path("copilot", env),
         muse_cli: binary_on_path("muse", env),
-        ollama_cli: binary_on_path("ollama", env),
     }
 }
 
 /// CLI agent families available for crew-backed config seeding. This is the
 /// whole host-derived input `orbit-config` receives; that crate owns the
-/// preference order among them. `ollama` is excluded because Orbit does not
-/// ship an `ollama` crew.
+/// preference order among them. `ollama` is not probed at all: Orbit does not
+/// ship an `ollama` crew, so no detection line or seed entry could use it.
 pub fn available_crew_families(detected: &DetectedAgents) -> Vec<&'static str> {
     let mut families = Vec::new();
     if detected.claude_cli {

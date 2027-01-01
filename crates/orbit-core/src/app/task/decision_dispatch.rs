@@ -1,6 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
+use orbit_common::protocol::tool_input::optional_string_list_alias_keeping_blank;
 use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
@@ -30,8 +31,10 @@ pub(super) fn dispatch(
     match verb {
         DecisionVerb::List => {
             let query = DecisionListQuery {
-                states: input.optional_string_list("state")?.unwrap_or_default(),
-                gates: input.optional_string_list("gate")?.unwrap_or_default(),
+                states: optional_string_list_alias_keeping_blank(input.as_value(), &["state"])?
+                    .unwrap_or_default(),
+                gates: optional_string_list_alias_keeping_blank(input.as_value(), &["gate"])?
+                    .unwrap_or_default(),
                 task_id: input.optional_string("task_id")?,
                 topic: input.optional_string("topic")?,
                 q: input.optional_string("q")?,

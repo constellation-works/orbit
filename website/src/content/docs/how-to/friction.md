@@ -43,8 +43,14 @@ The record lands in the active workspace. Select another with the global
 
 `--during-task` is context only. The dashboard links the record to the task, and
 `orbit friction list --q <task-id>` and `orbit search` find the record by it.
-Finishing the task does not close the record: resolve it yourself once the fix
-lands.
+Naming this record's ID in a task does not close it. A task in the same
+workspace closes the record when that task reaches `done`, if it carries a
+`resolves` relation whose target is the record's bare workspace ID, such as
+`F2026-12-001`. Its canonical `FR-0001` ID does not close it through a
+`resolves` relation, so use the bare monthly ID for that relation; canonical
+IDs work with the direct `orbit friction` commands. See
+[Closing frictions](/concepts/tasks/#closing-frictions). Until then, or when
+no such task exists, resolve the record yourself once the fix lands.
 
 What to record:
 

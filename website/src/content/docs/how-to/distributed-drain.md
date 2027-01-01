@@ -89,9 +89,10 @@ can refuse before contacting the owner.
 
 Every row reports a state and a message. A failed row may also name the command
 that fixes it, on a `fix` line; some failures name none. An `owner-probe`
-failure has a fix only when this host has no route to the owner. Other
-failures, such as a protocol mismatch between the two builds, have no fix, and
-the message gives the cause.
+failure provides a `fix` in two cases: `orbit host add <ssh-target>` when this
+host has no route to the owner, and `orbit host show <owner>` when the owner
+preflight times out. Other failures, such as a protocol mismatch between the
+two builds, have no fix, and the message gives the cause.
 
 The command exits 1 when a row fails. Rerun it after each fix, or add `--json`
 for the full report, where a row without a fix has `"fix": null`.

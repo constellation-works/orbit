@@ -364,16 +364,39 @@ fn real_ssh_fetch_starts_under_lock_and_reaps_before_release() {
             "the shim must acknowledge the termination command: {error}"
         );
         // SAFETY: waitpid targets only the observed Git child, after its owner
-        // returned. ECHILD proves the supervisor already reaped it. kill(0)
-        // observes shim absence, including absence of an unreaped zombie.
+        // returned. ECHILD proves the supervisor already reaped it.
         let waited = unsafe { libc::waitpid(*git_pid, std::ptr::null_mut(), libc::WNOHANG) };
         let wait_error = std::io::Error::last_os_error();
         assert_eq!(waited, -1, "Git must already be reaped: {outcome}");
         assert_eq!(wait_error.raw_os_error(), Some(libc::ECHILD));
-        let alive = unsafe { libc::kill(*ssh_pid, 0) };
-        let probe_error = std::io::Error::last_os_error();
-        assert_eq!(alive, -1, "Git must reap its SSH child before returning");
-        assert_eq!(probe_error.raw_os_error(), Some(libc::ESRCH));
+        // Git can return as soon as the shim closes its output, while the
+        // shim itself still exists until init reaps it after it is
+        // reparented. Poll for ESRCH until the cleanup deadline instead of
+        // probing once: on a busy host that single probe races the shim's
+        // exit and reports a live process that is only just ending. A shim
+        // still present at the deadline was not reaped, so fail naming it.
+        let shim_deadline = terminating + cleanup_limit;
+        loop {
+            // SAFETY: kill(0) only observes the shim. ESRCH proves it is
+            // gone, including no longer an unreaped zombie; any other
+            // result means it still exists.
+            let alive = unsafe { libc::kill(*ssh_pid, 0) };
+            let probe_error = std::io::Error::last_os_error();
+            if alive == -1 && probe_error.raw_os_error() == Some(libc::ESRCH) {
+                break;
+            }
+            let now = Instant::now();
+            let probe_errno = (alive == -1).then(|| probe_error.raw_os_error());
+            assert!(
+                now < shim_deadline,
+                "SSH shim pid {ssh_pid} still exists when the cleanup limit ends \
+                 (child of Git pid {git_pid}, after {:?} of {cleanup_limit:?}): \
+                 kill(ssh_pid, 0) returned {alive} (errno {probe_errno:?}); \
+                 Git must reap its SSH child before returning",
+                now.duration_since(terminating),
+            );
+            thread::sleep(Duration::from_millis(10).min(shim_deadline - now));
+        }
         with_exclusive_file_lock_options(
             &lock_target,
             "git fetch",

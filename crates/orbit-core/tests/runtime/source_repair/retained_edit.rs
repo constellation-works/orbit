@@ -29,7 +29,7 @@ fn incident() -> (Fixture, PathBuf, String) {
     let config = f.repo.join(".orbit/config.toml");
     let policy = std::fs::read_to_string(&config)
         .unwrap()
-        .replace("before_landing = false", "before_landing = true");
+        .replace("timing = \"off\"", "timing = \"before_landing\"");
     std::fs::write(config, policy).unwrap();
     super::inline_publication::reload(&mut f);
     let forge = super::escalated_publication::green_forge(&mut f);
@@ -450,7 +450,7 @@ fn before_landing_retained_fixture() -> (Fixture, PathBuf) {
     let config = f.repo.join(".orbit/config.toml");
     let policy = std::fs::read_to_string(&config)
         .unwrap()
-        .replace("before_landing = false", "before_landing = true");
+        .replace("timing = \"off\"", "timing = \"before_landing\"");
     std::fs::write(config, policy).unwrap();
     super::inline_publication::reload(&mut f);
     let forge = super::escalated_publication::green_forge(&mut f);

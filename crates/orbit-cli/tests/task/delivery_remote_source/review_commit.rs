@@ -22,6 +22,49 @@ const REFUSAL: &str = "requires a meaningful persisted execution_summary before 
 /// A named edit that makes otherwise valid coverage unacceptable.
 type Mismatch = (&'static str, fn(&mut CoverageEvidence));
 
+/// A frozen identity mismatch is rejected before the artifact is stored.
+fn refused_coverage_put(
+    fixture: &Fixture,
+    runtime: &orbit_core::runtime::Run,
+    action_id: &str,
+    run_id: &str,
+    evidence: &CoverageEvidence,
+    field: &str,
+) {
+    fs::write(
+        fixture.repo.join("automation-coverage.json"),
+        serde_json::to_vec(evidence).expect("coverage serializes"),
+    )
+    .unwrap();
+    let input = json!({
+        "action": "put",
+        "id": action_id,
+        "source_path": "automation-coverage.json",
+        "path": "automation-coverage.json",
+        "model": "grok",
+    })
+    .to_string();
+    fixture
+        .command(&["tool", "run", "orbit.task.artifact", "--input", &input])
+        .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
+        .env("ORBIT_RUN_ID", run_id)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(field));
+    assert!(
+        task::get_task_artifact(runtime.stored(), action_id, "automation-coverage.json")
+            .expect("read coverage")
+            .is_none(),
+        "refused coverage put must store no coverage"
+    );
+    assert!(
+        task::get_task_artifact(runtime.stored(), action_id, EVIDENCE_AUTHORITY_ARTIFACT)
+            .expect("read authority")
+            .is_none(),
+        "refused coverage put must store no authority witness"
+    );
+}
+
 /// A clean worktree of the checkout on its own named branch.
 fn clean_worktree(fixture: &Fixture, name: &str) -> PathBuf {
     let path = fixture._temp.path().join(name);
@@ -83,24 +126,39 @@ fn review_coverage_bound_to_the_batch_is_the_no_diff_evidence() {
 
     // Evidence the automation would refuse derives nothing, so the guard
     // refuses as it does for any unsummarized clean task.
-    let mismatches: [Mismatch; 5] = [
-        ("incomplete examination", |evidence| {
-            evidence.examination_complete = false;
-        }),
-        ("another batch", |evidence| {
+    let identity_mismatches: [Mismatch; 3] = [
+        ("batch_id", |evidence| {
             evidence.batch_id = "another-batch".into();
         }),
-        ("another epoch", |evidence| {
+        ("epoch", |evidence| {
             evidence.epoch = "another-epoch".into();
         }),
-        ("another input", |evidence| {
+        ("input_digest", |evidence| {
             evidence.input_digest = "another-input".into();
+        }),
+    ];
+    for (case, mismatch) in identity_mismatches {
+        let mut evidence = complete.clone();
+        mismatch(&mut evidence);
+        refused_coverage_put(&fixture, &runtime, &action_id, &run_id, &evidence, case);
+        assert_eq!(
+            task::get_task(runtime.stored(), &action_id)
+                .unwrap()
+                .execution_summary,
+            "",
+            "{case}: refused evidence must persist no summary"
+        );
+    }
+
+    let examination_mismatches: [Mismatch; 2] = [
+        ("incomplete examination", |evidence| {
+            evidence.examination_complete = false;
         }),
         ("unexamined delivery", |evidence| {
             evidence.delivery_examinations[0].examined_paths.clear();
         }),
     ];
-    for (case, mismatch) in mismatches {
+    for (case, mismatch) in examination_mismatches {
         let mut evidence = complete.clone();
         mismatch(&mut evidence);
         put_coverage(&fixture, &runtime, &action_id, &run_id, &evidence);

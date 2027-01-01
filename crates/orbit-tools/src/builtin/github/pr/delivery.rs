@@ -11,7 +11,6 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
 use crate::builtin::github;
-use crate::check_exec_result;
 
 github::gh_tool! {
     pub struct GithubPrDeliveryTool;
@@ -61,7 +60,7 @@ github::gh_tool! {
         bind_hostname(&mut request, &input)?;
         bound_request(&mut request, deadline)?;
         let result = crate::github_quota::run_gh_request(&ctx.env, caller, &request)?;
-        check_exec_result(&result, "gh api graphql")?;
+        github::check_gh_result(ctx, &input, &result, "gh api graphql")?;
         let answer = github::parse_gh_json(&result.stdout, "gh api graphql")?;
         let pull = answer["data"]["repository"]["pullRequest"].clone();
         // An unreadable push leaves the stall's age unknown, never the read

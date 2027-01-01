@@ -511,7 +511,7 @@ fn orbit_launched_worker_exposes_and_resolves_its_non_core_activity_grant() {
     config["crews"]["sol"]["enabled"] = toml_edit::value(true);
     config["crews"]["sol"]["provider"] = toml_edit::value("codex");
     config["crews"]["sol"]["model"] = toml_edit::value("gpt-6-sol");
-    config["crews"]["sol"]["backend"] = toml_edit::value("cli");
+    config["crews"]["sol"]["model"] = toml_edit::value("gpt-6-sol");
     std::fs::write(config_path, config.to_string()).unwrap();
     let evidence = workspace.home.join("worker-mcp.jsonl");
     let script = format!(

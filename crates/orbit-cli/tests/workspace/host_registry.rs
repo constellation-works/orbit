@@ -155,6 +155,11 @@ fn host_add_reads_identity_from_the_remote_and_refusals_leave_the_file_untouched
             &["host", "add", "beta", "--name", "local-box"][..],
             "host_name_conflict",
         ),
+        (&["host", "add", "beta", "--name", ""][..], "invalid_input"),
+        (
+            &["host", "add", "beta", "--name", "   "][..],
+            "invalid_input",
+        ),
         (&["host", "add", "twin"][..], "task_prefix_conflict"),
         (&["host", "add", "myself"][..], "host_is_local"),
         (&["host", "add", "echo"][..], "task_prefix_conflict"),

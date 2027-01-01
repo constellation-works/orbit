@@ -2,9 +2,9 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::TIMEOUT_DEFAULT_MS;
 use crate::builtin::github;
 use crate::builtin::github::{push_optional_flag, require_string_if_present, tool_param};
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh run list --json` fields this tool projects.
 const RUN_LIST_FIELDS: &str = "databaseId,number,workflowDatabaseId,workflowName,displayTitle,status,conclusion,event,headBranch,headSha,createdAt,startedAt,updatedAt,url";
@@ -82,11 +82,11 @@ crate::builtin::github::gh_tool! {
         build_exec_request(input)
             .map(|request| github::in_tool_workspace(request, ctx))
     }
-    response: |_ctx, input, result| {
+    response: |ctx, input, result| {
         if let Some(error) = workflow_resolution_error(input, result) {
             return Err(error);
         }
-        check_exec_result(result, "gh run list")?;
+        github::check_gh_result(ctx, input, result, "gh run list")?;
 
         let runs = github::parse_gh_json(&result.stdout, "gh run list")?;
         let runs: Vec<Value> = runs

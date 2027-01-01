@@ -47,8 +47,8 @@ fn fixture_with_timing(
     let mut f = Fixture::new();
     let config = f.repo.join(".orbit/config.toml");
     let mut text = std::fs::read_to_string(&config).unwrap().replace(
-        "[workflow]",
-        "[workflow]\nfinal_recovery_crews = [\"fixture\"]",
+        "[workflow.purpose_crews]",
+        "[workflow.purpose_crews]\nfinal_recovery = [\"fixture\"]",
     );
     if !required_commands {
         text = text.replace(
@@ -57,10 +57,7 @@ fn fixture_with_timing(
         );
     }
     if let Some(timing) = timing {
-        text = text.replace(
-            "before_pr = false\nbefore_landing = false",
-            &format!("timing = {timing:?}"),
-        );
+        text = text.replace("timing = \"off\"", &format!("timing = {timing:?}"));
     }
     std::fs::write(&config, text).unwrap();
     let global = f._root.path().join("global");
@@ -1381,7 +1378,7 @@ fn configure_review(f: &mut Fixture, checkout: &std::path::Path) -> PathBuf {
         &config,
         std::fs::read_to_string(&config)
             .unwrap()
-            .replace("before_pr = false", "before_pr = true"),
+            .replace("timing = \"off\"", "timing = \"before_pr\""),
     )
     .unwrap();
     f.runtime = orbit_core::runtime::with_automation_execution_location(

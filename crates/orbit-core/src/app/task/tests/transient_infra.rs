@@ -146,7 +146,10 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
                         decision: Some(TaskDecision::FinalRecovery {
                             run_id: run.run_id.clone(),
                             decision: "escalate".into(),
-                            outcome: RecordedFinalRecovery::Escalated { reason: None },
+                            outcome: RecordedFinalRecovery::Escalated {
+                                reason: None,
+                                escalation: None,
+                            },
                             fault: Default::default(),
                             fault_evidence: String::new(),
                             fault_judged_by: None,

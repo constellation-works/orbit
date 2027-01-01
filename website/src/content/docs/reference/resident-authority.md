@@ -248,7 +248,8 @@ pilot assessment and resident grant in a task comment.
 ### Configured hold tags
 
 [`workflow.approval_hold_tags`](/reference/config/) lists tags that keep work
-with a person. It defaults to `security` and `security-review`. Whatever rights
+with a person. It defaults to `security`, `security-review` and
+`breaking-change`. Whatever rights
 a mandate holds, a cycle cannot:
 
 - Approve or start a `proposed` task with a listed tag, or remove the tag.

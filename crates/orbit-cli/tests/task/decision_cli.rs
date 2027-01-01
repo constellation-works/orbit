@@ -232,6 +232,119 @@ fn decision_cli_filters_plugin_request_gate() {
     let tool = fixture.json(&["tool", "run", "orbit.decision", "--input", &tool_input]);
     assert_eq!(tool["count"], listed["count"], "{tool}");
     assert_eq!(tool["requests"][0]["id"], plugin_request_id, "{tool}");
+
+    // Valid repeated, comma-separated, and array filters keep working on CLI and tool run.
+    let repeated_cli = fixture.json(&[
+        "decision",
+        "list",
+        "--gate",
+        "plugin_request",
+        "--gate",
+        "review_approval",
+        "--state",
+        "open",
+        "--state",
+        "answered",
+        "--json",
+    ]);
+    assert_eq!(repeated_cli["count"], 1, "{repeated_cli}");
+    assert_eq!(
+        repeated_cli["requests"][0]["id"], plugin_request_id,
+        "{repeated_cli}"
+    );
+    for valid_input in [
+        serde_json::json!({
+            "action": "list",
+            "state": "answered,open",
+            "gate": "plugin_request,review_approval",
+        }),
+        serde_json::json!({
+            "action": "list",
+            "state": ["open", "answered"],
+            "gate": ["plugin_request", "review_approval"],
+        }),
+    ] {
+        let result = fixture.json(&[
+            "tool",
+            "run",
+            "orbit.decision",
+            "--input",
+            &valid_input.to_string(),
+        ]);
+        assert_eq!(result["count"], 1, "{valid_input}: {result}");
+        assert_eq!(
+            result["requests"][0]["id"], plugin_request_id,
+            "{valid_input}: {result}"
+        );
+    }
+
+    // Blank CSV and array entries are refused on CLI and tool run instead of widening the list.
+    for (flag, values) in [
+        (
+            "--state",
+            [",", " , ", "open,", ",open", "open,,answered", ""].as_slice(),
+        ),
+        (
+            "--gate",
+            [
+                ",",
+                " , ",
+                "plugin_request,",
+                ",plugin_request",
+                "plugin_request,,review_approval",
+                "",
+            ]
+            .as_slice(),
+        ),
+    ] {
+        for value in values {
+            fixture
+                .command(&["decision", "list", flag, value, "--json"])
+                .assert()
+                .failure();
+        }
+    }
+    let bad_states = [
+        serde_json::json!(""),
+        serde_json::json!(" "),
+        serde_json::json!(","),
+        serde_json::json!(" , "),
+        serde_json::json!("open,"),
+        serde_json::json!(",open"),
+        serde_json::json!("open,,answered"),
+        serde_json::json!(["open", ""]),
+    ];
+    let bad_gates = [
+        serde_json::json!(""),
+        serde_json::json!(" "),
+        serde_json::json!(","),
+        serde_json::json!(" , "),
+        serde_json::json!("plugin_request,"),
+        serde_json::json!(",plugin_request"),
+        serde_json::json!("plugin_request,,review_approval"),
+        serde_json::json!(["plugin_request", ""]),
+    ];
+    for (key, bad_values) in [("state", bad_states), ("gate", bad_gates)] {
+        let expected = format!("{key} must not be empty");
+        for bad in bad_values {
+            let tool_input = serde_json::json!({"action": "list", key: bad}).to_string();
+            let output = fixture
+                .command(&["tool", "run", "orbit.decision", "--input", &tool_input])
+                .assert()
+                .failure()
+                .get_output()
+                .clone();
+            let stderr = String::from_utf8(output.stderr).expect("stderr is UTF-8");
+            assert!(
+                stderr.contains(&expected),
+                "orbit.decision {key}={bad}: expected {expected:?} in {stderr}"
+            );
+            assert!(
+                stderr.contains("\"invalid_input\""),
+                "orbit.decision {key}={bad}: expected invalid_input code in {stderr}"
+            );
+        }
+    }
 }
 
 /// `orbit decision list|show|answer` over a raised block-triage request:

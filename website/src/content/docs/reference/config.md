@@ -208,7 +208,7 @@ light delivery is in
 | `workflow.unlocked_context_paths` | array&lt;string&gt; · **Default:** `["**/*.md"]`<br>Path globs whose `context_files` entries take no context lock, though the agent still receives them as context. |
 | `workflow.lock_modes` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered path patterns, each `exclusive` or `shared`, so tasks that overlap only at shared paths can run together. |
 | `workflow.generated_paths` | table&lt;string,string&gt; · **Default:** `{}`<br>Generated files, as path glob = regenerate command, which conflict recovery regenerates instead of merging. |
-| `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. |
+| `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review", "breaking-change"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. Holds proposals only; to hold a tag added during a run before merge, add a `[[completion.hold]]` rule with `tags = ["breaking-change"]`. |
 | `workflow.light_delivery_paths` | array&lt;string&gt; · **Default:** `["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]`<br>Path globs a candidate must stay within for a `skip-review` or `skip-validation` tag to apply. |
 | `workflow.test_paths` | **Advanced.** array&lt;string&gt; · **Default:** test directories and test-file name patterns<br>Path globs whose changed lines count as tests in landed-delivery diff stats. |
 | `workflow.non_code_paths` | **Advanced.** array&lt;string&gt; · **Default:** docs, Markdown, data, lock, golden and image globs<br>Path globs whose changed lines count as other; a path matching neither list counts as code. |
@@ -434,7 +434,7 @@ After-landing review is not a config key: turn it on with
 | `review.before_landing_hosts` | array&lt;string&gt; · **Default:** `[]`<br>Machine IDs (`hm_…`) whose claimed leaves run before-landing review while this owner's own deliveries do not. |
 | `review.minutes` | integer · **Default:** `30`<br>Time limit for one candidate's before-PR or before-landing review (1–1440). |
 | `review.baseline_commands` | array&lt;string&gt; · **Default:** `[]`<br>Commands Orbit may rerun to confirm a reviewer's claim that a failed check also fails on the base. |
-| `completion.hold` | array&lt;table&gt; · **Default:** `[]`<br>Ordered rules that keep a `--complete` run's task in `review`, with its pull request open. |
+| `completion.hold` | array&lt;table&gt; · **Default:** `[]`<br>Ordered rules that keep a `--complete` run's task in `review`, with its pull request open. Use `tags = ["breaking-change"]` to hold a tag added during a run. |
 
 ## Provider credentials
 

@@ -13,5 +13,7 @@ pub(super) use argument::{
 pub(super) use declaration::gh_tool;
 pub use registration::register;
 pub use request::parse_gh_json;
-pub(super) use request::{gh_schema, in_tool_workspace, tool_workspace_dir};
+pub(super) use request::{
+    base_repo_refusal_error, check_gh_result, gh_schema, in_tool_workspace, tool_workspace_dir,
+};
 pub(crate) use request::{quota_admission, quota_caller};

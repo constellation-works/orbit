@@ -603,27 +603,27 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             }
             Err(error) => return Err(error),
         };
-        if let Some(diagnostic) = response.get("merge_not_sent").and_then(Value::as_str) {
-            self.resolve_merge_intent(
-                false,
-                &json!({
-                    "reconciled": "merge_unsent",
-                    "pull_request": number,
-                    "diagnostic": diagnostic,
-                }),
-            )?;
-            let reason = format!(
-                "pull request #{number} could not be merged: {diagnostic}; no merge request reached GitHub, so the candidate stays in review; retry landing when the forge is available"
-            );
-            return Err(hold_forge_unavailable(
-                host,
-                context,
-                &json!({"transport_retry_exhausted": true}),
-                &reason,
-                OrbitError::Execution(reason.clone()),
-            ));
-        }
         let refusal = match ReviewedMergeOutcome::from_response(&response) {
+            ReviewedMergeOutcome::NotSent { diagnostic } => {
+                self.resolve_merge_intent(
+                    false,
+                    &json!({
+                        "reconciled": "merge_unsent",
+                        "pull_request": number,
+                        "diagnostic": diagnostic,
+                    }),
+                )?;
+                let reason = format!(
+                    "pull request #{number} could not be merged: {diagnostic}; no merge request reached GitHub, so the candidate stays in review; retry landing when the forge is available"
+                );
+                return Err(hold_forge_unavailable(
+                    host,
+                    context,
+                    &json!({"transport_retry_exhausted": true}),
+                    &reason,
+                    OrbitError::Execution(reason.clone()),
+                ));
+            }
             // Merged is what the provider reports, not what we asked for.
             ReviewedMergeOutcome::Accepted { .. } => {
                 self.merge_accepted = true;

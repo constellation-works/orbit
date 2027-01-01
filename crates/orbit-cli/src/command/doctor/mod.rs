@@ -2,6 +2,7 @@
 //! access dry-runs.
 
 mod admission_receipts;
+mod artifact_blob;
 mod command;
 mod fs_access;
 mod providers;
