@@ -9,6 +9,8 @@
 #[cfg(unix)]
 #[path = "publication/archive.rs"]
 mod archive;
+#[path = "task_mutations/artifact_payload_fault.rs"]
+mod artifact_payload_fault;
 mod audit_denial;
 #[path = "allocation_admission/claim_reads.rs"]
 mod claim_reads;

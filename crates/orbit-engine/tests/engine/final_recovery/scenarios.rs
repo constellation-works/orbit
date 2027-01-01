@@ -884,6 +884,69 @@ fn worktree_setup_dependency_not_found_skips_final_recovery() {
     assert_count(&host, "decide", 1);
 }
 
+/// A `worktree_setup` failure caused by a corrupt task bundle referencing a
+/// missing artifact blob is deterministic: final recovery must not dispatch an
+/// agent that could requeue unchanged work. Tampered blobs, another step with
+/// the same text, and a healthy `worktree` step behave as before.
+fn worktree_setup_missing_artifact_blob_skips_final_recovery() {
+    let missing_blob = "task bundle corrupt for ORB-44229 at /store/ORB-44229: store error: \
+                        artifact manifest references missing file \
+                        /store/ORB-44229/artifacts/files/ci-fast.log; preview recovery with \
+                        `orbit doctor artifact-blobs --task ORB-44229`";
+    let job = pipeline_step_acting("worktree", "worktree_fails");
+    let host = RecoveryHost::new([
+        (
+            "worktree_fails",
+            vec![Reply::Diagnostic(missing_blob.into())],
+        ),
+        ("decide", vec![escalate()]),
+    ]);
+    let skipped = run(&job, &host, None);
+    assert!(skipped.result.is_err());
+    assert_count(&host, "decide", 0);
+    assert!(
+        host.applications().is_empty(),
+        "no resume or requeue decision is applied"
+    );
+    assert_count(&host, "handoff", 1);
+    assert_attempts(&skipped.attempts, &[("skipped", None)]);
+    assert!(
+        skipped
+            .details
+            .first()
+            .and_then(|d| d.as_deref())
+            .is_some_and(|d| d.contains("missing artifact blob")
+                && d.contains("orbit doctor artifact-blobs")),
+        "the skip is recorded: {:?}",
+        skipped.details
+    );
+
+    // A tampered blob on `worktree` is not a missing-blob recovery hold.
+    let tampered = "task bundle corrupt for ORB-44229 at /store/ORB-44229: store error: \
+                    artifact manifest sha256 mismatch for \
+                    /store/ORB-44229/artifacts/files/ci-fast.log";
+    let tampered_host = RecoveryHost::new([
+        ("worktree_fails", vec![Reply::Diagnostic(tampered.into())]),
+        ("decide", vec![escalate()]),
+    ]);
+    let tampered_run = run(&job, &tampered_host, None);
+    assert!(tampered_run.result.is_err());
+    assert_count(&tampered_host, "decide", 1);
+
+    // The same missing-blob text from a step other than `worktree` still reaches recovery.
+    let other_host = work_decide_host(vec![Reply::Diagnostic(missing_blob.into())], escalate());
+    let other = run_pipeline(false, &other_host);
+    assert!(other.result.is_err());
+    assert_count(&other_host, "decide", 1);
+
+    // A healthy `worktree` step admits and proceeds normally.
+    let healthy_host = RecoveryHost::new([("worktree_fails", vec![Reply::Ok(json!({}))])]);
+    let healthy = run(&job, &healthy_host, None);
+    assert!(healthy.result.expect("healthy worktree succeeds").success);
+    assert_count(&healthy_host, "decide", 0);
+    assert_count(&healthy_host, "handoff", 0);
+}
+
 fn an_empty_crew_pool_skips_final_recovery() {
     let host = work_decide_host(vec![Reply::Fail], escalate()).with_empty_pool();
     let run = run_pipeline(false, &host);
@@ -1599,7 +1662,21 @@ recovery_contracts!(
         a_deterministic_final_recovery_hook_executes_once_on_malformed_output
 );
 
-recovery_contracts!(recovery_contracts_4: a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit, completion_observation_classifies_retry_policy_and_candidate_refusal, a_failure_before_the_worktree_exists_skips_final_recovery, failed_recovery_dispatch_is_injected_before_final_recovery, final_recovery_injects_only_its_runs_bounded_evidence_in_order, final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows, final_recovery_keeps_post_recovery_output_when_a_later_step_fails, final_recovery_resume_checkpoints_the_latest_conflict_diagnostics, transient_infrastructure_is_escalated_without_an_agent, a_github_rate_limit_is_requeued_without_an_agent, worktree_setup_dependency_not_found_skips_final_recovery);
+recovery_contracts!(
+    recovery_contracts_4:
+    a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit,
+    completion_observation_classifies_retry_policy_and_candidate_refusal,
+    a_failure_before_the_worktree_exists_skips_final_recovery,
+    failed_recovery_dispatch_is_injected_before_final_recovery,
+    final_recovery_injects_only_its_runs_bounded_evidence_in_order,
+    final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows,
+    final_recovery_keeps_post_recovery_output_when_a_later_step_fails,
+    final_recovery_resume_checkpoints_the_latest_conflict_diagnostics,
+    transient_infrastructure_is_escalated_without_an_agent,
+    a_github_rate_limit_is_requeued_without_an_agent,
+    worktree_setup_dependency_not_found_skips_final_recovery,
+    worktree_setup_missing_artifact_blob_skips_final_recovery
+);
 
 recovery_contracts!(recovery_contracts_5: finished_run_tls_observation_readmits_unchanged_publication, transient_observation_held_after_recovery_parks_or_requeues, replayed_candidate_change_escalation_holds_after_the_same_observation_failure);
 

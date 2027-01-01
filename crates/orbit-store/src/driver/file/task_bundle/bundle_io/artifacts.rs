@@ -55,9 +55,10 @@ use crate::driver::file::yaml::parse_yaml_with;
 
 /// Whether a bundle read must hash every `artifacts/files/**` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ArtifactPayloadCheck {
-    /// Canonical full-read: open each blob and verify size plus sha256.
-    Verify,
+pub(super) enum ArtifactPayloadCheck<'a> {
+    /// Canonical full-read: open each blob and verify size plus sha256, using
+    /// `task_id` to name the governed repair when a blob is missing.
+    Verify { task_id: &'a str },
     /// Listing/search materialization: parse the manifest, skip payload bytes.
     Defer,
 }
@@ -75,18 +76,31 @@ pub(crate) enum ManifestBlobReadFailure {
 pub(crate) fn manifest_payload_fault_message(
     fault: ArtifactPayloadFault,
     blob_path: &Path,
+    task_id: &str,
 ) -> String {
-    let problem = match fault {
-        ArtifactPayloadFault::Missing => "references missing file",
-        ArtifactPayloadFault::SizeMismatch => "size mismatch for",
-        ArtifactPayloadFault::DigestMismatch => "sha256 mismatch for",
-    };
-    format!("artifact manifest {problem} {}", blob_path.display())
+    match fault {
+        ArtifactPayloadFault::Missing => format!(
+            "artifact manifest references missing file {}; preview recovery with `orbit doctor artifact-blobs --task {task_id}` (add `--source <path>` to restore or `--acknowledge-loss --reason <text>` where no source exists; pass `--confirm` to apply)",
+            blob_path.display()
+        ),
+        ArtifactPayloadFault::SizeMismatch => {
+            format!(
+                "artifact manifest size mismatch for {}",
+                blob_path.display()
+            )
+        }
+        ArtifactPayloadFault::DigestMismatch => {
+            format!(
+                "artifact manifest sha256 mismatch for {}",
+                blob_path.display()
+            )
+        }
+    }
 }
 
 pub(super) fn read_artifact_manifest(
     bundle_dir: &Path,
-    payloads: ArtifactPayloadCheck,
+    payloads: ArtifactPayloadCheck<'_>,
 ) -> Result<Option<ArtifactManifestV2>, BlobReadError> {
     let artifact_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
     if !artifact_dir.is_dir() {
@@ -107,8 +121,8 @@ pub(super) fn read_artifact_manifest(
                 ))
             })?;
             manifest.validate().map_err(OrbitError::from)?;
-            if payloads == ArtifactPayloadCheck::Verify {
-                validate_artifact_manifest_files(&artifact_dir, &manifest)?;
+            if let ArtifactPayloadCheck::Verify { task_id } = payloads {
+                validate_artifact_manifest_files(&artifact_dir, &manifest, task_id)?;
             }
             Ok(Some(manifest))
         }
@@ -301,12 +315,17 @@ pub(crate) fn write_inline_artifact_blobs(
 fn validate_artifact_manifest_files(
     artifact_dir: &Path,
     manifest: &ArtifactManifestV2,
+    task_id: &str,
 ) -> Result<(), BlobReadError> {
     for file in &manifest.files {
         verify_manifest_blob_entry(artifact_dir, file).map_err(|failure| match failure {
             ManifestBlobReadFailure::Payload(fault) => BlobReadError::Payload {
                 fault,
-                message: manifest_payload_fault_message(fault, &artifact_dir.join(&file.blob)),
+                message: manifest_payload_fault_message(
+                    fault,
+                    &artifact_dir.join(&file.blob),
+                    task_id,
+                ),
             },
             ManifestBlobReadFailure::Error(error) => error,
         })?;

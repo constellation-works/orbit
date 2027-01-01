@@ -152,7 +152,9 @@ where
         read_bundle_for_id(
             &staging_dir,
             &bundle.envelope.id,
-            ArtifactPayloadCheck::Verify,
+            ArtifactPayloadCheck::Verify {
+                task_id: &bundle.envelope.id,
+            },
         )?;
         sync_staged_bundle_dirs(&staging_dir)?;
         publish(&staging_dir, bundle_dir).map_err(|err| OrbitError::from_write_io(bundle_dir, err))

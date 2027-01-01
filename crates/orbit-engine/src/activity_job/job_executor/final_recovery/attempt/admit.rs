@@ -378,6 +378,16 @@ fn skip_reason(
              re-running unchanged cannot resolve it",
         );
     }
+    // A `worktree_setup` that hit a corrupt bundle referencing a missing
+    // artifact blob is not transient: re-running unchanged cannot restore the
+    // missing blob. Hold it for the operator repair instead of dispatching a
+    // recovery agent that could requeue it.
+    if is_worktree_setup_missing_artifact_blob(&step.id, error) {
+        return Some(
+            "worktree_setup hit a corrupt task bundle with a missing artifact blob; \
+             re-running unchanged cannot restore it (use `orbit doctor artifact-blobs`)",
+        );
+    }
     None
 }
 
@@ -420,4 +430,17 @@ fn is_worktree_setup_dependency_not_found(step_id: &str, error: &DispatchError) 
     let message = error.to_string();
     message.contains("task not found")
         && (message.contains("not_found") || message.contains("NotFound"))
+}
+
+/// Whether `error` is a `worktree_setup` failure caused by a corrupt task
+/// bundle whose artifact manifest references a missing blob. Only the step's
+/// own deterministic failure counts; re-running unchanged cannot restore a
+/// missing blob until an operator runs `orbit doctor artifact-blobs`.
+fn is_worktree_setup_missing_artifact_blob(step_id: &str, error: &DispatchError) -> bool {
+    if step_id != WORKTREE_STEP_ID {
+        return false;
+    }
+    let message = error.to_string();
+    message.contains("task bundle corrupt for ")
+        && message.contains("artifact manifest references missing file ")
 }
