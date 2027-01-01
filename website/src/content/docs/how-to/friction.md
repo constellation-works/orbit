@@ -45,7 +45,9 @@ The record lands in the active workspace. Select another with the global
 `orbit friction list --q <task-id>` and `orbit search` find the record by it.
 Naming this record's ID in a task does not close it. A task in the same
 workspace closes the record when that task reaches `done`, if it carries a
-`resolves` relation to the ID. See
+`resolves` relation whose target is the record's bare workspace ID, such as
+`F2026-12-001` — not its canonical `FR-0001` ID, which task relations refuse.
+See
 [Closing frictions](/concepts/tasks/#closing-frictions). Until then, or when
 no such task exists, resolve the record yourself once the fix lands.
 
