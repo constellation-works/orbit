@@ -369,7 +369,10 @@ macro_rules! with_workflow_keys {
         description: "Tags whose proposals no drain, CI sweep, resident or act council approves.",
         section: ConfigSection::Delivery, order: 73,
         allowed: format("task tags, matched ignoring case"),
-        detail: "An empty list holds no tag. Approving a held task releases it.",
+        detail: "Defaults to [\"security\", \"security-review\", \"breaking-change\"]. \
+                 An empty list holds no tag. Approving a held task releases it. To hold a tag \
+                 added during a run before merge, add a [[completion.hold]] rule with \
+                 tags = [\"breaking-change\"].",
         resolve: resolve_approval_hold_tags,
     },
     workflow_light_delivery_paths: Vec<String> => Vec<String> {

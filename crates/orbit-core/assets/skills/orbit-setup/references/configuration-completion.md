@@ -30,9 +30,18 @@ matching rule in order is recorded. Put rules in the workspace config
 restate any global rules you want to keep, or a workspace with no rules of its
 own inherits the global list.
 
+`workflow.approval_hold_tags` (default `["security", "security-review",
+"breaking-change"]`) holds only `proposed` tasks before work starts. A tag
+added during a run needs a `[[completion.hold]]` rule to keep the task in
+`review` before merge.
+
 Example (replace the paths with your repository's):
 
 ```toml
+[[completion.hold]]
+name = "breaking-change"
+tags = ["breaking-change"]
+
 [[completion.hold]]
 name = "ci-workflows"
 paths = [".github/workflows/**"]
