@@ -28,7 +28,10 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
     }
     let pipeline = ctx.pipeline_value();
     let error_code = handoff_error_code(original_err, failure_code);
-    let input = serde_json::json!({
+    // The rendered message stays the diagnostic. A recoverable conflict also
+    // carries its paths as a typed array so a path containing ", " is not
+    // split out of that text on the way back.
+    let mut input = serde_json::json!({
         "failed_step_id": step.id,
         "activity_name": step_activity_name(step),
         "error_code": error_code,
@@ -37,6 +40,9 @@ pub(in crate::activity_job::job_executor) fn attempt_failure_activity(
         "pipeline": pipeline,
         "run_id": ctx.run_id,
     });
+    if let DispatchError::RecoverableVcsConflict(conflict) = original_err {
+        input["conflicting_paths"] = serde_json::json!(conflict.conflicting_paths);
+    }
     let dispatch = dispatch_v2_activity_without_run_id_injection(V2DispatchInput {
         activity_name: &failure.name,
         spec: &failure.spec,
