@@ -943,3 +943,237 @@ fn symlink_ancestors_and_leaves_are_refused_on_source_and_bundle() {
         "acknowledge-loss must refuse symlinked ancestor"
     );
 }
+
+fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .expect("relative path")
+                .to_path_buf();
+            let meta = fs::symlink_metadata(&path).expect("stat snapshot entry");
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // Exclude only per-process generation admission bookkeeping, SQLite's
+            // regenerable read-open `-shm` wal-index, and zero-byte `-wal` (no
+            // committed frames), matching readiness_report.rs. The read-only
+            // chmod check below additionally verifies dry-run succeeds with zero
+            // writes even when ~/.orbit and .orbit cannot be written at all.
+            if name.starts_with(".generation")
+                || name.ends_with("-shm")
+                || (meta.is_file() && meta.len() == 0 && name.ends_with("-wal"))
+            {
+                continue;
+            }
+            if meta.is_dir() {
+                walk(base, &path, out);
+            } else if meta.is_file() {
+                out.insert(rel, fs::read(&path).expect("read snapshot file"));
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+#[test]
+fn dry_run_inspection_preserves_whole_state_and_pending_layout_migration() {
+    let fixture = Fixture::new();
+    let payload = b"write-free inspection blob\n";
+    let task_id =
+        fixture.add_task_with_artifacts("Inspection write-free check", &[("logs/a.log", payload)]);
+    let blob_path = fixture.blob_path(&task_id, "logs/a.log");
+    fs::remove_file(&blob_path).expect("remove blob");
+
+    // Rewind the workspace layout marker to simulate a pending layout upgrade.
+    let marker = fixture.work.join(".orbit/state/layout.version");
+    fs::create_dir_all(marker.parent().expect("state dir")).expect("create state dir");
+    fs::write(&marker, "8\n").expect("rewind layout marker");
+
+    // Capture whole-state snapshots of both global (~/.orbit) and workspace (.orbit) roots.
+    let global_before = snapshot_tree(&fixture.home.join(".orbit"));
+    let work_before = snapshot_tree(&fixture.work.join(".orbit"));
+
+    let preview = fixture
+        .orbit_operator()
+        .args(["doctor", "artifact-blobs", "--json"])
+        .output()
+        .expect("run dry-run preview");
+    assert!(
+        preview.status.success(),
+        "dry-run preview failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let doc = parse_json_stdout(&preview);
+    assert_eq!(doc["dry_run"], true);
+    assert_eq!(doc["missing_entries"], 1);
+
+    // Whole state under both ~/.orbit and .orbit (including the rewound layout
+    // marker, SQLite files, locks, manifests, and events) must be untouched.
+    assert_eq!(
+        fs::read_to_string(&marker).expect("layout marker after preview"),
+        "8\n",
+        "dry-run inspection must not advance layout.version"
+    );
+    let global_after = snapshot_tree(&fixture.home.join(".orbit"));
+    let work_after = snapshot_tree(&fixture.work.join(".orbit"));
+    let changed_global: Vec<PathBuf> = global_before
+        .keys()
+        .chain(global_after.keys())
+        .filter(|path| global_before.get(*path) != global_after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let changed_work: Vec<PathBuf> = work_before
+        .keys()
+        .chain(work_after.keys())
+        .filter(|path| work_before.get(*path) != work_after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert!(
+        changed_global.is_empty(),
+        "dry-run inspection must not create, remove, or modify files under ~/.orbit; changed: {changed_global:?}"
+    );
+    assert!(
+        changed_work.is_empty(),
+        "dry-run inspection must not create, remove, or modify files under .orbit; changed: {changed_work:?}"
+    );
+
+    // Even when the entire ~/.orbit and .orbit trees are read-only, dry-run
+    // preview must succeed without writing a single byte.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        fn set_tree_readonly(root: &Path, readonly: bool) {
+            fn walk(dir: &Path, readonly: bool) {
+                if !readonly {
+                    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+                }
+                let Ok(entries) = fs::read_dir(dir) else {
+                    return;
+                };
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let Ok(meta) = fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if meta.is_dir() {
+                        walk(&path, readonly);
+                    } else if meta.is_file() {
+                        let mode = if readonly { 0o444 } else { 0o644 };
+                        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(mode));
+                    }
+                }
+                if readonly {
+                    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o555));
+                }
+            }
+            walk(root, readonly);
+        }
+
+        let global_orbit = fixture.home.join(".orbit");
+        let work_orbit = fixture.work.join(".orbit");
+        set_tree_readonly(&global_orbit, true);
+        set_tree_readonly(&work_orbit, true);
+        let ro_preview = fixture
+            .orbit_operator()
+            .args(["doctor", "artifact-blobs", "--json"])
+            .output();
+        set_tree_readonly(&work_orbit, false);
+        set_tree_readonly(&global_orbit, false);
+
+        let ro_preview = ro_preview.expect("run dry-run preview on read-only store");
+        assert!(
+            ro_preview.status.success(),
+            "dry-run preview must succeed on a read-only store: {}",
+            String::from_utf8_lossy(&ro_preview.stderr)
+        );
+        let ro_doc = parse_json_stdout(&ro_preview);
+        assert_eq!(ro_doc["dry_run"], true);
+        assert_eq!(ro_doc["missing_entries"], 1);
+    }
+}
+
+#[test]
+fn replica_workspace_refuses_confirmed_blob_repair() {
+    let fixture = Fixture::new();
+    let replica = fixture.temp.path().join("replica-checkout");
+    crate::git_repo::init(&replica);
+
+    // Initialize a local host identity and a genuine replica checkout owned by
+    // another host.
+    let host_init = fixture
+        .orbit_operator()
+        .args([
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "replica-host",
+            "--task-prefix",
+            "REP",
+        ])
+        .output()
+        .expect("orbit init");
+    assert!(
+        host_init.status.success(),
+        "orbit init failed: {}",
+        String::from_utf8_lossy(&host_init.stderr)
+    );
+    let replica_init = fixture
+        .orbit_operator()
+        .current_dir(&replica)
+        .args([
+            "workspace",
+            "init",
+            "--name",
+            "blob-repair-replica",
+            "--role",
+            "replica",
+            "--owner",
+            "hm_0000000000000001",
+        ])
+        .output()
+        .expect("replica workspace init");
+    assert!(
+        replica_init.status.success(),
+        "replica workspace init failed: {}",
+        String::from_utf8_lossy(&replica_init.stderr)
+    );
+
+    // Confirmed repair in a replica checkout MUST be refused by the owner/replica
+    // coordination write fence.
+    let out = fixture
+        .orbit_operator()
+        .current_dir(&replica)
+        .args([
+            "doctor",
+            "artifact-blobs",
+            "--acknowledge-loss",
+            "--reason",
+            "must refuse on replica",
+            "--confirm",
+            "--json",
+        ])
+        .output()
+        .expect("confirmed repair in replica");
+    assert!(
+        !out.status.success(),
+        "confirmed blob repair must be refused in a replica workspace"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("replica") || stderr.contains("owner"),
+        "refusal should cite replica/owner coordination fence, got: {stderr}"
+    );
+}

@@ -485,7 +485,7 @@ impl Commands {
                         if args.confirm {
                             RuntimeNeed::Required
                         } else {
-                            RuntimeNeed::ReadOnly
+                            RuntimeNeed::Inspection
                         },
                     ),
                     Some(DoctorSubcommand::Providers(_)) => {
@@ -498,17 +498,27 @@ impl Commands {
                         RuntimeNeed::ReadOnly,
                     ),
                 };
-                let mut operation = CommandOperation::new(
-                    runtime_need,
-                    Some(admin_meta(
+                let audit_meta = match &command.command {
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm => None,
+                    _ => Some(admin_meta(
                         "doctor",
                         subcommand,
                         Some(target_type),
                         target_id,
                     )),
+                };
+                let mut operation = CommandOperation::new(
+                    runtime_need,
+                    audit_meta,
                     None,
                     core_env_dispatch!(Doctor),
                 );
+                if matches!(
+                    &command.command,
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) if !args.confirm
+                ) {
+                    operation.generation_pin_read_only = true;
+                }
                 operation.doctor_degraded = Some(|command, env, root, error| match command {
                     Commands::Doctor(doctor) => doctor.degraded_report(env, root, error),
                     _ => None,

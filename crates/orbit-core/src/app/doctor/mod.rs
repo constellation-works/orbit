@@ -350,13 +350,19 @@ impl<'a> App for DoctorApp<'a> {
                     "has_reason": reason.as_deref().is_some_and(|value| !value.trim().is_empty()),
                     "confirm": confirm,
                 });
-                Operation::command("doctor", "artifact-blobs")
+                let op = Operation::command("doctor", "artifact-blobs")
                     .target(Some("workspace"), None)
                     .arguments(&args)
                     .require_native_operator(
                         "inspecting or repairing task artifact blobs requires the local operator \
                          outside an agent or managed session",
-                    )
+                    );
+                if *confirm {
+                    op
+                } else {
+                    // Dry-run preview leaves durable state completely unchanged (STD-01 §R31).
+                    op.without_invocation_audit()
+                }
             }
             Command::Providers => {
                 Operation::command("doctor", "providers").target(Some("executor"), None)

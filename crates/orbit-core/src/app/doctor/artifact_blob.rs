@@ -18,6 +18,9 @@ pub(super) fn artifact_blobs(
     confirm: bool,
 ) -> Result<ArtifactBlobRepairReport, OrbitError> {
     let stored = core.stored()?;
+    if confirm {
+        stored.ensure_coordination_task_write_permitted()?;
+    }
     let base = stored.base();
     let actor = match base.actor().os_user() {
         Some(user) => format!("human:{user}"),
