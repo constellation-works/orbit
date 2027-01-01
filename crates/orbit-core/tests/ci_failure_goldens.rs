@@ -87,8 +87,8 @@ fn host(rt: &Run) -> EngineHost<'_> {
     EngineHost::new(rt)
 }
 
-fn runtime_at(g: &Path, ws: &Path) -> Run {
-    orbit_core::composition::from_roots(g, ws).unwrap()
+fn runtime_at(global_root: &Path, workspace_root: &Path) -> Run {
+    orbit_core::composition::from_roots(global_root, workspace_root).unwrap()
 }
 
 fn orbit_dirs() -> (TempDir, PathBuf, PathBuf) {
@@ -451,16 +451,16 @@ fn archive_owner(rt: &Run, id: &str, status: TaskStatus, cover: Option<&str>) {
     });
 }
 
-fn assert_str(v: &Value, k: &str, exp: &str) {
-    assert_eq!(v[k], exp, "{v}");
+fn assert_str(observed: &Value, field_key: &str, expected: &str) {
+    assert_eq!(observed[field_key], expected, "{observed}");
 }
 
-fn assert_len(v: &Value, k: &str, n: usize) {
-    assert_eq!(arr(v, k).len(), n, "{v}");
+fn assert_len(observed: &Value, field_key: &str, expected_count: usize) {
+    assert_eq!(arr(observed, field_key).len(), expected_count, "{observed}");
 }
 
-fn assert_filed(out: &Value, n: usize, ctx: &str) {
-    assert_eq!(out["filed_count"], n, "{ctx}: {out}");
+fn assert_filed(out: &Value, expected_count: usize, ctx: &str) {
+    assert_eq!(out["filed_count"], expected_count, "{ctx}: {out}");
 }
 
 fn assert_empty(out: &Value, key: &str, ctx: &str) {
@@ -471,8 +471,13 @@ fn assert_skipped(out: &Value, id: &str, ctx: &str) {
     assert_eq!(out["skipped_existing"][0]["task_id"], id, "{ctx}: {out}");
 }
 
-fn assert_arts(rt: &Run, id: &str, n: usize) {
-    assert_eq!(arts_len(rt, id), n);
+#[track_caller]
+fn assert_arts(rt: &Run, task_id: &str, expected_count: usize) {
+    let actual_count = arts_len(rt, task_id);
+    assert_eq!(
+        actual_count, expected_count,
+        "artifact count for task {task_id}: expected {expected_count}, got {actual_count}"
+    );
 }
 
 fn assert_no_tasks(rt: &Run, ctx: &str) {
@@ -484,18 +489,29 @@ fn assert_no_diag_outcome(out: &Value, ctx: &str) {
     assert_filed(out, 0, ctx);
 }
 
-fn assert_retryable_job_err(res: Result<Value, DispatchError>, ctx: &str) -> Value {
-    let out =
-        retryable_error_payload(res.expect_err(&format!("{ctx} must fail with retryable_error")));
-    assert_str(&out, "outcome", "retryable_error");
-    assert_str(&out["errors"][0], "stage", "registration");
-    assert_str(&out["errors"][0], "operation", "job_evidence_identity");
+#[track_caller]
+fn assert_retryable_job_err(result: Result<Value, DispatchError>, ctx: &str) -> Value {
+    let out = retryable_error_payload(
+        result.expect_err(&format!("{ctx} must fail with retryable_error")),
+    );
+    assert_eq!(out["outcome"], "retryable_error", "{ctx}: outcome in {out}");
+    assert_eq!(
+        out["errors"][0]["stage"], "registration",
+        "{ctx}: stage in {out}"
+    );
+    assert_eq!(
+        out["errors"][0]["operation"], "job_evidence_identity",
+        "{ctx}: operation in {out}"
+    );
     out
 }
 
-fn assert_fields(v: &Value, expected: Value, ctx: &str) {
-    for (k, exp) in expected.as_object().unwrap() {
-        assert_eq!(v[k], *exp, "{ctx}: {k} in {v}");
+fn assert_fields(observed: &Value, expected: Value, ctx: &str) {
+    for (field_key, expected_value) in expected.as_object().unwrap() {
+        assert_eq!(
+            observed[field_key], *expected_value,
+            "{ctx}: {field_key} in {observed}"
+        );
     }
 }
 
@@ -697,7 +713,12 @@ fn ci_checkout_identity_gaps_are_named_at_the_filing_boundary() {
             1 => run["actual_checkout_shas"].clone(),
             _ => json!([co, &c[(idx + 1) % c.len()]]),
         };
-        let out = assert_retryable_job_err(file_result(&rt, vec![run]), state);
+        let out = assert_retryable_job_err(
+            file_result(&rt, vec![run]),
+            &format!(
+                "checkout identity case {offset}: state={state}, provenance.complete={prov_ok}, provenance.job_id_matches={job_ok}, checkout_sha_count={shas}"
+            ),
+        );
         assert_str(&out, "stage", "collection_or_investigation");
         let r = &out["errors"][0];
         assert_eq!(r["retryable"], true, "{out}");

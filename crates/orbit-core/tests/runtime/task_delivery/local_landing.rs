@@ -156,6 +156,10 @@ impl BoundedObservationFixture {
             .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
             .env("GIT_COMMITTER_NAME", "Orbit Test")
             .env("GIT_COMMITTER_EMAIL", "orbit-test@example.com")
+            // Fixed commit dates make every object ID in this fixture
+            // reproducible across runs and wall-clock time.
+            .env("GIT_AUTHOR_DATE", "@1798768067 +0000")
+            .env("GIT_COMMITTER_DATE", "@1798768067 +0000")
             .output()
             .unwrap();
         assert!(
@@ -597,14 +601,11 @@ fn ineligible_claimed_prefix_does_not_hide_pr_conflict() {
             Ok(())
         })
         .unwrap();
-    let mut b = fixture.commit("claimed B");
-    for index in 0..100 {
-        if a < b {
-            break;
-        }
-        fixture.git(&["commit", "--amend", "-m", &format!("claimed B {index}")]);
-        b = fixture.head();
-    }
+    // All commit inputs are pinned, so A and B keep these object IDs on
+    // every run and A sorts before B in the claimed-commit scan. The
+    // guard stays so an input change fails here, not as a silent
+    // reordering that stops exercising the ineligible prefix.
+    let b = fixture.commit("claimed B");
     assert!(a < b, "fixture must scan A before B");
     fixture.record_direct("b1", &a, &b, "b1");
     fixture.record_direct("b2", &a, &b, "b2");
