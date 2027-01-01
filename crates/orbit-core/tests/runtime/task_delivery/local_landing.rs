@@ -65,6 +65,7 @@ impl BoundedObservationFixture {
         std::fs::create_dir_all(&global).unwrap();
         std::fs::create_dir_all(root.path().join("xdg")).unwrap();
         std::fs::write(root.path().join("empty-gitconfig"), "").unwrap();
+        std::fs::create_dir_all(root.path().join("empty-git-template")).unwrap();
         std::fs::create_dir_all(repo.join(".orbit")).unwrap();
         std::fs::create_dir_all(repo.join("docs")).unwrap();
         std::fs::write(
@@ -139,7 +140,16 @@ impl BoundedObservationFixture {
             definition,
             consumer: String::new(),
         };
-        fixture.git(&["init", "-b", "main"]);
+        // Initialize with the fixture-owned empty template so an inherited
+        // GIT_TEMPLATE_DIR cannot copy config (e.g. i18n.commitEncoding)
+        // into this repository and reorder its pinned commit hashes.
+        let template = fixture._root.path().join("empty-git-template");
+        fixture.git(&[
+            "init",
+            "-b",
+            "main",
+            &format!("--template={}", template.display()),
+        ]);
         std::fs::write(fixture.repo.join(".gitignore"), ".orbit/\n").unwrap();
         std::fs::write(fixture.repo.join("docs/landed.md"), "baseline\n").unwrap();
         fixture.git(&["add", "."]);
@@ -159,6 +169,9 @@ impl BoundedObservationFixture {
         // $XDG_CONFIG_HOME/git/config, so pin global config to the fixture's
         // empty file and point HOME/XDG_CONFIG_HOME inside the fixture root.
         // GIT_DEFAULT_HASH=sha256 would switch `git init` to SHA-256.
+        // GIT_TEMPLATE_DIR is pinned to the fixture's empty template for
+        // the same reason: a caller template's config is copied into the
+        // new repository at init and read during commit creation.
         for (name, _) in std::env::vars_os() {
             if name == "GIT_CONFIG" || name.to_string_lossy().starts_with("GIT_CONFIG_") {
                 command.env_remove(name);
@@ -169,6 +182,10 @@ impl BoundedObservationFixture {
             .args(args)
             .current_dir(&self.repo)
             .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_TEMPLATE_DIR",
+                self._root.path().join("empty-git-template"),
+            )
             .env(
                 "GIT_CONFIG_GLOBAL",
                 self._root.path().join("empty-gitconfig"),
