@@ -133,9 +133,10 @@ It is accepted:
 - with `--workspace` on the routable task commands: `orbit task show`, `update`,
   `artifact put|get`, `review-reset`, `reconcile-review …`, `requeue` and `repilot`, and on
   `orbit tool run`;
-- with `--workspace` on `orbit task recover-claim` and `orbit task revoke-handoff`. These commands
-  route by workspace through the registry. You can also pass a host-qualified `--workspace`
-  selector directly.
+- with `--workspace` on `orbit task recover-claim` and `orbit task revoke-handoff`, and with
+  `--owner-workspace` (and optional matching `--workspace`) on `orbit task retry-handoff`. These
+  commands route by workspace through the registry. You can also pass a host-qualified
+  `--workspace` (or `--owner-workspace` on `retry-handoff`) selector directly.
 - with `--pull` on `orbit run auto`.
 
 To resolve, Orbit reads the host's live workspace list and matches the workspace value by

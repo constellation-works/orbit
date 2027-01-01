@@ -5,6 +5,7 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
+mod handoff_retry;
 mod handoff_revocation;
 
 use orbit_core::app::task;
