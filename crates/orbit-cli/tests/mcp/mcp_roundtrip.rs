@@ -152,6 +152,12 @@ impl McpWorkspace {
         }
     }
 
+    fn init_with_task(title: &str) -> (Self, String) {
+        let ws = Self::init();
+        let id = author_task(&ws, title);
+        (ws, id)
+    }
+
     fn served() -> (Self, McpClient) {
         Self::served_with(&[])
     }
@@ -178,9 +184,7 @@ impl McpWorkspace {
 
     fn orbit_program_command(program: &Path, work: &Path, home: &Path) -> Command {
         let mut command = Command::new(program);
-        test_env::clear_inherited_authority(|name| {
-            command.env_remove(name);
-        });
+        clear_auth(&mut command);
         command
             .current_dir(work)
             .env("PATH", stub_first_path(&Self::stub_bin_dir(home)))
@@ -194,6 +198,14 @@ impl McpWorkspace {
         let task_id = author_task(&workspace, title);
         let client = workspace.serve();
         (workspace, client, task_id)
+    }
+
+    fn canonical(&self) -> PathBuf {
+        self.home.join(".orbit")
+    }
+
+    fn linked_worktree(&self) -> PathBuf {
+        add_linked_worktree(&self.work)
     }
 
     fn cmd(&self) -> Command {
@@ -804,6 +816,16 @@ fn requires_selector(tool: &Value) -> bool {
         .is_some_and(|req| req.iter().any(|field| field == "workspace"))
 }
 
+fn clear_auth(command: &mut Command) {
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+}
+
+fn pipe_split(text: &str) -> Vec<&str> {
+    text.split('|').collect()
+}
+
 fn argv(line: &str) -> Vec<&str> {
     line.split_whitespace().collect()
 }
@@ -1133,51 +1155,31 @@ fn runtime_opens(log_path: &Path) -> usize {
 }
 
 fn python_json_dumps(value: &Value) -> String {
-    let mut out = String::new();
-    write_python_json(value, &mut out);
-    out
-}
-
-fn write_python_json(value: &Value, out: &mut String) {
+    let py_str = |text: &str| {
+        serde_json::to_string(text)
+            .expect("encode JSON string")
+            .chars()
+            .fold(String::new(), |mut acc, ch| {
+                if ch.is_ascii() {
+                    acc.push(ch);
+                } else {
+                    for unit in ch.encode_utf16(&mut [0; 2]) {
+                        acc.push_str(&format!("\\u{unit:04x}"));
+                    }
+                }
+                acc
+            })
+    };
+    let join = |parts: Vec<String>| parts.join(", ");
     match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(num) => out.push_str(&num.to_string()),
-        Value::String(text) => write_python_json_string(text, out),
-        Value::Array(items) => {
-            out.push('[');
-            for (idx, item) in items.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                write_python_json(item, out);
-            }
-            out.push(']');
-        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.to_string(),
+        Value::String(text) => py_str(text),
+        Value::Array(xs) => format!("[{}]", join(xs.iter().map(python_json_dumps).collect())),
         Value::Object(map) => {
-            out.push('{');
-            for (idx, (key, item)) in map.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str(", ");
-                }
-                write_python_json_string(key, out);
-                out.push_str(": ");
-                write_python_json(item, out);
-            }
-            out.push('}');
-        }
-    }
-}
-
-fn write_python_json_string(text: &str, out: &mut String) {
-    let encoded = serde_json::to_string(text).expect("encode JSON string");
-    for ch in encoded.chars() {
-        if ch.is_ascii() {
-            out.push(ch);
-        } else {
-            for unit in ch.encode_utf16(&mut [0; 2]) {
-                out.push_str(&format!("\\u{unit:04x}"));
-            }
+            let pairs = map
+                .iter()
+                .map(|(k, v)| format!("{}: {}", py_str(k), python_json_dumps(v)));
+            format!("{{{}}}", join(pairs.collect()))
         }
     }
 }
@@ -1246,22 +1248,20 @@ fn hold_uncheckpointed_registry_snapshot(registry: &Path) -> Connection {
 }
 
 #[cfg(target_os = "linux")]
-fn bubblewrap_mount_namespaces_unavailable() -> Option<String> {
+fn bwrap_or_defer(test_name: &str) -> bool {
     let args = argv("--die-with-parent --ro-bind / / -- /bin/true");
-    match Command::new("bwrap")
+    let detail = match Command::new("bwrap")
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
     {
-        Ok(out) if out.status.success() => None,
-        Ok(out) => Some(format!(
-            "bwrap exited {}: {}",
-            out.status,
-            stderr(&out).trim()
-        )),
-        Err(err) => Some(format!("bwrap could not start: {err}")),
-    }
+        Ok(out) if out.status.success() => return true,
+        Ok(out) => format!("bwrap exited {}: {}", out.status, stderr(&out).trim()),
+        Err(err) => format!("bwrap could not start: {err}"),
+    };
+    orbit_exec::report_bwrap_deferral(test_name, &detail);
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -1272,9 +1272,7 @@ fn readonly_orbit_command(
     ws_root: &Path,
 ) -> Command {
     let mut cmd = Command::new("bwrap");
-    test_env::clear_inherited_authority(|name| {
-        cmd.env_remove(name);
-    });
+    clear_auth(&mut cmd);
     cmd.args(["--die-with-parent", "--bind", "/", "/"]);
     for root in [canonical, ws_root] {
         cmd.arg("--ro-bind").arg(root).arg(root);
@@ -1329,17 +1327,23 @@ fn assert_audit_database_not_writable(label: &str, canonical: &Path, diag: &str)
 }
 
 #[cfg(unix)]
+fn set_ro_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if std::env::var("ORBIT_TEST_WRITABLE_READ_ONLY_FIXTURE").as_deref() == Ok("1") {
+        mode | 0o200
+    } else {
+        mode
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[cfg(unix)]
 fn deny_dir_writes(
     dir: &Path,
     probe: impl FnOnce() -> std::io::Result<()>,
 ) -> Option<fs::Permissions> {
-    use std::os::unix::fs::PermissionsExt;
     let orig = fs::metadata(dir).expect("metadata").permissions();
-    fs::set_permissions(
-        dir,
-        fs::Permissions::from_mode(read_only_fixture_mode(0o500)),
-    )
-    .unwrap();
+    set_ro_mode(dir, 0o500);
     match probe() {
         Ok(()) => {
             fs::set_permissions(dir, orig).unwrap();
@@ -1349,15 +1353,6 @@ fn deny_dir_writes(
             assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
             Some(orig)
         }
-    }
-}
-
-#[cfg(unix)]
-fn read_only_fixture_mode(mode: u32) -> u32 {
-    if std::env::var("ORBIT_TEST_WRITABLE_READ_ONLY_FIXTURE").as_deref() == Ok("1") {
-        mode | 0o200
-    } else {
-        mode
     }
 }
 
@@ -1378,15 +1373,14 @@ fn agents_show_missing_row_names_scorecard_and_window_recovery() {
     let card = cl.ok("orbit_agents_scorecard", args);
     check_ptrs!(card, "/requested_window" => "last1000", "/window_attempts" => 1000);
     let show = json!({ "role": "implementers", "crew": "missing-crew", "model": "codex" });
-    let parts: Vec<&str> = "missing-crew|implementers|30d|orbit_agents_scorecard|\
-         window|no work in the window has no row"
-        .split('|')
-        .collect();
+    let parts = pipe_split(
+        "missing-crew|implementers|30d|orbit_agents_scorecard|\
+         window|no work in the window has no row",
+    );
     let refused = cl.err_parts("orbit_agents_show", show, "invalid_input", &parts);
-    let lacks: Vec<&str> =
-        "unconfigured|not configured|unknown crew|--window|orbit agent |orbit.agents.|dashboard"
-            .split('|')
-            .collect();
+    let lacks = pipe_split(
+        "unconfigured|not configured|unknown crew|--window|orbit agent |orbit.agents.|dashboard",
+    );
     assert_message_lacks(&refused, &lacks);
 }
 
@@ -1510,8 +1504,7 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         run_tool(&env_rt, del, input).expect("operator deletes task");
         assert!(task::get_task(stored, id).is_err());
     }
-    let ws = McpWorkspace::init();
-    let real_id = author_task(&ws, "MCP deletion guard");
+    let (ws, real_id) = McpWorkspace::init_with_task("MCP deletion guard");
     let force_del = json!({"id": real_id, "force": true});
     for args in [&[][..], &["--remote-caller-machine-id", "hm_agent"][..]] {
         let mut cl = ws.serve_with_args(args);
@@ -1674,20 +1667,16 @@ fn operator_tools_list_stays_within_byte_budget() {
 #[test]
 fn role_tools_list_descriptions_and_byte_budgets() {
     let ws = McpWorkspace::init();
-    let roles: [(&str, &[&str], Option<usize>); 6] = [
-        ("default", &[], None),
-        ("agent", &["--role", "agent"], Some(32_000)),
-        ("manager", &["--role", "manager"], Some(29_000)),
-        ("resident", &["--role", "resident"], None),
-        ("operator", &["--operator"], None),
-        (
-            "all operator",
-            &["--toolset", "all", "--operator"],
-            Some(80_000),
-        ),
+    let roles: [(&str, &str, Option<usize>); 6] = [
+        ("default", "", None),
+        ("agent", "--role agent", Some(32_000)),
+        ("manager", "--role manager", Some(29_000)),
+        ("resident", "--role resident", None),
+        ("operator", "--operator", None),
+        ("all operator", "--toolset all --operator", Some(80_000)),
     ];
     for (name, args, budget) in roles {
-        let mut cl = ws.serve_with_args(args);
+        let mut cl = ws.serve_with_args(&argv(args));
         let res = cl.tools_list();
         if let Some(limit) = budget {
             let size = serde_json::to_vec(&res).unwrap().len();
@@ -2049,8 +2038,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     let foreign_id = cl.add_task("Task outside delivery run", "Not submitted with it.");
     assert_ne!(foreign_id, task_id);
 
-    let rt = orbit_core::composition::from_roots(&ws.home.join(".orbit"), &ws.work.join(".orbit"))
-        .unwrap();
+    let rt = orbit_core::composition::from_roots(&ws.canonical(), &ws.work.join(".orbit")).unwrap();
     let stored = rt.stored();
     let ws_id = rt.base().workspace_id().expect("workspace id");
     let sql = "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, input_json, \
@@ -2536,10 +2524,10 @@ fn mcp_serve_lists_the_canonical_surface_outside_any_checkout() {
         json!({ "id": "ORB-00001" }),
         &["ORB-00001"],
     );
-    let parts: Vec<&str> = "requires an explicit workspace selector|orbit_workspace_list|\
-         returned `ws_*` ID|orbit workspace init|never infers one from the server process cwd"
-        .split('|')
-        .collect();
+    let parts = pipe_split(
+        "requires an explicit workspace selector|orbit_workspace_list|\
+         returned `ws_*` ID|orbit workspace init|never infers one from the server process cwd",
+    );
     cl.err_msg("orbit_task_list", json!({}), &parts);
     let ws_desc = tool_workspace_description(&listed, "orbit_task_list");
     assert_eq!(ws_desc, SHARED_WORKSPACE_DESCRIPTION);
@@ -2612,8 +2600,7 @@ fn task_artifact_get_is_global_by_default_across_tool_run_task_cli_and_mcp() {
 }
 
 fn task_and_delivery_refusals_use_the_calling_surface_syntax() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "Surface-specific task recovery");
+    let (ws, id) = McpWorkspace::init_with_task("Surface-specific task recovery");
     for (line, code, remedy) in [
         (
             format!("run show {id}"),
@@ -2842,10 +2829,10 @@ fn uninitialized_unbound_mcp_launch_gives_setup_guidance_without_operator_author
     let tools = tools_array(&listed);
     assert!(requires_selector(find_tool(tools, "orbit_task_list")));
     assert!(!requires_selector(find_tool(tools, "orbit_task_show")));
-    let parts: Vec<&str> = "orbit_workspace_list|returned `ws_*` ID|orbit init|\
-         orbit workspace init|never infers one from the server process cwd"
-        .split('|')
-        .collect();
+    let parts = pipe_split(
+        "orbit_workspace_list|returned `ws_*` ID|orbit init|\
+         orbit workspace init|never infers one from the server process cwd",
+    );
     cl.err_msg("orbit_task_list", json!({}), &parts);
     assert_eq!(
         cl.ok("orbit_workspace_list", json!({}))["workspaces"],
@@ -3294,7 +3281,7 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
     );
 
     let id = author_task(&ws, "Worktree routing regression");
-    let wt = add_linked_worktree(&ws.work);
+    let wt = ws.linked_worktree();
     let mut cl = spawn_unbound_worktree_server(&ws, &wt, None);
     assert!(cl.listed_tools().iter().all(|tool| {
         tool["name"] == "orbit_workspace_list"
@@ -3318,8 +3305,7 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
 }
 
 fn managed_mcp_config_updates_a_task_without_a_workspace_argument() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "Managed executor routing");
+    let (ws, id) = McpWorkspace::init_with_task("Managed executor routing");
     fs::create_dir_all(ws.work.join(".claude")).unwrap();
     let generate = || {
         ws.run_ok(&argv("workspace init --name mcp-roundtrip --force --mcp"));
@@ -3638,9 +3624,14 @@ fn routed_remote_attention_reports_the_unreachable_holder_not_the_reader() {
     assert!(array_of(&res, "items").iter().any(unhealthy));
 }
 
-fn managed_mcp_config_routes_a_linked_worktree_by_its_logical_workspace_id() {
+fn init_diverged_orbit_workspace() -> McpWorkspace {
     let ws = McpWorkspace::init_with_workspace_name("orbit-5c61b3");
     diverge_registry_id(&ws, "ws_orbit-5c61b3");
+    ws
+}
+
+fn managed_mcp_config_routes_a_linked_worktree_by_its_logical_workspace_id() {
+    let ws = init_diverged_orbit_workspace();
     let cfg = fs::read_to_string(ws.work.join(".orbit/config.yaml")).unwrap();
     assert!(cfg.contains("ws_orbit-5c61b3"));
 
@@ -3649,7 +3640,7 @@ fn managed_mcp_config_routes_a_linked_worktree_by_its_logical_workspace_id() {
     let args = read_generated_claude_args(&ws);
     assert_eq!(args, argv("mcp serve --workspace ws_legacy-logical"));
 
-    let wt = add_linked_worktree(&ws.work);
+    let wt = ws.linked_worktree();
     let mut cmd = McpWorkspace::orbit_command(&wt, &ws.home);
     let mut cl = handshake(cmd.args(&args), "managed-executor", None);
     let summary = "Routed from a linked worktree";
@@ -3659,9 +3650,8 @@ fn managed_mcp_config_routes_a_linked_worktree_by_its_logical_workspace_id() {
 }
 
 fn managed_mcp_env_binding_updates_without_a_workspace_argument() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "Managed envelope MCP routing");
-    let wt = add_linked_worktree(&ws.work);
+    let (ws, id) = McpWorkspace::init_with_task("Managed envelope MCP routing");
+    let wt = ws.linked_worktree();
     fs::create_dir_all(wt.join(".orbit")).unwrap();
     let shadow = "schema_version: 1\nworkspace_id: daniel-e9c542\n";
     fs::write(wt.join(".orbit/config.yaml"), shadow).unwrap();
@@ -3688,8 +3678,7 @@ fn managed_mcp_env_binding_updates_without_a_workspace_argument() {
 }
 
 fn managed_codex_mcp_env_enforces_activity_tools_and_agent_actor_kind() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "Managed Codex activity policy");
+    let (ws, id) = McpWorkspace::init_with_task("Managed Codex activity policy");
     let mut cl = ws.serve_managed(
         "jrun-codex-policy-test",
         "orbit.task.show,orbit.task.update,orbit.task.add",
@@ -3740,8 +3729,7 @@ fn unmanaged_orbit_workspace_env_does_not_bind_mcp() {
 }
 
 fn managed_source_inspection_mcp_search_uses_the_dispatching_workspace() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "Inspection binding search fixture");
+    let (ws, id) = McpWorkspace::init_with_task("Inspection binding search fixture");
     let mut cmd = ws.cmd();
     cmd.env("ORBIT_MANAGED_RUN_CONTEXT", "1")
         .env_remove("ORBIT_RUN_ID")
@@ -3764,8 +3752,7 @@ fn managed_source_inspection_mcp_search_uses_the_dispatching_workspace() {
 }
 
 fn task_show_is_global_by_default_across_tool_run_and_mcp() {
-    let ws = McpWorkspace::init_with_workspace_name("orbit-5c61b3");
-    diverge_registry_id(&ws, "ws_orbit-5c61b3");
+    let ws = init_diverged_orbit_workspace();
     let elsewhere = ws.home.join("elsewhere");
     init_checkout(&ws.home, &elsewhere, "mcp-elsewhere");
 
@@ -3775,7 +3762,7 @@ fn task_show_is_global_by_default_across_tool_run_and_mcp() {
         "Addressed by ID",
     );
     let show_in = json!({ "id": id, "model": "codex" }).to_string();
-    let wt = add_linked_worktree(&ws.work);
+    let wt = ws.linked_worktree();
     let scratch = ws.scratch("scratch");
 
     let assert_legacy = |shown: &Value| {
@@ -3887,11 +3874,7 @@ fn task_read_surfaces_tolerate_a_crew_this_host_does_not_define() {
 #[cfg(target_os = "linux")]
 #[test]
 fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
-    if let Some(detail) = bubblewrap_mount_namespaces_unavailable() {
-        orbit_exec::report_bwrap_deferral(
-            "readonly_state_mount_keeps_cli_and_mcp_reads_observational",
-            &detail,
-        );
+    if !bwrap_or_defer("readonly_state_mount_keeps_cli_and_mcp_reads_observational") {
         return;
     }
     let ws = McpWorkspace::init();
@@ -3904,11 +3887,11 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
     let scoped = merged(search.clone(), json!({ "workspace": ws.work }));
     ws.tool_ok("orbit.search", scoped.clone());
 
-    let canonical = ws.home.join(".orbit");
+    let canonical = ws.canonical();
     let registry = canonical.join("tasks/index.sqlite");
     let holder = hold_uncheckpointed_registry_snapshot(&registry);
     let wal_id = task_in_registry_wal(&ws, &registry);
-    let wt = add_linked_worktree(&ws.work);
+    let wt = ws.linked_worktree();
     let ws_root = ws.work.join(".orbit");
     let protected = snapshot_fixture_state(&[&canonical, &ws_root]);
 
@@ -3954,7 +3937,7 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
 #[cfg(unix)]
 fn absent_unwritable_partition_keeps_cli_tool_reads_observational() -> bool {
     let ws = McpWorkspace::init();
-    let canonical = ws.home.join(".orbit");
+    let canonical = ws.canonical();
     let parts = canonical.join("tasks/workspaces");
     assert!(!parts.join("ws_unbound-data-dir").exists());
 
@@ -4024,21 +4007,17 @@ fn readonly_orbit_command_scrubs_inherited_managed_run_authority() {
     ) {
         return;
     }
-    if let Some(detail) = bubblewrap_mount_namespaces_unavailable() {
-        orbit_exec::report_bwrap_deferral(
-            "readonly_orbit_command_scrubs_inherited_managed_run_authority",
-            &detail,
-        );
+    if !bwrap_or_defer("readonly_orbit_command_scrubs_inherited_managed_run_authority") {
         return;
     }
     let sentinel = McpWorkspace::init_with_workspace_name("orb-12097-sentinel");
-    let sent_root = sentinel.home.join(".orbit");
+    let sent_root = sentinel.canonical();
     let sent_before = snapshot_fixture_state(&[&sent_root]);
 
     let ws = McpWorkspace::init();
     let id = add_task_cli(&ws, "Scrub regression fixture", "Guards ORB-12097");
-    let wt = add_linked_worktree(&ws.work);
-    let canonical = ws.home.join(".orbit");
+    let wt = ws.linked_worktree();
+    let canonical = ws.canonical();
     let ws_root = ws.work.join(".orbit");
 
     let _ambient = test_env::scoped([
@@ -4057,24 +4036,23 @@ fn readonly_orbit_command_scrubs_inherited_managed_run_authority() {
 }
 
 #[cfg(unix)]
-fn read_only_registry_files_keep_uncheckpointed_wal_reads_observational() -> bool {
-    use std::os::unix::fs::PermissionsExt;
+fn sqlite_triplet(base: &Path) -> Vec<PathBuf> {
+    ["", "-wal", "-shm"]
+        .iter()
+        .map(|sfx| PathBuf::from(format!("{}{sfx}", base.display())))
+        .collect()
+}
 
+#[cfg(unix)]
+fn read_only_registry_files_keep_uncheckpointed_wal_reads_observational() -> bool {
     let ws = McpWorkspace::init();
     let registry = ws.home.join(".orbit/tasks/index.sqlite");
     add_task_cli(&ws, "Warmed before ro", "Committed to main db");
     let holder = hold_uncheckpointed_registry_snapshot(&registry);
     let wal_id = task_in_registry_wal(&ws, &registry);
-    let files: Vec<PathBuf> = ["", "-wal", "-shm"]
-        .iter()
-        .map(|sfx| PathBuf::from(format!("{}{sfx}", registry.display())))
-        .collect();
+    let files = sqlite_triplet(&registry);
     for file in &files {
-        fs::set_permissions(
-            file,
-            fs::Permissions::from_mode(read_only_fixture_mode(0o400)),
-        )
-        .unwrap();
+        set_ro_mode(file, 0o400);
         match fs::OpenOptions::new().write(true).open(file) {
             Ok(_) => return false,
             Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied),
@@ -4100,17 +4078,16 @@ fn read_only_registry_files_keep_uncheckpointed_wal_reads_observational() -> boo
 fn absent_global_semantic_index_keeps_read_only_cli_reads_observational() -> bool {
     let ws = McpWorkspace::init();
     let id = add_task_cli(&ws, "Readable without semantic index", "Unbuilt index");
-    let canonical = ws.home.join(".orbit");
+    let canonical = ws.canonical();
     let state_dir = canonical.join("state");
     fs::create_dir_all(&state_dir).unwrap();
     let sem_db = state_dir.join("semantic.db");
-    for sfx in ["", "-wal", "-shm"] {
-        let path = PathBuf::from(format!("{}{sfx}", sem_db.display()));
+    for path in sqlite_triplet(&sem_db) {
         if path.exists() {
             fs::remove_file(&path).unwrap();
         }
     }
-    let wt = add_linked_worktree(&ws.work);
+    let wt = ws.linked_worktree();
     let Some(orig) = deny_dir_writes(&state_dir, || {
         fs::File::create(state_dir.join("probe")).map(|_| ())
     }) else {
@@ -4187,8 +4164,7 @@ fn workspace_tool_calls_observe_a_config_toml_edit_made_during_the_session() {
 }
 
 fn mcp_apps_presentation_reads_explicit_tasks_without_authority_or_workspace_fallback() {
-    let ws = McpWorkspace::init();
-    let id = author_task(&ws, "<script>unsafe task title</script>");
+    let (ws, id) = McpWorkspace::init_with_task("<script>unsafe task title</script>");
     let sel = utf8(&ws.work);
     let mut cl = ws.serve_with_args(&["--toolset", "ui,dispatch"]);
 
@@ -4563,9 +4539,7 @@ fn observational_read_only_stores_report_unavailable_coverage() {
     const TEST: &str = "mcp_roundtrip::observational_read_only_stores";
     let root = tempdir().unwrap();
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    test_env::clear_inherited_authority(|name| {
-        cmd.env_remove(name);
-    });
+    clear_auth(&mut cmd);
     cmd.args(["--exact", TEST, "--nocapture"])
         .env("ORBIT_TEST_WRITABLE_READ_ONLY_FIXTURE", "1");
     let out = test_env::run_child_test(&mut cmd, TEST, root.path());
@@ -4600,7 +4574,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
 
     let ws = McpWorkspace::init();
     let rt = orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
-        global_root: ws.home.join(".orbit"),
+        global_root: ws.canonical(),
         shared_root: ws.work.join(".orbit"),
         local_root: ws.work.join(".orbit"),
     })
@@ -4708,22 +4682,16 @@ fn mcp_operator_requeue_shares_discard_admission() {
                 "{id}"
             );
         };
-    refused(
-        &mut cl,
-        &review_id,
-        "   ",
-        true,
-        TaskStatus::Review,
-        orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE,
-    );
-    refused(
-        &mut cl,
-        &review_id,
-        "resume review",
-        false,
-        TaskStatus::Review,
-        "only a blocked task can be requeued",
-    );
+    for (rsn, disc, msg) in [
+        ("   ", true, orbit_common::REQUEUE_REASON_REQUIRED_MESSAGE),
+        (
+            "resume review",
+            false,
+            "only a blocked task can be requeued",
+        ),
+    ] {
+        refused(&mut cl, &review_id, rsn, disc, TaskStatus::Review, msg);
+    }
 
     let disc_req = json!({
         "action": "requeue", "id": review_id,
@@ -4786,9 +4754,7 @@ fn mcp_operator_requeue_shares_discard_admission() {
     let blk = cl.ok("orbit_task_recover", blk_req);
     check_ptrs!(
         blk,
-        "/status" => "backlog",
-        "/candidate_discarded" => false,
-        "/discard_closure" => Value::Null,
+        "/status" => "backlog", "/candidate_discarded" => false, "/discard_closure" => Value::Null,
     );
 }
 
@@ -4799,11 +4765,8 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
     let mut cl = ws.serve_with_args(&["--operator", "--toolset", "experiments"]);
 
     let start_fresh = |mcp: &mut McpClient, name: &str| -> String {
-        let req = json!({
-            "name": name,
-            "arms": [{ "name": "control", "control": true }, { "name": "treatment" }],
-            "primary_metric": "total_tokens",
-        });
+        let arms = json!([{ "name": "control", "control": true }, { "name": "treatment" }]);
+        let req = json!({ "name": name, "arms": arms, "primary_metric": "total_tokens" });
         let id = id_of(&mcp.ok("orbit_experiment_create", req));
         let st = mcp.ok(
             "orbit_experiment_start",
@@ -4813,7 +4776,7 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
         id
     };
     let task_count = |mcp: &mut McpClient| array_of(&mcp.task_list(json!({})), "tasks").len();
-    let assert_unchanged = |mcp: &mut McpClient, id: &str, want_tasks: usize| {
+    let assert_unchanged = |mcp: &mut McpClient, id: &str, want: usize| {
         let shown = mcp.ok("orbit_experiment_show", json!({ "id": id }));
         check_ptrs!(shown, "/status" => "running", "/concluded_arm" => Value::Null);
         assert!(
@@ -4821,7 +4784,7 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
                 .iter()
                 .all(|ev| ev["kind"] != "concluded")
         );
-        assert_eq!(task_count(mcp), want_tasks);
+        assert_eq!(task_count(mcp), want);
     };
     let run_cli = |args: &[&str]| {
         ws.cmd()
@@ -4832,24 +4795,20 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
     };
     let conclude_cli = |id: &str, arm: Option<&str>, reason: Option<&str>| {
         let mut args = vec!["experiment", "conclude", id, "--json"];
-        if let Some(arm) = arm {
-            args.extend(["--arm", arm]);
+        if let Some(a) = arm {
+            args.extend(["--arm", a]);
         }
-        if let Some(reason) = reason {
-            args.extend(["--reason", reason]);
+        if let Some(r) = reason {
+            args.extend(["--reason", r]);
         }
         run_cli(&args)
     };
     let assert_concluded = |doc: &Value, arm: Option<&str>, reason: &str| {
-        let want_arm = arm.map_or(Value::Null, |nm| json!(nm));
-        check_ptrs!(doc, "/status" => "concluded", "/concluded_arm" => want_arm);
+        check_ptrs!(doc, "/status" => "concluded", "/concluded_arm" => json!(arm));
         let last = array_of(doc, "events").last().unwrap();
         assert_eq!(last["reason"], json!(reason));
-        let promotion_task = last["detail"].get("promotion_task");
-        match arm {
-            Some(_) => assert!(promotion_task.is_some_and(Value::is_string), "{last}"),
-            None => assert!(promotion_task.is_none(), "{last}"),
-        }
+        let promo = last["detail"].get("promotion_task");
+        assert_eq!(promo.is_some_and(Value::is_string), arm.is_some(), "{last}");
     };
 
     let base_tasks = task_count(&mut cl);
