@@ -10,7 +10,7 @@
 //! as literals, so these helpers skip the lookup and check the name and value
 //! locally instead.
 
-use rusqlite::types::{FromSql, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{FromSql, ToSql, ValueRef};
 use rusqlite::{Connection, Result};
 
 /// Run `PRAGMA <name> = <value>`, stepping past any row it reports.
@@ -40,12 +40,10 @@ fn statement(name: &str, value: Option<&dyn ToSql>) -> Result<String> {
     let Some(value) = value else {
         return Ok(format!("PRAGMA {name}"));
     };
-    let output = value.to_sql()?;
-    let rendered = match &output {
-        ToSqlOutput::Borrowed(value) => render(*value),
-        ToSqlOutput::Owned(value) => render(ValueRef::from(value)),
-        _ => None,
-    };
+    // Bind on a separate in-memory connection: preparing SQL on `conn` can
+    // read its schema and fail on a read-only WAL or under a write lock.
+    let scratch = Connection::open_in_memory()?;
+    let rendered = scratch.query_row("SELECT ?1", [value], |row| Ok(render(row.get_ref(0)?)))?;
     let rendered =
         rendered.ok_or_else(|| misuse(format!("unsupported value for pragma {name}")))?;
     Ok(format!("PRAGMA {name} = {rendered}"))
