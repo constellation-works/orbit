@@ -15,9 +15,7 @@ holds no context lock and protects no files.
 
 **Never file with `--status backlog`, or promote, a task with empty
 `context_files` while a drain is live.** File it `proposed`, pilot it or set
-selectors, then promote. On 2026-10-10 three such tasks in a live four-slot drain
-were admitted together, all edited the then-shared website stylesheet, and two runs
-were cancelled.
+selectors, then promote.
 
 A drain or ship with more than one slot treats such a task (no `context_files`,
 no `no-diff-expected` tag, no operator `readiness-waived` tag, and at least one
@@ -68,10 +66,12 @@ and a run's `context_files_widened` records queue nothing.
 
 Other title, plan, selector or policy edits need an explicit repilot. Agents
 raise an `orbit` act via `orbit.decision` action `raise` for `orbit.task.recover`
-action `repilot`, with `id` and owning `workspace`. Operators use
-`orbit task repilot <id>`, `orbit task update <id> --repilot` or
-`orbit.task.update` with `repilot: true`. For either update, the task must stay
-in `proposed` or `backlog`.
+action `repilot`, with `id` and owning `workspace`.
+
+Operators use `orbit task repilot <id>`, `orbit run task-pilot <id>`,
+`orbit task update <id> --repilot`, or `orbit.task.update` with `repilot: true`.
+Explicit `repilot` also accepts `review` tasks (keeping the candidate in `review`)
+before `source_repair`; `repilot: true` and automatic discovery stay `proposed`/`backlog`.
 
 An `--approve-proposed` drain queues a fresh pilot when a stale explicit/routine
 assessment's certified description/criteria or other material drifted; scheduled

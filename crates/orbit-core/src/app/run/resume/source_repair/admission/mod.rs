@@ -25,6 +25,12 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::adoption_conflict::reservation_ended_in_blocked_adoption_conflict;
+use super::pre_worktree::{
+    SOURCE_REPAIR_PRE_WORKTREE_RECOVERED_EVENT, latest_pre_worktree_failed_repair_for_source,
+    latest_recoverable_repair_stop_for_source, prior_completion_hold_across_pre_worktree_repairs,
+    reassess_unchanged_candidate_completion_hold, reservation_ended_in_pre_worktree_failure,
+    stranded_pre_worktree_readmission_from_status,
+};
 use super::{
     PublicationMode, RefusedRecovery, check_resident_delivery_recovery,
     held_completion_retry_lineage, observe_held_retry_source, observe_inline_repair_lineage,

@@ -1,8 +1,13 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{ExternalRef, NO_DIFF_EXPECTED_TAG, TaskStatus};
+use orbit_types::workflow::pending_source_repair_completion_hold;
 use serde_json::{Value, json};
 
 use super::attribution::pr_review_attribution;
+use super::completion_hold::{
+    ChangedPaths, completion_hold_entry_and_comment, pull_request_changed_paths,
+    reassess_source_repair_completion_hold,
+};
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::commit::handoff::{
@@ -12,7 +17,7 @@ use crate::executor::automation::vcs::commit::{
     verified_clean_tree_checkpoint, verify_clean_tree_handoff,
 };
 use crate::executor::automation::vcs::delivery::base::obsolescence::ensure_base_can_still_land;
-use crate::executor::automation::vcs::worktree::commit_at;
+use crate::executor::automation::vcs::worktree::{Checkout, commit_at};
 
 pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
@@ -87,9 +92,51 @@ pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironm
             )?],
             None => Vec::new(),
         };
+        let mut append_comments = Vec::new();
+        let mut append_history = Vec::new();
+        if task.status != TaskStatus::Done {
+            let history = host.get_task_history(&task.id)?;
+            if let Some(prior_hold) =
+                pending_source_repair_completion_hold(task.status, &history).cloned()
+            {
+                let settings = host.run_settings();
+                let changed = if no_diff_expected {
+                    ChangedPaths::NoDiff
+                } else {
+                    let process_env = &settings.execution.delivery;
+                    let candidate_sha =
+                        input_string_field(input, "published_head_sha").or_else(|| {
+                            input_string_field(input, "head").and_then(|head| {
+                                commit_at(process_env, &context.workspace_path, &head).ok()
+                            })
+                        });
+                    let checkout = Checkout::local(process_env, &context.workspace_path);
+                    pull_request_changed_paths(
+                        &checkout,
+                        input_string_field(input, "base").as_deref(),
+                        input_string_field(input, "base_sync").as_deref() == Some("local"),
+                        candidate_sha.as_deref(),
+                    )
+                };
+                if let Some(evaluated) = reassess_source_repair_completion_hold(
+                    &settings.completion_hold_rules,
+                    task,
+                    &changed,
+                    &context.batch_id,
+                    &prior_hold,
+                )? {
+                    let (_record, comment, entry) =
+                        completion_hold_entry_and_comment(&task.id, &evaluated);
+                    append_comments.push(comment);
+                    append_history.push(entry);
+                }
+            }
+        }
         let update = TaskAutomationUpdate {
             status: (task.status != TaskStatus::Done).then_some(TaskStatus::Review),
             external_refs,
+            append_comments,
+            append_history,
             model,
             ..TaskAutomationUpdate::default()
         };

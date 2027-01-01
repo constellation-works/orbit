@@ -15,6 +15,8 @@ mod base_only_merge;
 mod board_decision;
 #[path = "source_repair/completion.rs"]
 mod completion;
+#[path = "source_repair/completion_hold_continuity.rs"]
+mod completion_hold_continuity;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
@@ -47,6 +49,8 @@ mod held_publication;
 mod inline_completion_retry;
 #[path = "source_repair/inline_publication.rs"]
 mod inline_publication;
+#[path = "source_repair/pre_worktree_recovery.rs"]
+mod pre_worktree_recovery;
 #[path = "source_repair/preflight.rs"]
 mod preflight;
 #[path = "source_repair/publication.rs"]

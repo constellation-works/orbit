@@ -273,10 +273,21 @@ pub(crate) fn unresolved_pilot_run_id(entry: &TaskHistoryEntry) -> Option<Cow<'_
     }
 }
 
-/// Whether an explicit pilot selection may assess a task in `status`. Prepare
-/// and an operator surface's pre-submission check share the predicate.
+/// Whether an automatic/child pilot selection may assess a task in `status`.
 pub(crate) fn pilot_assessable_status(status: TaskStatus) -> bool {
     matches!(status, TaskStatus::Proposed | TaskStatus::Backlog)
+}
+
+/// Whether an explicit operator pilot selection (`orbit task repilot`,
+/// `orbit.task.recover` action `repilot`, or `orbit run pilot --task <id>`)
+/// may assess a task in `status`. Includes `review` so an operator can refresh
+/// a stale pilot on a published PR before `source_repair` without discarding
+/// the candidate or leaving `review`.
+pub(crate) fn explicit_pilot_assessable_status(status: TaskStatus) -> bool {
+    matches!(
+        status,
+        TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Review
+    )
 }
 
 /// Task-pilot audit comments that carry a receipt, newest first.

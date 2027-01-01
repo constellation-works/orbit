@@ -83,7 +83,12 @@ pub(super) fn record_failed_repilots(
                     0,
                     &mut || {
                         let current = task::get_task(runtime.stored(), task_id)?;
-                        if !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+                        if !matches!(
+                            current.status,
+                            TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Review
+                        ) || (current.status == TaskStatus::Review
+                            && snapshot.status != TaskStatus::Review)
+                        {
                             return Ok(());
                         }
                         let history = task::get_task_history(runtime.stored(), task_id)?;
@@ -137,10 +142,11 @@ pub(super) fn record_failed_repilots(
                                     run_id,
                                     Utc::now(),
                                 )],
-                                expected_status: Some(vec![
-                                    TaskStatus::Proposed,
-                                    TaskStatus::Backlog,
-                                ]),
+                                expected_status: Some(if snapshot.status == TaskStatus::Review {
+                                    vec![TaskStatus::Review]
+                                } else {
+                                    vec![TaskStatus::Proposed, TaskStatus::Backlog]
+                                }),
                                 ..Default::default()
                             },
                         )?;

@@ -119,23 +119,33 @@ pub(super) fn refuse_active_task_deliveries(
     Ok(())
 }
 
-/// Refuse if any delivery leaf run for `task_id` (other than `admitted`) was
-/// recorded newer than `source` without being acknowledged by a successor or
-/// retry lineage.
+/// Refuse if any delivery leaf run for `task` (other than `admitted`) was
+/// recorded newer than `source` without being acknowledged by a successor,
+/// retry lineage, or an authenticated pre-worktree failed source repair for
+/// `source`.
 pub(super) fn refuse_unacknowledged_newer_deliveries(
-    jobs: &orbit_runtime::JobRuns,
+    rt: &Run,
     source: &JobRun,
-    task_id: &str,
+    task: &Task,
     admitted: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let (runs, source_at) = bounded_newer_runs(jobs, task_id, &source.run_id, admitted)?;
-    if runs[..source_at]
-        .iter()
-        .any(|run| orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&run.job_id))
-    {
-        return Err(refuse(
-            "newer execution makes publication association ambiguous",
-        ));
+    let jobs = rt.stored().stores().jobs();
+    let (runs, source_at) = bounded_newer_runs(jobs, &task.id, &source.run_id, admitted)?;
+    for listed in &runs[..source_at] {
+        if !orbit_types::workflow::is_delivery_leaf_job_by_claimed_prefix(&listed.job_id) {
+            continue;
+        }
+        let verified_pre_worktree = get_job_run_backend(rt.stored(), &listed.run_id)?
+            .and_then(|run| {
+                super::pre_worktree::authenticate_pre_worktree_source_repair_failure(rt, task, &run)
+                    .ok()
+            })
+            .is_some_and(|verified| verified.source_run_id == source.run_id);
+        if !verified_pre_worktree {
+            return Err(refuse(
+                "newer execution makes publication association ambiguous",
+            ));
+        }
     }
     Ok(())
 }
@@ -243,9 +253,19 @@ pub(super) fn observe_successor_member(
     let held = successor.state == JobRunState::Held;
     let pre_adoption = failed || held;
     let kind = if held { "held" } else { "failed" };
-    // A failed run's outcome is settled only by its final recovery. A held
+    // A failed run's outcome is settled only by its final recovery, except a
+    // verified pre-worktree failed source-repair attempt that failed before
+    // `worktree_setup` created any checkout, candidate, or handoff. A held
     // successor skips final recovery by design and is authenticated solely by
     // proving it stopped at or before candidate adoption without writing source.
+    if failed
+        && super::pre_worktree::authenticate_pre_worktree_source_repair_failure(rt, task, successor)
+            .is_ok()
+    {
+        let state = read_run_state(rt.stored(), id)?;
+        let definition = source_repair_definition(rt.host(), successor)?;
+        return Ok(json!({"run":successor,"checkpoints":state,"definition":definition}));
+    }
     if failed
         && !matches!(
             task::recorded_final_recovery(rt.stored(), &task.id, id)?,

@@ -79,16 +79,23 @@ use orbit_types::task::{
     names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    AgentBlocker, BaselineRedHold, DeliveryRefusal, HeldFailure, JobRun, JobRunState,
-    LandingMethod, LandingObservationStatus, PipelineState, ProviderFailureClass,
-    ReviewGateHistoryEvent, ReviewGateHistoryNote, RunDeliveryObservation, TaskCancellationPolicy,
-    UPGRADE_PENDING_REQUEUED_EVENT, UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT,
-    UpgradeReadmission, UpgradeReadmissionEpisode, is_baseline_red_failure,
-    is_footprint_unavailable, is_operator_stopped, is_upgrade_pending, upgrade_attempt_token,
+    AgentBlocker, BaselineRedHold, COMPLETION_HELD_EVENT, DeliveryRefusal, HeldFailure, JobRun,
+    JobRunState, LandingMethod, LandingObservationStatus, PipelineState, ProviderFailureClass,
+    ReviewGateHistoryEvent, ReviewGateHistoryNote, RunDeliveryObservation, SOURCE_REPAIR_KEY,
+    SourceRepairAdmission, TaskCancellationPolicy, UPGRADE_PENDING_REQUEUED_EVENT,
+    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT, UpgradeReadmission,
+    UpgradeReadmissionEpisode, is_baseline_red_failure, is_footprint_unavailable,
+    is_operator_stopped, is_upgrade_pending, pending_source_repair_completion_hold,
+    upgrade_attempt_token,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+use crate::app::run::resume::{
+    PreWorktreeStopRestoration, SOURCE_REPAIR_PRE_WORKTREE_FAILED_EVENT,
+    SOURCE_REPAIR_PRE_WORKTREE_STOPPED_EVENT, is_source_repair_linked_coupling,
+    pre_worktree_failed_source_repair_from_status, reassess_unchanged_candidate_completion_hold,
+};
 use crate::app::task;
 use crate::app::task::EngineHostPort;
 use crate::runtime::Run;
@@ -511,13 +518,121 @@ fn block_tasks_for_terminal_run(
                     },
                 );
             }
+            // A `source_repair` run that stopped before `worktree_setup` created
+            // a checkout never touched the published candidate or PR. Restore a
+            // task readmitted from `review` back to `review` with its standing
+            // `completion_hold` re-evaluated/preserved instead of stranding it
+            // `in-progress` or dropping its completion hold.
+            if matches!(
+                state,
+                JobRunState::Failed
+                    | JobRunState::Timeout
+                    | JobRunState::Cancelled
+                    | JobRunState::Interrupted
+            ) && hold.is_none()
+                && provider_failure.is_none()
+                && !upgrade_pending
+                && !footprint_unavailable
+                && let Some(PreWorktreeStopRestoration {
+                    from_status: TaskStatus::Review,
+                    source_run_id,
+                    base_branch,
+                    head_sha,
+                    prior_hold,
+                }) = pre_worktree_failed_source_repair_from_status(rt, &current, &run, &history)?
+            {
+                let mut append_history = Vec::new();
+                if let Some(prior_hold) = prior_hold
+                    && let Some(preserved_hold) = reassess_unchanged_candidate_completion_hold(
+                        rt,
+                        &current,
+                        &base_branch,
+                        &head_sha,
+                        &source_run_id,
+                        &prior_hold,
+                    )?
+                {
+                    append_history.push(
+                        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                            .with_note(Some(format!(
+                                "preserved across pre-worktree source_repair {state} ({run_id}): \
+                                 {}",
+                                preserved_hold.summary()
+                            )))
+                            .with_decision(Some(TaskDecision::CompletionHeld(preserved_hold))),
+                    );
+                }
+                let status_event =
+                    if matches!(state, JobRunState::Cancelled | JobRunState::Interrupted) {
+                        SOURCE_REPAIR_PRE_WORKTREE_STOPPED_EVENT
+                    } else {
+                        SOURCE_REPAIR_PRE_WORKTREE_FAILED_EVENT
+                    };
+                return RunLifecycle::apply_task_automation_update(
+                    &rt.engine_host(),
+                    &task.id,
+                    TaskAutomationUpdate {
+                        status: Some(TaskStatus::Review),
+                        expected_status: Some(TaskStatus::InProgress),
+                        status_event: Some(status_event.to_string()),
+                        status_note: Some(format!(
+                            "source_repair run stopped ({state}) before worktree_setup: job={}, \
+                             run_id={run_id}; returned to review with published candidate and \
+                             completion markers preserved ({})",
+                            run.job_id,
+                            error_message
+                                .as_deref()
+                                .unwrap_or("stopped before worktree_setup")
+                        )),
+                        append_history,
+                        ..TaskAutomationUpdate::default()
+                    },
+                );
+            }
             let update = if state == JobRunState::Cancelled
                 && let Some(policy) = task_cancellation_policy
                     .as_ref()
                     .filter(|policy| !policy.block)
             {
                 if let Some(landing) = cancelled_landing {
-                    cancelled_review_update(&run, &current, policy, landing)?
+                    let mut review_update =
+                        cancelled_review_update(&run, &current, policy, landing)?;
+                    if let Some(prior_hold) =
+                        pending_source_repair_completion_hold(current.status, &history).cloned()
+                    {
+                        let evaluated = run
+                            .input
+                            .as_ref()
+                            .and_then(|input| input.get(SOURCE_REPAIR_KEY))
+                            .and_then(|v| {
+                                serde_json::from_value::<SourceRepairAdmission>(v.clone()).ok()
+                            })
+                            .map(|admission| {
+                                reassess_unchanged_candidate_completion_hold(
+                                    rt,
+                                    &current,
+                                    &admission.binding.base_branch,
+                                    &admission.binding.head_sha,
+                                    &admission.binding.source_run_id,
+                                    &prior_hold,
+                                )
+                            })
+                            .transpose()?
+                            .unwrap_or(Some(prior_hold));
+                        if let Some(preserved_hold) = evaluated {
+                            review_update.append_history.push(
+                                TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                                    .with_note(Some(format!(
+                                        "preserved across cancelled source_repair ({run_id}): {}",
+                                        preserved_hold.summary()
+                                    )))
+                                    .with_decision(Some(TaskDecision::CompletionHeld(
+                                        preserved_hold,
+                                    ))),
+                            );
+                        }
+                    }
+                    review_update
                 } else {
                     TaskAutomationUpdate {
                         status: Some(TaskStatus::Backlog),
@@ -655,7 +770,13 @@ fn task_coupled_to_run(
         .as_deref()
         .map(|owner| resumed_task_run_id(&history, owner).unwrap_or(owner));
     if coupled_run != Some(run.run_id.as_str()) {
-        return Ok(None);
+        let source_repair_coupled = task.status == TaskStatus::InProgress
+            && task.job_run_id.as_deref().is_some_and(|owner| {
+                is_source_repair_linked_coupling(&history, owner, &run.run_id)
+            });
+        if !source_repair_coupled {
+            return Ok(None);
+        }
     }
     Ok(Some(history))
 }

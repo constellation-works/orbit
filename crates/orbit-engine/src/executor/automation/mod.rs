@@ -91,7 +91,11 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
             shell::local_shell(host, config, input, state_context)
         }
         EngineDeterministicAction::PrFailureHandoff => vcs::pr_failure_handoff(host, input),
-        EngineDeterministicAction::GitPush => vcs::push_batch_changes(host, input),
+        EngineDeterministicAction::GitPush => {
+            let output = vcs::push_batch_changes(host, input)?;
+            vcs::reassess_landing_push_completion_hold(host, input, &output)?;
+            Ok(output)
+        }
         EngineDeterministicAction::GitMerge => vcs::git_merge(host, input),
         EngineDeterministicAction::WorktreeSetup => vcs::setup_worktree(host, input),
         EngineDeterministicAction::WorktreeGc => {

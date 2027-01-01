@@ -1,3 +1,9 @@
+use orbit_types::task::TaskDecision;
+use orbit_types::workflow::{
+    COMPLETION_HELD_EVENT, CompletionHold, SOURCE_REPAIR_READMITTED, current_completion_hold,
+    unresolved_source_repair_completion_hold,
+};
+
 use super::*;
 use crate::app::port::JobReview;
 use crate::app::run::read_run_state;
@@ -6,6 +12,7 @@ use crate::app::run::resume::source_repair::{inline_publication, reconciliation}
 use crate::app::run::submit_persisted_pipeline_run;
 use crate::app::task::ensure_task_has_execution_plan;
 use crate::app::task::in_progress_transition_requires_plan;
+use crate::app::task::pilot::{PilotAdmissionHold, pilot_admission_hold};
 use crate::app::task::task_status_transition_allowed;
 
 /// Longest `unmet_acceptance` evidence a submit accepts, in bytes.
@@ -73,6 +80,7 @@ struct PreflightedSubmission {
     ancestors: BTreeSet<String>,
     lineage: BTreeSet<String>,
     current_review: ReviewAdmission,
+    preserved_completion_hold: Option<CompletionHold>,
     authorization: AuthorizedRepair,
 }
 
@@ -232,6 +240,11 @@ impl SourceRepairSubmission<'_> {
             self.request.binding.retained_patch.is_some(),
             self.request.allow_base_only_merge,
         )?;
+        // Stage-2 pilot freshness preflight under the owning task write lock:
+        // catches stale assessments (including meaning/criteria edits between
+        // inspect and submit) before any reservation, budget charge, status
+        // transition, or worker launch.
+        preflight_source_repair_pilot(self.rt, &task)?;
         if observed != *self.request.binding {
             return Err(refuse(
                 "binding is stale; inspect the exact source, scope and lease again",
@@ -328,19 +341,28 @@ impl SourceRepairSubmission<'_> {
                 ));
             }
         }
+        let task_history = task::get_task_history(self.rt.stored(), &task.id)?;
+        let preserved_completion_hold =
+            match unresolved_source_repair_completion_hold(task.status, &task_history).cloned() {
+                Some(hold) => Some(hold),
+                None => prior_completion_hold_across_pre_worktree_repairs(
+                    self.rt,
+                    &task,
+                    self.request.source_id,
+                    &task_history,
+                )?,
+            };
         let authorization = match decision {
             ReservationDecision::New { existing } => {
-                let spent = pr_auto_fix_attempts(
-                    &task::get_task_history(self.rt.stored(), &task.id)?,
-                    &self.request.binding.pull_request,
-                )?
-                .len()
-                    + existing
-                        .iter()
-                        .filter(|record| {
-                            record.binding.pull_request_url == self.request.binding.pull_request_url
-                        })
-                        .count();
+                let spent =
+                    pr_auto_fix_attempts(&task_history, &self.request.binding.pull_request)?.len()
+                        + existing
+                            .iter()
+                            .filter(|record| {
+                                record.binding.pull_request_url
+                                    == self.request.binding.pull_request_url
+                            })
+                            .count();
                 if spent >= PR_AUTO_FIX_BUDGET as usize {
                     return Err(refuse("pull request repair budget exhausted"));
                 }
@@ -352,6 +374,7 @@ impl SourceRepairSubmission<'_> {
                             &task,
                             record,
                         )?
+                        && !reservation_ended_in_pre_worktree_failure(self.rt, &task, record)?
                     {
                         return Err(refuse(
                             "this published head already has a repair reservation; replay its request_key",
@@ -375,6 +398,7 @@ impl SourceRepairSubmission<'_> {
             ancestors,
             lineage,
             current_review,
+            preserved_completion_hold,
             authorization,
         })
     }
@@ -389,6 +413,7 @@ impl SourceRepairSubmission<'_> {
             ancestors,
             lineage,
             mut current_review,
+            preserved_completion_hold,
             authorization,
         } = preflighted;
         let admission = match authorization {
@@ -404,6 +429,7 @@ impl SourceRepairSubmission<'_> {
                     authorized_at: Utc::now(),
                     attempt,
                     review: current_review,
+                    preserved_completion_hold,
                 };
                 let note = serde_json::to_string(&record).map_err(|err| refuse(err.to_string()))?;
                 super::observe::source_repair_decision_event(
@@ -423,6 +449,9 @@ impl SourceRepairSubmission<'_> {
                 authorization.authorized_at = Utc::now();
                 current_review.captured_at = authorization.authorized_at;
                 authorization.review = current_review;
+                if authorization.preserved_completion_hold.is_none() {
+                    authorization.preserved_completion_hold = preserved_completion_hold;
+                }
                 let reconciliation = orbit_types::workflow::SourceRepairReconciliation {
                     reservation,
                     authorization: authorization.clone(),
@@ -484,7 +513,7 @@ impl SourceRepairSubmission<'_> {
                 TaskAutomationUpdate {
                     status: Some(TaskStatus::InProgress),
                     expected_status: Some(task.status),
-                    status_event: Some("source_repair_readmitted".into()),
+                    status_event: Some(SOURCE_REPAIR_READMITTED.into()),
                     status_note: Some(format!(
                         "{authority} source repair request {}; source={}; completion=review",
                         self.request.request_key, self.request.source_id
@@ -546,8 +575,11 @@ pub(crate) fn source_repair_request(
     match request.action.as_str() {
         "inspect" => {
             let adopt = request.adopt_retained_edits == Some(true);
-            let (source, _, binding) =
+            let (source, task, binding) =
                 observe_source_repair(rt, &source_id, &request.task_id, false, adopt, true)?;
+            // Stage-1 pilot freshness preflight: refuse stale pilot assessments
+            // during inspection before the operator proceeds to submit.
+            preflight_source_repair_pilot(rt, &task)?;
             let retained = if adopt {
                 retained_patch_unchanged(rt.host(), &binding)?
             } else {
@@ -572,10 +604,20 @@ pub(crate) fn source_repair_request(
                 } else {
                     None
                 };
-            let reservations = orbit_types::workflow::source_repair_reservations(
-                &task::get_task_history(rt.stored(), &request.task_id)?,
-            )
-            .map_err(|e| refuse(e.to_string()))?;
+            let task_history = task::get_task_history(rt.stored(), &request.task_id)?;
+            let reservations = orbit_types::workflow::source_repair_reservations(&task_history)
+                .map_err(|e| refuse(e.to_string()))?;
+            let preserved_completion_hold =
+                match unresolved_source_repair_completion_hold(task.status, &task_history).cloned()
+                {
+                    Some(hold) => Some(hold),
+                    None => prior_completion_hold_across_pre_worktree_repairs(
+                        rt,
+                        &task,
+                        &source_id,
+                        &task_history,
+                    )?,
+                };
             let mut inspection = json!({
                 "binding":binding,
                 "review":fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY],
@@ -583,6 +625,7 @@ pub(crate) fn source_repair_request(
                 "reservations":reservations,
                 "reservation_digests":
                     source_repair_reservation_digests(rt.stored(), &request.task_id)?,
+                "preserved_completion_hold": preserved_completion_hold,
             });
             // The exact bytes the binding's digest names, for the operator
             // to review before submitting: text when they are valid UTF-8,
@@ -597,6 +640,23 @@ pub(crate) fn source_repair_request(
                 }
             }
             Ok(inspection)
+        }
+        "recover" => {
+            rt.stored().ensure_coordination_task_write_permitted()?;
+            let mut result = None;
+            rt.stored()
+                .stores()
+                .tasks()
+                .with_task_write_lock(&request.task_id, &mut || {
+                    result = Some(recover_pre_worktree_source_repair(
+                        rt,
+                        &source_id,
+                        &request.task_id,
+                        &actor,
+                    )?);
+                    Ok(())
+                })?;
+            result.ok_or_else(|| refuse("recovery lock did not execute"))
         }
         "submit" | "reconcile" => {
             rt.stored().ensure_coordination_task_write_permitted()?;
@@ -618,7 +678,7 @@ pub(crate) fn source_repair_request(
             result.ok_or_else(|| refuse("admission lock did not execute"))
         }
         _ => Err(OrbitError::InvalidInput(
-            "source_repair.action must be inspect, submit or reconcile".into(),
+            "source_repair.action must be inspect, submit, reconcile or recover".into(),
         )),
     }
 }
@@ -734,6 +794,201 @@ fn append_source_repair_link(
         task_id,
         SOURCE_REPAIR_LINKED,
         note,
-        orbit_types::task::TaskDecision::SourceRepairLinked(link),
+        TaskDecision::SourceRepairLinked(link),
     )
+}
+
+/// Read-only task-pilot admission preflight shared by `source_repair`
+/// `inspect` and `submit`/`reconcile` so a stale pilot assessment or unresolved
+/// pilot admission hold refuses cleanly before any reservation, budget charge,
+/// status change, or worker launch.
+fn preflight_source_repair_pilot(rt: &Run, task: &Task) -> Result<(), OrbitError> {
+    match pilot_admission_hold(rt, &task.id)? {
+        Some(PilotAdmissionHold::StaleAssessment(detail)) => Err(refuse(detail)),
+        Some(PilotAdmissionHold::HostOperational(hold)) => Err(refuse(hold.detail())),
+        Some(PilotAdmissionHold::OperatorValidation(hold)) => Err(refuse(hold.detail())),
+        _ => Ok(()),
+    }
+}
+
+/// Recover an already-stopped `source_repair` attempt on `source_id` whose
+/// original published PR head is unchanged: restores a stranded `in-progress`
+/// (or stopped-repair `blocked`) task back to `review` and re-evaluates or
+/// restores any `completion_hold` whose continuity was broken by the stopped
+/// repair, while preserving the original PR, branch, head, budget charge,
+/// explicit hold, and all security/pilot guards.
+fn recover_pre_worktree_source_repair(
+    rt: &Run,
+    source_id: &str,
+    task_id: &str,
+    actor: &str,
+) -> Result<Value, OrbitError> {
+    let (_source, task, binding) =
+        observe_source_repair(rt, source_id, task_id, false, false, true)?;
+    let verified =
+        latest_recoverable_repair_stop_for_source(rt, &task, source_id)?.ok_or_else(|| {
+            refuse(
+                "no verified stopped source-repair attempt exists for this publishing run; \
+                 recover applies only to a conclusively stopped repair run that left the \
+                 original published pull request unchanged",
+            )
+        })?;
+    let task_history = task::get_task_history(rt.stored(), task_id)?;
+    let active_review_hold = if task.status == TaskStatus::Review {
+        current_completion_hold(task.status, &task_history).cloned()
+    } else {
+        None
+    };
+    let prior_hold = match unresolved_source_repair_completion_hold(task.status, &task_history)
+        .cloned()
+    {
+        Some(hold) => Some(hold),
+        None => {
+            prior_completion_hold_across_pre_worktree_repairs(rt, &task, source_id, &task_history)?
+        }
+    };
+    let evaluated_hold = match prior_hold.as_ref() {
+        Some(hold) => reassess_unchanged_candidate_completion_hold(
+            rt,
+            &task,
+            &binding.base_branch,
+            &binding.head_sha,
+            source_id,
+            hold,
+        )?,
+        None => None,
+    };
+
+    let mut status_restored = false;
+    let mut completion_hold_restored = false;
+    let mut final_status = task.status;
+
+    if task.status == TaskStatus::InProgress {
+        if !verified.pre_worktree {
+            return Err(refuse(
+                "in-progress task has a post-worktree repair stop; inspect its run before recovering",
+            ));
+        }
+        let from_status =
+            stranded_pre_worktree_readmission_from_status(&task_history).ok_or_else(|| {
+                refuse("in-progress task was not readmitted by a pre-worktree failed source repair")
+            })?;
+        let target_status = if from_status == TaskStatus::Review {
+            TaskStatus::Review
+        } else {
+            TaskStatus::Blocked
+        };
+        let mut append_history = Vec::new();
+        if target_status == TaskStatus::Review
+            && let Some(hold) = evaluated_hold.clone()
+        {
+            append_history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                    .with_note(Some(format!(
+                        "restored after pre-worktree source_repair stop ({}): {}",
+                        verified.run_id,
+                        hold.summary()
+                    )))
+                    .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+            );
+            completion_hold_restored = true;
+        }
+        rt.engine_host().apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                status: Some(target_status),
+                expected_status: Some(TaskStatus::InProgress),
+                status_event: Some(SOURCE_REPAIR_PRE_WORKTREE_RECOVERED_EVENT.into()),
+                status_note: Some(format!(
+                    "operator {actor} recovered stranded pre-worktree source_repair stop \
+                     run={} (request_key={}) on source={source_id}; candidate and budget charge \
+                     preserved",
+                    verified.run_id, verified.request_key
+                )),
+                append_history,
+                ..Default::default()
+            },
+        )?;
+        status_restored = true;
+        final_status = target_status;
+    } else if task.status == TaskStatus::Blocked && prior_hold.is_some() {
+        let mut append_history = Vec::new();
+        if let Some(hold) = evaluated_hold.clone() {
+            append_history.push(
+                TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                    .with_note(Some(format!(
+                        "restored by {actor} after stopped source_repair ({}): {}",
+                        verified.run_id,
+                        hold.summary()
+                    )))
+                    .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+            );
+            completion_hold_restored = true;
+        }
+        rt.engine_host().apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                expected_status: Some(TaskStatus::Blocked),
+                status_event: Some(SOURCE_REPAIR_PRE_WORKTREE_RECOVERED_EVENT.into()),
+                status_note: Some(format!(
+                    "operator {actor} returned blocked task to review after stopped \
+                     source_repair run={} (request_key={}) on source={source_id}; candidate and \
+                     budget charge preserved",
+                    verified.run_id, verified.request_key
+                )),
+                append_history,
+                ..Default::default()
+            },
+        )?;
+        status_restored = true;
+        final_status = TaskStatus::Review;
+    } else if task.status == TaskStatus::Review
+        && active_review_hold.is_none()
+        && let Some(hold) = evaluated_hold.clone()
+    {
+        rt.engine_host().apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_note(Some(format!(
+                            "restored by {actor} after stopped source_repair ({}): {}",
+                            verified.run_id,
+                            hold.summary()
+                        )))
+                        .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                    TaskHistoryEntry::new(
+                        Utc::now(),
+                        "system",
+                        SOURCE_REPAIR_PRE_WORKTREE_RECOVERED_EVENT,
+                    )
+                    .with_note(Some(format!(
+                        "operator {actor} restored completion_hold continuity after stopped \
+                         source_repair run={} (request_key={}) on source={source_id}; candidate \
+                         and budget charge preserved",
+                        verified.run_id, verified.request_key
+                    ))),
+                ],
+                ..Default::default()
+            },
+        )?;
+        completion_hold_restored = true;
+    }
+
+    let final_history = task::get_task_history(rt.stored(), task_id)?;
+    let final_hold = current_completion_hold(final_status, &final_history).cloned();
+    Ok(json!({
+        "task_id": task_id,
+        "source_run_id": source_id,
+        "recovered_repair_run_id": verified.run_id,
+        "request_key": verified.request_key,
+        "pre_worktree": verified.pre_worktree,
+        "pull_request": binding.pull_request,
+        "head_sha": binding.head_sha,
+        "status": final_status,
+        "status_restored": status_restored,
+        "completion_hold_restored": completion_hold_restored,
+        "completion_hold": final_hold,
+    }))
 }

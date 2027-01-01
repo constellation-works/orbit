@@ -88,6 +88,7 @@ fn legacy(f: &Fixture, missing: &str) -> (Value, Value) {
         .len() as u32
             + 1,
         review: serde_json::from_value(inspection["review"].clone()).unwrap(),
+        preserved_completion_hold: None,
     };
     let record = serde_json::to_value(record).unwrap();
     append(f, "source_repair_reserved", record.clone());
@@ -695,6 +696,7 @@ fn fresh_submit_and_reconcile_record_typed_source_repair_decisions() {
             .len() as u32
                 + 1,
             review: serde_json::from_value(inspection["review"].clone()).unwrap(),
+            preserved_completion_hold: None,
         };
         let expected_digest = orbit_common::security::release::sha256_hex(
             serde_json::to_vec(&typed_reservation).unwrap(),

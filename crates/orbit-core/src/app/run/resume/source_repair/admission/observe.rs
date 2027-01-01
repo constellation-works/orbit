@@ -170,8 +170,11 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         None
     };
     refuse_active_task_deliveries(rt.stored().stores().jobs(), task_id, Some(source_id))?;
+    let pre_worktree_stranded = task.status == TaskStatus::InProgress
+        && latest_pre_worktree_failed_repair_for_source(rt, &task, source_id)?.is_some();
     if task.status != TaskStatus::Review
         && !(reserved && task.status == TaskStatus::InProgress)
+        && !pre_worktree_stranded
         && !(superseded.is_some()
             && matches!(
                 task.status,
@@ -208,12 +211,7 @@ pub(in crate::app::run::resume::source_repair) fn observe_source_repair(
         && held_retry_lineage.is_none()
         && !inline
     {
-        refuse_unacknowledged_newer_deliveries(
-            rt.stored().stores().jobs(),
-            &source,
-            task_id,
-            None,
-        )?;
+        refuse_unacknowledged_newer_deliveries(rt, &source, &task, None)?;
     }
     binding.superseded = superseded;
     if adopt_retained {

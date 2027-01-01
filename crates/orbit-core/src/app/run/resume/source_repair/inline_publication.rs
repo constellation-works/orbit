@@ -145,7 +145,14 @@ pub(super) fn observe_inline_repair_lineage(
             )?);
         } else {
             evidence.push(observe_successor_member(rt, source, task, run)?);
-            newest_binding = &run.run_id;
+            // A pre-worktree stopped `source_repair` run never ran
+            // `worktree_setup`, so it never rebound `task.job_run_id`; it
+            // stays bound in `evidence` without advancing `newest_binding`.
+            if super::pre_worktree::authenticate_pre_worktree_source_repair_failure(rt, task, run)
+                .is_err()
+            {
+                newest_binding = &run.run_id;
+            }
         }
     }
     if bound != newest_binding {

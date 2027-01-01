@@ -1708,6 +1708,7 @@ fn source_repair_reservations_and_reconciliations_read_typed_decisions_or_legacy
             selective_before_landing: None,
             captured_at: reserved_at,
         },
+        preserved_completion_hold: None,
     };
 
     let mut authorization = reservation.clone();
@@ -2727,4 +2728,123 @@ fn a_recovery_selector_is_outstanding_until_it_is_released_or_taken_over() {
         let outstanding = outstanding_recovery_selectors(&history);
         assert_eq!(outstanding.map(|found| found.len()), expected, "{case}");
     }
+}
+
+#[test]
+fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
+    use orbit_types::workflow::{
+        COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, SOURCE_REPAIR_READMITTED,
+        current_completion_hold, pending_source_repair_completion_hold,
+        unresolved_source_repair_completion_hold,
+    };
+
+    let hold = CompletionHold {
+        rule: "canon-security-paths".into(),
+        field: CompletionHoldField::Paths,
+        pattern: "docs/standards/**".into(),
+        matched: "docs/standards/STD-01.md".into(),
+        matched_task_id: None,
+        run_id: "jrun-pub".into(),
+    };
+    let status_entry = |event: &str, from: TaskStatus, to: TaskStatus| {
+        TaskHistoryEntry::new(Utc::now(), "system", event).with_status_change(Some(from), Some(to))
+    };
+    let hold_entry = || {
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_note(Some(hold.summary()))
+            .with_decision(Some(TaskDecision::CompletionHeld(hold.clone())))
+    };
+
+    let base = vec![
+        status_entry("pr_promoted", TaskStatus::InProgress, TaskStatus::Review),
+        hold_entry(),
+    ];
+    assert_eq!(
+        current_completion_hold(TaskStatus::Review, &base),
+        Some(&hold)
+    );
+
+    // Managed source_repair readmission exposes the pending gate during in-progress.
+    let mut repair = base.clone();
+    repair.push(status_entry(
+        SOURCE_REPAIR_READMITTED,
+        TaskStatus::Review,
+        TaskStatus::InProgress,
+    ));
+    assert_eq!(
+        current_completion_hold(TaskStatus::InProgress, &repair),
+        Some(&hold)
+    );
+    assert_eq!(
+        pending_source_repair_completion_hold(TaskStatus::InProgress, &repair),
+        Some(&hold)
+    );
+
+    // Ordinary review -> in-progress does NOT expose or preserve the hold.
+    let mut ordinary = base.clone();
+    ordinary.push(status_entry(
+        "status_changed",
+        TaskStatus::Review,
+        TaskStatus::InProgress,
+    ));
+    assert_eq!(
+        current_completion_hold(TaskStatus::InProgress, &ordinary),
+        None
+    );
+    assert_eq!(
+        unresolved_source_repair_completion_hold(TaskStatus::InProgress, &ordinary),
+        None
+    );
+
+    // Unheld review -> source_repair_readmitted has no hold.
+    let unheld = vec![
+        status_entry("pr_promoted", TaskStatus::InProgress, TaskStatus::Review),
+        status_entry(
+            SOURCE_REPAIR_READMITTED,
+            TaskStatus::Review,
+            TaskStatus::InProgress,
+        ),
+    ];
+    assert_eq!(
+        current_completion_hold(TaskStatus::InProgress, &unheld),
+        None
+    );
+
+    // Managed repair stop preserves unresolved hold, but explicit release/requeue clears it.
+    let mut stopped = repair.clone();
+    stopped.push(status_entry(
+        "workflow_run_cancelled",
+        TaskStatus::InProgress,
+        TaskStatus::Blocked,
+    ));
+    assert_eq!(current_completion_hold(TaskStatus::Blocked, &stopped), None);
+    assert_eq!(
+        unresolved_source_repair_completion_hold(TaskStatus::Blocked, &stopped),
+        Some(&hold)
+    );
+    stopped.push(status_entry(
+        "operator_requeued",
+        TaskStatus::Blocked,
+        TaskStatus::Backlog,
+    ));
+    assert_eq!(
+        unresolved_source_repair_completion_hold(TaskStatus::Backlog, &stopped),
+        None
+    );
+
+    let mut released = base;
+    released.push(status_entry(
+        "completed",
+        TaskStatus::Review,
+        TaskStatus::Done,
+    ));
+    released.push(status_entry(
+        "status_changed",
+        TaskStatus::Done,
+        TaskStatus::Backlog,
+    ));
+    assert_eq!(
+        unresolved_source_repair_completion_hold(TaskStatus::Backlog, &released),
+        None
+    );
 }

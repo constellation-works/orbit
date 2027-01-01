@@ -21,7 +21,7 @@ fn mcp_repilot_keeps_the_refusal_code_and_the_not_found_kind() {
     assert!(
         refused["message"]
             .as_str()
-            .is_some_and(|message| message.contains("only proposed and backlog")),
+            .is_some_and(|message| message.contains("only proposed, backlog, and review")),
         "{refused}"
     );
     client.assert_tool_error(

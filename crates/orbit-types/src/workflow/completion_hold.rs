@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+use super::{SOURCE_REPAIR_READMITTED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED};
 use crate::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
 
 /// The dotted config path of the rule list.
@@ -16,6 +17,24 @@ pub const COMPLETION_HOLD_KEY: &str = "completion.hold";
 /// History event recording that a rule held a completion-authorized task in
 /// `review`. Its decision is [`TaskDecision::CompletionHeld`].
 pub const COMPLETION_HELD_EVENT: &str = "completion_held";
+
+/// Status transition events recorded when a managed `source_repair` run
+/// terminates or hands off without an ordinary operator release.
+const MANAGED_REPAIR_STOP_EVENTS: &[&str] = &[
+    "workflow_run_failed",
+    "workflow_run_interrupted",
+    "workflow_run_cancelled",
+    "workflow_run_held",
+    "failure_handoff",
+    "conflict_blocked",
+    "review_gate_blocked",
+    "baseline_red_hold",
+    "provider_failure_hold",
+    "upgrade_pending_requeued",
+    "upgrade_readmission_exhausted",
+    "footprint_unavailable_requeued",
+    "foreign_rebase_refused",
+];
 
 /// One `[[completion.hold]]` rule as written in `config.toml`.
 ///
@@ -147,22 +166,34 @@ pub fn completion_hold_complexity_rank(complexity: TaskComplexity) -> Option<u8>
     }
 }
 
-/// The hold the task is in now: the latest [`COMPLETION_HELD_EVENT`] record,
-/// while the task is still in `review` and has not left `review` since the
-/// hold was recorded.
+/// The hold the task is in now:
+/// - In `review`: the latest [`COMPLETION_HELD_EVENT`] record when the task
+///   has not left `review` since the hold was recorded (including a hold
+///   recorded just before entering `review`, such as local delivery's
+///   `git_merge` before `mark_review`).
+/// - In `in-progress`: ONLY when the task left a held `review` via a managed
+///   [`SOURCE_REPAIR_READMITTED`] readmission, exposing the pending gate
+///   during repair ([`pending_source_repair_completion_hold`]).
 ///
-/// A hold recorded just before the task enters `review` counts: local
-/// delivery decides the hold in `git_merge` while the task is still
-/// `in-progress`, and the pipeline's following `mark_review` transition is
-/// the entry into the review the hold kept it in. Leaving `review` for any
-/// other status after the hold (including a later re-entry) makes it stale.
+/// Leaving `review` via any ordinary transition (`done`, `backlog`, `blocked`,
+/// `archived`, `rejected`, `status_changed`, `started`, etc.) makes any prior
+/// hold stale so it never resurfaces on ordinary lifecycle transitions.
 pub fn current_completion_hold(
     status: TaskStatus,
     history: &[TaskHistoryEntry],
 ) -> Option<&CompletionHold> {
+    if status == TaskStatus::InProgress {
+        return pending_source_repair_completion_hold(status, history);
+    }
     if status != TaskStatus::Review {
         return None;
     }
+    review_completion_hold(history)
+}
+
+/// The latest [`COMPLETION_HELD_EVENT`] recorded in `history` while the task
+/// has not left `review` since.
+fn review_completion_hold(history: &[TaskHistoryEntry]) -> Option<&CompletionHold> {
     let (hold_index, hold) = history
         .iter()
         .enumerate()
@@ -180,4 +211,111 @@ pub fn current_completion_hold(
         return None;
     }
     Some(hold)
+}
+
+/// The unresolved completion hold carried across an active managed
+/// `source_repair` readmission while the task is `in-progress`.
+///
+/// Returns `Some` only when `status == TaskStatus::InProgress` and the latest
+/// status transition is [`SOURCE_REPAIR_READMITTED`] into `in-progress`, with
+/// a matching `preserved_completion_hold` on the preceding
+/// [`SOURCE_REPAIR_RESERVED`] / [`SOURCE_REPAIR_RECONCILED`] entry (or, for
+/// legacy history predating `preserved_completion_hold`, an active `review`
+/// hold immediately before a `review -> in-progress` readmission).
+pub fn pending_source_repair_completion_hold(
+    status: TaskStatus,
+    history: &[TaskHistoryEntry],
+) -> Option<&CompletionHold> {
+    if status != TaskStatus::InProgress {
+        return None;
+    }
+    let (transition_index, transition) = history
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, entry)| entry.to_status.is_some())?;
+    if transition.event != SOURCE_REPAIR_READMITTED
+        || transition.to_status != Some(TaskStatus::InProgress)
+    {
+        return None;
+    }
+    for entry in history[..transition_index].iter().rev() {
+        if entry.to_status.is_some() {
+            break;
+        }
+        match &entry.decision {
+            Some(TaskDecision::SourceRepairReconciled(reconciliation))
+                if entry.event == SOURCE_REPAIR_RECONCILED =>
+            {
+                if let Some(hold) = reconciliation
+                    .authorization
+                    .preserved_completion_hold
+                    .as_ref()
+                {
+                    return Some(hold);
+                }
+            }
+            Some(TaskDecision::SourceRepairReserved(admission))
+                if entry.event == SOURCE_REPAIR_RESERVED =>
+            {
+                if let Some(hold) = admission.preserved_completion_hold.as_ref() {
+                    return Some(hold);
+                }
+            }
+            _ => {}
+        }
+    }
+    if transition.from_status == Some(TaskStatus::Review) {
+        return review_completion_hold(&history[..transition_index]);
+    }
+    None
+}
+
+/// The unresolved completion hold carried across an unbroken managed
+/// `source_repair` chain (including after a repair run failed, cancelled, or
+/// was interrupted into `blocked` or `backlog` without an ordinary lifecycle
+/// release).
+///
+/// Ordinary transitions (`done`, `archived`, `rejected`, `status_changed`,
+/// `operator_requeued`, `candidate_discarded`, `started`, etc.) break the
+/// chain and return `None`, so resolved or unrelated holds are never
+/// resurrected.
+pub fn unresolved_source_repair_completion_hold(
+    status: TaskStatus,
+    history: &[TaskHistoryEntry],
+) -> Option<&CompletionHold> {
+    match status {
+        TaskStatus::Review => review_completion_hold(history),
+        TaskStatus::InProgress => pending_source_repair_completion_hold(status, history),
+        TaskStatus::Blocked | TaskStatus::Backlog => {
+            let mut cursor = history.len();
+            while let Some((index, entry)) = history[..cursor]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, entry)| entry.to_status.is_some())
+            {
+                if entry.event == SOURCE_REPAIR_READMITTED
+                    && entry.to_status == Some(TaskStatus::InProgress)
+                {
+                    return pending_source_repair_completion_hold(
+                        TaskStatus::InProgress,
+                        &history[..=index],
+                    );
+                }
+                if MANAGED_REPAIR_STOP_EVENTS.contains(&entry.event.as_str())
+                    && matches!(
+                        entry.to_status,
+                        Some(TaskStatus::Blocked | TaskStatus::Backlog)
+                    )
+                {
+                    cursor = index;
+                    continue;
+                }
+                return None;
+            }
+            None
+        }
+        _ => None,
+    }
 }

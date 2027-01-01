@@ -471,6 +471,7 @@ spec:
         base_sha: "{{ steps.sync_base.output.base_sha }}"
         base_sync: "{{ input.base_sync }}"
         landing_branch: "{{ input.landing_branch }}"
+        published_head_sha: "{{ steps.push.output.local_sha }}"
         pr_number: "{{ steps.pr_open.output.pr_number }}"
         pr_url: "{{ steps.pr_open.output.pr_url }}"
 

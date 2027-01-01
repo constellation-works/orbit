@@ -49,7 +49,10 @@ pub(crate) use delivery::{
     AUTHENTICATED_PUBLISHED_HEAD_SHA, admitted_conflict_repair, apply_authenticated_published_head,
     provider_authenticated_published_head, recovery_published_head,
 };
-pub(crate) use delivery::{ChangedPaths, evaluate_completion_hold, record_completion_hold};
+pub(crate) use delivery::{
+    ChangedPaths, evaluate_completion_hold, reassess_landing_push_completion_hold,
+    record_completion_hold,
+};
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
     MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,

@@ -317,7 +317,7 @@ const RUN_RESUME: OperationSpec<WorkflowVerb> = OperationSpec {
         mcp_only(
             "source_repair",
             ParamType::Object,
-            "Operator source-repair request: {action: inspect|submit|reconcile, task_id, ...}.",
+            "Operator source-repair request: {action: inspect|submit|reconcile|recover, task_id, ...}.",
             Redaction::None,
         ),
     ]],

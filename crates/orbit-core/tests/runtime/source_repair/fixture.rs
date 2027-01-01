@@ -858,6 +858,32 @@ impl Fixture {
                     .put(&self.runtime.base().workspace_id().unwrap(), &run, None)
             })
             .unwrap();
+        // When `wait` reaped the no-op substitute worker before `worktree_setup`,
+        // pre-worktree interruption cleanup returned a review-readmitted task to
+        // `review` instead of stranding it `in-progress`. Re-enter `in-progress`
+        // so the in-process harness drives the admitted run from its readmitted state.
+        let current = task::get_task(self.runtime.stored(), &self.task).unwrap();
+        if matches!(current.status, TaskStatus::Review | TaskStatus::Blocked)
+            && run
+                .input
+                .as_ref()
+                .is_some_and(|i| i.get(orbit_types::workflow::SOURCE_REPAIR_KEY).is_some())
+        {
+            orbit_core::test_support::EngineHost::new(&self.runtime)
+                .apply_task_automation_update(
+                    &self.task,
+                    TaskAutomationUpdate {
+                        status: Some(TaskStatus::InProgress),
+                        expected_status: Some(current.status),
+                        status_event: Some(orbit_types::workflow::SOURCE_REPAIR_READMITTED.into()),
+                        status_note: Some(format!(
+                            "fixture harness resumed substitute worker for {id}"
+                        )),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
     }
 
     pub(super) fn action(&self, name: &str, input: Value) -> Value {

@@ -37,7 +37,10 @@ pub(in crate::app::task::pilot) fn superseded_task(
     policy: &PreparationPolicy,
     ci_sweep: bool,
 ) -> Result<Option<Value>, OrbitError> {
-    if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+    if !matches!(
+        snapshot.status,
+        TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Review
+    ) {
         return Ok(None);
     }
     let current = match task::get_task(runtime.stored(), task_id) {
@@ -62,7 +65,10 @@ pub(in crate::app::task::pilot) fn superseded_with_current(
     policy: &PreparationPolicy,
     ci_sweep: bool,
 ) -> Result<Option<Value>, OrbitError> {
-    if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+    if !matches!(
+        snapshot.status,
+        TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Review
+    ) {
         return Ok(None);
     }
     let task_id = current.id.as_str();
@@ -165,7 +171,9 @@ pub(in crate::app::task::pilot) fn superseded_with_current(
         }
     }
     if snapshot.history_len.is_some()
-        && !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog)
+        && ((snapshot.status == TaskStatus::Review && current.status != TaskStatus::Review)
+            || (snapshot.status != TaskStatus::Review
+                && !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog)))
         && newer
             .iter()
             .any(|entry| entry.to_status == Some(current.status))

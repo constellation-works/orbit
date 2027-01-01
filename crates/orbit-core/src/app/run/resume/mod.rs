@@ -81,15 +81,18 @@ pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub(crate) use source_repair::PublishedResume;
 pub(crate) use source_repair::{
-    DeliveryRecoveryAuthority, authenticate_published_completion, classify_published_completion,
-    desktop_native_publication_proof, escalated_publication_local_gate,
-    escalated_publication_local_gate_with, escalated_publication_requeue_record_with,
-    failure_handoff_local_gate, failure_handoff_requeue_record_with,
-    footprint_held_settlement_source, has_kept_publication, held_forge_observation_source,
-    owner_publication_binding, owner_published_candidate, pipeline_conflict_source_repair_route,
-    preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
-    published_owner_requeue_refusal, published_resume, published_resume_for_settlement,
-    read_owner_publication_binding, record_completion_core_quota_hold, recorded_push,
+    DeliveryRecoveryAuthority, PreWorktreeStopRestoration, SOURCE_REPAIR_PRE_WORKTREE_FAILED_EVENT,
+    SOURCE_REPAIR_PRE_WORKTREE_STOPPED_EVENT, authenticate_published_completion,
+    classify_published_completion, desktop_native_publication_proof,
+    escalated_publication_local_gate, escalated_publication_local_gate_with,
+    escalated_publication_requeue_record_with, failure_handoff_local_gate,
+    failure_handoff_requeue_record_with, footprint_held_settlement_source, has_kept_publication,
+    held_forge_observation_source, is_source_repair_linked_coupling, owner_publication_binding,
+    owner_published_candidate, pipeline_conflict_source_repair_route,
+    pre_worktree_failed_source_repair_from_status, preservation_to_append_with,
+    published_completion_policy, published_owner_requeue_record, published_owner_requeue_refusal,
+    published_resume, published_resume_for_settlement, read_owner_publication_binding,
+    reassess_unchanged_candidate_completion_hold, record_completion_core_quota_hold, recorded_push,
     source_repair_request, source_repair_retained_patch, stopped_native_settlement_proof,
     submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
