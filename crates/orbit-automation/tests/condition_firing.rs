@@ -1201,3 +1201,85 @@ fn baseline_compacts_quiescent_armed_subjects_and_keeps_unexpired_fired_tombston
         .unwrap();
     assert!(!expired.subjects.contains_key("tombstone"));
 }
+
+#[test]
+fn cooldown_survives_omitted_subjects_and_expires_without_accumulating_them() {
+    let store = memory_store();
+    let board = Board::default();
+    let cooled = trigger(serde_json::json!({"cooldown_minutes": 30}));
+    board.set(vec![]);
+    pass(&store, &board, &cooled, at(0));
+    board.set(vec![subject("ORB-1", Truth::True, "1")]);
+    pass(&store, &board, &cooled, at(1));
+    board.set(vec![subject("ORB-1", Truth::False, "2")]);
+    pass(&store, &board, &cooled, at(2));
+    board.set(vec![]);
+    pass(&store, &board, &cooled, at(3));
+    let state = store
+        .read()
+        .and_then(|s| s.condition().state(CONSUMER))
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.subjects["ORB-1"].last_fired_at, Some(at(1)));
+    board.set(vec![subject("ORB-1", Truth::True, "3")]);
+    pass(&store, &board, &cooled, at(4));
+    assert_eq!(board.admissions(), 1);
+    board.set(vec![subject("ORB-1", Truth::False, "4")]);
+    pass(&store, &board, &cooled, at(5));
+    board.set(vec![]);
+    pass(&store, &board, &cooled, at(31));
+    let state = store
+        .read()
+        .and_then(|s| s.condition().state(CONSUMER))
+        .unwrap()
+        .unwrap();
+    assert!(!state.subjects.contains_key("ORB-1"));
+}
+
+#[test]
+fn cooldown_survives_an_out_of_lap_pass_with_more_than_200_subjects() {
+    use orbit_automation::condition::{PassSettings, advance_pass};
+    let cooled = trigger(serde_json::json!({"cooldown_minutes": 30}));
+    let epoch = condition_epoch(&cooled, &("mint", "fixture")).unwrap();
+    let mut state = ConditionState::new(CONSUMER, &epoch);
+    state.enabled = true;
+    state.subjects.insert(
+        "last".into(),
+        orbit_types::workflow::automation::ConditionSubject {
+            arm: ConditionArm::Armed,
+            arm_sequence: 1,
+            last_fired_at: Some(at(1)),
+            ..Default::default()
+        },
+    );
+    let first_lap = ConditionObservation {
+        subjects: (0..200)
+            .map(|i| subject(&format!("task-{i}"), Truth::False, "1"))
+            .collect(),
+        complete: true,
+        lap_complete: false,
+        lap_after: Some("task-199".into()),
+    };
+    let settings = |now| PassSettings {
+        trigger: &cooled,
+        epoch: &epoch,
+        now,
+        cadence_seconds: CADENCE_SECONDS,
+    };
+    let after_first = advance_pass(&state, &first_lap, settings(at(2)))
+        .unwrap()
+        .next;
+    assert_eq!(after_first.subjects["last"].last_fired_at, Some(at(1)));
+    let second_lap = ConditionObservation {
+        subjects: vec![subject("last", Truth::True, "2")],
+        complete: true,
+        lap_complete: true,
+        lap_after: None,
+    };
+    let outcome = advance_pass(&after_first, &second_lap, settings(at(3))).unwrap();
+    assert!(outcome.fired.is_empty());
+    assert_eq!(
+        outcome.next.subjects["last"].deferred.as_deref(),
+        Some("cooldown")
+    );
+}
