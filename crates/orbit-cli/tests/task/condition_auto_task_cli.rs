@@ -148,6 +148,21 @@ fn a_task_edge_files_one_stamped_task_and_explain_tracks_it() {
         .unwrap_or_else(|| panic!("{explained}"));
     assert_eq!(matched["arm"], "fired");
 
+    // Explaining the condition's own minted task reports `in_prefilter: false`
+    // because own tasks are excluded from evaluation.
+    let own_explained = fixture.json(&[
+        "automation",
+        "explain",
+        "release-followup",
+        "--subject",
+        &child,
+        "--json",
+    ]);
+    assert_eq!(
+        own_explained["subject"]["in_prefilter"], false,
+        "own minted task must report in_prefilter=false: {own_explained}"
+    );
+
     // Disabling and re-enabling keeps `self` and the subject's fired state.
     fixture.json(&["auto-task", "disable", "release-followup", "--json"]);
     tick(&fixture, "release-followup");

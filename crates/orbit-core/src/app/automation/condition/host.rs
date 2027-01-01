@@ -184,11 +184,12 @@ impl Host<'_> {
             .map(|(_, task)| task);
         let mut subjects = Vec::new();
         for task in lap.into_iter().chain(tracked) {
-            let (task_facts, mut history) =
+            let (mut task_facts, mut history) =
                 facts::task_facts(self.runtime.stored(), task, &self.checked.reads)?;
             let when = evaluator.truth(&self.checked.when, Some(&task_facts));
             if when == Truth::True && history.is_none() {
                 history = Some(facts::history_facts(self.runtime.stored(), task)?);
+                task_facts = facts::task_facts_with(task, history.as_ref());
             }
             let revision = history
                 .as_ref()
@@ -472,12 +473,12 @@ fn placeholder_value(fire: Option<&ConditionFire>, path: &str) -> String {
         Some(Value::String(text)) => text,
         Some(other) => other.to_string(),
     };
-    let mut capped = text
-        .chars()
-        .filter(|character| !character.is_control())
+    let mut filtered = text.chars().filter(|character| !character.is_control());
+    let mut capped = filtered
+        .by_ref()
         .take(PLACEHOLDER_LIMIT)
         .collect::<String>();
-    if text.chars().count() > PLACEHOLDER_LIMIT {
+    if filtered.next().is_some() {
         capped.push('…');
     }
     capped

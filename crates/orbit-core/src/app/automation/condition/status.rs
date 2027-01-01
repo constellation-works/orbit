@@ -14,7 +14,10 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
-use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
+use super::{
+    ConditionDefinition, condition_refusal, facts, optional_condition_consumer,
+    unregistered_condition_consumer,
+};
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::for_each_workspace_consumer_state;
 use crate::app::port::AutomationAutoTask;
@@ -113,11 +116,17 @@ impl ConditionSubjectView {
             arm: subject.arm.as_str(),
             arm_sequence: subject.arm_sequence,
             true_since: subject.true_since,
-            hold_remaining_minutes: subject.true_since.map(|since| {
-                (hold - now.signed_duration_since(since))
-                    .num_minutes()
-                    .max(0)
-            }),
+            hold_remaining_minutes: (hold > Duration::zero() && subject.deferred.is_none())
+                .then_some(subject.true_since)
+                .flatten()
+                .map(|since| {
+                    let remaining_secs = (hold - now.signed_duration_since(since)).num_seconds();
+                    if remaining_secs <= 0 {
+                        0
+                    } else {
+                        (remaining_secs + 59) / 60
+                    }
+                }),
             deferred: subject.deferred.clone(),
             baselined: subject.baselined,
             last_fired_at: subject.last_fired_at,
@@ -429,12 +438,21 @@ pub(crate) fn condition_status(
     definition: &ConditionDefinition<'_>,
     now: DateTime<Utc>,
 ) -> Result<ConditionStatus, OrbitError> {
-    let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
-    let state = runtime
-        .stored()
-        .sqlite_store()?
-        .read()
-        .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+    let (consumer, state) =
+        match optional_condition_consumer(runtime.stored(), definition.carrier, definition.name)? {
+            Some(consumer) => {
+                let state = runtime
+                    .stored()
+                    .sqlite_store()?
+                    .read()
+                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+                (consumer, state)
+            }
+            None => (
+                unregistered_condition_consumer(definition.carrier, definition.name),
+                None,
+            ),
+        };
     let epoch = definition.epoch()?;
     let ownership = condition_refusal(runtime.stored()).unwrap_or("owned_here");
     let Some(state) = state else {
@@ -493,18 +511,14 @@ pub(crate) fn condition_status(
         enabled_seen: state.enabled,
         epoch_current: state.epoch == epoch,
         stall: state.stall.clone(),
-        armed: count(&state, hold, |arm, holding| {
-            arm == ConditionArm::Armed && !holding
+        armed: count(&state, hold, |arm, holding, waiting| {
+            arm == ConditionArm::Armed && !holding && !waiting
         }),
-        fired: count(&state, hold, |arm, _| arm == ConditionArm::Fired),
-        holding: count(&state, hold, |arm, holding| {
+        fired: count(&state, hold, |arm, _, _| arm == ConditionArm::Fired),
+        holding: count(&state, hold, |arm, holding, _| {
             arm == ConditionArm::Armed && holding
         }),
-        waiting: state
-            .subjects
-            .values()
-            .filter(|subject| subject.deferred.is_some())
-            .count(),
+        waiting: count(&state, hold, |_, _, waiting| waiting),
         pending_intents: state
             .fires
             .iter()
@@ -527,16 +541,15 @@ pub(crate) fn condition_status(
 fn count(
     state: &ConditionState,
     hold: Duration,
-    keep: impl Fn(ConditionArm, bool) -> bool,
+    keep: impl Fn(ConditionArm, bool, bool) -> bool,
 ) -> usize {
     state
         .subjects
         .values()
         .filter(|subject| {
-            let holding = hold > Duration::zero()
-                && subject.true_since.is_some()
-                && subject.deferred.is_none();
-            keep(subject.arm, holding)
+            let waiting = subject.deferred.is_some();
+            let holding = hold > Duration::zero() && subject.true_since.is_some() && !waiting;
+            keep(subject.arm, holding, waiting)
         })
         .count()
 }

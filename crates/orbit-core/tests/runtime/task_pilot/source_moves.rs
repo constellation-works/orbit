@@ -180,6 +180,60 @@ fn a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags() {
     );
 }
 
+fn origin_advancing_past_pinned_source_while_local_lags_stales_overlapping_task() {
+    let workspace = Workspace::new();
+    workspace.install_pilot_job();
+    let (overlapping, disjoint) = disjoint_tasks(&workspace);
+    let (local, origin_c2) = origin_ahead(&workspace);
+    evaluate_routine(&workspace.runtime, &pilot_routine(), false, Utc::now()).unwrap();
+    let attempt = workspace.admitted_batch(&[&overlapping, &disjoint], 2);
+    assert_eq!(attempt.member.source.commit, origin_c2);
+    let prepared = prepare_claim(&workspace, &attempt);
+    assert_eq!(prepared["superseded_by_source"], json!([]), "{prepared}");
+
+    // Advance origin/main to C3 touching a.rs while local refs/heads/main stays at C1.
+    let push_clone = workspace.root.path().join("push-clone");
+    let remote = workspace.root.path().join("origin.git");
+    workspace.git(&[
+        "clone",
+        remote.to_str().unwrap(),
+        push_clone.to_str().unwrap(),
+    ]);
+    let run_in_clone = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&push_clone)
+            .args(args)
+            .output()
+            .expect("git in push clone");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run_in_clone(&["config", "user.name", "Orbit Test"]);
+    run_in_clone(&["config", "user.email", "orbit@example.test"]);
+    std::fs::write(push_clone.join("a.rs"), "fn a() { moved_on_origin() }\n").unwrap();
+    run_in_clone(&["add", "a.rs"]);
+    run_in_clone(&["commit", "-m", "advance origin a.rs"]);
+    run_in_clone(&["push", "origin", "HEAD:main"]);
+    workspace.git(&["fetch", "origin", "main"]);
+    assert_eq!(head(&workspace), local);
+    assert_ne!(workspace.object("refs/remotes/origin/main"), origin_c2);
+
+    let output = apply_claim(&workspace, &attempt, &prepared);
+    assert_eq!(output["status"], "succeeded", "{output}");
+    assert_eq!(output["applied_count"], 1, "{output}");
+    assert_eq!(output["superseded_count"], 1, "{output}");
+    assert_eq!(
+        outcome_for(&output, &overlapping)["reason"],
+        "superseded_by_source"
+    );
+    assert_eq!(outcome_for(&output, &disjoint)["outcome"], "applied");
+    assert!(!pilot_applied(&workspace, &overlapping));
+    assert!(pilot_applied(&workspace, &disjoint));
+}
+
 fn a_failed_state_pilot_fetch_prepares_the_local_head_even_with_a_stale_tracking_ref() {
     let workspace = Workspace::new();
     workspace.install_pilot_job();
@@ -940,6 +994,7 @@ crate::scenario_table!(
 crate::scenario_table!(
     a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags_scenarios,
     a_state_pilot_persists_findings_from_origin_while_the_primary_branch_lags,
+    origin_advancing_past_pinned_source_while_local_lags_stales_overlapping_task,
     a_failed_state_pilot_fetch_prepares_the_local_head_even_with_a_stale_tracking_ref,
     a_pilot_prepare_pins_fresh_origin_while_another_fetch_holds_the_lock,
     a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head,
