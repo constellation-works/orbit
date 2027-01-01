@@ -454,6 +454,63 @@ pub(crate) fn admission_receipts_payload(outcome: Outcome) -> Payload {
     )
 }
 
+/// Build the payload for `orbit doctor artifact-blobs`.
+pub(crate) fn artifact_blobs_payload(outcome: Outcome) -> Payload {
+    let Outcome::ArtifactBlobs(report) = outcome else {
+        unreachable!("an artifact-blobs command answers with its report")
+    };
+    let doc = serde_json::to_value(&report).unwrap_or(Value::Null);
+    let mode = if report.dry_run {
+        "Dry-run preview (no files modified)"
+    } else {
+        "Applied artifact-blob repair"
+    };
+    let summary = format!(
+        "{mode}\nScanned {} task bundle(s), {} artifact entry/entries; {} affected task(s)\n\
+         Missing: {}, acknowledged lost: {}, verified local matches: {}, restored: {}, \
+         newly acknowledged: {}, corrupted/refused: {}",
+        report.scanned_tasks,
+        report.scanned_entries,
+        report.affected_tasks,
+        report.missing_entries,
+        report.acknowledged_loss_entries,
+        report.verified_local_matches,
+        report.restored_entries,
+        report.newly_acknowledged_entries,
+        report.corrupted_or_refused_entries,
+    );
+    let mut blocks = vec![Block::prose(summary)];
+    if !report.entries.is_empty() {
+        let mut table = Table::new(vec![
+            Column::new("TASK").fixed(),
+            Column::new("ARTIFACT").path(),
+            Column::new("CONDITION").fixed(),
+            Column::new("SIZE (B)").number(),
+            Column::new("SHA-256").path().optional(),
+            Column::new("MATCH").fixed(),
+            Column::new("ACTION").fixed(),
+        ]);
+        for entry in &report.entries {
+            table.add_row(vec![
+                entry.task_id.clone(),
+                entry.artifact_path.clone(),
+                entry.condition.as_str().to_string(),
+                entry.expected_size_bytes.to_string(),
+                entry.expected_sha256.clone(),
+                if entry.local_match { "yes" } else { "no" }.to_string(),
+                entry.action.as_str().to_string(),
+            ]);
+        }
+        blocks.push(Block::table(table));
+    }
+    if report.dry_run && (report.missing_entries > 0 || report.verified_local_matches > 0) {
+        blocks.push(Block::notice(
+            "Dry-run preview only; pass --confirm to apply repairs.".to_string(),
+        ));
+    }
+    Payload::blocks(doc, blocks)
+}
+
 /// Full non-ok diagnostics in severity order. Long findings and repair
 /// actions wrap onto indented lines when exceeding the terminal width.
 fn doctor_findings(rows: &[WorkspaceDoctorResult], width: u16) -> String {

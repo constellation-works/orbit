@@ -42,7 +42,7 @@ use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
 use orbit_common::{ArtifactPayloadFault, OrbitError};
 use orbit_types::task::{
-    ArtifactManifestFileV2, ArtifactManifestV2, TASK_ARTIFACT_FILES_DIR_NAME,
+    ArtifactManifestFileV2, ArtifactManifestV2, ArtifactPayloadLoss, TASK_ARTIFACT_FILES_DIR_NAME,
     TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME,
 };
 use std::fs::{self};
@@ -117,6 +117,25 @@ pub(super) fn read_artifact_manifest(
     }
 }
 
+/// Honest error returned when a caller explicitly requests payload bytes for
+/// an artifact entry whose missing blob was operator-acknowledged lost.
+pub(crate) fn acknowledged_loss_error(
+    task_id: &str,
+    file: &ArtifactManifestFileV2,
+    loss: &ArtifactPayloadLoss,
+) -> OrbitError {
+    OrbitError::Store(format!(
+        "artifact '{}' on task '{}' payload is unavailable (operator-acknowledged loss at {} by {}: {}; original sha256={}, {} bytes)",
+        file.path,
+        task_id,
+        loss.acknowledged_at.to_rfc3339(),
+        loss.acknowledged_by,
+        loss.reason,
+        file.sha256,
+        file.size_bytes
+    ))
+}
+
 /// Read the contained blob `file` names under `artifact_dir` and check its
 /// size and sha256 against `file`.
 pub(crate) fn read_verified_manifest_blob(
@@ -145,12 +164,38 @@ pub(crate) fn read_verified_manifest_blob(
     Ok(bytes)
 }
 
+/// Authenticate one manifest entry for bundle validation and scans:
+/// - For live entries (`payload_loss.is_none()`), the blob MUST exist inside
+///   `artifact_dir` and match exact `size_bytes` and `sha256`.
+/// - For operator-acknowledged lost entries (`payload_loss.is_some()`), an
+///   absent blob is accepted without treating it as silent corruption, while
+///   containment/symlink violations and unexpected tampered bytes on disk
+///   still fail closed.
+pub(crate) fn verify_manifest_blob_entry(
+    artifact_dir: &Path,
+    file: &ArtifactManifestFileV2,
+) -> Result<(), ManifestBlobReadFailure> {
+    match read_verified_manifest_blob(artifact_dir, file) {
+        Ok(_) => Ok(()),
+        Err(ManifestBlobReadFailure::Payload(ArtifactPayloadFault::Missing))
+            if file.payload_loss.is_some() =>
+        {
+            Ok(())
+        }
+        Err(failure) => Err(failure),
+    }
+}
+
 /// Copy every blob referenced by `manifest` from `source_bundle_dir` into
 /// `dest_bundle_dir`, validating source content against the manifest as it
 /// goes. Staged bundle publication calls it to copy `artifacts/files/**`
 /// alongside the manifest — [`super::write_bundle_with_artifacts_at`] supplies
 /// the source bundle for those blobs. [`super::write_bundle_at`] supplies no
 /// artifact source and refuses to stage a nonempty artifact manifest.
+///
+/// Entries with `payload_loss` whose blob is absent are skipped (preserving
+/// their manifest provenance without fabricating bytes), while any present
+/// blob or containment violation is still verified fail-closed.
 pub(crate) fn copy_artifact_blobs(
     source_bundle_dir: &Path,
     dest_bundle_dir: &Path,
@@ -168,9 +213,15 @@ pub(crate) fn copy_artifact_blobs(
         // Containment is against the source root. The destination does not
         // exist yet; checking it would refuse every ordinary copy.
         let source = source_artifact_dir.join(&file.blob);
-        let bytes =
-            read_verified_manifest_blob(&source_artifact_dir, file).map_err(
-                |failure| match failure {
+        let bytes = match read_verified_manifest_blob(&source_artifact_dir, file) {
+            Ok(bytes) => bytes,
+            Err(ManifestBlobReadFailure::Payload(ArtifactPayloadFault::Missing))
+                if file.payload_loss.is_some() =>
+            {
+                continue;
+            }
+            Err(failure) => {
+                return Err(match failure {
                     ManifestBlobReadFailure::Payload(ArtifactPayloadFault::Missing) => {
                         OrbitError::Store(format!(
                             "artifact source missing for blob {}",
@@ -190,8 +241,9 @@ pub(crate) fn copy_artifact_blobs(
                         ))
                     }
                     ManifestBlobReadFailure::Error(error) => error.into(),
-                },
-            )?;
+                });
+            }
+        };
         let dest = dest_artifact_dir.join(&file.blob);
         atomic_write_bytes(&dest, &bytes).map_err(|err| OrbitError::from_write_io(&dest, err))?;
     }
@@ -251,7 +303,7 @@ fn validate_artifact_manifest_files(
     manifest: &ArtifactManifestV2,
 ) -> Result<(), BlobReadError> {
     for file in &manifest.files {
-        read_verified_manifest_blob(artifact_dir, file).map_err(|failure| match failure {
+        verify_manifest_blob_entry(artifact_dir, file).map_err(|failure| match failure {
             ManifestBlobReadFailure::Payload(fault) => BlobReadError::Payload {
                 fault,
                 message: manifest_payload_fault_message(fault, &artifact_dir.join(&file.blob)),

@@ -344,6 +344,39 @@ pub enum ArtifactWriter {
     Operator,
 }
 
+/// Provenance for an artifact payload whose stored blob was confirmed
+/// unrecoverable and explicitly marked lost by an operator-scoped repair.
+///
+/// Keeping the manifest entry intact with its original `path`, `blob`,
+/// `sha256`, `size_bytes`, and metadata preserves task history and provenance
+/// while distinguishing operator-acknowledged loss from silent corruption.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactPayloadLoss {
+    /// RFC 3339 timestamp when the operator acknowledged the missing payload.
+    pub acknowledged_at: DateTime<Utc>,
+    /// Operator actor label recorded when acknowledging the loss.
+    pub acknowledged_by: String,
+    /// Non-empty explanation recorded by the operator.
+    pub reason: String,
+}
+
+impl ArtifactPayloadLoss {
+    pub fn validate(&self) -> Result<(), TaskError> {
+        if self.acknowledged_by.trim().is_empty() {
+            return Err(TaskError::Invalid(
+                "artifact payload_loss acknowledged_by must not be empty".to_string(),
+            ));
+        }
+        if self.reason.trim().is_empty() {
+            return Err(TaskError::Invalid(
+                "artifact payload_loss reason must not be empty".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactManifestFileV2 {
@@ -364,6 +397,11 @@ pub struct ArtifactManifestFileV2 {
     pub size_bytes: u64,
     pub created_by: String,
     pub created_at: DateTime<Utc>,
+    /// Operator-acknowledged unrecoverable loss of this entry's stored blob.
+    /// Absent for live blobs; when present, original hash, size, and metadata
+    /// stay intact and a verified byte-identical restore clears this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_loss: Option<ArtifactPayloadLoss>,
 }
 
 impl ArtifactManifestFileV2 {
@@ -385,6 +423,9 @@ impl ArtifactManifestFileV2 {
                 "artifact created_by must not be empty".to_string(),
             ));
         }
+        if let Some(loss) = &self.payload_loss {
+            loss.validate()?;
+        }
         Ok(())
     }
 }
@@ -392,6 +433,10 @@ impl ArtifactManifestFileV2 {
 impl TaskArtifactMetadata for ArtifactManifestFileV2 {
     fn actor(&self) -> Option<&crate::identity::RecordActor> {
         self.actor.as_deref()
+    }
+
+    fn payload_loss(&self) -> Option<&ArtifactPayloadLoss> {
+        self.payload_loss.as_ref()
     }
 
     fn path(&self) -> &str {
@@ -424,6 +469,10 @@ pub trait TaskArtifactMetadata {
     fn created_by(&self) -> Option<&str>;
 
     fn actor(&self) -> Option<&crate::identity::RecordActor> {
+        None
+    }
+
+    fn payload_loss(&self) -> Option<&ArtifactPayloadLoss> {
         None
     }
 }
@@ -696,6 +745,9 @@ pub fn serialize_task_artifacts<T: TaskArtifactMetadata>(artifacts: &[T]) -> ser
                 }
                 if let Some(actor) = artifact.actor() {
                     object.insert("actor".into(), serde_json::json!(actor));
+                }
+                if let Some(payload_loss) = artifact.payload_loss() {
+                    object.insert("payload_loss".into(), serde_json::json!(payload_loss));
                 }
                 object.insert(
                     "size".to_string(),

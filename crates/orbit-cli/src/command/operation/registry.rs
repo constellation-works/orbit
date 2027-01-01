@@ -478,6 +478,16 @@ impl Commands {
                             RuntimeNeed::ReadOnly
                         },
                     ),
+                    Some(DoctorSubcommand::ArtifactBlobs(args)) => (
+                        Some("artifact-blobs"),
+                        "workspace",
+                        None,
+                        if args.confirm {
+                            RuntimeNeed::Required
+                        } else {
+                            RuntimeNeed::ReadOnly
+                        },
+                    ),
                     Some(DoctorSubcommand::Providers(_)) => {
                         (Some("providers"), "executor", None, RuntimeNeed::ReadOnly)
                     }
@@ -506,6 +516,7 @@ impl Commands {
                 operation.reads_when(match &command.command {
                     None => !command.repairs.any_requested(),
                     Some(DoctorSubcommand::AdmissionReceipts(args)) => !args.compact,
+                    Some(DoctorSubcommand::ArtifactBlobs(_)) => false,
                     Some(DoctorSubcommand::Providers(_) | DoctorSubcommand::FsAccess(_)) => true,
                 })
             }

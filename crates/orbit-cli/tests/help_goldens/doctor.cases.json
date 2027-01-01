@@ -11,5 +11,12 @@
       "admission-receipts"
     ],
     "golden": "doctor/admission-receipts.txt"
+  },
+  {
+    "argv": [
+      "doctor",
+      "artifact-blobs"
+    ],
+    "golden": "doctor/artifact-blobs.txt"
   }
 ]

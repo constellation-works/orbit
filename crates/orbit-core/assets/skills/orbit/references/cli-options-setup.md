@@ -58,6 +58,10 @@ The default report lists findings in one line each.
   and their task bundles.
 - `admission-receipts --compact`: Compact idle and settled admission receipts to permanent tombstones. Full receipts
   stay for unsettled claims and for failed or revoked claims with a preserved PR.
+- `artifact-blobs`: Operator-scoped, audited inspection and repair for missing task artifact payload blobs. Defaults to
+  a read-only dry-run preview; pass `--confirm` with `--source <PATH>` to restore byte-identical SHA-256 matches under
+  native bundle locking and containment checks, and/or `--acknowledge-loss --reason <TEXT>` to mark unrecoverable
+  missing payloads as operator-acknowledged lost while preserving task history, original hash, size, and metadata.
 
 ## `orbit init`
 

@@ -289,6 +289,7 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
                         // A claimed worker authored these bytes; its claim
                         // grants no trusted writer class.
                         writer: None,
+                        payload_loss: None,
                     },
                 );
                 stored.push(TaskArtifact {
