@@ -810,4 +810,141 @@ fn activity_catalog_scan_confines_links_cycles_and_special_files() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn remove_stale_definition_artifacts_retires_shared_auto_tasks_in_linked_worktree() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_retires_shared_auto_tasks_in_linked_worktree",
+    ) {
+        return;
+    }
+
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    let local_root = root.path().join("linked/.orbit");
+    for dir in [&global_root, &shared_root, &local_root] {
+        std::fs::create_dir_all(dir).expect("create runtime root");
+    }
+    let runtime = orbit_core::composition::from_resolved_roots(
+        &orbit_common::Env::default(),
+        &global_root,
+        &shared_root,
+        &local_root,
+    )
+    .expect("build split-root runtime");
+    assert_ne!(runtime.base().local_root(), runtime.base().shared_root());
+
+    let shared_auto_tasks = shared_root.join("auto_tasks");
+    let local_auto_tasks = local_root.join("auto_tasks");
+    std::fs::create_dir_all(&shared_auto_tasks).expect("create shared auto_tasks");
+    std::fs::create_dir_all(&local_auto_tasks).expect("create local auto_tasks");
+
+    let original = "name: retired\ndescription: previous default\n";
+    let modified = "name: retired\ndescription: operator edited\n";
+
+    std::fs::write(shared_auto_tasks.join("retired-shared.yaml"), original)
+        .expect("write unmodified retired shared auto-task");
+    std::fs::write(
+        shared_auto_tasks.join("retired-shared-modified.yaml"),
+        modified,
+    )
+    .expect("write modified retired shared auto-task");
+    std::fs::write(local_auto_tasks.join("retired-local.yaml"), original)
+        .expect("write unmodified retired local auto-task");
+
+    let digest = sha256_hex(original.as_bytes());
+    std::fs::write(
+        shared_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "assetKind": "auto_task",
+            "assets": BTreeMap::from([
+                ("retired-shared", digest.clone()),
+                ("retired-shared-modified", digest.clone()),
+            ]),
+        }))
+        .expect("encode shared manifest"),
+    )
+    .expect("write shared manifest");
+    std::fs::write(
+        local_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "assetKind": "auto_task",
+            "assets": BTreeMap::from([("retired-local", digest)]),
+        }))
+        .expect("encode local manifest"),
+    )
+    .expect("write local manifest");
+
+    let before = inspect_definition_artifacts(runtime.host()).expect("inspect before repair");
+    let deprecated_before: Vec<_> = health_of(&before, ArtifactKind::AutoTask)
+        .findings
+        .iter()
+        .filter(|finding| finding.condition == ArtifactCondition::Deprecated)
+        .collect();
+    assert_eq!(
+        deprecated_before.len(),
+        3,
+        "expected shared and local deprecated auto-tasks: {deprecated_before:?}"
+    );
+    for finding in &deprecated_before {
+        assert_eq!(
+            finding.remediation, "Run `orbit doctor --fix-stale-artifacts`.",
+            "{finding:?}"
+        );
+    }
+
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect("retire deprecated auto-tasks"),
+        3,
+        "both shared and local deprecated auto-tasks must be retired"
+    );
+    assert!(!shared_auto_tasks.join("retired-shared.yaml").exists());
+    assert!(
+        !shared_auto_tasks
+            .join("retired-shared-modified.yaml")
+            .exists()
+    );
+    assert!(!local_auto_tasks.join("retired-local.yaml").exists());
+    assert_eq!(
+        std::fs::read_to_string(
+            shared_root.join(".retired-managed/auto_tasks/retired-shared-modified.yaml")
+        )
+        .expect("read preserved modified shared auto-task"),
+        modified
+    );
+
+    for manifest_path in [
+        shared_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE),
+        local_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE),
+    ] {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+                .expect("parse manifest");
+        assert!(
+            manifest["assets"].as_object().expect("assets").is_empty(),
+            "retired entries must be removed from {}: {manifest}",
+            manifest_path.display()
+        );
+    }
+
+    let after = inspect_definition_artifacts(runtime.host()).expect("inspect after repair");
+    let deprecated_after: Vec<_> = health_of(&after, ArtifactKind::AutoTask)
+        .findings
+        .iter()
+        .filter(|finding| finding.condition == ArtifactCondition::Deprecated)
+        .collect();
+    assert!(
+        deprecated_after.is_empty(),
+        "no deprecated auto-tasks may remain after repair: {deprecated_after:?}"
+    );
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect("second retire pass"),
+        0
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.

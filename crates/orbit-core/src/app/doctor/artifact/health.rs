@@ -399,8 +399,15 @@ pub fn inspect_definition_artifacts(rt: &Host) -> Result<Vec<ArtifactHealth>, Or
 /// Returns the number of artifacts removed from the active catalog.
 pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError> {
     let mut removed = 0usize;
-    for catalog in managed_catalogs(rt) {
+    for mut catalog in managed_catalogs(rt) {
         removed += retire_catalog(&catalog)?;
+        if catalog.kind == ArtifactKind::AutoTask && rt.local_root() != rt.shared_root() {
+            let shared_dir = auto_tasks_dir(&rt.shared_root());
+            if shared_dir != catalog.dir {
+                catalog.dir = shared_dir;
+                removed += retire_catalog(&catalog)?;
+            }
+        }
     }
     Ok(removed)
 }
@@ -513,7 +520,8 @@ fn managed_catalogs(runtime: &Base) -> Vec<ManagedCatalog> {
         // Routines are loaded and reconciled from the shared catalog. A linked
         // worktree's `local_dir` is its own `.orbit` and must not hide a fault
         // in the catalog the loader and sweep read. Auto-task writes stay
-        // local; inspection also diagnoses the shared fallback catalog below.
+        // local; inspection and deprecated-artifact retirement also cover the
+        // shared fallback catalog in linked worktrees.
         ManagedCatalog::names_only(
             ArtifactKind::Routine,
             runtime.shared_root().join("routines"),
