@@ -12,12 +12,19 @@
 //! listing [ORB-18196].
 //!
 //! The same holds for the `created`, `commit` and `attempt` narrowing inputs of
-//! the run tools.
+//! the run tools. A `gh` base-repository refusal without `repo` is likewise
+//! invalid input, naming the directory `gh` ran in (ORB-45097).
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
 use std::path::PathBuf;
+
+/// The refusal `gh` prints when no git remote in its directory points to a
+/// known GitHub host (ORB-45097).
+const BASE_REPO_REFUSAL: &str = "failed to determine base repo: none of the git remotes \
+configured for this repository point to a known GitHub host. To tell gh about a new \
+GitHub host, please use 'gh auth login'";
 
 struct Lane {
     _temp: tempfile::TempDir,
@@ -87,6 +94,26 @@ exit 0
 esac
 "#;
         self.write_gh(script);
+    }
+
+    /// A stand-in `gh` that refuses every read with one stderr line, while
+    /// answering the quota guard's rate-limit probe so admission proceeds.
+    fn install_refusing_gh(&self, refusal: &str) {
+        let script = r##"#!/bin/sh
+args="$*"
+case "$args" in
+*rate_limit*)
+printf '{"resources":{"core":{"limit":5000,"remaining":4999,"reset":4102444800},"graphql":{"limit":5000,"remaining":4999,"reset":4102444800},"search":{"limit":30,"remaining":30,"reset":4102444800},"integration_manifest":{"limit":5000,"remaining":5000,"reset":4102444800},"code_scanning_upload":{"limit":500,"remaining":500,"reset":4102444800}}}\n'
+exit 0
+;;
+*)
+printf '%s\n' "__REFUSAL__" >&2
+exit 1
+;;
+esac
+"##
+        .replace("__REFUSAL__", refusal);
+        self.write_gh(&script);
     }
 
     fn write_gh(&self, script: &str) {
@@ -409,4 +436,95 @@ fn invalid_narrowing_inputs_are_refused_before_gh_runs() {
         assert_eq!(error["code"], "invalid_input", "{tool} {input}: {error}");
     }
     assert!(lane.gh_calls().is_empty(), "{:?}", lane.gh_calls());
+}
+
+fn assert_base_repo_invalid_input(lane: &Lane, output: &std::process::Output) -> String {
+    let error = tool_error(output);
+    assert_eq!(error["code"], "invalid_input", "{error}");
+    let message = error["error"].as_str().expect("error string").to_string();
+    assert!(message.contains("invalid input:"), "{message}");
+    assert!(!message.contains("execution failed"), "{message}");
+    assert!(
+        message.contains(&lane.work.to_string_lossy().into_owned()),
+        "message must name the directory gh ran in: {message}"
+    );
+    assert!(
+        message.contains("repo") && message.contains("owner/name"),
+        "message must tell the caller to pass `repo` as owner/name: {message}"
+    );
+    assert!(
+        !message.contains("gh auth login"),
+        "message must not advise gh auth login: {message}"
+    );
+    message
+}
+
+#[test]
+fn base_repo_refusal_without_repo_names_the_directory_for_run_list() {
+    let lane = Lane::new();
+    lane.install_refusing_gh(BASE_REPO_REFUSAL);
+
+    assert_base_repo_invalid_input(&lane, &lane.run_tool("github.run.list", "{}"));
+}
+
+#[test]
+fn base_repo_refusal_applies_to_the_other_repo_optional_tools() {
+    let lane = Lane::new();
+    lane.install_refusing_gh(BASE_REPO_REFUSAL);
+
+    for (tool, input) in [
+        ("github.run.view", r#"{"run":"7"}"#),
+        ("github.pr.list", "{}"),
+        ("github.pr.state", r#"{"number":"3"}"#),
+        ("github.pr.delivery", r#"{"number":"3"}"#),
+        ("github.ref.checks", r#"{"branch":"main"}"#),
+        ("github.tag.list", "{}"),
+        ("github.run.logs", r#"{"run":"7"}"#),
+    ] {
+        assert_base_repo_invalid_input(&lane, &lane.run_tool(tool, input));
+    }
+}
+
+#[test]
+fn base_repo_refusal_with_explicit_repo_stays_an_execution_failure() {
+    let lane = Lane::new();
+    lane.install_refusing_gh(BASE_REPO_REFUSAL);
+
+    let error = tool_error(&lane.run_tool("github.run.list", r#"{"repo":"owner/name"}"#));
+    assert_eq!(error["code"], "execution_failed", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains("failed to determine base repo"),
+        "an explicit repo keeps gh's own failure text: {message}"
+    );
+}
+
+#[test]
+fn missing_login_advice_stays_an_execution_failure() {
+    let lane = Lane::new();
+    lane.install_refusing_gh("To get started with GitHub CLI, please run:  gh auth login");
+
+    let error = tool_error(&lane.run_tool("github.run.list", "{}"));
+    assert_eq!(error["code"], "execution_failed", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains("gh auth login"),
+        "a missing login still advises the login step: {message}"
+    );
+    assert!(!message.contains("invalid input:"), "{message}");
+}
+
+#[test]
+fn quota_throttle_text_stays_an_execution_failure() {
+    let lane = Lane::new();
+    lane.install_refusing_gh("GraphQL: API rate limit already exceeded for user ID 270255973.");
+
+    let error = tool_error(&lane.run_tool("github.run.list", "{}"));
+    assert_eq!(error["code"], "execution_failed", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains("API rate limit already exceeded"),
+        "a quota answer keeps gh's text for the throttle path: {message}"
+    );
+    assert!(!message.contains("invalid input:"), "{message}");
 }

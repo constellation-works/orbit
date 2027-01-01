@@ -132,13 +132,23 @@ impl Tool for GithubRunLogsTool {
             github::bounded_limit(&input, "max_bytes", DEFAULT_MAX_BYTES, MAX_MAX_BYTES)? as usize;
         let scope = requests.scope;
         let admission = github::quota_admission(ctx);
-        let read = read_run_log_guarded(
+        let read = match read_run_log_guarded(
             &ctx.env,
             &requests,
             LogReadBounds::new(max_bytes),
             None,
             &admission,
-        )?;
+        ) {
+            Ok(read) => read,
+            Err(error) => {
+                if let Some(repo_error) =
+                    github::base_repo_refusal_error(ctx, &input, &error.to_string())
+                {
+                    return Err(repo_error);
+                }
+                return Err(error);
+            }
+        };
         if let Some(refusal) = read.throttle_refusal() {
             return Err(refusal);
         }
