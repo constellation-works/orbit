@@ -471,10 +471,8 @@ fn startup_config_failed_worker_holds_two_tasks_until_config_or_task_changes() {
     if !isolated(TEST) {
         return;
     }
-    let drain_env = orbit_common::test_env::scoped([
-        ("CONSTELLATION_DEFAULT_PROVIDER", Some("codex")),
-        ("ORBIT_BACKEND", None),
-    ]);
+    let drain_env =
+        orbit_common::test_env::scoped([("CONSTELLATION_DEFAULT_PROVIDER", Some("codex"))]);
     let (_root, runtime, _repo) = runtime();
     let global_root = runtime.base().global_root();
     let workspace_root = runtime.base().shared_root();

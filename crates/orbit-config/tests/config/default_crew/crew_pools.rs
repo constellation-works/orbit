@@ -37,15 +37,6 @@ fn final_recovery_pool_admits_weighted_pools_and_empty_disables_it() {
             .expect("empty pool")
             .is_empty()
     );
-    // The deprecated key loads into the same pool.
-    assert_eq!(
-        final_recovery_pool(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = [\"sol\"]\n\n\
-             [crews.sol]\nmodel = \"m\"\nprovider = \"codex\"\n"
-        )
-        .expect("deprecated key"),
-        ["sol"]
-    );
     for (pool, expected) in [
         (r#"["sol:3", "grok"]"#, "all bare crew names"),
         (r#"["opus:20"]"#, "is not defined in [crews.*]"),

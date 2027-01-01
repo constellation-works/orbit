@@ -136,7 +136,7 @@ pub use act_allow::{
     ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowList, ActAllowMiss, AllowApproval,
     AllowBy, NotPlain, read_plain_words, read_shell_words,
 };
-pub use alias::{WorkerContainmentMode, deprecated_key_rewrites};
+pub use alias::WorkerContainmentMode;
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,
@@ -250,14 +250,11 @@ pub fn load_machine_delivery_settings(
 /// Global audit-store database path derived from the roots without loading or
 /// validating `config.toml`, so callers recording config refusals or running
 /// runtime-less inspection (`orbit migrate --dry-run`) still reach `orbit.db`
-/// when configuration fails admission [ORB-10016]. The retired `ORBIT_BACKEND`
-/// override is still refused from `env`, as `ResolvedConfig::load` refuses it.
+/// when configuration fails admission [ORB-10016].
 pub fn resolved_audit_db_path(
-    env: &orbit_common::Env,
+    _env: &orbit_common::Env,
     roots: &ConfigRoots,
 ) -> Result<PathBuf, OrbitError> {
-    let backend = env.orbit_backend().and_then(std::ffi::OsStr::to_str);
-    resolved::reject_retired_env_backend(backend)?;
     Ok(PersistenceConfig::default_for_roots(roots.global(), roots.workspace()).audit_db)
 }
 

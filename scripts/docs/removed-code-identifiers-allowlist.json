@@ -2268,5 +2268,40 @@
     "identifier": "Name",
     "doc": "docs/design/architecture-restructure/specs/task-run-layout.md",
     "reason": "A placeholder for any item in a path such as super::Name, not the removed private broker type."
+  },
+  {
+    "identifier": "load_error",
+    "doc": "docs/design/host-registry/specs/host-commands.md",
+    "reason": "Names the dashboard host-list JSON field `load_error`, unrelated to the removed test helper in deprecated_aliases.rs."
+  },
+  {
+    "identifier": "box_ws_orbit_review_config_migrates_with_warnings",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "deprecated_after_landing_policy_turns_before_pr_off_with_a_warning",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "invalid_legacy_values_still_fail_closed",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "legacy_before_pr_policy_turns_before_pr_on_with_a_deprecation_warning",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "legacy_none_policy_turns_neither_on",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "review_table_wins_over_its_legacy_spelling_in_the_same_file",
+    "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
+    "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
   }
 ]

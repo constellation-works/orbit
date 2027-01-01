@@ -307,18 +307,18 @@ These keys are gone, deprecated or retired. Delete each from your `config.toml`.
 
 | Key | State | What to do |
 |---|---|---|
-| `workflow.system_crew` | Deprecated, ignored | Delete it. See [system crew](#workflowsystem_crew). |
+| `workflow.system_crew` | Removed | Delete it. See [system crew](#workflowsystem_crew). |
 | `workflow.crew_performance`, `_strength`, `_cap`, `_window_days` | Removed | Delete them. Route by type with `workflow.type_complexity_crews`. |
 | `workflow.regression_risk.*` | Removed | Delete them. |
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Removed | Delete them. |
-| `workflow.agent_corpus` | Deprecated, still loads | See [agent corpus](#deprecated-workflowagent_corpus). |
+| `workflow.agent_corpus` | Removed | See [agent corpus](#deprecated-workflowagent_corpus). |
 | `[lease]` and `lease.*` | Removed | Path leases were removed. Nothing reads them. |
 
 A removed key is an ordinary unknown setting. It loads with the unknown-key warning, and `orbit config get` and `set` report it as an unknown key.
 
 ### `workflow.system_crew`
 
-It loads with a deprecation warning for one release, and `config get` and `set` refuse it. System work draws from the complexity pools instead. See [old pool keys](21-crew-details.md#old-pool-keys). Delete the key.
+This key has been removed and is now an ordinary unknown setting (`config get` and `set` refuse it as unknown). System work draws from the complexity pools instead. See [old pool keys](21-crew-details.md#old-pool-keys). Delete the key.
 
 ### Removed crew-performance keys
 
@@ -354,9 +354,7 @@ Explorer delegation and its MCP tool have been removed. Stored runs and experime
 
 ### Deprecated `workflow.agent_corpus`
 
-Orbit no longer adds corpus guidance to activity prompts. Existing `[workflow.agent_corpus]` tables load with a deprecation warning.
-
-The legacy mapping is used only by workspace-local pilot audits that locate their issue corpus through it.
+Orbit no longer adds corpus guidance to activity prompts or reads `[workflow.agent_corpus]`. Existing tables are now ordinary unknown settings removed by `orbit doctor --fix-retired-config-keys`.
 
 ## Where the other questions went
 

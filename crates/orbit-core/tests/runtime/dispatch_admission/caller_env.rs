@@ -120,7 +120,7 @@ fn execute_global_plugin_tool_honors_composed_env_over_ambient() {
         ("ORBIT_ACTIVITY_TOOLS", "globalprobe.ping"),
     ]);
     let ambient = orbit_common::test_env::scoped([
-        ("ORBIT_BACKEND", Some("http")),
+        ("CONSTELLATION_DEFAULT_PROVIDER", Some("invalid-provider")),
         ("ORBIT_AGENT_NAME", None),
         ("ORBIT_ACTIVITY_TOOLS", Some("other.tool")),
     ]);
@@ -157,10 +157,13 @@ fn execute_global_plugin_tool_honors_composed_env_over_ambient() {
 
     drop(ambient);
 
-    // Reverse check: when the composed Env carries the retired override while
+    // Reverse check: when the composed Env carries an invalid provider while
     // the ambient process environment is clean, global_only_config must reject it.
-    let _clean_ambient = orbit_common::test_env::scoped([("ORBIT_BACKEND", None)]);
-    let rejected_env = Env::from_vars([("PATH", path_var.as_str()), ("ORBIT_BACKEND", "http")]);
+    let _clean_ambient = orbit_common::test_env::scoped([("CONSTELLATION_DEFAULT_PROVIDER", None)]);
+    let rejected_env = Env::from_vars([
+        ("PATH", path_var.as_str()),
+        ("CONSTELLATION_DEFAULT_PROVIDER", "invalid-provider"),
+    ]);
     let error = execute_global_plugin_tool(
         &rejected_env,
         orbit_core::composition::store_opener(),
@@ -170,10 +173,10 @@ fn execute_global_plugin_tool_honors_composed_env_over_ambient() {
         ToolEntryPoint::Cli,
         ToolSessionContext::default(),
     )
-    .expect_err("retired ORBIT_BACKEND in composed env must be rejected");
+    .expect_err("invalid CONSTELLATION_DEFAULT_PROVIDER in composed env must be rejected");
     assert!(
-        error.to_string().contains("ORBIT_BACKEND"),
-        "expected ORBIT_BACKEND rejection, got: {error}"
+        error.to_string().contains("CONSTELLATION_DEFAULT_PROVIDER"),
+        "expected CONSTELLATION_DEFAULT_PROVIDER rejection, got: {error}"
     );
 }
 
@@ -226,7 +229,8 @@ fn global_audit_store_cache_honors_composed_env_over_ambient() {
         step_index: None,
     };
 
-    let ambient = orbit_common::test_env::scoped([("ORBIT_BACKEND", Some("http"))]);
+    let ambient =
+        orbit_common::test_env::scoped([("ORBIT_DATA_DIR", Some("/nonexistent/ambient"))]);
     let cache = GlobalAuditStoreCache::new(orbit_core::composition::store_opener());
     cache
         .insert_audit_event_record(
@@ -235,24 +239,8 @@ fn global_audit_store_cache_honors_composed_env_over_ambient() {
             &params,
             AuditInvocationFields::default(),
         )
-        .expect("clean composed env must succeed despite ambient ORBIT_BACKEND");
+        .expect("clean composed env must succeed despite ambient override");
     drop(ambient);
-
-    let _clean_ambient = orbit_common::test_env::scoped([("ORBIT_BACKEND", None)]);
-    let rejected_env = Env::from_vars([("ORBIT_BACKEND", "http")]);
-    let fresh_cache = GlobalAuditStoreCache::new(orbit_core::composition::store_opener());
-    let error = fresh_cache
-        .insert_audit_event_record(
-            &rejected_env,
-            &global_root,
-            &params,
-            AuditInvocationFields::default(),
-        )
-        .expect_err("retired ORBIT_BACKEND in composed env must be rejected");
-    assert!(
-        error.to_string().contains("ORBIT_BACKEND"),
-        "expected ORBIT_BACKEND rejection, got: {error}"
-    );
 }
 
 #[test]
@@ -327,7 +315,7 @@ fn workspace_preset_validate_for_workspace_honors_composed_env_over_ambient() {
     let composed_env = Env::from_vars([("ORBIT_JOB_DIR", custom_jobs_str)]);
 
     let ambient = orbit_common::test_env::scoped([
-        ("ORBIT_BACKEND", Some("http")),
+        ("CONSTELLATION_DEFAULT_PROVIDER", Some("invalid-provider")),
         ("ORBIT_JOB_DIR", Some(ambient_jobs_str)),
     ]);
 
@@ -350,10 +338,12 @@ fn workspace_preset_validate_for_workspace_honors_composed_env_over_ambient() {
 
     drop(ambient);
 
-    let _clean_ambient =
-        orbit_common::test_env::scoped([("ORBIT_BACKEND", None), ("ORBIT_JOB_DIR", None)]);
+    let _clean_ambient = orbit_common::test_env::scoped([
+        ("CONSTELLATION_DEFAULT_PROVIDER", None),
+        ("ORBIT_JOB_DIR", None),
+    ]);
     let rejected_env = Env::from_vars([
-        ("ORBIT_BACKEND", "http"),
+        ("CONSTELLATION_DEFAULT_PROVIDER", "invalid-provider"),
         ("ORBIT_JOB_DIR", custom_jobs_str),
     ]);
     for (label, preset) in [
@@ -367,10 +357,10 @@ fn workspace_preset_validate_for_workspace_honors_composed_env_over_ambient() {
                 &global_root,
                 &workspace_root,
             )
-            .expect_err("retired ORBIT_BACKEND in composed env must be rejected");
+            .expect_err("invalid CONSTELLATION_DEFAULT_PROVIDER in composed env must be rejected");
         assert!(
-            error.to_string().contains("ORBIT_BACKEND"),
-            "{label}: expected ORBIT_BACKEND rejection, got: {error}"
+            error.to_string().contains("CONSTELLATION_DEFAULT_PROVIDER"),
+            "{label}: expected CONSTELLATION_DEFAULT_PROVIDER rejection, got: {error}"
         );
     }
 }

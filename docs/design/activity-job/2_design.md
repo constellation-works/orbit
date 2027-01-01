@@ -965,15 +965,10 @@ Reserve conflict checking also performs bounded, opportunistic stale-owned-reser
 
 Orbit dispatches every `agent_loop` through the CLI agent path. The
 `backend: http | cli | auto` selector, its precedence chain
-(`--backend` → `ORBIT_BACKEND` → `[runtime] backend` → `cli`), the per-crew
+(`--backend` → backend environment override → `[runtime] backend` → `cli`), the per-crew
 `backend` field, and the engine-driven HTTP agent loop were removed in
-[ORB-10801].
-
-Retired backend declarations are recognized rather than ignored, so nothing is
-silently reinterpreted: `backend: cli` parses and is inert, while
-`backend: http` / `auto` are refused. A `session:` key on a job step is unknown
-and ignored; each iteration starts cold because cross-iteration conversation
-history was an HTTP-loop capability with no CLI equivalent.
+[ORB-10801]. The `config.toml` and environment compatibility shims were later
+purged in Wave 1 (`ORB-44887`), leaving only activity YAML `backend:` checks.
 `AgentLoopSpec::max_iterations` is likewise inert — it bounded only that loop.
 
 `openai_compat` has no CLI runtime, so selecting it fails structurally rather

@@ -1325,48 +1325,9 @@ fn doctor_retired_review_repair_preserves_or_refuses_policy() {
         (get("review.timing"), get("review.minutes"))
     };
     let op = |pol, min| format!("[operation]\nreview_policy = '{pol}'\nreview_minutes = {min}\n");
-    let rev = |tm, min| format!("[review]\ntiming = '{tm}'\nminutes = {min}\n");
-    let (bp, off) = ("before-pr", "off");
-    let both = format!("{}{}", op(bp, 7), rev(off, 9));
-    let preserve = [
-        (String::new(), op(bp, 7), "before_pr", 7),
-        (op(bp, 11), String::new(), "before_pr", 11),
-        (rev("before_pr", 11), op("none", 7), off, 7),
-        (op(bp, 11), rev(off, 9), off, 9),
-        (String::new(), both, off, 9),
-    ];
-    for (global, ws, timing, minutes) in preserve {
-        let started = Instant::now();
-        eprintln!("scenario: preserve global={global:?}, workspace={ws:?}");
-        let fx = Fx::new();
-        let cfg = fx.cfg(&global, &ws);
-        let expected = (Value::from(timing), Value::from(minutes));
-        assert_eq!(review(&fx), expected, "before repair");
-        expect_status(&fx.fix(), "fix-retired-config-keys", "ok");
-        assert_eq!(review(&fx), expected, "after repair");
-        let layers = [(&cfg.global, global.as_str()), (&cfg.ws, ws.as_str())];
-        let check_baks = |strict: bool| {
-            for (pt, orig) in layers {
-                if orig.contains("[operation]") {
-                    expect_file(&pt.with_extension("toml.bak"), orig);
-                } else if strict {
-                    expect_file(pt, orig);
-                }
-            }
-        };
-        for (pt, _) in layers {
-            let doc = read_toml(pt);
-            for key in ["review_policy", "review_minutes"] {
-                let gone = doc.get("operation").and_then(|vl| vl.get(key)).is_none();
-                assert!(gone, "{key}");
-            }
-        }
-        check_baks(true);
-        let _ = cfg.assert_settled(&fx);
-        assert_eq!(review(&fx), expected, "after repeat repair");
-        check_baks(false);
-        eprintln!("scenario elapsed: {:?}", started.elapsed());
-    }
+    // After Wave 1 compat purge, expired [operation] tables are removed as
+    // unknown without translation, while `review_policy = 'after-landing'`
+    // still refuses automatic deletion until the operator picks the auto-task flag.
     let al = "[operation]\nreview_policy = 'after-landing'\n";
     let r1 = ("[workflow]\nsystem_crew = 'sol'\n", op("after-landing", 7));
     let r2 = (al, "[operation]\nreview_policy = 'none'\n".into());
@@ -1428,49 +1389,81 @@ fn doctor_retired_repair_keeps_workspace_policy_layer_beside_plugin_toggle() {
     let _ = cfg.assert_settled(&fx);
 }
 
-/// [ORB-16775] Consolidated families are rewritten in their layer; effective values stay equal.
+/// [ORB-44887] `orbit doctor --fix-retired-config-keys` strips inert
+/// `crews.*.backend = "cli"` and empty retired `[runtime]` / `[operation]`
+/// tables across both global and workspace configs, backing up once and
+/// leaving live crew fields and comments intact.
 #[test]
-fn doctor_retired_repair_rewrites_consolidated_key_families() {
-    child_guard!(doctor_retired_repair_rewrites_consolidated_key_families);
-    let keys = "workflow.purpose_crews.review workflow.purpose_crews.final_recovery \
-        workflow.purpose_crews.sweep_tasks review.timing machine.worker_containment";
+fn doctor_retired_repair_strips_inert_crew_backend_and_empty_retired_tables() {
+    child_guard!(doctor_retired_repair_strips_inert_crew_backend_and_empty_retired_tables);
     let fx = Fx::new();
-    let global = "[workflow]\nfinal_recovery_crews = [\"sol\"]\n\n\
-        [machine]\nworker_containment = false\n";
-    let ws = "# keep this note\n[operation]\nreview_crew = [\"sol\", \"grok\"]\n\n\
-        [review]\nbefore_landing = false\n\n[workflow.purpose_crews]\n\
-        ci_failure_sweep = [\"sol\"]\nmerged_head_repair = [\"sol\"]\n";
+    let global = "# keep global note\n[workflow]\ndefault_crew = \"sol\"\n\n\
+        [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-5.6-sol\"\nbackend = \"cli\"\n\n\
+        [runtime]\n";
+    let ws = "# keep workspace note\n[workflow]\nbase_branch = \"agent-main\"\n\n\
+        [crews.grok]\nprovider = \"grok\"\nmodel = \"grok-fixture\"\nbackend = \"cli\"\n\n\
+        [operation]\n";
     let cfg = fx.cfg(global, ws);
-    let effective = || -> Vec<Value> {
-        let get = |ky| fx.json(&format!("config get {ky} --json"))["value"].clone();
-        keys.split_whitespace().map(get).collect()
-    };
-    let before = effective();
-    let want = serde_json::json!([["grok", "sol"], ["sol"], ["sol"], "off", "off"]);
-    assert_eq!(Value::Array(before.clone()), want, "deprecated load");
+    let reported = fx.rows("");
+    let is_warn = |en: &&Value| en["check"] == "retired-config-keys" && en["status"] == "warning";
+    let warns: Vec<&Value> = reported.iter().filter(is_warn).collect();
+    assert!(
+        warns
+            .iter()
+            .any(|en| mentions(en, "crews.sol.backend", &cfg.global)
+                && en["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("retired inert crew backend key")),
+        "expected inert crew backend warning on global: {warns:?}"
+    );
+    assert!(
+        warns.iter().any(|en| mentions(en, "runtime", &cfg.global)
+            && en["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("retired empty table")),
+        "expected retired empty [runtime] warning on global: {warns:?}"
+    );
+    assert!(
+        warns
+            .iter()
+            .any(|en| mentions(en, "crews.grok.backend", &cfg.ws)
+                && en["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("retired inert crew backend key")),
+        "expected inert crew backend warning on workspace: {warns:?}"
+    );
+    assert!(
+        warns.iter().any(|en| mentions(en, "operation", &cfg.ws)
+            && en["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("retired empty table")),
+        "expected retired empty [operation] warning on workspace: {warns:?}"
+    );
+
     let fixed = fx.fix();
     expect_status(&fixed, "fix-retired-config-keys", "ok");
     expect_status(&fixed, "retired-config-keys", "ok");
-    assert_eq!(effective(), before, "repair keeps every effective value");
-    let arr = |items: &[&str]| toml::Value::Array(items.iter().map(|it| (*it).into()).collect());
+
     let gl = read_toml(&cfg.global);
-    assert_eq!(
-        gl["workflow"]["purpose_crews"]["final_recovery"],
-        arr(&["sol"])
-    );
-    assert!(gl["workflow"].get("final_recovery_crews").is_none());
-    assert_eq!(gl["machine"]["worker_containment"].as_str(), Some("off"));
+    assert!(gl.get("runtime").is_none(), "{gl}");
+    assert!(gl["crews"]["sol"].get("backend").is_none(), "{gl}");
+    assert_eq!(gl["crews"]["sol"]["provider"].as_str(), Some("codex"));
+    assert_eq!(gl["crews"]["sol"]["model"].as_str(), Some("gpt-5.6-sol"));
+    has(&read_str(&cfg.global), "# keep global note");
+
     let wd = read_toml(&cfg.ws);
-    let pc = &wd["workflow"]["purpose_crews"];
-    assert_eq!(pc["review"], arr(&["sol", "grok"]));
-    assert_eq!(pc["sweep_tasks"], arr(&["sol"]));
-    assert!(pc.get("ci_failure_sweep").is_none() && pc.get("merged_head_repair").is_none());
-    let op_crew = wd.get("operation").and_then(|vl| vl.get("review_crew"));
-    assert!(op_crew.is_none());
-    assert_eq!(wd["review"]["timing"].as_str(), Some("off"));
-    assert!(wd["review"].get("before_landing").is_none());
-    has(&read_str(&cfg.ws), "# keep this note");
+    assert!(wd.get("operation").is_none(), "{wd}");
+    assert!(wd["crews"]["grok"].get("backend").is_none(), "{wd}");
+    assert_eq!(wd["crews"]["grok"]["provider"].as_str(), Some("grok"));
+    assert_eq!(wd["crews"]["grok"]["model"].as_str(), Some("grok-fixture"));
+    has(&read_str(&cfg.ws), "# keep workspace note");
+
     cfg.assert_backups(global, ws);
+    let _ = cfg.assert_settled(&fx);
 }
 
 /// Doctor reports mid-run steering's resolved settings from both config layers.

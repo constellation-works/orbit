@@ -18,11 +18,11 @@ mod config;
 mod crew;
 mod execution_env;
 
+pub(crate) use compatibility::warn_compatibility_keys;
 pub use compatibility::{
     CompatibilityConfigKey, CompatibilityConfigKeyDisposition, compatibility_config_keys_at,
     compatibility_config_keys_present,
 };
-pub(crate) use compatibility::{reject_retired_env_backend, warn_compatibility_keys};
 pub(crate) use config::LayeredInputs;
 pub use config::{PrSettings, ResolvedConfig};
 pub use crew::{

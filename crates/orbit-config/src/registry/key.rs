@@ -14,78 +14,7 @@ pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
 /// (`resolved::warn_compatibility_keys`), and
 /// `orbit config get`/`set` refuse it with this note. A later release makes
 /// them errors; move each to its replacement before then [ORB-13992].
-pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
-    (
-        "workflow.agent_corpus",
-        "corpus injection was removed; only legacy pilot corpus audits still read this key",
-    ),
-    (
-        "consensus",
-        "ignored: resident consensus has been removed. Remove this table",
-    ),
-    (
-        // compat-until: 2026-11-03 (499c63001662)
-        "operation.review_minutes",
-        "translated to review.minutes, now the limit for one candidate's before-PR review; \
-     move the value to [review] minutes",
-    ),
-    (
-        // compat-until: 2026-11-03 (499c63001662)
-        "operation.review_policy",
-        "translated: before-pr sets review.timing = \"before_pr\"; after-landing and none turn \
-     neither on (after-landing review is the delivery-code-review auto-task's own enabled \
-     flag: `orbit auto-task enable|disable delivery-code-review`). Set review.timing \
-     and the auto-task flag instead",
-    ),
-    // compat-until: 2026-11-17 (fe505cbee017, ORB-16775)
-    // [ORB-16775] Consolidated key families. Each loads through its
-    // replacement and `orbit doctor --fix-retired-config-keys` rewrites it.
-    (
-        "operation.review_crew",
-        "translated to workflow.purpose_crews.review, the same crew or pool; move the value there",
-    ),
-    (
-        "workflow.final_recovery_crews",
-        "translated to workflow.purpose_crews.final_recovery, the same pool; move the value there",
-    ),
-    ("workflow.purpose_crews.ci_failure_sweep", SWEEP_POOL_NOTE),
-    ("workflow.purpose_crews.dependabot", SWEEP_POOL_NOTE),
-    ("workflow.purpose_crews.merged_head_repair", SWEEP_POOL_NOTE),
-    ("review.before_pr", REVIEW_TIMING_NOTE),
-    ("review.before_landing", REVIEW_TIMING_NOTE),
-    (
-        "machine.worker_containment_strict",
-        "translated: true sets machine.worker_containment = \"strict\"; false keeps the \
-     boolean's mode. Set machine.worker_containment to off, warn or strict instead",
-    ),
-    // compat-until: 2026-11-10 (c9ebc0bc6079, ORB-15663)
-    // [ORB-15663] System work names no lane of its own: auto-task templates,
-    // the task pilot and step-failure / PR conflict recovery draw from the
-    // complexity pools. The key loads and warns, but no longer routes.
-    (
-        "workflow.system_crew",
-        "ignored: system work (auto-task templates, the task pilot, step-failure and PR \
-     conflict recovery) draws its crew from workflow.<tier>_complexity_crews for its \
-     complexity. Delete the key and set those pools instead",
-    ),
-];
-
-const SWEEP_POOL_NOTE: &str = "translated to workflow.purpose_crews.sweep_tasks, the one pool \
-     every sweep-filed task (CI failure, Dependabot and code scanning, merged-head repair) draws \
-     from; move the value there";
-
-const REVIEW_TIMING_NOTE: &str = "translated to review.timing: before_pr = true is \"before_pr\", \
-     before_landing = true is \"before_landing\", both off is \"off\"; set review.timing instead. \
-     review.timing = before_pr itself is deprecated (use off or before_landing) but still honoured";
-
-/// A registry key whose deprecated value form still loads: the row's own
-/// resolver reads it, load warns, and `orbit doctor --fix-retired-config-keys`
-/// rewrites the value. The key itself stays settable in its current form.
-pub(crate) const DEPRECATED_VALUE_FORMS: &[(&str, &str)] = &[(
-    "machine.worker_containment",
-    "a boolean is deprecated: true reads as \"warn\" and false as \"off\"; set off, warn or \
-     strict instead",
-)];
+pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[];
 
 /// Registry keys `orbit config set` refuses to write, with the reason an
 /// operator needs. Unlike [`REMOVED_CONFIG_KEYS`] these are live settings —

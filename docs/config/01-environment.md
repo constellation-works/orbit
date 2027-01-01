@@ -134,7 +134,6 @@ The table below is generated from the variables Orbit declares in code, and a te
 | `ORBIT_AGENT_MODEL` | Model label stamped for agent attribution. | Unset. | Explicit attribution flags such as `orbit tool run --model` take precedence. |
 | `ORBIT_AGENT_NAME` | Agent or provider label stamped for agent attribution. | Unset. | Explicit attribution via `orbit tool run --model` or the deprecated `--agent` takes precedence. |
 | `ORBIT_ATTENTION_WAIT_TOKEN` | Session grant for `orbit attention wait`. | Unset. The wait requires a token. | — |
-| `ORBIT_BACKEND` | Retired backend selector retained for compatibility diagnostics. | Unset. | — |
 | `ORBIT_BIN` | Explicit Orbit executable pinned for tools launched by an agent. | The dispatching Orbit executable. | — |
 | `ORBIT_BROWSER_KIT_ENV` | Path of the headless browser kit's `env.sh`, which a check sources before it launches Chromium. | Unset. Set only for a worker whose host has a verified kit. | — |
 | `ORBIT_BROWSER_KIT_SCREENSHOT` | Screenshot path that `orbit config browser-kit verify` hands to its smoke test. | Unset. Set only for the smoke test. | — |

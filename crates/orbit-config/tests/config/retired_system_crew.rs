@@ -30,23 +30,18 @@ fn retired_system_crew_write_config(root: &Path, body: &str) {
     std::fs::write(root.join("config.toml"), body).expect("config document");
 }
 
-fn warned_deprecated(logs: &str) -> bool {
+fn warned_unknown(logs: &str) -> bool {
     logs.lines()
-        .any(|line| line.contains(RETIRED_SYSTEM_CREW_KEY) && line.contains("config key is deprecated"))
+        .any(|line| line.contains(RETIRED_SYSTEM_CREW_KEY) && line.contains("unknown config key"))
 }
 
 #[test]
-fn system_crew_key_loads_with_a_deprecation_warning_and_aliases_nothing() {
+fn system_crew_key_loads_as_unknown_and_aliases_nothing() {
     let (config, logs) = load_workspace(LEGACY);
 
     assert!(
-        warned_deprecated(&logs),
-        "the key warns as deprecated: {logs}"
-    );
-    assert!(
-        logs.lines()
-            .any(|line| line.contains(RETIRED_SYSTEM_CREW_KEY) && line.contains("workflow.<tier>_complexity_crews")),
-        "the warning names the replacement pools: {logs}"
+        warned_unknown(&logs),
+        "the purged key warns as unknown: {logs}"
     );
     // Neither the configured crew nor the legacy `qa` table is mirrored onto
     // a synthesized `system` entry any more, so the name is the retired lane.
@@ -54,21 +49,14 @@ fn system_crew_key_loads_with_a_deprecation_warning_and_aliases_nothing() {
     assert!(names_retired_system_crew("system", &config.crews));
     assert!(!names_retired_system_crew("haiku", &config.crews));
 
-    let error = admit_settable_config_key(RETIRED_SYSTEM_CREW_KEY).expect_err("a deprecated key is not settable");
-    assert!(
-        error.to_string().contains("complexity_crews"),
-        "the refusal names the replacement: {error}"
-    );
+    admit_settable_config_key(RETIRED_SYSTEM_CREW_KEY).expect_err("unknown key is not settable");
 }
 
 #[test]
 fn built_in_registry_has_no_system_crew_and_a_configured_one_is_ordinary() {
     let (built_in, logs) = load_workspace("[workflow]\n");
     assert!(!built_in.crews.contains_key(RETIRED_SYSTEM_CREW));
-    assert!(
-        !warned_deprecated(&logs),
-        "no warning without the key: {logs}"
-    );
+    assert!(!warned_unknown(&logs), "no warning without the key: {logs}");
 
     let (configured, _) = load_workspace(
         "[workflow]\ndefault_crew = \"system\"\n\n[crews.system]\nprovider = \"codex\"\nmodel = \"fixture-model\"\n",
