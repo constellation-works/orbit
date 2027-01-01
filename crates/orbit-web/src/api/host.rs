@@ -304,17 +304,12 @@ pub(super) async fn add_host(
 ) -> Response {
     host_blocking("host add", move || {
         let root = admitted_host_root(&state, json!({"operation": "add"}), "unread")?;
-        let name = body
-            .name
-            .as_deref()
-            .map(str::trim)
-            .filter(|name| !name.is_empty());
         let change = audited_edit(
             &state,
             &root,
             DashboardHostEdit::Add {
                 ssh: &body.ssh,
-                name,
+                name: body.name.as_deref(),
             },
         )?;
         Ok((StatusCode::CREATED, Json(to_json(&change)?)).into_response())
