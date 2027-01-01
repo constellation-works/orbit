@@ -435,7 +435,7 @@ fn delivery_mint_preserves_plugin_provenance_tag() {
 /// deferred subjects are not double-counted as armed, and
 /// `record_condition_disabled` clears stale holds/deferrals.
 #[test]
-fn condition_unregistered_identity_counts_rounding_and_disable_cleanup() {
+fn condition_unregistered_identity_counts_and_disable_cleanup() {
     let (root, unregistered_rt) = fixture_runtime(None);
     let trigger: ConditionTrigger = serde_json::from_value(json!({
         "scope": "workspace",
@@ -695,10 +695,9 @@ fn missing_job_run_settles_job_outcome_and_evidence_owner() {
     }
 }
 
-/// Finding 12: `inspect.rs` honors `state.security_lookahead` and reports
-/// `auto_task_stale_contract_hold` accurately under both `Always` and `SkipIfOpen`.
+/// Finding 12: inspection honors `state.security_lookahead`.
 #[test]
-fn inspect_honors_security_lookahead_and_stale_contract_hold() {
+fn inspect_honors_security_lookahead() {
     let (root, runtime) = fixture_runtime(Some("host-a"));
     let repo = root.path().join("repo");
     let rev = git_rev(&repo, "HEAD");
