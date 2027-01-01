@@ -4786,6 +4786,10 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
         );
         assert_eq!(task_count(mcp), want);
     };
+    let promotion_task_matches_arm = |detail: &Value, arm: Option<&str>| match arm {
+        Some(_) => detail.get("promotion_task").is_some_and(Value::is_string),
+        None => detail.get("promotion_task").is_none(),
+    };
     let run_cli = |args: &[&str]| {
         ws.cmd()
             .env("ORBIT_OPERATOR", "1")
@@ -4807,9 +4811,19 @@ fn experiment_conclude_validates_arm_and_reason_across_cli_and_mcp() {
         check_ptrs!(doc, "/status" => "concluded", "/concluded_arm" => json!(arm));
         let last = array_of(doc, "events").last().unwrap();
         assert_eq!(last["reason"], json!(reason));
-        let promo = last["detail"].get("promotion_task");
-        assert_eq!(promo.is_some_and(Value::is_string), arm.is_some(), "{last}");
+        assert!(
+            promotion_task_matches_arm(&last["detail"], arm),
+            "unexpected promotion_task for arm {arm:?}: {last}"
+        );
     };
+
+    for invalid_promotion_task in [Value::Null, json!(7), json!({ "id": "task-123" })] {
+        let detail = json!({ "promotion_task": invalid_promotion_task });
+        assert!(
+            !promotion_task_matches_arm(&detail, None),
+            "no-winner check accepted non-string promotion_task: {detail}"
+        );
+    }
 
     let base_tasks = task_count(&mut cl);
     let cli_ref = start_fresh(&mut cl, "cli-refuse");
