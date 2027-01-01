@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::{ExclusiveMaintenanceGuard, acquire_exclusive_maintenance};
 use orbit_common::fs::io::{create_private_dir_all, remove_path_if_exists};
 use orbit_config::{ConfigRoots, ConfigSeed, seed_default_config, seed_workspace_review};
 use orbit_store::friction_taxonomy;
@@ -319,6 +320,12 @@ pub fn init_global(
 /// Initialize the global `~/.orbit/` root, returning a live [`GlobalResetTx`]
 /// when `--force` or `--wipe-all` replaced an existing root so callers can hold
 /// the backup through identity, human-crew, and store initialization.
+///
+/// For `--force` and `--wipe-all`, validates path normalization, symlink
+/// safety, and product ownership, creates the root if absent, and acquires
+/// exclusive maintenance locks before seeding or swapping. Callers that
+/// already hold an [`ExclusiveMaintenanceGuard`] should use
+/// [`init_global_tx_locked`] instead.
 pub fn init_global_tx(
     env: &orbit_common::Env,
     root_override: Option<&Path>,
@@ -328,12 +335,50 @@ pub fn init_global_tx(
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
     };
+    if options.force || options.wipe_all {
+        let (guard, normalized) = ensure_exclusive_maintenance_root(&global_root)?;
+        return init_global_tx_inner(env, &normalized, options, &guard);
+    }
     let options = InitOptions {
         global_only: true,
         link_global_skills: true,
         ..options
     };
     let init_target = resolve_init_target_from_root(&global_root);
+    let orbit_root = init_target.orbit_root.clone();
+    validate_roots(&[&orbit_root])?;
+    init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
+}
+
+/// Variant of [`init_global_tx`] for callers that already hold the root's
+/// [`ExclusiveMaintenanceGuard`] (such as the CLI across host prerequisite
+/// preparation and post-init steps).
+pub fn init_global_tx_locked(
+    env: &orbit_common::Env,
+    root_override: Option<&Path>,
+    options: InitOptions,
+    guard: &ExclusiveMaintenanceGuard,
+) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    let global_root = match root_override {
+        Some(root) => root.to_path_buf(),
+        None => resolve_global_root(env)?,
+    };
+    let normalized = prepare_destructive_init_root(&global_root)?;
+    init_global_tx_inner(env, &normalized, options, guard)
+}
+
+fn init_global_tx_inner(
+    env: &orbit_common::Env,
+    orbit_root: &Path,
+    options: InitOptions,
+    _guard: &ExclusiveMaintenanceGuard,
+) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    let options = InitOptions {
+        global_only: true,
+        link_global_skills: true,
+        ..options
+    };
+    let init_target = resolve_init_target_from_root(orbit_root);
     let orbit_root = init_target.orbit_root.clone();
     validate_roots(&[&orbit_root])?;
     if options.wipe_all {
@@ -343,6 +388,69 @@ pub fn init_global_tx(
         return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
     }
     init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
+}
+
+/// Normalize a destructive-init global root (stripping trailing `/` and `/.`),
+/// reject symlinks at any component (without following trailing slashes), and
+/// validate product ownership (`validate_roots`) before any directory or lock
+/// file is created.
+pub fn prepare_destructive_init_root(orbit_root: &Path) -> Result<PathBuf, OrbitError> {
+    let normalized = normalize_root_path(orbit_root);
+    reject_symlink_path_and_ancestors_if_present(orbit_root, &normalized, "global Orbit root")?;
+    validate_roots(&[&normalized])?;
+    Ok(normalized)
+}
+
+/// Validate a destructive-init global root (via
+/// [`prepare_destructive_init_root`]), create it with private permissions if
+/// absent (re-verifying it is not a symlink), and acquire exclusive maintenance
+/// locks over `.generation-admission.lock` and `.generation.lock`.
+pub fn ensure_exclusive_maintenance_root(
+    orbit_root: &Path,
+) -> Result<(ExclusiveMaintenanceGuard, PathBuf), OrbitError> {
+    let normalized = prepare_destructive_init_root(orbit_root)?;
+    match fs::symlink_metadata(&normalized) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(OrbitError::InvalidInput(format!(
+                    "cannot reset defaults: global Orbit root '{}' is a symlink; \
+                     refusing to traverse symlinks",
+                    normalized.display()
+                )));
+            }
+            if !meta.is_dir() {
+                return Err(OrbitError::InvalidInput(format!(
+                    "cannot reset defaults: global Orbit root '{}' is not a directory",
+                    normalized.display()
+                )));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let parent = normalized.parent().ok_or_else(|| {
+                OrbitError::InvalidInput(format!(
+                    "cannot initialize global Orbit root '{}': path has no parent directory",
+                    normalized.display()
+                ))
+            })?;
+            if fs::symlink_metadata(parent).is_err() {
+                create_private_dir_all(parent).map_err(OrbitError::from)?;
+            }
+            preflight_writable_dir(parent, "parent of global Orbit root")?;
+            create_private_dir_all(&normalized).map_err(OrbitError::from)?;
+            reject_symlink_path(&normalized, "global Orbit root")?;
+        }
+        Err(error) => {
+            return Err(OrbitError::io_with_context(
+                &error,
+                format!(
+                    "cannot reset defaults: inspect global Orbit root '{}': {error}",
+                    normalized.display()
+                ),
+            ));
+        }
+    }
+    let guard = acquire_exclusive_maintenance(&normalized)?;
+    Ok((guard, normalized))
 }
 
 pub fn init_workspace_at_root(
@@ -1206,20 +1314,101 @@ fn preflight_and_extract_machine_table(config_path: &Path) -> Result<Option<Stri
     Ok(Some(rendered))
 }
 
+/// Strip trailing `/` and `/.` markers so POSIX `lstat` / `symlink_metadata`
+/// inspects the symlink itself instead of dereferencing it through a directory
+/// suffix.
+fn normalize_root_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir if !normalized.as_os_str().is_empty() => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        path.to_path_buf()
+    } else {
+        normalized
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_os_symlink(prefix: &Path) -> bool {
+    let expected_target = match prefix.as_os_str().as_encoded_bytes() {
+        b"/var" => Path::new("private/var"),
+        b"/tmp" => Path::new("private/tmp"),
+        b"/etc" => Path::new("private/etc"),
+        _ => return false,
+    };
+    fs::read_link(prefix).is_ok_and(|target| target == expected_target)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_os_symlink(_prefix: &Path) -> bool {
+    false
+}
+
+/// Inspect every ancestor and leaf component along both the raw path (before
+/// any `..` collapse) and the normalized path (with trailing `/` and `/.`
+/// stripped), rejecting any symlink component that exists.
+fn reject_symlink_path_and_ancestors_if_present(
+    raw: &Path,
+    normalized: &Path,
+    label: &str,
+) -> Result<(), OrbitError> {
+    for candidate in [raw, normalized] {
+        let mut current = PathBuf::new();
+        for component in candidate.components() {
+            match component {
+                std::path::Component::CurDir => continue,
+                other => current.push(other.as_os_str()),
+            }
+            if matches!(
+                component,
+                std::path::Component::RootDir | std::path::Component::Prefix(_)
+            ) {
+                continue;
+            }
+            let meta = match fs::symlink_metadata(&current) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+                Err(error) => {
+                    return Err(OrbitError::io_with_context(
+                        &error,
+                        format!(
+                            "cannot reset defaults: inspect {label} '{}': {error}",
+                            current.display()
+                        ),
+                    ));
+                }
+            };
+            if meta.file_type().is_symlink() && !is_macos_os_symlink(&current) {
+                return Err(OrbitError::InvalidInput(format!(
+                    "cannot reset defaults: {label} component '{}' is a symlink; \
+                     refusing to traverse symlinks",
+                    current.display()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn reject_symlink_path(path: &Path, label: &str) -> Result<(), OrbitError> {
-    let meta = fs::symlink_metadata(path).map_err(|error| {
+    let normalized = normalize_root_path(path);
+    let meta = fs::symlink_metadata(&normalized).map_err(|error| {
         OrbitError::io_with_context(
             &error,
             format!(
                 "cannot reset defaults: inspect {label} '{}': {error}",
-                path.display()
+                normalized.display()
             ),
         )
     })?;
     if meta.file_type().is_symlink() {
         return Err(OrbitError::InvalidInput(format!(
             "cannot reset defaults: {label} '{}' is a symlink; refusing to traverse symlinks",
-            path.display()
+            normalized.display()
         )));
     }
     Ok(())

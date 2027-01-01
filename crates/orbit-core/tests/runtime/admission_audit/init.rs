@@ -1622,3 +1622,142 @@ fn init_global_tx_rollback_restores_state_for_force_and_wipe_all() {
         }
     }
 }
+
+#[test]
+fn absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap",
+    ) {
+        return;
+    }
+
+    use orbit_common::fs::generation::acquire_exclusive_maintenance;
+    use orbit_core::bootstrap::init::{ensure_exclusive_maintenance_root, init_global_tx_locked};
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let absent_root = temp.path().join("fresh/.orbit");
+        assert!(!absent_root.exists(), "{label}: root starts absent");
+
+        let (guard, normalized) =
+            ensure_exclusive_maintenance_root(&absent_root).expect("create and lock absent root");
+        assert_eq!(normalized, absent_root);
+        let gen_lock = absent_root.join(".generation.lock");
+        assert!(gen_lock.is_file(), "{label}: lock created with root");
+        #[cfg(unix)]
+        let lock_ino_initial = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&gen_lock).expect("lock meta").ino()
+        };
+
+        // A competing join / maintenance caller must refuse immediately while
+        // the absent-root guard is held.
+        let competing = acquire_exclusive_maintenance(&absent_root);
+        assert!(
+            competing.is_err(),
+            "{label}: competing maintenance lock must refuse while guard is held"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let lock_file = fs::OpenOptions::new()
+                .read(true)
+                .open(&gen_lock)
+                .expect("open generation lock");
+            // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+            let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+            assert_ne!(
+                rc, 0,
+                "{label}: competing shared join must block while absent-root guard is held"
+            );
+        }
+
+        let (_, reset_tx) = init_global_tx_locked(
+            &env,
+            Some(&normalized),
+            InitOptions {
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+            &guard,
+        )
+        .unwrap_or_else(|error| panic!("{label} init_global_tx_locked failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{label} must return GlobalResetTx"));
+        assert!(tx.commit().is_empty(), "{label}: commit warnings");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock).expect("lock meta after swap").ino(),
+                lock_ino_initial,
+                "{label}: .generation.lock inode must stay identical across swap"
+            );
+        }
+        // Still exclusively locked after swap until the guard drops.
+        assert!(
+            acquire_exclusive_maintenance(&absent_root).is_err(),
+            "{label}: lock remains held until guard drops"
+        );
+        drop(guard);
+        assert!(
+            acquire_exclusive_maintenance(&absent_root).is_ok(),
+            "{label}: lock releases cleanly when guard drops"
+        );
+    }
+}
+
+#[test]
+fn prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch",
+    ) {
+        return;
+    }
+
+    use orbit_core::bootstrap::init::prepare_destructive_init_root;
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    // Foreign product marker must fail BEFORE any lock files are created.
+    let foreign = temp.path().join("foreign");
+    fs::create_dir_all(&foreign).expect("foreign dir");
+    fs::write(foreign.join(".orbit-product"), "other-product:v1\n").expect("foreign marker");
+    let err = prepare_destructive_init_root(&foreign).expect_err("foreign product must refuse");
+    assert!(
+        err.to_string().contains("product"),
+        "expected product ownership error: {err}"
+    );
+    assert!(
+        !foreign.join(".generation.lock").exists(),
+        "product mismatch must fail before creating lock files"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        let alias = temp.path().join("alias");
+        symlink(&outside, &alias).expect("symlink alias -> outside");
+        for suffix in ["", "/", "/."] {
+            let candidate = PathBuf::from(format!("{}{suffix}", alias.display()));
+            let err =
+                prepare_destructive_init_root(&candidate).expect_err("symlink alias must refuse");
+            assert!(
+                err.to_string().contains("symlink"),
+                "expected symlink error for {candidate:?}: {err}"
+            );
+        }
+        assert!(
+            !outside.join(".generation.lock").exists(),
+            "symlink refusal must not create locks in target"
+        );
+    }
+}

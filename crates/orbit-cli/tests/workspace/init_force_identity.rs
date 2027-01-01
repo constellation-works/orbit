@@ -340,7 +340,65 @@ fn force_and_wipe_reject_symlinked_roots_and_ancestors() {
     fs::remove_file(&skills_dir).expect("remove skills symlink");
     fs::rename(&real_skills, &skills_dir).expect("restore skills");
 
-    // Symlinked `orbit_root` must be rejected by both `--force` and `--wipe-all --confirm`.
+    // Symlinked `orbit_root` (bare, trailing `/`, and trailing `/.`) must be
+    // rejected via `--root` by both `--force` and `--wipe-all --confirm`
+    // without touching the symlink target or creating lock files inside it.
+    let alias_base = Fixture::empty();
+    let alias = alias_base._temp.path().join("alias");
+    symlink(&outside, &alias).expect("symlink alias -> outside");
+    for suffix in ["", "/", "/."] {
+        let root_arg = format!("{}{suffix}", alias.display());
+        let root_force = alias_base.run_command(&[
+            "--root",
+            &root_arg,
+            "init",
+            "--force",
+            "--non-interactive",
+            "--machine-name",
+            "replacement",
+            "--task-prefix",
+            "ZZ",
+        ]);
+        assert!(
+            !root_force.status.success(),
+            "symlinked --root {root_arg:?} --force must fail"
+        );
+        let stderr = String::from_utf8_lossy(&root_force.stderr);
+        assert!(
+            stderr.contains("symlink"),
+            "expected symlink error for --root {root_arg:?} --force: {stderr}"
+        );
+        let root_wipe = alias_base.run_command(&[
+            "--root",
+            &root_arg,
+            "init",
+            "--wipe-all",
+            "--confirm",
+            "--machine-name",
+            "replacement",
+            "--task-prefix",
+            "ZZ",
+        ]);
+        assert!(
+            !root_wipe.status.success(),
+            "symlinked --root {root_arg:?} --wipe-all must fail"
+        );
+        let stderr = String::from_utf8_lossy(&root_wipe.stderr);
+        assert!(
+            stderr.contains("symlink"),
+            "expected symlink error for --root {root_arg:?} --wipe-all: {stderr}"
+        );
+    }
+    assert!(
+        !outside.join(".generation.lock").exists(),
+        "symlink refusal must not create .generation.lock in target"
+    );
+    assert!(
+        !outside.join(".generation-admission.lock").exists(),
+        "symlink refusal must not create .generation-admission.lock in target"
+    );
+
+    // Symlinked default `~/.orbit` must also be rejected.
     let link_fixture = Fixture::empty();
     symlink(&outside, link_fixture.root()).expect("symlink .orbit -> outside");
     let link_force = link_fixture.run(&[
@@ -378,6 +436,10 @@ fn force_and_wipe_reject_symlinked_roots_and_ancestors() {
     assert_eq!(
         fs::read(&outside_marker).expect("outside untouched after root link"),
         b"outside-intact"
+    );
+    assert!(
+        !outside.join(".generation.lock").exists(),
+        "symlink refusal must not create .generation.lock in target"
     );
 }
 
