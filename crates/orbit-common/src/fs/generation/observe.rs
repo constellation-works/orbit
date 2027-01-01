@@ -76,7 +76,7 @@ fn barrier(root: &Path, candidate: &CompatibilityIdentity) -> Result<Option<Stri
     // Observing must not take the generation exclusively, which would refuse a
     // joiner mid-probe, so the registry shows whether anyone holds it. With
     // no live participant a joiner reseeds the record and nothing refuses it.
-    if registry::live_participants(&root, None, false).is_empty() {
+    if registry::live_participants(&root, false).is_empty() {
         return Ok(None);
     }
     let recorded = read_generation(&mut file).map_err(|error| error.to_string())?;

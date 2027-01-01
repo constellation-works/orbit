@@ -108,7 +108,7 @@ pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenance
     refusal::refuse_pending_switch(root)?;
     let generation = open(root, GENERATION_LOCK)?;
     if !lock_generation_exclusive(&generation) {
-        let live = live_participants(root, None, false);
+        let live = live_participants(root, false);
         let detail = if live.is_empty() {
             "another live Orbit process holds the generation lock".to_string()
         } else {
