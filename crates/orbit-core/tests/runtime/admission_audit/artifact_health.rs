@@ -947,4 +947,215 @@ fn remove_stale_definition_artifacts_retires_shared_auto_tasks_in_linked_worktre
     );
 }
 
+#[test]
+fn remove_stale_definition_artifacts_preserves_concurrent_primary_delete_opt_out() {
+    use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
+    use orbit_core::app::auto_task::{AutoTaskDeleteParams, auto_task_delete, auto_task_show};
+    use orbit_core::app::routine::RoutineSeedIdentity;
+    use orbit_core::app::workspace::reconcile_workspace_managed_artifacts;
+    use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
+    use orbit_core::test_support::with_auto_task_manifest_read_hook;
+    use orbit_store::cursor_state_path;
+    use std::sync::Arc;
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::time::Duration;
+
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_preserves_concurrent_primary_delete_opt_out",
+    ) {
+        return;
+    }
+
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let env = orbit_common::Env::capture();
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    let local_root = root.path().join("linked/.orbit");
+    std::fs::create_dir_all(&local_root).expect("create linked root");
+
+    let identity =
+        RoutineSeedIdentity::new("repo", "hm_test", "main").expect("routine seed identity");
+    init_workspace_at_root(
+        &env,
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            ..Default::default()
+        },
+    )
+    .expect("initialize global defaults");
+    init_workspace_at_root(
+        &env,
+        &shared_root,
+        InitOptions {
+            refresh_defaults: true,
+            global_root_override: Some(global_root.clone()),
+            routine_seed_identity: Some(identity),
+            ..Default::default()
+        },
+    )
+    .expect("initialize primary workspace defaults");
+
+    let primary_runtime = Arc::new(
+        orbit_core::composition::from_roots(&global_root, &shared_root).expect("primary runtime"),
+    );
+    let linked_runtime =
+        orbit_core::composition::from_resolved_roots(&env, &global_root, &shared_root, &local_root)
+            .expect("linked runtime");
+    assert_ne!(
+        linked_runtime.base().local_root(),
+        linked_runtime.base().shared_root()
+    );
+
+    let shared_auto_tasks = shared_root.join("auto_tasks");
+    let manifest_path = shared_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE);
+    let target_name = "qa-sweep";
+    let target_path = shared_auto_tasks.join(format!("{target_name}.yaml"));
+    assert!(target_path.exists(), "shipped default must be seeded");
+
+    // Seed a deprecated managed auto-task so Doctor retirement must rewrite
+    // the shared manifest. Leave `local_root/auto_tasks` without a manifest
+    // so the one-shot read hook pauses immediately after reading the shared one.
+    let retired_name = "retired-shared";
+    let retired_body = "name: retired-shared\ndescription: previous default\n";
+    let retired_path = shared_auto_tasks.join(format!("{retired_name}.yaml"));
+    std::fs::write(&retired_path, retired_body).expect("write deprecated shared auto-task");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read shared manifest"))
+            .expect("parse shared manifest");
+    manifest["assets"].as_object_mut().expect("assets").insert(
+        retired_name.to_string(),
+        serde_json::Value::String(sha256_hex(retired_body.as_bytes())),
+    );
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).expect("encode shared manifest"),
+    )
+    .expect("update shared manifest");
+
+    let assert_opt_out_preserved = || {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+                .expect("parse manifest");
+        let assets = manifest["assets"].as_object().expect("assets");
+        assert!(
+            !retired_path.exists() && !assets.contains_key(retired_name),
+            "deprecated shared auto-task must be retired: {manifest}"
+        );
+        assert!(
+            !target_path.exists(),
+            "deleted shipped default must remain absent"
+        );
+        assert!(
+            !assets.contains_key(target_name),
+            "deleted shipped default must have no managed provenance: {manifest}"
+        );
+        assert!(
+            manifest["optedOut"]
+                .as_array()
+                .is_some_and(|names| names.iter().any(|entry| entry == target_name)),
+            "primary delete opt-out must survive linked-worktree retirement and sync: {manifest}"
+        );
+    };
+
+    let (read_tx, read_rx) = sync_channel(1);
+    let (resume_tx, resume_rx) = sync_channel(1);
+    let (started_tx, started_rx) = sync_channel(1);
+    let (done_tx, done_rx) = sync_channel(1);
+    std::thread::scope(|scope| {
+        let retire = scope.spawn(|| {
+            with_auto_task_manifest_read_hook(
+                move || {
+                    read_tx.send(()).expect("manifest read rendezvous");
+                    resume_rx
+                        .recv_timeout(Duration::from_secs(30))
+                        .expect("release paused retirement");
+                },
+                || remove_stale_definition_artifacts(linked_runtime.base()),
+            )
+        });
+        read_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("doctor loaded the shared auto-task manifest");
+        let lock_probe = with_exclusive_file_lock_options(
+            &cursor_state_path(&primary_runtime.base().paths().state_dir),
+            "auto-task cursor",
+            FileLockOptions {
+                timeout: Duration::ZERO,
+                ..Default::default()
+            },
+            || Ok::<_, std::io::Error>(()),
+        );
+        let locked = match lock_probe {
+            Ok(()) => false,
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => true,
+            Err(error) => panic!("cursor lock probe failed: {error}"),
+        };
+        let delete = scope.spawn(|| {
+            started_tx.send(()).expect("delete start rendezvous");
+            let outcome = auto_task_delete(
+                &primary_runtime,
+                AutoTaskDeleteParams {
+                    name: target_name.to_string(),
+                    ..Default::default()
+                },
+            );
+            done_tx.send(outcome).expect("delete result");
+        });
+        started_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("delete thread started after manifest read");
+        let early = if locked {
+            match done_rx.recv_timeout(Duration::from_secs(1)) {
+                Err(RecvTimeoutError::Timeout) => None,
+                outcome => Some(outcome.expect("delete channel")),
+            }
+        } else {
+            Some(
+                done_rx
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("unlocked delete commits"),
+            )
+        };
+        resume_tx.send(()).expect("resume doctor retirement");
+        let removed = retire
+            .join()
+            .expect("doctor thread")
+            .expect("doctor retirement succeeds");
+        let wrote_early = early.is_some();
+        let report = early
+            .unwrap_or_else(|| {
+                done_rx
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("delete completes after retirement")
+            })
+            .expect("primary delete succeeds");
+        delete.join().expect("delete thread");
+
+        assert_eq!(removed, 1, "doctor must retire the deprecated auto-task");
+        assert!(report.opted_out, "primary delete must record an opt-out");
+        assert!(
+            locked,
+            "linked-worktree retirement must hold the shared cursor sidecar"
+        );
+        assert!(
+            !wrote_early,
+            "primary delete must wait for linked-worktree retirement to release the lock"
+        );
+        assert_opt_out_preserved();
+    });
+
+    reconcile_workspace_managed_artifacts(&global_root, &shared_root, None, "main", false)
+        .expect("later workspace sync");
+    assert_opt_out_preserved();
+    assert!(
+        auto_task_show(primary_runtime.base(), target_name)
+            .expect("lookup deleted default")
+            .is_none(),
+        "deleted shipped default must stay absent after later sync"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
