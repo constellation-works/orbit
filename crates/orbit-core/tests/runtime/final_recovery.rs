@@ -427,7 +427,7 @@ fn fixture(pool: &str) -> Fixture {
     std::fs::write(
         repo.join(".orbit/config.toml"),
         format!(
-            "[workflow]\ndefault_crew = \"sol\"\nfinal_recovery_crews = {pool}\n\n\
+            "[workflow]\ndefault_crew = \"sol\"\n[workflow.purpose_crews]\nfinal_recovery = {pool}\n\n\
              [crews.sol]\nprovider = \"codex\"\nmodel = \"sol-model\"\n\n\
              [crews.luna]\nprovider = \"codex\"\nmodel = \"luna-model\"\n"
         ),

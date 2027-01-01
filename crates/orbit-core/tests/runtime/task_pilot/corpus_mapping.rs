@@ -115,11 +115,9 @@ fn mapped_pilot_block_patterns_states_the_mapping_and_does_not_tag_no_diff() {
         &["auto-task:pilot-block-patterns"],
     );
     let prepared = workspace.prepare(&[&task.id]);
-    let expected = json!({
-        "set": true,
-        "index": INDEX,
-        "activities": { "agent_implement": INDEX },
-    });
+    // After Wave 1 compat purge, `[workflow.agent_corpus]` is unknown and
+    // ignored, so prepare always emits `{"set": false}`.
+    let expected = json!({ "set": false });
     assert_eq!(
         prepared["tasks"][0]["agent_corpus_mapping"], expected,
         "{prepared}"
@@ -133,8 +131,8 @@ fn mapped_pilot_block_patterns_states_the_mapping_and_does_not_tag_no_diff() {
     assert_eq!(applied["status"], "succeeded", "{applied}");
     let after = task::get_task(workspace.runtime.stored(), &task.id).unwrap();
     assert!(
-        !has_no_diff_tag(&after.tags),
-        "a mapped pass must not gain no-diff-expected: {:?}",
+        has_no_diff_tag(&after.tags),
+        "with [workflow.agent_corpus] purged, the pass may be tagged no-diff-expected: {:?}",
         after.tags
     );
     assert!(

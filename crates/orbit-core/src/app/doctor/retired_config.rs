@@ -2,18 +2,18 @@
 //! script manifests left behind by a retired routine.
 //!
 //! Diagnosis lists each key with the file that still sets it. The repair
-//! writes each deprecated key's replacement into the file that set it, as
-//! load translates it (a workspace file against the global file beneath it),
-//! before removing the compatibility keys. Legacy after-landing policies
-//! require operator migration; both layers are preflighted under their write
-//! locks before any backup or save.
+//! removes retired, deprecated and unknown keys after preflighting both
+//! layers under their write locks before any backup or save. Legacy
+//! after-landing policies, retired strict-containment keys, and retired
+//! enabled review-gate keys require explicit operator migration and refuse
+//! blind deletion.
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
-    compatibility_config_keys_present, deprecated_key_rewrites, unknown_config_keys_at,
-    unknown_config_keys_present, workspace_config_sets_policy,
+    compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
+    unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -93,19 +93,38 @@ pub(super) fn doctor_check_retired_config_keys(runtime: &Base) -> Vec<WorkspaceD
     for layer in config_layers(runtime) {
         match unknown_config_keys_at(&layer.path) {
             Ok(keys) => {
-                for key in keys {
-                    let hint = key
-                        .suggestion
-                        .map(|suggestion| format!("; did you mean {suggestion}?"))
-                        .unwrap_or_default();
+                let document = read_document(&layer.path).ok().flatten();
+                if let Some(doc) = document.as_ref()
+                    && let Err(error) = reject_retired_strict_or_review_gate_keys(doc, &layer.path)
+                {
                     warnings.push(actionable_check(
                         CHECK,
                         WorkspaceDoctorStatus::Warning,
-                        format!(
-                            "{} is set in {} (unknown and ignored){hint}",
-                            key.key,
-                            layer.path.display()
-                        ),
+                        error.to_string(),
+                        "Migrate the canonical setting explicitly in config.toml before removing the retired key."
+                            .to_string(),
+                    ));
+                }
+                for key in keys {
+                    let message = retired_unknown_description(&key.key, document.as_ref())
+                        .map(|label| {
+                            format!("{} is set in {} ({label})", key.key, layer.path.display())
+                        })
+                        .unwrap_or_else(|| {
+                            let hint = key
+                                .suggestion
+                                .map(|suggestion| format!("; did you mean {suggestion}?"))
+                                .unwrap_or_default();
+                            format!(
+                                "{} is set in {} (unknown and ignored){hint}",
+                                key.key,
+                                layer.path.display()
+                            )
+                        });
+                    warnings.push(actionable_check(
+                        CHECK,
+                        WorkspaceDoctorStatus::Warning,
+                        message,
                         FIX.to_string(),
                     ));
                 }
@@ -285,7 +304,7 @@ fn prepare_layer<'a>(
     runtime: &Base,
     layer: &'a ConfigLayer,
     document: Option<toml::Value>,
-    lower: Option<&toml::Value>,
+    _lower: Option<&toml::Value>,
 ) -> Result<Option<PlannedRepair<'a>>, OrbitError> {
     if compatibility_config_keys_at(&layer.path)?.is_empty()
         && unknown_config_keys_at(&layer.path)?.is_empty()
@@ -297,6 +316,10 @@ fn prepare_layer<'a>(
     };
     let keys = compatibility_config_keys_present(&document);
     let unknown = unknown_config_keys_present(&document);
+    // Never blindly delete retired strict-containment or enabled review-gate
+    // keys (nor accept boolean worker_containment): require an explicit
+    // canonical replacement in the same file before any backup or write.
+    reject_retired_strict_or_review_gate_keys(&document, &layer.path)?;
     // Even a masked after-landing value requires an explicit operator choice:
     // deleting the masking layer could otherwise change the enabled consumer.
     if document
@@ -314,13 +337,8 @@ fn prepare_layer<'a>(
             redact_home_dir(&layer.path.display().to_string())
         )));
     }
-    let rewrites = deprecated_key_rewrites(&document, lower, &layer.path)?;
     let mut store = ConfigStore::open(runtime.env(), layer.scope, &layer.path)?;
-    let mut written_keys = Vec::new();
-    for (key, value) in rewrites {
-        store.set_value(key, &value.to_string())?;
-        written_keys.push(key.to_string());
-    }
+    let written_keys = Vec::new();
     let mut removed_keys = Vec::new();
     for key in keys {
         // A deprecated value form was rewritten in place; its key stays.
@@ -389,6 +407,35 @@ fn config_layers(runtime: &Base) -> Vec<ConfigLayer> {
         });
     }
     layers
+}
+
+/// Specific diagnostic label for retired inert keys and empty tables that
+/// Wave 1 removed from the compatibility layer.
+fn retired_unknown_description(key: &str, document: Option<&toml::Value>) -> Option<&'static str> {
+    let document = document?;
+    if matches!(key, "runtime" | "operation")
+        && document
+            .get(key)
+            .and_then(toml::Value::as_table)
+            .is_some_and(toml::map::Map::is_empty)
+    {
+        return Some("retired empty table");
+    }
+    if let Some(crew) = key
+        .strip_prefix("crews.")
+        .and_then(|rest| rest.strip_suffix(".backend"))
+        && document
+            .get("crews")
+            .and_then(toml::Value::as_table)
+            .and_then(|crews| crews.get(crew.trim_matches('"')))
+            .and_then(toml::Value::as_table)
+            .and_then(|table| table.get("backend"))
+            .and_then(toml::Value::as_str)
+            .is_some_and(|value| value.trim() == "cli")
+    {
+        return Some("retired inert crew backend key");
+    }
+    None
 }
 
 fn disposition_label(disposition: CompatibilityConfigKeyDisposition) -> &'static str {

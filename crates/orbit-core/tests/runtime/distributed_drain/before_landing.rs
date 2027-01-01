@@ -31,7 +31,7 @@ fn a_claimed_before_landing_review_reads_the_current_implementers_summary() {
     ] {
         let mut leaf = ReviewedLeaf::admit_launched(
             &format!(
-                "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+                "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
             ),
             "",
             |pair, drain| {
@@ -174,7 +174,7 @@ fn a_claimed_pr_lands_only_at_the_head_its_before_landing_review_settled() {
 fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
     let pair = Pair::with_owner_config(
         &format!(
-            "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+            "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
         ),
         &[None, None],
     );
@@ -316,7 +316,7 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
 fn a_review_pool_owner_captures_one_reviewer_crew_per_claim() {
     const POOL: [&str; 2] = ["grok", "sol"];
     let leaf = ReviewedLeaf::admit_from(
-        "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = [\"sol\", \"grok\"]\n",
+        "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"sol\", \"grok\"]\n",
         "",
     );
     let owner = &leaf.pair.wire.owner;
@@ -398,8 +398,8 @@ fn a_claimed_before_landing_review_confirms_baselines_against_the_owners_command
     };
     let (owner_check, replica_check) = (command("owner-check.sh"), command("replica-check.sh"));
     let owner_config = format!(
-        "[review]\nbefore_landing = true\nbaseline_commands = [\"{owner_check}\"]\n\n\
-         [operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+        "[review]\ntiming = \"before_landing\"\nbaseline_commands = [\"{owner_check}\"]\n\n\
+         [workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
     );
     let replica_config = format!("[review]\nbaseline_commands = [\"{replica_check}\"]\n");
     let settle_claim = |claimed: &str| {
@@ -464,7 +464,9 @@ fn a_claimed_before_landing_review_confirms_baselines_against_the_owners_command
 /// The probe names the review timing the owner captured.
 fn probe_diagnostics_name_the_captured_review_timing() {
     let pair = Pair::with_owner_config(
-        &format!("[review]\nbefore_pr = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"),
+        &format!(
+            "[review]\ntiming = \"before_pr\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
+        ),
         &[None],
     );
     let probe = pair.wire.call("", "orbit.drain.probe", json!({})).unwrap();
@@ -477,7 +479,7 @@ fn probe_diagnostics_name_the_captured_review_timing() {
 
     let pair = Pair::with_owner_config(
         &format!(
-            "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"{REVIEW_CREW}\"\n"
+            "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"{REVIEW_CREW}\"]\n"
         ),
         &[None],
     );

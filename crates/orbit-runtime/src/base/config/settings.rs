@@ -53,7 +53,6 @@ pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) operation: orbit_config::OperationPolicy,
     pub(crate) mid_run_steering: orbit_config::MidRunSteeringSettings,
     pub(crate) tag_instructions: orbit_config::TagInstructionSettings,
-    pub(crate) legacy_pilot_corpus_mapping: std::collections::BTreeMap<String, String>,
     pub(crate) pilot_notes: orbit_config::PilotNoteSettings,
     pub(crate) review_skip_tags: orbit_config::ReviewSkipSettings,
     pub(crate) approval_hold_tags: Vec<String>,
@@ -166,7 +165,6 @@ pub struct OrbitRuntimeSettings {
     /// `[workflow.tag_instructions]`: the files that replace or disable
     /// Orbit's shipped per-tag instructions.
     tag_instructions: orbit_config::TagInstructionSettings,
-    legacy_pilot_corpus_mapping: std::collections::BTreeMap<String, String>,
     /// `[workflow.pilot_notes]`: repository instruction files mapped for the
     /// `task_pilot` prompt.
     pilot_notes: orbit_config::PilotNoteSettings,
@@ -272,7 +270,6 @@ impl OrbitRuntimeSettings {
             ),
             mid_run_steering: workflow.mid_run_steering,
             tag_instructions: workflow.tag_instructions,
-            legacy_pilot_corpus_mapping: workflow.legacy_pilot_corpus_mapping,
             pilot_notes: workflow.pilot_notes,
             review_skip_tags: workflow.review_skip_tags,
             tag_label_requirements: workflow.tag_label_requirements,
@@ -327,12 +324,6 @@ impl OrbitRuntimeSettings {
 
     pub(crate) fn pilot_notes(&self) -> &orbit_config::PilotNoteSettings {
         &self.pilot_notes
-    }
-
-    pub(crate) fn legacy_pilot_corpus_mapping(
-        &self,
-    ) -> &std::collections::BTreeMap<String, String> {
-        &self.legacy_pilot_corpus_mapping
     }
 
     /// Seconds a warn notice stands before it is observed, or `None` for `off`.

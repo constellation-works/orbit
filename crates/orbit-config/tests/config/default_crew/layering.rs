@@ -155,8 +155,10 @@ operator_only = ["election"]
 
         let doc: toml::Value = toml::from_str(workspace_body).expect("parse workspace toml");
         assert!(
-            unknown_config_keys_present(&doc).is_empty(),
-            "{label}: consensus must not be reported as unknown"
+            unknown_config_keys_present(&doc)
+                .iter()
+                .any(|entry| entry.key.starts_with("consensus")),
+            "{label}: purged consensus table/keys must be reported as unknown"
         );
 
         let buffer = Arc::new(Mutex::new(Vec::new()));
@@ -171,14 +173,9 @@ operator_only = ["election"]
         let logs = String::from_utf8(buffer.lock().expect("capture").clone()).expect("utf-8 logs");
 
         assert!(
-            logs.lines().any(|line| line.contains("consensus")
-                && line.contains("config key is deprecated")
-                && line.contains("ignored: resident consensus has been removed")),
-            "{label}: expected deprecation warning in logs:\n{logs}"
-        );
-        assert!(
-            !logs.lines().any(|line| line.contains("unknown config key")),
-            "{label}: consensus must not warn as unknown:\n{logs}"
+            logs.lines()
+                .any(|line| line.contains("consensus") && line.contains("unknown config key")),
+            "{label}: expected unknown warning in logs:\n{logs}"
         );
         assert_eq!(
             config.snapshot.decision_channel_enabled, baseline.snapshot.decision_channel_enabled,
@@ -190,14 +187,7 @@ operator_only = ["election"]
         );
     }
 
-    let table_err =
-        admit_settable_config_key("consensus").expect_err("retired consensus table not settable");
-    assert!(
-        table_err
-            .to_string()
-            .contains("ignored: resident consensus has been removed"),
-        "{table_err}"
-    );
+    admit_settable_config_key("consensus").expect_err("purged consensus table not settable");
     admit_settable_config_key("consensus.quorum")
         .expect_err("removed consensus.quorum key not settable");
 }

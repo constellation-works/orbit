@@ -2642,8 +2642,8 @@ fn review_settings_never_refuse_a_pull_and_the_owner_captures_before_pr() {
     // The review crew is one the owner defines: a load refuses one it does
     // not [ORB-15195].
     for (index, config) in [
-        "[review]\nbefore_pr = true\n[operation]\nreview_crew = \"sol\"\n",
-        "[operation]\nreview_policy = \"before-pr\"\nreview_crew = \"sol\"\n",
+        "[review]\ntiming = \"before_pr\"\n[workflow.purpose_crews]\nreview = [\"sol\"]\n",
+        "[review]\ntiming = \"before-pr\"\n[workflow.purpose_crews]\nreview = [\"sol\"]\n",
     ]
     .into_iter()
     .enumerate()

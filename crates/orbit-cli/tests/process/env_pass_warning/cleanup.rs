@@ -162,7 +162,7 @@ fn fixture_roots_outlive_held_workers_on_drop_and_unwind() {
         std::thread::scope(|scope| {
             let gate = WorkflowGate::new();
             let mut fixture = Fixture::new();
-            super::set_worker_containment(&fixture, false);
+            super::set_worker_containment(&fixture, "off");
             let job = json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": JOB},
             "spec": {"state": "enabled", "kind": "workflow", "steps": [gate.step("held")]}});
             fs::write(

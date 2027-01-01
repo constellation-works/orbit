@@ -596,7 +596,7 @@ fn clock_sweep_resumes_only_the_current_upgrades_interruptions_and_audits_each_d
     });
     std::fs::write(
         ctx.workspace.join("config.toml"),
-        "[review]\nbefore_pr = true\n",
+        "[review]\ntiming = \"before_pr\"\n",
     )
     .unwrap();
     ctx.runtime = orbit_core::composition::from_roots(&ctx.global, &ctx.workspace).unwrap();

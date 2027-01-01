@@ -11,7 +11,7 @@ use orbit_types::workflow::activity_job::Provider;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::compatibility::{reject_retired_crew_backend, reject_retired_crew_provider};
+use super::compatibility::reject_retired_crew_provider;
 use super::config::ResolvedConfig;
 use crate::crew_defaults::builtin_default_crews;
 use crate::crew_pools::reject_unpoolable_crew_name_in_config;
@@ -330,7 +330,6 @@ pub(crate) fn human_crews_from_raw(
             ("env", entry.env.is_some()),
             ("vision", entry.vision.is_some()),
             ("enabled", entry.enabled.is_some()),
-            ("backend", entry.backend.is_some()),
         ]
         .into_iter()
         .filter_map(|(property, set)| set.then_some(property))
@@ -493,7 +492,6 @@ fn crew_assignment_from_raw(
     crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
     diagnostics: &mut CrewDiagnostics,
 ) -> Result<CrewAssignment, OrbitError> {
-    reject_retired_crew_backend(crew, raw.backend.as_deref())?;
     reject_retired_crew_provider(crew, raw.provider.as_deref())?;
     let model = required_crew_field(crew, "model", raw.model.as_deref())?;
     let provider = required_crew_field(crew, "provider", raw.provider.as_deref())?;

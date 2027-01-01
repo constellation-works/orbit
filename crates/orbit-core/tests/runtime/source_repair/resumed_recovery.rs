@@ -36,8 +36,8 @@ fn resumed_fixture() -> Resumed {
     let mut f = Fixture::handoff(false);
     let config = f.repo.join(".orbit/config.toml");
     let text = std::fs::read_to_string(&config).unwrap().replace(
-        "[workflow]",
-        "[workflow]\nfinal_recovery_crews = [\"fixture\"]",
+        "[workflow.purpose_crews]",
+        "[workflow.purpose_crews]\nfinal_recovery = [\"fixture\"]",
     );
     std::fs::write(&config, text).unwrap();
     f.runtime = orbit_core::runtime::with_automation_execution_location(

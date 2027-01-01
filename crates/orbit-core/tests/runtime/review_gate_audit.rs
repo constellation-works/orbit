@@ -152,8 +152,8 @@ impl Fixture {
         let pool = selection.is_some();
         let selection = selection.unwrap_or_default();
         let switch = match timing {
-            ReviewTiming::BeforeLanding => "before_landing = true",
-            ReviewTiming::BeforePr => "before_pr = true",
+            ReviewTiming::BeforeLanding => "timing = \"before_landing\"",
+            ReviewTiming::BeforePr => "timing = \"before_pr\"",
             _ => "timing = \"off\"",
         };
         let workspace_review = review_setting
@@ -172,7 +172,7 @@ impl Fixture {
         };
         let (implementer, review_crew) = if pool {
             (
-                "[crews.implementer]\nmodel = \"impl-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n[crews.alternative]\nprovider = \"claude\"\nmodel = \"fixture-claude\"\n[crews.parked]\nprovider = \"claude\"\nmodel = \"fixture-parked\"\n",
+                "[crews.implementer]\nmodel = \"impl-model\"\nprovider = \"codex\"\n[crews.alternative]\nprovider = \"claude\"\nmodel = \"fixture-claude\"\n[crews.parked]\nprovider = \"claude\"\nmodel = \"fixture-parked\"\n",
                 if selection.is_empty() {
                     "[\"implementer\", \"reviewers\"]"
                 } else {
@@ -185,7 +185,7 @@ impl Fixture {
         std::fs::write(
             workspace.join("config.toml"),
             format!(
-                "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n{implementer}[workflow]\ndefault_crew = \"reviewers\"\n{workflow}\n{selection}\n{required_commands}[operation]\nreview_crew = {review_crew}\n[review]\n{workspace_review}\n{review}"
+                "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\n{implementer}[workflow]\ndefault_crew = \"reviewers\"\n{workflow}\n{selection}\n{required_commands}[workflow.purpose_crews]\nreview = {review_crew}\n[review]\n{workspace_review}\n{review}"
             ),
         )
         .unwrap();

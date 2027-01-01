@@ -91,16 +91,15 @@ impl OperationLayer {
     /// loader and ignored so different binary versions can share a file.
     /// Known fields still validate their types, values and policy constraints.
     pub fn from_document(document: &toml::Value, config_path: &Path) -> Result<Self, OrbitError> {
-        for table in ["operation", "review"] {
-            if document.get(table).is_some_and(|value| !value.is_table()) {
-                return Err(OrbitError::InvalidInput(format!(
-                    "[{table}] must be a table"
-                )));
-            }
+        if document
+            .get("review")
+            .is_some_and(|value| !value.is_table())
+        {
+            return Err(OrbitError::InvalidInput(
+                "[review] must be a table".to_string(),
+            ));
         }
 
-        // The document is translated before it is read, so a deprecated
-        // switch already reached `review.timing`; one key states both halves.
         let timing = config_document::read_typed_config_value::<String>(
             document,
             REVIEW_TIMING_KEY,

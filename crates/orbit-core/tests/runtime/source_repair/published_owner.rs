@@ -1083,10 +1083,7 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
     publication_inner(&mut f, false, false, true);
     let old_request = rework_request(&f);
     reload_config(&mut f, |text| {
-        text.replace(
-            "before_landing = true",
-            "before_landing = false\nbefore_pr = true",
-        )
+        text.replace("timing = \"before_landing\"", "timing = \"before_pr\"")
     });
     resume_err_contains(&f, old_request, "policy_digest", "stale policy");
     assert!(!has_reservation(&f));

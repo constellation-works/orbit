@@ -529,7 +529,7 @@ fn reconciliation_rechecks_live_authority_policy_and_lease() {
     let original_config = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
-        original_config.replace("before_landing = false", "before_landing = true"),
+        original_config.replace("timing = \"off\"", "timing = \"before_landing\""),
     )
     .unwrap();
     f.runtime = orbit_core::runtime::with_automation_execution_location(

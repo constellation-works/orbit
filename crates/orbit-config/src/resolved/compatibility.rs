@@ -2,19 +2,12 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
-use orbit_types::workflow::activity_job::{
-    RETIRED_BACKEND_MIGRATION, RETIRED_PROVIDER_MIGRATION, check_retired_backend_value,
-    retired_provider_id,
-};
+use orbit_types::workflow::activity_job::{RETIRED_PROVIDER_MIGRATION, retired_provider_id};
 use std::path::Path;
 
 use crate::config_document;
 use crate::operation::ReviewTimingSetting;
 use crate::registry;
-
-// compat-until: 2026-09-14 (fa44a7107e0e, ORB-10801)
-/// The retired invocation-level agent backend override.
-pub(crate) use orbit_common::env_vars::ORBIT_BACKEND as RETIRED_BACKEND_ENV;
 
 /// [ORB-12723] A key retired from the registry is accepted and ignored for
 /// one release so an existing `config.toml` keeps loading; delete the
@@ -23,12 +16,9 @@ pub(crate) use orbit_common::env_vars::ORBIT_BACKEND as RETIRED_BACKEND_ENV;
 pub(crate) const REMOVED_CONFIG_KEY_WARNING: &str =
     "config key is removed and ignored; delete it from config.toml";
 
-/// [ORB-13992] A deprecated key still loads — translated into its
-/// replacement when the document is read ([`crate::alias`]), or ignored
-/// where its note says so (`workflow.system_crew`, [ORB-15663]) — and is
-/// warned on every load.
+/// [ORB-13992] A deprecated key still loads and is warned on every load.
 /// The note names the replacement. A later release makes it an error; delete
-/// its [`registry::DEPRECATED_CONFIG_KEYS`] entry and translation then.
+/// its [`registry::DEPRECATED_CONFIG_KEYS`] entry then.
 pub(crate) const DEPRECATED_CONFIG_KEY_WARNING: &str = "config key is deprecated; its note says \
      how this release reads it — move it to its replacement before a later release makes it \
      an error";
@@ -38,7 +28,7 @@ pub(super) struct CompatibilityKeys {
     /// sets, with their migration notes.
     pub(super) removed_keys: Vec<(&'static str, &'static str)>,
     /// Keys from [`registry::DEPRECATED_CONFIG_KEYS`] the document still
-    /// sets: translated on load, with their deprecation notes.
+    /// sets, with their deprecation notes.
     pub(super) deprecated_keys: Vec<(&'static str, &'static str)>,
 }
 
@@ -76,40 +66,6 @@ pub struct CompatibilityConfigKey {
     pub disposition: CompatibilityConfigKeyDisposition,
 }
 
-// compat-until: 2026-09-14 (fa44a7107e0e, ORB-10801)
-/// [ORB-10801] `ORBIT_BACKEND` and `[runtime] backend` were tiers 2 and 3 of
-/// the retired agent-loop backend precedence chain. Both are refused rather
-/// than ignored: an operator who still pins `http` must be told their runs are
-/// now CLI-agent runs instead of having that substitution made for them.
-/// `cli` named the surviving path, so it stays accepted and inert.
-pub(super) fn reject_retired_backend_overrides(
-    document: &toml::Value,
-    env_value: Option<&str>,
-) -> Result<(), OrbitError> {
-    reject_retired_env_backend(env_value)?;
-    let Some(value) = config_document::config_value_at_path(document, "runtime.backend") else {
-        return Ok(());
-    };
-    let raw = value.as_str().ok_or_else(|| {
-        OrbitError::InvalidInput(format!(
-            "[runtime] backend must be a string; {RETIRED_BACKEND_MIGRATION}"
-        ))
-    })?;
-    check_retired_backend_value(raw)
-        .map_err(|error| OrbitError::InvalidInput(format!("[runtime] {error}")))
-}
-
-/// [ORB-10801] The `ORBIT_BACKEND` half of [`reject_retired_backend_overrides`],
-/// checked on its own by callers that must not load `config.toml`.
-pub(crate) fn reject_retired_env_backend(env_value: Option<&str>) -> Result<(), OrbitError> {
-    if let Some(raw) = env_value.map(str::trim).filter(|value| !value.is_empty()) {
-        check_retired_backend_value(raw).map_err(|error| {
-            OrbitError::InvalidInput(format!("{RETIRED_BACKEND_ENV} is retired: {error}"))
-        })?;
-    }
-    Ok(())
-}
-
 /// A crew naming a retired provider (`cursor`, `pi`, `opencode`) fails to
 /// load naming the crew, the retired provider and the remedy — never a
 /// generic unknown-provider error (ORB-18096).
@@ -128,17 +84,114 @@ pub(super) fn reject_retired_crew_provider(
     }
 }
 
-// compat-until: 2026-09-14 (fa44a7107e0e, ORB-10801)
-/// [ORB-10801] `[crews.<name>] backend` selected the agent execution backend.
-/// Only the CLI agent path survives, so `cli` stays accepted and inert while
-/// the removed values are refused: remapping `http` onto the CLI agent would
-/// change which runtime the crew dispatches to without saying so.
-pub(super) fn reject_retired_crew_backend(crew: &str, raw: Option<&str>) -> Result<(), OrbitError> {
-    let Some(value) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
-        return Ok(());
-    };
-    check_retired_backend_value(value)
-        .map_err(|error| OrbitError::InvalidInput(format!("[crews.{crew}] {error}")))
+/// Refuse boolean `machine.worker_containment` and retired strict-containment
+/// or enabled review-gate keys unless the same document already declares an
+/// explicit canonical replacement.
+///
+/// Called per raw layer during config load (so one layer cannot mask a retired
+/// strict or enabled gate in another) and by `orbit doctor
+/// --fix-retired-config-keys` before any backup or write.
+pub fn reject_retired_strict_or_review_gate_keys(
+    document: &toml::Value,
+    config_path: &Path,
+) -> Result<(), OrbitError> {
+    let strict_flag =
+        config_document::config_value_at_path(document, "machine.worker_containment_strict")
+            .and_then(toml::Value::as_bool)
+            == Some(true);
+    if let Some(value) =
+        config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
+        && let Some(enabled) = value.as_bool()
+    {
+        if !enabled && strict_flag {
+            return Err(config_document::invalid_runtime_config(
+                config_path,
+                "boolean machine.worker_containment = false conflicts with retired \
+                 machine.worker_containment_strict = true; set machine.worker_containment = \
+                 \"strict\" (or \"off\"/\"warn\") explicitly, then remove \
+                 machine.worker_containment_strict",
+            ));
+        }
+        let replacement = match (enabled, strict_flag) {
+            (true, true) => "strict",
+            (true, false) => "warn",
+            (false, false) => "off",
+            (false, true) => unreachable!(),
+        };
+        let suffix = if enabled && strict_flag {
+            "; then remove machine.worker_containment_strict"
+        } else {
+            ""
+        };
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            format!(
+                "boolean machine.worker_containment = {enabled} is no longer supported; \
+                 set machine.worker_containment = \"{replacement}\" explicitly \
+                 (allowed values: \"off\", \"warn\", \"strict\"){suffix}"
+            ),
+        ));
+    }
+    if strict_flag {
+        let canonical =
+            config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
+                .and_then(toml::Value::as_str)
+                .map(str::trim);
+        if canonical != Some("strict") {
+            return Err(config_document::invalid_runtime_config(
+                config_path,
+                "retired machine.worker_containment_strict = true is no longer translated and \
+                 would weaken containment to 'warn'; set machine.worker_containment = \"strict\" \
+                 explicitly before removing machine.worker_containment_strict",
+            ));
+        }
+    }
+    let timing =
+        config_document::config_value_at_path(document, crate::operation::REVIEW_TIMING_KEY)
+            .and_then(toml::Value::as_str)
+            .and_then(|raw| ReviewTimingSetting::parse(raw).ok());
+    let has_before_pr_or_landing = matches!(
+        timing,
+        Some(ReviewTimingSetting::BeforePr | ReviewTimingSetting::BeforeLanding)
+    );
+    let has_before_landing = matches!(timing, Some(ReviewTimingSetting::BeforeLanding));
+    if config_document::config_value_at_path(document, "operation.review_policy")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|raw| matches!(raw.trim(), "before-pr" | "before_pr"))
+        && !has_before_pr_or_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired operation.review_policy = \"before-pr\" is no longer translated and would \
+             weaken review gating to 'off'; set review.timing = \"before_landing\" (recommended) \
+             or \"before_pr\" explicitly before removing operation.review_policy",
+        ));
+    }
+    if config_document::config_value_at_path(document, "review.before_pr")
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+        && !has_before_pr_or_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired review.before_pr = true is no longer translated and would weaken review \
+             gating to 'off'; set review.timing = \"before_landing\" (recommended) or \
+             \"before_pr\" explicitly before removing review.before_pr",
+        ));
+    }
+    if config_document::config_value_at_path(document, "review.before_landing")
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+        && !has_before_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired review.before_landing = true is no longer translated and would weaken \
+             review gating to 'off'; set review.timing = \"before_landing\" explicitly before \
+             removing review.before_landing",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn warn_compatibility_keys(document: &toml::Value, config_path: &Path) {
@@ -186,19 +239,7 @@ pub(super) fn removed_keys_present(document: &toml::Value) -> Vec<(&'static str,
 }
 
 pub(super) fn deprecated_keys_present(document: &toml::Value) -> Vec<(&'static str, &'static str)> {
-    let mut keys = keys_present(registry::DEPRECATED_CONFIG_KEYS, document);
-    keys.extend(deprecated_value_forms_present(document));
-    keys
-}
-
-/// Registry keys `document` writes in a deprecated value form; today only a
-/// boolean `machine.worker_containment`.
-fn deprecated_value_forms_present(document: &toml::Value) -> Vec<(&'static str, &'static str)> {
-    registry::DEPRECATED_VALUE_FORMS
-        .iter()
-        .copied()
-        .filter(|_| crate::alias::has_legacy_worker_containment(document))
-        .collect()
+    keys_present(registry::DEPRECATED_CONFIG_KEYS, document)
 }
 
 /// Retired and deprecated registry keys `document` still sets.
@@ -219,13 +260,6 @@ pub fn compatibility_config_keys_present(document: &toml::Value) -> Vec<Compatib
             key,
             note,
             disposition: CompatibilityConfigKeyDisposition::Deprecated,
-        });
-    }
-    for (key, note) in deprecated_value_forms_present(document) {
-        keys.push(CompatibilityConfigKey {
-            key,
-            note,
-            disposition: CompatibilityConfigKeyDisposition::DeprecatedValue,
         });
     }
     keys
@@ -272,34 +306,4 @@ fn warn_deprecated_key(config_path: &Path, key: &str, note: &str) {
         note,
         DEPRECATED_CONFIG_KEY_WARNING,
     );
-}
-
-/// Legacy lookup for local pilot-block-patterns templates that use the old
-/// mapping to find an issue directory. Invalid values are ignored at load.
-pub(super) fn legacy_pilot_corpus_mapping(
-    document: &toml::Value,
-) -> Option<std::collections::BTreeMap<String, String>> {
-    let table = document.get("workflow")?.get("agent_corpus")?.as_table()?;
-    if table.len() > 32 {
-        return None;
-    }
-    let mut mapping = std::collections::BTreeMap::<String, String>::new();
-    for (activity, value) in table {
-        if activity.is_empty()
-            || !activity
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return None;
-        }
-        let index = crate::tag_instructions::repository_path(value.as_str()?).ok()?;
-        if index.len() > 512
-            || !index.ends_with("/INDEX.md")
-            || mapping.values().next().is_some_and(|first| first != &index)
-        {
-            return None;
-        }
-        mapping.insert(activity.clone(), index);
-    }
-    Some(mapping)
 }

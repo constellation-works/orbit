@@ -1,31 +1,21 @@
-//  A retired `[workflow.agent_corpus]` table loads through the public loader,
-//  warns that the key is deprecated, keeps its legacy pilot mapping and is
-//  refused by the settable-key check.
+//  After Wave 1 compat purge, `[workflow.agent_corpus]` is an ordinary unknown
+//  table: loading warns about it as unknown and ignores it, and
+//  `admit_settable_config_key` refuses it.
 
 #[test]
-fn agent_corpus_table_loads_with_a_deprecation_warning() {
-    for (body, expected_index) in [
-        (
-            "[workflow.agent_corpus]\nagent_implement = 'docs/agents/corpus/INDEX.md'\n",
-            Some("docs/agents/corpus/INDEX.md"),
-        ),
-        ("[workflow.agent_corpus]\nagent_implement = false\n", None),
+fn agent_corpus_table_loads_as_unknown_and_is_not_settable() {
+    if !isolated("agent_corpus_table_loads_as_unknown_and_is_not_settable") {
+        return;
+    }
+    for body in [
+        "[workflow.agent_corpus]\nagent_implement = 'docs/agents/corpus/INDEX.md'\n",
+        "[workflow.agent_corpus]\nagent_implement = false\n",
     ] {
-        let (config, logs) = load_workspace(body);
+        let (_config, logs) = load_workspace(body);
         assert!(
-            logs.lines()
-                .any(|line| line.contains("workflow.agent_corpus")
-                    && line.contains("config key is deprecated")),
-            "the retired activity setting warns: {logs}"
-        );
-        assert!(!logs.contains("unknown config key"), "{logs}");
-        assert_eq!(
-            config
-                .legacy_pilot_corpus_mapping
-                .get("agent_implement")
-                .map(String::as_str),
-            expected_index,
+            logs.contains("unknown config key") && logs.contains("workflow.agent_corpus"),
+            "the purged table warns as unknown: {logs}"
         );
     }
-    admit_settable_config_key("workflow.agent_corpus").expect_err("deprecated table");
+    admit_settable_config_key("workflow.agent_corpus").expect_err("unknown table");
 }

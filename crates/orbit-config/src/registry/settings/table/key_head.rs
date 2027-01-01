@@ -115,14 +115,15 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Machine, order: 30,
         resolve: |raw: Option<String>| resolve_task_prefix(raw),
     },
-    machine_worker_containment: crate::WorkerContainmentMode
-        => crate::alias::WorkerContainmentSetting {
+    machine_worker_containment: crate::WorkerContainmentMode => String {
         key: "machine.worker_containment", value_type: "string",
         description: "How detached pipeline workers are bounded.",
         section: ConfigSection::Machine, order: 40,
         allowed: one_of(crate::alias::WorkerContainmentMode::CHOICES),
-        resolve: |raw: Option<crate::alias::WorkerContainmentSetting>|
-            crate::alias::resolve_worker_containment(raw),
+        resolve: |raw: Option<String>| {
+            let value = resolve_choice(raw, "warn", crate::alias::WORKER_CONTAINMENT_KEY)?;
+            crate::alias::WorkerContainmentMode::parse(&value)
+        },
     },
     machine_worker_memory_high: MemoryLimit => String {
         key: "machine.worker_memory_high", value_type: "string",

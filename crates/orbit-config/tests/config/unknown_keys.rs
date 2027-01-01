@@ -136,7 +136,7 @@ effrot = "high"
 anything = { nested = true }
 [runtime]
 [review]
-before_pr = true
+before_pr = false
 reviewers = 2
 [operation]
 future = true
@@ -153,8 +153,10 @@ review_minutes = 7
         keys.iter().map(|key| key.key.as_str()).collect::<Vec<_>>(),
         [
             "crews.fixture.effrot",
-            "operation.future",
-            "review.reviewers"
+            "operation",
+            "review.before_pr",
+            "review.reviewers",
+            "runtime",
         ]
     );
     assert_eq!(keys[0].suggestion.as_deref(), Some("crews.fixture.effort"));
@@ -180,7 +182,9 @@ review_minutes = 7
         updated["workflow"]["tag_instructions"]["any.tag"]["implement"].as_str(),
         Some("notes.md")
     );
-    assert_eq!(updated["review"]["before_pr"].as_bool(), Some(true));
+    assert!(updated["review"].get("before_pr").is_none());
+    assert!(updated.get("operation").is_none());
+    assert!(updated.get("runtime").is_none());
     assert!(orbit_config::unknown_config_keys_present(&updated).is_empty());
 }
 

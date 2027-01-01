@@ -287,11 +287,6 @@ impl Base {
         self.settings().final_recovery_wait_hours()
     }
 
-    /// Legacy issue-directory mapping for workspace-local corpus audits.
-    pub fn legacy_pilot_corpus_mapping(&self) -> &std::collections::BTreeMap<String, String> {
-        self.settings().legacy_pilot_corpus_mapping()
-    }
-
     /// The names a runtime default such as `clock.env` may supply: the
     /// `execution.env.pass` names and every crew's `env` sources.
     pub fn child_env_default_names(&self) -> Vec<String> {

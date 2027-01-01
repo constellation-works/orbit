@@ -133,7 +133,7 @@ fn repeated_capacity_failures_lengthen_the_backoff_up_to_its_cap() {
 /// before-landing review and when the backoff lifts.
 fn a_backed_off_before_landing_reviewer_holds_requests_until_it_lifts() {
     let pair = Pair::with_owner_config(
-        "[review]\nbefore_landing = true\n\n[operation]\nreview_crew = \"sol\"\n",
+        "[review]\ntiming = \"before_landing\"\n\n[workflow.purpose_crews]\nreview = [\"sol\"]\n",
         &[Some("sol"), Some("sol")],
     );
     let drain = pair.run_drain();

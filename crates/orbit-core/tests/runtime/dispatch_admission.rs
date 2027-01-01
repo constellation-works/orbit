@@ -1287,8 +1287,8 @@ fn review_gate_writes_system_provenance_without_borrowing_the_operator() {
         std::fs::write(
             workspace.join("config.toml"),
             "[crews.reviewers]\nmodel = \"review-model\"\nprovider = \"codex\"\n\
-             backend = \"cli\"\n[workflow]\ndefault_crew = \"reviewers\"\n\
-             [operation]\nreview_crew = \"reviewers\"\n[review]\nbefore_pr = true\n",
+             [workflow]\ndefault_crew = \"reviewers\"\n\
+             [workflow.purpose_crews]\nreview = [\"reviewers\"]\n[review]\ntiming = \"before_pr\"\n",
         )
         .unwrap();
         let rt = orbit_core::runtime::with_actor(

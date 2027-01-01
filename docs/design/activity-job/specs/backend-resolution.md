@@ -16,7 +16,7 @@ created_date: 2026-04-21
 ## What Was Removed
 
 - The `--backend` flag on job runs.
-- The precedence chain `--backend` → `ORBIT_BACKEND` → `[runtime] backend` →
+- The precedence chain `--backend` → backend environment override → `[runtime] backend` →
   `cli`, along with the resolver that folded `auto` to a concrete value.
 - The engine-driven HTTP agent loop, its dispatch arm, and the
   `session:` binding that only that loop could honor.
@@ -39,9 +39,9 @@ reason is in [refuse, not degrade](../../../principles/07-refuse-not-degrade.md)
 | Declaration | `cli` | `http` / `auto` |
 |---|---|---|
 | `backend:` in an activity asset | parses, ignored | refused at asset load |
-| `[runtime] backend` in `config.toml` | accepted, ignored | refused at config load |
-| `ORBIT_BACKEND` | accepted, ignored | refused at config load |
-| `[crews.<name>] backend` | accepted, ignored | refused at config load |
+| `[runtime] backend` in `config.toml` | unknown, ignored (removed in `ORB-44887`) | unknown, ignored (removed in `ORB-44887`) |
+| backend environment override | removed (`ORB-44887`) | removed (`ORB-44887`) |
+| `[crews.<name>] backend` | unknown, ignored (removed in `ORB-44887`) | unknown, ignored (removed in `ORB-44887`) |
 
 Cross-iteration session history was an HTTP-loop capability with no `cli`
 equivalent. The job-step `session:` field and its refusal shim were later

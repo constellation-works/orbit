@@ -1005,3 +1005,32 @@ fn attention_wait_format_ndjson_preserves_wait_metadata_in_summary() {
         true
     );
 }
+
+#[test]
+fn mcp_serve_fails_closed_on_retired_agent_invoke_with_reader_role() {
+    let workspace = McpWorkspace::init();
+    set_host_role(&workspace, "reader");
+    super::set_host_toolsets(&workspace, &["agent-invoke"]);
+    for args in [
+        &["mcp", "serve", "--operator"][..],
+        &["mcp", "serve", "--mode", "federated", "--operator"][..],
+    ] {
+        let output = workspace.cmd().args(args).output().expect("run mcp serve");
+        assert!(
+            !output.status.success(),
+            "mcp serve must fail closed for {args:?}: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("agent-invoke") && stderr.contains("machine.mcp.toolsets"),
+            "expected retired agent-invoke error for {args:?}: {stderr}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "must not emit MCP output or widen to default_only for {args:?}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}

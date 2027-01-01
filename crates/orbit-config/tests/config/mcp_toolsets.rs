@@ -28,30 +28,25 @@ fn mcp_toolsets_load_with_logs(roots: &ConfigRoots) -> (ResolvedConfig, String) 
 }
 
 #[test]
-fn mcp_toolsets_retired_agent_invoke_toolset_is_ignored_with_a_warning() {
-    let global = tempfile::tempdir().expect("global directory");
-    let workspace = tempfile::tempdir().expect("workspace directory");
-    let roots = ConfigRoots::new(global.path(), workspace.path());
-    mcp_toolsets_write_global(
-        global.path(),
+fn mcp_toolsets_retired_agent_invoke_toolset_is_refused() {
+    for body in [
         "[machine.mcp]\ntoolsets = [\"agent-invoke\"]\n",
-    );
-    mcp_toolsets_write_workspace(workspace.path(), "");
+        "[machine.mcp]\ntoolsets = [\"agent-invoke\", \"leases\"]\n",
+    ] {
+        let global = tempfile::tempdir().expect("global directory");
+        let workspace = tempfile::tempdir().expect("workspace directory");
+        let roots = ConfigRoots::new(global.path(), workspace.path());
+        mcp_toolsets_write_global(global.path(), body);
+        mcp_toolsets_write_workspace(workspace.path(), "");
 
-    let (config, logs) = mcp_toolsets_load_with_logs(&roots);
-    assert!(
-        !config
-            .snapshot
-            .machine_mcp_toolsets
-            .iter()
-            .any(|name| name.trim() == "agent-invoke"),
-        "the retired entry is ignored: {:?} ({logs})",
-        config.snapshot.machine_mcp_toolsets
-    );
-    assert!(
-        logs.contains("agent-invoke") && logs.contains("removed"),
-        "the load warns naming the removal: {logs}"
-    );
+        let error = ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            .expect_err("retired agent-invoke toolset must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("agent-invoke") && message.contains("removed"),
+            "the refusal names the removal: {message}"
+        );
+    }
 }
 
 #[test]
@@ -63,25 +58,6 @@ fn mcp_toolsets_retired_agent_invoke_direct_parse_names_the_removal() {
     assert!(
         message.contains("was removed") && message.contains("agent-invoke"),
         "the refusal names the removal: {message}"
-    );
-}
-
-#[test]
-fn mcp_toolsets_retired_agent_invoke_toolset_mixed_with_a_live_toolset_keeps_the_live_one() {
-    let global = tempfile::tempdir().expect("global directory");
-    let workspace = tempfile::tempdir().expect("workspace directory");
-    let roots = ConfigRoots::new(global.path(), workspace.path());
-    mcp_toolsets_write_global(
-        global.path(),
-        "[machine.mcp]\ntoolsets = [\"agent-invoke\", \"leases\"]\n",
-    );
-    mcp_toolsets_write_workspace(workspace.path(), "");
-
-    let (config, logs) = mcp_toolsets_load_with_logs(&roots);
-    assert_eq!(
-        config.snapshot.machine_mcp_toolsets,
-        vec!["leases".to_string()],
-        "only the live entry survives ({logs})"
     );
 }
 

@@ -338,30 +338,17 @@ pub(in crate::registry::settings) fn resolve_pr_body_template(
 }
 
 /// Trimmed, non-empty entries in first-seen order without duplicates.
-/// `machine.mcp.toolsets`: every entry names a toolset (or `all`). The
-/// retired `agent-invoke` entry is ignored with a warning so hosts that
-/// opted in before its removal keep resolving.
+/// `machine.mcp.toolsets`: every entry names a toolset (or `all`).
 pub(in crate::registry::settings) fn resolve_mcp_toolsets(
     raw: Option<Vec<String>>,
 ) -> Result<Vec<String>, OrbitError> {
     let names = raw.unwrap_or_default();
     orbit_types::tool::McpToolsetSelection::from_names(names.iter().map(String::as_str))
         .map_err(|error| OrbitError::InvalidInput(format!("machine.mcp.toolsets: {error}")))?;
-    let mut kept = Vec::new();
-    for name in &names {
-        let trimmed = name.trim();
-        if orbit_types::tool::McpToolset::is_retired_toolset_name(trimmed) {
-            tracing::warn!(
-                key = "machine.mcp.toolsets",
-                value = trimmed,
-                note = orbit_types::tool::McpToolset::RETIRED_AGENT_INVOKE_NOTE,
-                "machine.mcp.toolsets entry 'agent-invoke' was removed and is ignored; remove it from config.toml",
-            );
-            continue;
-        }
-        kept.push(trimmed.to_string());
-    }
-    Ok(kept)
+    Ok(names
+        .into_iter()
+        .map(|name| name.trim().to_string())
+        .collect())
 }
 
 /// `machine.web.trusted_hosts`: lowercase DNS names in first-seen order

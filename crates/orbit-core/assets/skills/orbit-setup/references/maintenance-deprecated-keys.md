@@ -1,92 +1,64 @@
-# Maintenance: deprecated keys and cleanup verification
+# Maintenance: retired keys and cleanup verification
 
 ## Contents
 
-- [Deprecated keys: translated, ignored or fixed](#deprecated-keys-translated-ignored-or-fixed)
+- [Retired compatibility keys](#retired-compatibility-keys)
 - [Deprecated `workflow.agent_corpus`](#deprecated-workflowagent_corpus)
 - [Verify the cleanup](#verify-the-cleanup)
 
-## Deprecated keys: translated, ignored or fixed
+## Retired compatibility keys
 
-These keys still load, warn on every load, and are refused by `orbit config get`
-and `set` (except `machine.worker_containment`, which stays settable; only its
-boolean form is deprecated). `orbit doctor --all` names each with the file
-that sets it; `orbit doctor --fix-retired-config-keys` acts as the tables say.
-Past its recognized date a key becomes an unknown setting, reported by the same
-`retired-config-keys` check. A row with no date means the load warning gives none.
+All earlier read-time compatibility shims have been purged. These former keys
+are now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
+removes (backing up edited files first):
 
-**Translated** keys are rewritten into their replacement in the same file, then
-removed. The replacement is written only when that file does not already set it,
-so an explicit modern value wins. Exception: `machine.worker_containment`'s
-boolean value is rewritten in place and the key kept.
+- `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`
+- `workflow.system_crew`, `workflow.final_recovery_crews`,
+  `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`
+- `review.before_pr`, `review.before_landing`
+- `machine.worker_containment_strict`
+- `[consensus]`, `[runtime]` (incl. `runtime.backend`), empty `[operation]`,
+  and inert `crews.*.backend = "cli"`
 
-| Key | Becomes | Recognized until |
-|---|---|---|
-| `operation.review_policy` | `before-pr` sets `review.timing = "before_pr"` (deprecated but works; prefer `before_landing` or `off`). `after-landing` and `none` turn neither review on; after-landing review is the `delivery-code-review` auto-task's flag: `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`. A `[review]` table in the same file wins. | None stated |
-| `operation.review_minutes` | `review.minutes`, now one candidate's limit, not a lineage total | None stated |
-| `operation.review_crew` | `workflow.purpose_crews.review`, same crew or pool | None stated |
-| `workflow.final_recovery_crews` | `workflow.purpose_crews.final_recovery`, same pool | None stated |
-| `workflow.purpose_crews.ci_failure_sweep`, `dependabot`, `merged_head_repair` | `workflow.purpose_crews.sweep_tasks`, the one pool for all sweep-filed tasks. Load fails if one file sets them to different pools. | None stated |
-| `review.before_pr`, `review.before_landing` | `review.timing`: `before_pr`, `before_landing` or `off`. Both `true` fails load. | None stated |
-| `machine.worker_containment` as `true` or `false`, with `machine.worker_containment_strict` absent | `"warn"` or `"off"` (in place; key stays settable) | None stated |
-| `machine.worker_containment_strict` | `machine.worker_containment = "strict"` when `true`; `false` keeps the boolean's mode. Refused beside a `false` boolean. | None stated |
+Boolean `machine.worker_containment` (`true`/`false`) is no longer accepted;
+set `off`, `warn`, or `strict` instead. The retired backend environment
+override is removed. Naming `agent-invoke` in `machine.mcp.toolsets` or
+`--toolset` is now refused.
 
-**Ignored** keys have no value to set. Delete them.
-
-| Key | What to do instead | Recognized until |
-|---|---|---|
-| `workflow.system_crew` | Nothing; system work draws from the `workflow.<tier>_complexity_crews` pools. | None stated |
-| `execution.env.inherit` | Nothing; inheritance is fixed off. Doctor reports it as an unknown setting with a did-you-mean hint. | None (unknown setting) |
+`orbit doctor --fix-retired-config-keys` still refuses automatically removing
+`operation.review_policy = "after-landing"`; migrate that per
+[Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair) first.
 
 ### Deprecated `workflow.agent_corpus`
 
-The `[workflow.agent_corpus]` table still loads with a deprecation warning on
-each config load, and `orbit config get` and `set` refuse the key. The mapping
-remains only for legacy workspace-local pilot audits that locate their issue
-corpus through it. It no longer injects corpus guidance into activity prompts,
-appends corpus entries automatically, or supports `orbit decision consolidate`;
-those runtime features have no replacement.
-
-If no legacy pilot audit still needs the mapping, remove the table from the
-`config.toml` that sets it, or run `orbit doctor --fix-retired-config-keys`,
-which backs up edited files and removes deprecated keys. Review `orbit doctor`
-first: the repair also removes other retired, deprecated or unknown keys it
-reports.
-
-Then check `orbit doctor` for any remaining `workflow.agent_corpus`
-entry and run `orbit config show --all` to confirm the config loads without that
-key's deprecation warning.
-
-Keys whose window has closed, such as the former fixed-bound tuning keys, the `[notice]`, `[attention]`, `[lease]` and `[assistance]` tables and the browser-session keys, are ordinary unknown settings. They warn as unknown, `orbit config get` and `set` report an unknown key, and `orbit doctor --fix-retired-config-keys` removes them.
+`[workflow.agent_corpus]` is now an ordinary unknown table: config load warns
+and ignores it, and `orbit doctor --fix-retired-config-keys` removes it. It no
+longer supplies a pilot corpus mapping, injects corpus guidance, appends corpus
+entries, or supports `orbit decision consolidate`.
 
 Two groups outside the tables need their own step:
 
 - **Unknown keys and tables** (anything the registry does not know, including
-  typos and a `[routines]` table left from an older release) are reported as
-  `unknown and ignored`, with a did-you-mean hint where possible. The repair
-  removes them too, so read the list first when a newer Orbit binary shares the
-  file.
+  typos and leftover `[routines]`, `[runtime]`, or `[operation]` tables) are
+  reported with a did-you-mean hint where possible. The repair removes them
+  too, so read the list first when a newer Orbit binary shares the file.
 - **A legacy `after-landing` review policy** is never removed automatically;
   migrate it per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
 
 ## Verify the cleanup
 
-1. List what still sets a retired key, and where (global and workspace
-   `config.toml`):
+1. List what still sets a retired or unknown key, and where (global and
+   workspace `config.toml`):
 
    ```bash
    orbit doctor --check retired-config-keys
-   orbit doctor --all           # lists every retired, deprecated and unknown key
+   orbit doctor --all           # lists every retired and unknown key
    ```
 
    `--check` prints only the first key found; use `--all` when several are set.
 
 2. Remove leftover keys in one pass. The repair backs up each edited
-   `config.toml`, writes each translated replacement before removing the old key,
-   and writes nothing on a second run. It refuses while a legacy `after-landing`
-   review policy is set; migrate that first per [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair).
-
-   It removes keys, not list entries: delete `agent-invoke` from
+   `config.toml` and writes nothing on a second run. Delete `agent-invoke` from
    `machine.mcp.toolsets` and any `--toolset` argument by hand.
 
    ```bash
@@ -98,6 +70,6 @@ Two groups outside the tables need their own step:
    ```bash
    orbit doctor                 # no retired-config-keys finding should appear
    orbit config show --all      # loads with no deprecation or unknown-key warning
-   orbit agent --help          # `ladder` is not listed
+   orbit agent --help           # `ladder` is not listed
    orbit visual                 # reports an unrecognized subcommand
    ```

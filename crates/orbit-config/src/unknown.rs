@@ -39,7 +39,6 @@ pub fn unknown_config_keys_present(document: &toml::Value) -> Vec<UnknownConfigK
                 .map(|(key, _)| *key),
         )
         .chain([
-            "runtime.backend",
             "plugins",
             "plugin_enablement",
             crate::RUN_BINDINGS_KEY,
@@ -53,7 +52,7 @@ pub fn unknown_config_keys_present(document: &toml::Value) -> Vec<UnknownConfigK
         .collect();
     if let Some(crews) = document.get("crews").and_then(toml::Value::as_table) {
         for name in crews.keys() {
-            for field in CREW_CONFIG_FIELDS.iter().copied().chain(["backend"]) {
+            for field in CREW_CONFIG_FIELDS.iter().copied() {
                 known.push(vec!["crews".into(), name.clone(), field.into()]);
             }
         }
