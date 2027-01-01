@@ -53,15 +53,16 @@
 //! faulty user-authored file is never touched.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_common::security::release::sha256_hex;
 use orbit_config::DEMOTED_DEFAULT_AUTO_TASKS;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::diagnostic as artifact_diagnostic;
-use crate::app::auto_task::auto_tasks_dir;
 use crate::app::auto_task::{
-    DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
+    DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, auto_tasks_dir, cursor_state_path,
+    render_default_auto_task,
 };
 use crate::app::routine::DEFAULT_ROUTINE_FILES;
 use crate::app::routine::is_orbit_written_routine;
@@ -73,6 +74,8 @@ use crate::app::skill::{
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
+#[cfg(feature = "test-support")]
+use crate::unit::managed_asset::after_auto_task_manifest_read;
 use crate::unit::managed_asset::write_managed_asset_manifest;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
@@ -400,13 +403,25 @@ pub fn inspect_definition_artifacts(rt: &Host) -> Result<Vec<ArtifactHealth>, Or
 pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError> {
     let mut removed = 0usize;
     for mut catalog in managed_catalogs(rt) {
-        removed += retire_catalog(&catalog)?;
-        if catalog.kind == ArtifactKind::AutoTask && rt.local_root() != rt.shared_root() {
-            let shared_dir = auto_tasks_dir(&rt.shared_root());
-            if shared_dir != catalog.dir {
-                catalog.dir = shared_dir;
-                removed += retire_catalog(&catalog)?;
-            }
+        if catalog.kind == ArtifactKind::AutoTask {
+            // Hold the shared catalog's owning cursor sidecar across the
+            // manifest read, definition retirement and manifest persistence so
+            // overlapping deletes, restores and syncs cannot lose an opt-out
+            // or provenance update (matches `workspace sync` and CRUD).
+            let state_path = cursor_state_path(&rt.shared_root().join("state"));
+            removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
+                let mut count = retire_catalog(&catalog)?;
+                if rt.local_root() != rt.shared_root() {
+                    let shared_dir = auto_tasks_dir(&rt.shared_root());
+                    if shared_dir != catalog.dir {
+                        catalog.dir = shared_dir;
+                        count += retire_catalog(&catalog)?;
+                    }
+                }
+                Ok::<_, OrbitError>(count)
+            })?;
+        } else {
+            removed += retire_catalog(&catalog)?;
         }
     }
     Ok(removed)
@@ -574,6 +589,10 @@ fn retire_catalog(catalog: &ManagedCatalog) -> Result<usize, OrbitError> {
     else {
         return Ok(0);
     };
+    #[cfg(feature = "test-support")]
+    if kind == ArtifactKind::AutoTask {
+        after_auto_task_manifest_read();
+    }
 
     let mut retired = 0usize;
     let mut settled = Vec::new();
