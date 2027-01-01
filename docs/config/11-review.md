@@ -2,6 +2,7 @@
 type: context
 summary: "Settings that decide when Orbit reviews a change before it lands, which crew reviews it, and which finished tasks stay in review for a person: [review], [operation] and [[completion.hold]]."
 created_date: 2026-12-10
+updated_date: 2026-12-31
 reader: "an operator who decides how Orbit reviews changes and which completions wait for a person"
 question: "what can I set, and what does each key do?"
 ---
@@ -572,13 +573,13 @@ If you set rules, start strict and loosen with evidence: drop a rule once its he
 
 ## Release a held task
 
-Approve a held task as any task in review. Merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard. If nothing landed, the command needs `--lands-nothing <reason>` and the dashboard asks first.
+For a held pull request from a follower or a single-task delivery published by the owner with completion authority, review the changes and choose **Approve and merge** in **Delivery** or **For you**. Orbit merges it once the required checks pass ([details](30-validation-holds.md#delivery_completion_held)).
 
-A held claimed leaf is the exception: its handed-off claim is still open and refuses `--approve`. For a follower’s held pull request, choose **Approve and merge** in **Delivery** or **For you** instead; Orbit merges it once the required checks pass.
+Otherwise, merge the pull request if it is still open, or land the local candidate. Then run `orbit task update <id> --approve` (`review -> done`), or approve it in the dashboard. If nothing landed, the command needs `--lands-nothing <reason>` and the dashboard asks first.
 
-If you merge the pull request on GitHub yourself, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry ([details](30-validation-holds.md#delivery_completion_held)).
+A held claimed leaf is the exception to `--approve`: its handed-off claim is still open and refuses `--approve`. If you merge its pull request on GitHub yourself, run `orbit task settle-merged <id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`, with the claim ID from the task's `pulled_by` history entry.
 
-Retrying the same `--complete` run or owner landing re-decides the rules, so it holds again until the change or the rules change, unless the operator has approved the exact held match.
+Retrying a `--complete` run re-evaluates `completion.hold` without consuming a dashboard hold approval, so it holds again until the change or rules change. Only a claimed-leaf owner landing retry consumes a handoff hold approval, and only the owner sweep consumes an owner-delivery hold approval.
 
 ### When a delivery ends before review
 

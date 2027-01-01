@@ -111,11 +111,11 @@ reworking a published candidate takes
 
 Report the PR number, URL and head, the task's `completion_hold` rule, the matched field, the configured pattern, the matched value and the run. The operator then takes the path that fits:
 
-- **Default:** merge the open PR, or land the local candidate, then run `orbit task update <task-id> --approve`.
+- **Default:** for a single-task pull request published by the owner with completion authority, choose **Approve and merge** in **Delivery** or **For you**; Orbit merges it once the required checks pass. Otherwise, merge the open PR or land the local candidate, then run `orbit task update <task-id> --approve`.
 - **Held claimed leaf** (an owner landing under `workflow.distributed_completion = "done"`, run `held` with `delivery_completion_held`): `--approve` is refused while its `handed_off` claim is open. For a follower’s held pull request, choose **Approve and merge** in **Delivery** or **For you**; Orbit merges it once the required checks pass.
 - **After a merge by hand:** run `orbit task settle-merged <task-id>` on the owner. For a local candidate, or if that refuses, run `orbit task recover-claim <claim-id> --phase handed_off --status done --reason <reason> --request <key>`; the claim ID is in the task's `pulled_by` history entry.
 
-Retrying re-evaluates `completion.hold` and holds again until the candidate or rules change, unless the operator has approved the exact match.
+Retrying a `--complete` run re-evaluates `completion.hold` without consuming a dashboard hold approval, so it holds again until the candidate or rules change. Only a claimed-leaf owner landing retry consumes a handoff hold approval, and only the owner sweep consumes an owner-delivery hold approval.
 
 Approval and recovery to `done` are refused until something landed, so merge or land first. Once the merge is verified, a recorded completion hold or matching rule does not refuse `settle-merged`: it is recorded as `merged_past_hold`, with no such record when the handoff is operator-approved. An open operator decision does refuse it, even when the report owes nothing and even when the handoff is operator-approved, until the decision is answered. Agents neither merge, approve nor recover a claim.
 
