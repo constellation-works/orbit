@@ -195,3 +195,22 @@ fn crew_source_selector_names_unprojected_record_as_its_source() {
         "the `crew_source` hint must not leak into unrelated unknown-selector refusals"
     );
 }
+
+#[test]
+fn resolvable_pilot_admission_hold_selector_names_unprojected_record_as_its_source() {
+    assert_eq!(
+        unknown_task_show_field_message("resolvable_pilot_admission_hold"),
+        format!(
+            "unknown field selector `resolvable_pilot_admission_hold`. Valid values: {TASK_SHOW_PROJECTION_FIELDS_CSV}. `resolvable_pilot_admission_hold` is not a projection field; it is returned when `fields` is omitted. It is derived independently of `pilot_warnings`."
+        )
+    );
+    assert!(
+        !is_task_show_projection_field("resolvable_pilot_admission_hold"),
+        "`resolvable_pilot_admission_hold` must stay outside the projection vocabulary"
+    );
+    assert!(
+        !unknown_task_show_field_message("not_a_task_field")
+            .contains("resolvable_pilot_admission_hold"),
+        "the `resolvable_pilot_admission_hold` hint must not leak into unrelated unknown-selector refusals"
+    );
+}
