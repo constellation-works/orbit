@@ -132,14 +132,16 @@ evidence, so the owner pass waits and reads again. A failed run or a held run
 with any other stop is ineligible.
 
 **Task holds.** Give the hold a reason and list its release conditions in
-`until`. The owner skips auto-landing while the record stands. A bare
-`no-drain` tag controls admission only. Orbit checks every delivered task
-again immediately before sending a merge, including an operator's manual
-landing. A hold or an unreadable task stops the merge. A hold set after
-that read comes too late. Orbit cannot cancel a merge the forge has already
-accepted or prevent a merge made directly on the forge, including GitHub
-auto-merge. Release with `orbit task update <task-id> --release-hold` when
-the conditions are met. The owner rechecks eligibility and completion rules.
+`until`. The owner skips auto-landing while the record stands; a bare
+`no-drain` tag controls admission only. Release with
+`orbit task update <task-id> --release-hold` when the conditions are met;
+the owner then rechecks eligibility and completion rules.
+
+Orbit checks every delivered task again immediately before sending a merge,
+including an operator's manual landing, and stops on a hold or an
+unreadable task. A hold set after that read comes too late. Orbit cannot
+cancel a merge the forge has already accepted or prevent a merge made
+directly on the forge, including GitHub auto-merge.
 
 **Open decision requests.** If an unresolved decision must keep a green pull
 request from merging, leave its request open on the delivery task; owner
@@ -396,7 +398,11 @@ While base checks on the exact base tip are still pending, a `BaseChecksPending`
 
 A deadline while observing a reserved candidate rerun records the `candidate_rerun_pending` waiting gate. The sweep wakes it when the verified pull request head is mergeable and its required and owner-owed checks pass, even if CI on the base remains red.
 
-The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history. Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop, and while a bounding reservation remains expired (or reservation history cannot be read) the sweep skips automatic retries even for an earlier stop that did record a typed `waiting_gate`. With readable history and an expired reservation, only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery; an unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
+The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history.
+
+Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop. While a bounding reservation remains expired, or reservation history cannot be read, the sweep skips automatic retries even for an earlier stop with a typed `waiting_gate`.
+
+With readable history and an expired reservation, only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery. An unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
 
 The owner counts the landing attempt number minus earlier attempts stopped
 on `task_held`. Ordinary retries, including explicit retries, count toward

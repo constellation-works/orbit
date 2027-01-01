@@ -1288,9 +1288,14 @@ bounds later attempts (causes other than `base_inherited_refresh`, `inherited`, 
 `head_sha` differs from the reserved head, allowing a readback attempt to verify and settle that
 delivery. While parked (unmerged, unreadable, or merged at the unchanged reserved head), the
 attempt and automatic retry budget remain intact; operators inspect the PR and reservation before
-explicit recovery (`orbit task recover-claim`) [ORB-43641]. The sweep allows at most three automatic retries
-(landing attempts 2–4) with minimum 60/120/240-second backoffs; explicit retries count toward that
-ceiling. Other stops and stops after the automatic retry budget is exhausted use the operator's
+explicit recovery (`orbit task recover-claim`) [ORB-43641]. The sweep counts the landing attempt
+number minus earlier attempts stopped on `task_held` (`LandingAttempt::counted_attempt`). It allows
+at most three ordinary automatic retries after the first counted attempt (counted attempts 2–4),
+waiting at least 60, 120 and 240 seconds after counted attempts 1, 2 and 3; explicit retries count
+toward that ceiling. A stop on `task_held` skips that ceiling and backoff, so once the task is
+readable and clear the next sweep can open a new attempt without delay, even at or beyond counted
+attempt 4; the persisted base-update reservation guard still applies. Other stops and stops after the
+automatic retry budget is exhausted use the operator's
 **Try landing again** or `orbit task retry-handoff` procedure (an expired bounding reservation
 keeps its original deadline and requires inspection and `orbit task recover-claim`). Pre-write transient forge-observation
 failures that exhaust all three landing passes on a pull request likewise record a resumable
@@ -1522,8 +1527,9 @@ claim for it, and a replica says the owner holds that state.
   for a stopped, held or uncertain landing and a withdrawn approval; its buttons open the Delivery
   tab's own dialog rather than sending anything. Two fields exist for that sentence:
   `distributed_completion` (whether the workspace asks a person to approve every landing) and
-  `landing.automatic_retries_spent` (whether a stop on a waiting gate still resumes by itself, so
-  it reads as waiting and not as stopped). The section is described in the
+  `landing.automatic_retries_spent` (whether a stop on an ordinary waiting gate still resumes by
+  itself, so it reads as waiting and not as stopped; a stop on `task_held` keeps reading as
+  waiting even after ordinary retries are used up, as long as retry is offered). The section is described in the
   [dashboard design](../user-interface/2_design.md#delivery-section).
 - `ClaimInvocation` and `HandoffObservation` are not constructible outside trusted runtime code,
   so the HTTP layer holds no lifecycle state. These are owner-local actions; the follower gate is
