@@ -11,11 +11,12 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_types::task::{
-    RegressionClassification, SeveritySource, Task, TaskHoldInput, TaskRelation, TaskRelationType,
-    TaskStatus, backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
+    RegressionClassification, SeveritySource, Task, TaskArtifact, TaskHoldInput, TaskRelation,
+    TaskRelationType, TaskStatus, backlog_footprint_warning, canonical_artifact_path,
+    normalize_task_tags,
 };
 use orbit_types::tool::ToolSessionContext;
-use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
+use orbit_types::workflow::automation::{BatchAttempt, COVERAGE_ARTIFACT, CoverageEvidence};
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
 use crate::app::port::TaskAutomation;
@@ -487,7 +488,7 @@ fn write_screened_update(
     }
     if writes_coverage
         && let Some(stored) = stored.as_ref()
-        && TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
+        && let Some(attempt) = TaskAutomation(rt).open_delivery_batch_attempt(id)?
     {
         let own_run = records_artifact_owner
             && TaskAutomation(rt).is_task_own_orbit_run(stored, screen.owner_run_id())?;
@@ -503,6 +504,7 @@ fn write_screened_update(
                      singleton run, no drain needed)"
             )));
         }
+        check_coverage_identity(&attempt, &params.upsert_artifacts)?;
     }
     let mut context_files_unverified = Vec::new();
     if let Some(candidates) = params.context_files.as_deref() {
@@ -572,7 +574,9 @@ fn write_screened_update(
     if started_from_other_status
         && task.status == TaskStatus::InProgress
         && !TaskAutomation(rt).is_task_own_orbit_run(&task, screen.owner_run_id())?
-        && TaskAutomation(rt).has_open_delivery_batch_attempt(id)?
+        && TaskAutomation(rt)
+            .open_delivery_batch_attempt(id)?
+            .is_some()
     {
         warnings.push(format!(
             "task '{id}' owes a delivery batch attempt: `{COVERAGE_ARTIFACT}` is accepted \
@@ -598,6 +602,36 @@ fn write_screened_update(
         context_files_unverified,
         resident_mandate_attachment,
     })
+}
+
+/// Compare every `automation-coverage.json` payload's frozen identity against
+/// the task's open delivery batch attempt before anything is written.
+///
+/// Bytes that do not decode as `CoverageEvidence` fall through to the store's
+/// path-aware decoder so malformed JSON keeps its exact field and type error.
+fn check_coverage_identity(
+    attempt: &BatchAttempt,
+    artifacts: &[TaskArtifact],
+) -> Result<(), OrbitError> {
+    for artifact in artifacts {
+        if canonical_artifact_path(&artifact.path).ok().as_deref() != Some(COVERAGE_ARTIFACT) {
+            continue;
+        }
+        let Ok(evidence) = serde_json::from_slice::<CoverageEvidence>(&artifact.content) else {
+            continue;
+        };
+        if let Err(mismatch) =
+            orbit_automation::delivery::evidence::check_frozen_identity(attempt, &evidence)
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "{COVERAGE_ARTIFACT} does not match the open delivery batch attempt ({}): \
+                 {mismatch}; restore the frozen field from the assigned task's evidence template, \
+                 then re-put the corrected file",
+                mismatch.reason,
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Refuse a `backlog` create that a managed run sends to its own registry,
