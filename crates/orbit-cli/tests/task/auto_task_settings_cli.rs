@@ -2167,11 +2167,17 @@ fn due_delivery_inspection_reports_stale_run_failure_contract_under_both_dedupe_
         let branch = "fixture-delivery";
 
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
-                .current_dir(&fixture.repo)
-                .args(args)
-                .output()
-                .expect("git");
+            let mut command = std::process::Command::new("git");
+            command.current_dir(&fixture.repo);
+            if args.first() == Some(&"commit") {
+                command.args([
+                    "-c",
+                    "user.name=Orbit Test",
+                    "-c",
+                    "user.email=orbit-test@example.invalid",
+                ]);
+            }
+            let output = command.args(args).output().expect("git");
             assert!(
                 output.status.success(),
                 "git {args:?}: {}",
