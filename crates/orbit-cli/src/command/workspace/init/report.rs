@@ -360,7 +360,13 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
             lines.push("  mcp:       skipped (pass --mcp to set up integrations)".to_string());
         }
         McpOutcome::NoneDetected => {
-            lines.push("  mcp:       no providers auto-detected".to_string());
+            lines.push(
+                "  mcp:       no providers auto-detected (no client config files found; \
+                 detection checks client configs, not PATH). Run the client once to create \
+                 its config, or run `orbit mcp init --client <client> --operator` \
+                 (e.g. `orbit mcp init --client claude --operator`)"
+                    .to_string(),
+            );
         }
         McpOutcome::Configured(providers) => lines.push(format!(
             "  mcp:       {} (operator-authorized: orbit.workflow ship, orbit.run observe/resume, orbit.command.exec)",
