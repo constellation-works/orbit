@@ -547,6 +547,9 @@ fn routed_handoff_retry_reaches_selected_owner_with_parity_and_refusals() {
     // and local-qualified `--workspace` with matching `--owner-workspace` all
     // run locally without dialing any remote host.
     check_local_parity();
+
+    // Alias matching and retired-name forwarding warnings across every routed form.
+    check_alias_and_forward_warnings();
 }
 
 fn assert_selection_and_authority_refusals(
@@ -584,6 +587,18 @@ fn assert_selection_and_authority_refusals(
         ),
         (
             Some("local-ws"),
+            format!("--owner-workspace {selector}"),
+            "capability_denied",
+            false,
+        ),
+        (
+            Some("ws_missing000001"),
+            format!("--owner-workspace {selector}"),
+            "capability_denied",
+            false,
+        ),
+        (
+            Some(local_qualified.as_str()),
             format!("--owner-workspace {selector}"),
             "capability_denied",
             true,
@@ -766,6 +781,120 @@ fn check_local_parity() {
     let second_run_id = assert_retry_reply(&second_reply, &second_id, true, None);
     wait_for_landing_worker(second_local, &second_run_id);
     second_routed.assert_nothing_dialed("local qualified owner must stay local");
+}
+
+fn check_alias_and_forward_warnings() {
+    let routed = Routed::new();
+    let selector = routed.bravo_selector();
+    let (_, bravo_ws_id) = selector
+        .split_once('/')
+        .expect("host-qualified bravo selector");
+    let local = &routed.local_runtime;
+    let owner = &routed.remote_runtime;
+    let local_id = &routed.local_task;
+    let owner_id = &routed.remote_task;
+    let owner_seeded = seed_stopped_handoff(owner, owner_id);
+    let _local_seeded = seed_stopped_handoff(local, local_id);
+    let local_before = RetryState::read(local, local_id);
+
+    let rename = ["workspace", "rename", "bravo-ws", "bravo-renamed", "--json"];
+    let renamed = routed
+        .fleet
+        .orbit_in(&routed.bravo.home, &routed.bravo.repo(), &rename)
+        .envs(OPERATOR.iter().copied())
+        .output()
+        .expect("rename on bravo");
+    super::expect_ok(renamed, &rename);
+
+    let expected_host = Some(("bravo", routed.bravo.machine_id.as_str()));
+    let expected_warning =
+        "warning: host 'bravo': workspace 'bravo-ws' was renamed to 'bravo-renamed'";
+
+    // Qualified remote `--owner-workspace` accepts the owner's live workspace name
+    // as `--workspace` without a forwarding warning.
+    let by_name = routed.ok_with(
+        &native_args(
+            Some("bravo-renamed"),
+            &format!("--owner-workspace {selector}"),
+            &owner_seeded.candidate,
+            &owner_seeded.base,
+            1,
+            "alias-k1",
+        ),
+        OPERATOR,
+    );
+    let by_name_json = super::parse(&by_name.stdout, &"qualified owner with live name");
+    let run_id = assert_retry_reply(&by_name_json, owner_id, true, expected_host);
+    let by_name_stderr = super::err(&by_name);
+    assert!(
+        !by_name_stderr.contains("was renamed to"),
+        "live workspace name must not warn: {by_name_stderr}"
+    );
+    wait_for_landing_worker(owner, &run_id);
+
+    // Qualified remote `--owner-workspace` accepts the bare `ws_*` ID as `--workspace`.
+    let by_id = routed.ok_with(
+        &native_args(
+            Some(bravo_ws_id),
+            &format!("--owner-workspace {selector}"),
+            &owner_seeded.candidate,
+            &owner_seeded.base,
+            1,
+            "alias-k1",
+        ),
+        OPERATOR,
+    );
+    let by_id_json = super::parse(&by_id.stdout, &"qualified owner with bare ws_* id");
+    assert_eq!(
+        assert_retry_reply(&by_id_json, owner_id, false, expected_host),
+        run_id
+    );
+    let by_id_stderr = super::err(&by_id);
+    assert!(
+        !by_id_stderr.contains("was renamed to"),
+        "bare ws_* id must not warn: {by_id_stderr}"
+    );
+
+    // Every routed form raises the usual forwarding warning for a retired name.
+    for (label, global_ws, selection) in [
+        (
+            "host flag with retired --workspace",
+            "bravo-ws",
+            "--host bravo --owner-workspace bravo-renamed".to_string(),
+        ),
+        (
+            "qualified owner with retired --workspace",
+            "bravo-ws",
+            format!("--owner-workspace {selector}"),
+        ),
+        (
+            "qualified --workspace with retired owner",
+            selector.as_str(),
+            "--owner-workspace bravo-ws".to_string(),
+        ),
+    ] {
+        let forwarded = routed.ok_with(
+            &native_args(
+                Some(global_ws),
+                &selection,
+                &owner_seeded.candidate,
+                &owner_seeded.base,
+                1,
+                "alias-k1",
+            ),
+            OPERATOR,
+        );
+        let reply = super::parse(&forwarded.stdout, &label);
+        assert_eq!(
+            assert_retry_reply(&reply, owner_id, false, expected_host),
+            run_id,
+            "{label}"
+        );
+        super::has(&super::err(&forwarded), expected_warning, label);
+    }
+
+    assert_eq!(latest_attempt(owner).attempt, 2);
+    assert_eq!(RetryState::read(local, local_id), local_before);
 }
 
 fn check_dashboard(routed: &Routed, seeded: &SeededHandoff, before: &RetryState) {

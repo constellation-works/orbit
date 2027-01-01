@@ -638,7 +638,7 @@ fn confirm_remote_owner_alias(
     machine_id: &str,
     candidate: &str,
     expected_selector: &str,
-    forward_warning: Option<&mut ForwardWarning>,
+    forward_warning: &mut ForwardWarning,
 ) -> Result<(), OrbitError> {
     match hosts::resolve_host_workspace(env, global_root, machine_id, candidate) {
         Ok(HostWorkspaceRoute::Remote {
@@ -646,8 +646,8 @@ fn confirm_remote_owner_alias(
             forward_warning: warning,
             ..
         }) if selector == expected_selector => {
-            if let (Some(slot), Some(warning)) = (forward_warning, warning) {
-                slot.raise(&warning);
+            if let Some(warning) = warning {
+                forward_warning.raise(&warning);
             }
             Ok(())
         }
@@ -710,7 +710,7 @@ fn retry_handoff_preflight(
                         &holder.machine_id,
                         &selected,
                         &selector,
-                        None,
+                        forward_warning,
                     )?;
                 }
                 deliver(cli, global_root, &holder, Some(selector), env)
@@ -722,8 +722,19 @@ fn retry_handoff_preflight(
         if let Some(holder) = hosts::selector_remote_host(global_root, &owner)? {
             if let Some(selected) = selected
                 && selected != owner
+                && selected != owner_qualified.workspace_id()
             {
-                return Err(retry_owner_mismatch());
+                if selected.parse::<MachineQualifiedSelector>().is_ok() {
+                    return Err(retry_owner_mismatch());
+                }
+                confirm_remote_owner_alias(
+                    env,
+                    global_root,
+                    &holder.machine_id,
+                    &selected,
+                    &owner,
+                    forward_warning,
+                )?;
             }
             return deliver(cli, global_root, &holder, Some(owner), env);
         }
@@ -757,7 +768,7 @@ fn retry_handoff_preflight(
                 &holder.machine_id,
                 &owner,
                 &selected,
-                Some(forward_warning),
+                forward_warning,
             )?;
         }
         return deliver(cli, global_root, &holder, Some(selected), env);
