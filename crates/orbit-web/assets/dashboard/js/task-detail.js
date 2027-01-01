@@ -241,12 +241,28 @@ export function buildTaskDetail(task, context, drain = null) {
       return;
     }
     const claims = console?.claims || [];
-    holdRow.node.hidden = Boolean(console?.owner?.has_card) || deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
+    const ownerCard = console?.owner;
+    const ownerState = ownerCard?.owner;
+    const ownerShowsHold = Boolean(
+      ownerCard?.has_card
+      && ownerCard.held_pull_request
+      && !ownerState?.reason
+      && (!task.completion_hold?.run_id || ownerState?.version?.hold?.run_id === task.completion_hold.run_id),
+    );
+    holdRow.node.hidden = ownerShowsHold || deliveryShowsHold(claims, task.completion_hold, { completion: console?.completion ?? null });
     const claim = currentClaim(claims);
     const openClaim = Boolean(claim && (claim.unsettled === true || (claim.phase === "handed_off" && claim.unsettled !== false)));
-    holdRow.note.textContent = openClaim
-      ? `Hold recorded on run ${runId}. See Delivery for the current attempt.`
-      : `Run ${runId} was authorized to complete this task; approve it to finish.`;
+    holdRow.note.textContent = ownerState?.withdrawn
+      ? `Hold recorded on run ${runId}. Approval was withdrawn; see Delivery.`
+      : ownerState?.refused
+        ? `Hold recorded on run ${runId}. GitHub refused the merge; see Delivery.`
+        : ownerState?.uncertain
+          ? `Hold recorded on run ${runId}. Merge confirmation is pending; see Delivery.`
+          : ownerState?.approved
+            ? `Hold recorded on run ${runId}. Approved; see Delivery.`
+            : openClaim
+              ? `Hold recorded on run ${runId}. See Delivery for the current attempt.`
+              : `Run ${runId} was authorized to complete this task; approve it to finish.`;
   };
   const paintDelivery = (console) => {
     claimReadState = "ready";
