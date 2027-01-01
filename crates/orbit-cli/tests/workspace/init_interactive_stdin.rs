@@ -241,6 +241,89 @@ fn closed_stdin_names_both_identity_flags_and_the_prefix_format() {
             && output.contains("2-5 uppercase ASCII letters"),
         "closed stdin must name both identity flags and the prefix format, got stdout={stdout:?} stderr={stderr:?}"
     );
+    assert!(
+        !fixture.home.join(".orbit").exists(),
+        "closed stdin must leave the target root untouched (no .generation* or config.toml)"
+    );
+}
+
+fn assert_dir_empty(root: &Path, context: &str) {
+    let entries = fs::read_dir(root)
+        .expect("read empty target root")
+        .map(|entry| entry.expect("dir entry").file_name())
+        .collect::<Vec<_>>();
+    assert!(
+        entries.is_empty(),
+        "{context}: expected empty root {}, found {entries:?}",
+        root.display()
+    );
+}
+
+/// Regression check for pre-write `orbit init` failures in an already-existing
+/// empty `--root`: closed stdin (both identity and crew prompts) and
+/// `--non-interactive` missing identity flags must leave zero entries — no
+/// `.generation*` files or directories and no `config.toml`.
+fn pre_write_failures_leave_empty_root_clean() {
+    let fixture = IsolatedHome::new();
+    let empty_root = fixture._temp.path().join("empty-root");
+    fs::create_dir_all(&empty_root).expect("create empty root");
+    let root_arg = empty_root.to_str().expect("utf-8 root");
+
+    let stub_path = fixture._temp.path().join("stub-bin");
+    fs::create_dir_all(&stub_path).expect("create stub PATH");
+    let stub_claude = stub_path.join("claude");
+    fs::write(&stub_claude, "#!/bin/sh\nexit 0\n").expect("write stub claude");
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&stub_claude).expect("stat stub").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&stub_claude, perms).expect("chmod stub");
+    }
+
+    for (label, path, extra_args) in [
+        (
+            "closed stdin at identity prompt",
+            &fixture.empty_path,
+            &[][..],
+        ),
+        ("closed stdin at crew prompt", &stub_path, &[][..]),
+        (
+            "--non-interactive missing both flags",
+            &fixture.empty_path,
+            &["--non-interactive"][..],
+        ),
+        (
+            "--non-interactive missing --task-prefix",
+            &fixture.empty_path,
+            &["--non-interactive", "--machine-name", "box"][..],
+        ),
+        (
+            "--non-interactive missing --machine-name",
+            &fixture.empty_path,
+            &["--non-interactive", "--task-prefix", "ZZ"][..],
+        ),
+    ] {
+        let mut child = orbit_init(&fixture.home, &fixture.work, path)
+            .args(["--root", root_arg])
+            .args(extra_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|err| panic!("{label}: spawn failed: {err}"));
+        let status = wait_with_deadline(&mut child, INIT_DEADLINE)
+            .unwrap_or_else(|| panic!("{label}: orbit init did not finish"));
+        let (stdout, stderr) = read_stdio(&mut child);
+        assert!(
+            !status.success(),
+            "{label}: expected failure\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert_dir_empty(&empty_root, label);
+    }
+    assert!(
+        !fixture.home.join(".orbit").exists(),
+        "pre-write failures under --root must also leave HOME/.orbit untouched"
+    );
 }
 
 fn piped_machine_name_and_task_prefix_still_complete_interactive_init() {
@@ -346,6 +429,10 @@ fn init_stdin_contracts_1() {
         (
             "closed_stdin_names_both_identity_flags_and_the_prefix_format",
             closed_stdin_names_both_identity_flags_and_the_prefix_format as fn(),
+        ),
+        (
+            "pre_write_failures_leave_empty_root_clean",
+            pre_write_failures_leave_empty_root_clean as fn(),
         ),
         (
             "piped_machine_name_and_task_prefix_still_complete_interactive_init",
