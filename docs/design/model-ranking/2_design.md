@@ -297,7 +297,9 @@ The fault comes with one line of evidence that cites a run, check or file.
 
 As built [ORB-23301]: the fault and evidence sit beside the decision on the run checkpoint
 and the task's typed history decision, and decisions recorded before R1 read `unknown`.
-An agent answer without both is malformed and escalates as `unknown`. Orbit records the
+An agent answer without both is malformed and normally gets one response-only correction;
+a non-resume carrying repair evidence is refused immediately. If correction fails or remains
+invalid, it escalates as `unknown`. Orbit records the
 provider Orbit observed for the judging agent as `fault_judged_by`, never from the agent's
 answer; it is `null` when no provider was observed. The packet strips model, provider and crew keys from its
 evidence and masks the run's crew and model names. The audit is the `recovery-fault-audit`

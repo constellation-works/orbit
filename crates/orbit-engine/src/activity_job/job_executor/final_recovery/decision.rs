@@ -108,6 +108,14 @@ pub(super) fn dispatch_final_recovery(
         .and_then(Value::as_str)
         .map(str::to_string);
     let (payload, repair_evidence) = split_repair_evidence(&dispatch.output);
+    if repair_evidence.is_some()
+        && payload
+            .get("decision")
+            .and_then(Value::as_str)
+            .is_some_and(|decision| decision != "resume")
+    {
+        return Err("evidence handoff requires a repair resume decision".into());
+    }
     let first_error = match FinalRecoveryDecision::parse_attributed(&payload) {
         Ok((decision, _fault)) => {
             // Only a well-formed, fault-attributed resume may carry evidence. The
@@ -148,6 +156,11 @@ pub(super) fn dispatch_final_recovery(
             ctx.run_id
         ));
     }
+    let repair_evidence = if payload.get("decision").and_then(Value::as_str) == Some("resume") {
+        repair_evidence
+    } else {
+        None
+    };
     request_contract_correction(
         ctx,
         step,
@@ -266,7 +279,17 @@ fn request_contract_correction(
             if corrected_evidence.is_some()
                 && !matches!(decision, FinalRecoveryDecision::Resume { .. })
             {
-                return Err("evidence handoff requires a repair resume decision".into());
+                return Ok(RecoveryDispatch {
+                    payload: corrected_payload,
+                    model: recovery_model,
+                    judge: corrected_judge,
+                    repair_evidence: None,
+                    malformed_after_correction: Some((
+                        first_error_text,
+                        "evidence handoff requires a repair resume decision".to_string(),
+                        true,
+                    )),
+                });
             }
             let repair_evidence = if matches!(decision, FinalRecoveryDecision::Resume { .. }) {
                 corrected_evidence.or(repair_evidence)

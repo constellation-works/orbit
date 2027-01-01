@@ -621,6 +621,23 @@ fn agent_contract_correction_handles_evidence_and_refusals() {
     assert!(observed.corrections.is_empty());
     assert!(host.persisted_evidence.lock().unwrap().is_empty());
 
+    // A malformed non-resume cannot lend its evidence to a corrected resume.
+    let (host, observed, count, _) = run_scripted(
+        json!({
+            "decision": "requeue", "reason": "retry later",
+            "repair_evidence": { "execution_summary": "must not persist" },
+        }),
+        Some(json!({
+            "decision": "resume", "step_id": "work", "rationale": "retry",
+            "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
+        })),
+        vec![Reply::Fail, Reply::Ok(json!({ "delivered": true }))],
+        false,
+    );
+    assert!(observed.result.is_err());
+    assert_eq!(count, 1);
+    assert!(host.persisted_evidence.lock().unwrap().is_empty());
+
     // 4. Correction returning non-resume with repair_evidence is refused and persists no evidence.
     let (host, observed, count, _) = run_scripted(
         json!({
@@ -646,6 +663,15 @@ fn agent_contract_correction_handles_evidence_and_refusals() {
     assert_eq!(count, 2);
     assert_eq!(observed.corrections.len(), 1);
     assert!(host.persisted_evidence.lock().unwrap().is_empty());
+    let FinalRecoveryDecision::Escalate { diagnosis, .. } = first_application(&host).decision
+    else {
+        panic!("expected escalation");
+    };
+    assert!(diagnosis.contains("missing field `step_id`"), "{diagnosis}");
+    assert!(
+        diagnosis.contains("evidence handoff requires a repair resume decision"),
+        "{diagnosis}"
+    );
 
     // 5. Correction returning a resume outside allowed_resume_step_ids
     // escalates without persisting evidence.

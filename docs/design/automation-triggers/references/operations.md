@@ -282,8 +282,12 @@ and stores nothing, returning the field/index and parse error (for example
 `checks[0].observation: invalid type: map, expected a string at line 137 column 4`).
 Correct that field using the assigned task's evidence template, preserve its
 version and frozen identity, then re-put the corrected file inside its run.
-Parsing is the only check at put time; identity, membership, completeness and
-authority are validated when the action settles.
+For a local task with an open delivery batch attempt, the put also requires the
+task's own Orbit run and compares the evidence's frozen identity with that
+attempt before storing it. A mismatch stores nothing; restore the frozen fields
+from the assigned template and re-put in the same run. Settlement still checks
+identity, membership, completeness, authority and the examinations. Claimed
+work carries its evidence through the owner handoff for settlement.
 
 For example, the following checks/findings fragment has the correct element
 shapes. Replace the examples with actual observations and finding references;
