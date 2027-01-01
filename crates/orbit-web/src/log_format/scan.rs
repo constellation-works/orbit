@@ -317,7 +317,7 @@ fn scan_line(raw: &str, filters: &Filters) -> Scanned {
         if filters.precedes_window(log_format::event_timestamp(&value)) {
             return Scanned::BeforeWindow;
         }
-        return if filters.matches(&value) {
+        return if !log_format::is_agent_output_event(&value) && filters.matches(&value) {
             Scanned::Match(value)
         } else {
             Scanned::Skip
@@ -332,7 +332,11 @@ fn scan_line(raw: &str, filters: &Filters) -> Scanned {
         head.level.as_deref(),
         ts,
     );
-    match wanted.then(|| parse_value(raw)).flatten() {
+    match wanted
+        .then(|| parse_value(raw))
+        .flatten()
+        .filter(|value| !log_format::is_agent_output_event(value))
+    {
         Some(value) => Scanned::Match(value),
         None => Scanned::Skip,
     }
@@ -474,7 +478,9 @@ fn read_tail_from<R: Read + Seek>(
         records_end
     };
 
-    let final_match = final_record.filter(|event| limit > 0 && filters.matches(event));
+    let final_match = final_record.filter(|event| {
+        limit > 0 && !log_format::is_agent_output_event(event) && filters.matches(event)
+    });
     let earlier_limit = limit - usize::from(final_match.is_some());
     let mut events = read_recent_matching_events_from(
         Prefix::new(reader, records_end),

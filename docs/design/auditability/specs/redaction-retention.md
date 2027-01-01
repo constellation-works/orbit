@@ -112,7 +112,7 @@ Invocation metrics:
 
 Global process tracing:
 
-- Uses `~/.orbit/state/logs/orbit.jsonl` for operational events and separately budgeted `orbit-agent.jsonl` beside it for agent stdout/stderr. Readers merge the active feeds; both use the same redaction and age limit.
+- Uses `~/.orbit/state/logs/orbit.jsonl` for operational events (redacted, including span attributes, and bounded to 2 KiB per line with `"truncated": true` when cut) and separately budgeted `orbit-agent.jsonl` beside it for `orbit run logs --follow`. Operational readers (`orbit log`, `/api/log`, `/api/log/stream`, the Log tab and status bar) read `orbit.jsonl` only; both feeds share the same redactor and 7-day archive age limit.
 - Is append-only within the active file; oversized files are renamed to dated archives and old archives are pruned from long-lived processes and when the active file exceeds its size budget.
 - Is an operational log stream, not the canonical workflow envelope.
 - Carries policy-denial path/resource strings, so default tracing redaction is part of its durability boundary.

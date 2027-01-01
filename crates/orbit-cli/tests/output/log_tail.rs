@@ -378,7 +378,7 @@ fn one_shot_tail_with_neither_split_feed_fails_naming_the_operational_path() {
 }
 
 #[test]
-fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
+fn one_shot_tail_fails_when_only_the_agent_feed_exists() {
     let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     fs::write(
@@ -387,17 +387,20 @@ fn one_shot_tail_reads_the_agent_feed_when_the_operational_feed_is_absent() {
     )
     .unwrap();
     let output = one_shot_tail(&fixture, &path);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+        !output.status.success(),
+        "orbit log must not read orbit-agent.jsonl when orbit.jsonl is absent; stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("agent-only"), "stdout: {stdout}");
+    assert!(
+        stderr.contains(&format!("orbit log file not found: {}", path.display())),
+        "stderr: {stderr}"
+    );
 }
 
 #[test]
-fn tail_merges_agent_history_and_follows_both_feeds() {
+fn tail_reads_and_follows_operational_feed_only_when_both_feeds_are_filled() {
     let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
     let agent = fixture.work.join("orbit-agent.jsonl");
@@ -411,71 +414,135 @@ fn tail_merges_agent_history_and_follows_both_feeds() {
         format!("{}\n", event("agent-history", "WARN", "orbit.test")),
     )
     .unwrap();
-    let follower = Follower::start(&fixture, &path, true);
-    follower.expect_record("agent-history", true);
-    // Live follow polls one feed, then the other, with no merged ordering
-    // across feeds. Appending to both before observing either lets the
-    // follower's poll land between the appends and emit them in either
-    // order. Observe each record before appending the next, so the
-    // sequence the follower can emit is the sequence asserted here.
-    append(
-        &path,
-        format!("{}\n", event("operational-live", "WARN", "orbit.test")).as_bytes(),
+
+    // One-shot tail reads operational only.
+    let one_shot = one_shot_tail(&fixture, &path);
+    assert!(
+        one_shot.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&one_shot.stderr)
     );
-    follower.expect_record("operational-live", true);
+    let stdout = String::from_utf8_lossy(&one_shot.stdout);
+    assert!(stdout.contains("operational"), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("agent-history"),
+        "agent lines must not appear in orbit log: {stdout}"
+    );
+
+    // Follow tail reads and follows operational only.
+    let follower = Follower::start(&fixture, &path, true);
+    follower.expect_record("operational", true);
     append(
         &agent,
         format!("{}\n", event("agent-live", "WARN", "orbit.test")).as_bytes(),
     );
-    follower.expect_record("agent-live", true);
     fs::rename(&agent, fixture.work.join("orbit-agent.jsonl.old")).unwrap();
     fs::write(
         &agent,
         format!("{}\n", event("agent-rotated", "WARN", "orbit.test")),
     )
     .unwrap();
-    follower.expect_record("agent-rotated", true);
+    follower.expect_no_record();
     append(
         &path,
-        format!("{}\n", event("operational-sentinel", "WARN", "orbit.test")).as_bytes(),
+        format!("{}\n", event("operational-live", "WARN", "orbit.test")).as_bytes(),
     );
-    follower.expect_record("operational-sentinel", true);
+    follower.expect_record("operational-live", true);
+    follower.expect_no_record();
 }
 
 #[test]
-fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
+fn tail_and_follow_skip_pre_split_supervisor_agent_output_rows_in_operational_log() {
     let fixture = WorkCheckout::new();
     let path = fixture.work.join("orbit.jsonl");
-    // The target and fields the supervisor emits per agent output line
-    // (`orbit-engine`'s `cli_runner/supervisor/output.rs`).
-    let record = json!({
+    let pre_split_stdout = json!({
         "timestamp": "2026-10-07T07:00:00Z",
         "level": "INFO",
         "target": "orbit_engine::activity_job::cli_runner::supervisor",
         "fields": {
-            "agent_output": true,
             "provider": "claude",
             "stream": "stdout",
             "job_run_id": "jrun-1",
-            "line": "hello from the agent",
+            "line": "pre-split-agent-stdout-secret",
         },
     });
-    fs::write(&path, format!("{record}\n")).unwrap();
+    let pre_split_flagged = json!({
+        "timestamp": "2026-10-07T07:00:01Z",
+        "level": "WARN",
+        "target": "orbit_engine::activity_job::cli_runner::supervisor",
+        "fields": {
+            "agent_output": true,
+            "provider": "codex",
+            "stream": "stderr",
+            "job_run_id": "jrun-1",
+            "line": "pre-split-agent-stderr-secret",
+        },
+    });
+    let operational_initial = event("operational-snapshot", "WARN", "orbit.test");
+    fs::write(
+        &path,
+        format!("{pre_split_stdout}\n{pre_split_flagged}\n{operational_initial}\n"),
+    )
+    .unwrap();
+
+    // One-shot human and JSON tails skip pre-split agent relay rows.
+    for json_mode in [false, true] {
+        let mut command = tail_command(&fixture, &path);
+        if json_mode {
+            command.arg("--json");
+        }
+        let output = command.output().expect("log output");
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("operational-snapshot"),
+            "operational row must appear (json={json_mode}): {stdout}"
+        );
+        assert!(
+            !stdout.contains("pre-split-agent-stdout-secret")
+                && !stdout.contains("pre-split-agent-stderr-secret"),
+            "pre-split agent relay rows must not appear (json={json_mode}): {stdout}"
+        );
+    }
+
+    // Follow `--json` with no target filter also skips appended pre-split agent relays.
     let mut command = tail_command(&fixture, &path);
-    let output = command.output().expect("log output");
-    assert!(
-        output.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
+    let stderr = tempfile::tempfile().unwrap();
+    command
+        .args(["-f", "-n", "10", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(stderr.try_clone().unwrap());
+    let mut child = command.spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, lines) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let follower = Follower {
+        child,
+        lines,
+        reader: Some(reader),
+        stderr,
+    };
+    follower.expect_record("operational-snapshot", true);
+    append(
+        &path,
+        format!(
+            "{pre_split_stdout}\n{pre_split_flagged}\n{}\n",
+            event("operational-follow", "WARN", "orbit.test")
+        )
+        .as_bytes(),
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let words: Vec<&str> = stdout.split_whitespace().collect();
-    // The time column is `HH:MM` today and two words on an earlier day.
-    assert_eq!(
-        &words[words.len() - 7..],
-        ["claude", "INF", "[stdout]", "hello", "from", "the", "agent"],
-        "agent output must render as `provider  INF  [stream] line`: {stdout}"
-    );
+    follower.expect_record("operational-follow", true);
+    follower.expect_no_record();
 }
 
 #[test]

@@ -3121,3 +3121,158 @@ fn forwarded_uppercase_event_stream_closes_on_shutdown() {
         },
     );
 }
+
+#[test]
+fn forwarded_log_snapshot_and_stream_filter_legacy_agent_stdout_from_older_hosts() {
+    isolated(
+        "host_forward::forwarded_log_snapshot_and_stream_filter_legacy_agent_stdout_from_older_hosts",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(false);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let remote = listener.local_addr().unwrap().port();
+            let snapshot_body = json!({
+                "events": [
+                    {
+                        "ts": "2026-10-07T01:00:00Z",
+                        "source": "codex",
+                        "target": "orbit_engine::activity_job::cli_runner::supervisor",
+                        "code": "INF",
+                        "level": "info",
+                        "message_html": "legacy-remote-stdout-relay",
+                        "agent_stdout": true
+                    },
+                    {
+                        "ts": "2026-10-07T01:00:01Z",
+                        "source": "codex",
+                        "target": "orbit_engine::activity_job::cli_runner::supervisor",
+                        "code": "WRN",
+                        "level": "warn",
+                        "message_html": "legacy-remote-stderr-excerpt",
+                        "agent_stdout": false
+                    },
+                    {
+                        "ts": "2026-10-07T01:00:02Z",
+                        "source": "job",
+                        "target": "orbit.job.step_started",
+                        "code": "INF",
+                        "level": "info",
+                        "message_html": "step <code>remote-op-snapshot</code> started"
+                    }
+                ],
+                "offset": 123,
+                "cursor": "123@oldgen"
+            })
+            .to_string();
+            let sse_body = format!(
+                "id: 124@oldgen\ndata: {}\n\nid: 125@oldgen\ndata: {}\n\nid: 126@oldgen\ndata: {}\n\n",
+                json!({
+                    "ts": "2026-10-07T01:00:03Z",
+                    "source": "codex",
+                    "target": "orbit.legacy",
+                    "code": "INF",
+                    "level": "info",
+                    "message_html": "legacy-sse-agent-stdout",
+                    "agent_stdout": true
+                }),
+                json!({
+                    "ts": "2026-10-07T01:00:04Z",
+                    "source": "codex",
+                    "target": "orbit_engine::activity_job::cli_runner::supervisor",
+                    "code": "WRN",
+                    "level": "warn",
+                    "message_html": "legacy-sse-supervisor-stderr",
+                    "agent_stdout": false
+                }),
+                json!({
+                    "ts": "2026-10-07T01:00:05Z",
+                    "source": "job",
+                    "target": "orbit.job.step_started",
+                    "code": "INF",
+                    "level": "info",
+                    "message_html": "step <code>remote-op-stream</code> started"
+                }),
+            );
+            thread::spawn(move || {
+                for incoming in listener.incoming() {
+                    let Ok(mut stream) = incoming else { break };
+                    let identity = identity.clone();
+                    let snapshot_body = snapshot_body.clone();
+                    let sse_body = sse_body.clone();
+                    thread::spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut first = String::new();
+                        if reader.read_line(&mut first).unwrap_or(0) == 0 {
+                            return;
+                        }
+                        loop {
+                            let mut line = String::new();
+                            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                                break;
+                            }
+                        }
+                        if first.starts_with("GET /api/log/stream") {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{sse_body}"
+                            );
+                        } else if first.starts_with("GET /api/log") {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{snapshot_body}",
+                                snapshot_body.len()
+                            );
+                        } else {
+                            let body = if first.starts_with("GET /api/hosts") {
+                                identity.as_str()
+                            } else {
+                                ""
+                            };
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                        }
+                    });
+                }
+            });
+
+            let (_a, _stub, mut server) = attached_dashboard(&b, remote, false);
+            let snapshot = json_ok(server.get("/api/on/hostb/log?limit=20"));
+            assert_eq!(snapshot["offset"], 123);
+            assert_eq!(snapshot["cursor"], "123@oldgen");
+            let events = snapshot["events"].as_array().unwrap();
+            assert_eq!(
+                events.len(),
+                1,
+                "only operational event survives: {snapshot}"
+            );
+            assert!(
+                events[0]["message_html"]
+                    .as_str()
+                    .unwrap()
+                    .contains("remote-op-snapshot")
+            );
+            let snapshot_text = snapshot.to_string();
+            assert!(!snapshot_text.contains("legacy-remote-stdout-relay"));
+            assert!(!snapshot_text.contains("legacy-remote-stderr-excerpt"));
+
+            let sse_resp = server.get("/api/on/hostb/log/stream?cursor=123@oldgen");
+            assert_eq!(sse_resp.status(), 200);
+            let sse_text = sse_resp.text().unwrap();
+            assert!(
+                sse_text.contains("id: 126@oldgen") && sse_text.contains("remote-op-stream"),
+                "operational SSE event must survive: {sse_text}"
+            );
+            assert!(
+                !sse_text.contains("legacy-sse-agent-stdout")
+                    && !sse_text.contains("legacy-sse-supervisor-stderr"),
+                "legacy agent SSE frames must be filtered out: {sse_text}"
+            );
+            assert!(server.terminate().success());
+        },
+    );
+}

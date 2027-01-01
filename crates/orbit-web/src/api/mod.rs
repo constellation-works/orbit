@@ -20,6 +20,7 @@ mod distributed;
 mod doctor;
 mod events;
 mod forward;
+mod forward_log;
 mod frictions;
 mod helpers;
 mod host;

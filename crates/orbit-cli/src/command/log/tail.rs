@@ -234,14 +234,15 @@ fn run_tail<W: Write + ?Sized>(
     writer: &mut W,
     ready: &mut dyn FnMut(),
 ) -> io::Result<()> {
-    if let Some(agent_path) = orbit_common::observability::logging::agent_jsonl_log_path(path) {
-        return run_split_tail(path, &agent_path, args, filters, use_color, writer, ready);
-    }
-    if !path.exists() {
-        return Err(log_file_not_found(path));
-    }
-
-    let initial = print_initial_window(path, args, filters, use_color, writer)?;
+    // A missing log is an error in every mode, as before the operational-only
+    // reader; following it would wait forever on a file that never appears.
+    let initial = match print_initial_window(path, args, filters, use_color, writer) {
+        Ok(initial) => initial,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(log_file_not_found(path));
+        }
+        Err(error) => return Err(error),
+    };
     if !args.follow {
         return Ok(());
     }
@@ -250,7 +251,7 @@ fn run_tail<W: Write + ?Sized>(
     ready();
     follow_file(
         path,
-        initial,
+        Some(initial),
         filters,
         args.json_lines,
         use_color,
@@ -293,7 +294,7 @@ pub(super) fn run_tail_with_test_control<W: Write + ?Sized>(
 
     follow_file(
         path,
-        initial,
+        Some(initial),
         filters,
         args.json_lines,
         use_color,
@@ -357,6 +358,7 @@ fn read_initial_window(
         if args.lines > 0
             && !pending.discarding
             && let Ok(value) = serde_json::from_str::<Value>(&line)
+            && !log_format::is_agent_output_event(&value)
             && filters.matches(&value)
         {
             matching_lines.push(line.into_owned());
@@ -377,80 +379,7 @@ fn read_initial_window(
 
 fn follow_file<W: Write + ?Sized>(
     path: &Path,
-    initial: InitialWindow,
-    filters: &Filters,
-    json: bool,
-    use_color: bool,
-    writer: &mut W,
-    control: FollowControl,
-) -> io::Result<()> {
-    follow_files(
-        vec![(path.to_path_buf(), Some(initial))],
-        filters,
-        json,
-        use_color,
-        writer,
-        control,
-    )
-}
-
-fn run_split_tail<W: Write + ?Sized>(
-    path: &Path,
-    agent_path: &Path,
-    args: &TailArgs,
-    filters: &Filters,
-    use_color: bool,
-    writer: &mut W,
-    ready: &mut dyn FnMut(),
-) -> io::Result<()> {
-    let mut feeds = Vec::new();
-    let mut history = Vec::new();
-    let mut opened = false;
-    for path in [path, agent_path] {
-        match read_initial_window(path, args, filters, || Ok(())) {
-            Ok((initial, lines)) => {
-                opened = true;
-                history.extend(lines.into_iter().filter_map(|line| {
-                    let event: Value = serde_json::from_str(&line).ok()?;
-                    Some((event["timestamp"].as_str().unwrap_or("").to_owned(), line))
-                }));
-                feeds.push((path.to_path_buf(), Some(initial)));
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                feeds.push((path.to_path_buf(), None));
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    // A one-shot read with neither feed on disk is a missing log, not an empty
-    // one. Follow mode keeps waiting: either feed can appear on a fresh install.
-    if !opened && !args.follow {
-        return Err(log_file_not_found(path));
-    }
-    history.sort_by(|left, right| left.0.cmp(&right.0));
-    for (_, line) in history
-        .iter()
-        .skip(history.len().saturating_sub(args.lines))
-    {
-        emit_line(line, args.json_lines, use_color, writer)?;
-    }
-    if args.follow {
-        writer.flush()?;
-        ready();
-        follow_files(
-            feeds,
-            filters,
-            args.json_lines,
-            use_color,
-            writer,
-            FollowControl::Forever,
-        )?;
-    }
-    Ok(())
-}
-
-fn follow_files<W: Write + ?Sized>(
-    mut feeds: Vec<(PathBuf, Option<InitialWindow>)>,
+    mut initial: Option<InitialWindow>,
     filters: &Filters,
     json: bool,
     use_color: bool,
@@ -462,69 +391,73 @@ fn follow_files<W: Write + ?Sized>(
             return Ok(());
         }
         let mut progressed = false;
-        for (path, initial) in &mut feeds {
-            if initial.is_none() {
-                match File::open(&*path) {
-                    Ok(file) => {
-                        *initial = Some(InitialWindow {
-                            reader: BufReader::new(file),
-                            pending: RecordBuffer::default(),
-                        })
-                    }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                    Err(error) => return Err(error),
+        if initial.is_none() {
+            match File::open(path) {
+                Ok(file) => {
+                    initial = Some(InitialWindow {
+                        reader: BufReader::new(file),
+                        pending: RecordBuffer::default(),
+                    })
                 }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
-            let Some(initial) = initial else { continue };
-            let reader = &mut initial.reader;
-            let pending = &mut initial.pending;
-            let mut offset = reader.stream_position()?;
-            // Bound bytes as well as records per batch: each read consumes at
-            // most one fixed-size BufReader chunk, including discarded input.
-            for _ in 0..256 {
-                if reader.get_ref().metadata()?.len() < offset {
-                    reader.seek(SeekFrom::Start(0))?;
-                    offset = 0;
-                    pending.clear();
-                }
-                let (n, complete) = pending.read_chunk(reader)?;
-                if n == 0 {
-                    let replacement = match File::open(&*path) {
-                        Ok(file) => Some(file),
-                        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                        Err(error) => return Err(error),
-                    };
-                    if let Some(file) = replacement {
-                        let current = reader.get_ref().metadata()?;
-                        if current.len() > offset {
-                            continue;
-                        }
-                        if !same_file(&current, &file.metadata()?)? {
-                            *reader = BufReader::new(file);
-                            offset = 0;
-                            pending.clear();
-                            progressed = true;
-                            continue;
-                        }
-                    }
-                    break;
-                }
-                progressed = true;
-                offset += n as u64;
-                if !complete {
-                    continue;
-                }
-                if pending.discarding {
-                    pending.clear();
-                    continue;
-                }
-                let full_line = String::from_utf8_lossy(&pending.bytes).into_owned();
+        }
+        let Some(state) = initial.as_mut() else {
+            continue;
+        };
+        let reader = &mut state.reader;
+        let pending = &mut state.pending;
+        let mut offset = reader.stream_position()?;
+        // Bound bytes as well as records per batch: each read consumes at
+        // most one fixed-size BufReader chunk, including discarded input.
+        for _ in 0..256 {
+            if reader.get_ref().metadata()?.len() < offset {
+                reader.seek(SeekFrom::Start(0))?;
+                offset = 0;
                 pending.clear();
-                if let Ok(value) = serde_json::from_str::<Value>(&full_line)
-                    && filters.matches(&value)
-                {
-                    emit_line(&full_line, json, use_color, writer)?;
+            }
+            let (n, complete) = pending.read_chunk(reader)?;
+            if n == 0 {
+                let replacement = match File::open(path) {
+                    Ok(file) => Some(file),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(error),
+                };
+                if let Some(file) = replacement {
+                    let current = reader.get_ref().metadata()?;
+                    if current.len() > offset {
+                        continue;
+                    }
+                    if !same_file(&current, &file.metadata()?)? {
+                        *reader = BufReader::new(file);
+                        offset = 0;
+                        pending.clear();
+                        progressed = true;
+                        continue;
+                    }
                 }
+                break;
+            }
+            progressed = true;
+            offset += n as u64;
+            if !complete {
+                continue;
+            }
+            if pending.discarding {
+                pending.clear();
+                continue;
+            }
+            let full_line = String::from_utf8_lossy(&pending.bytes).into_owned();
+            pending.clear();
+            if let Ok(value) = serde_json::from_str::<Value>(&full_line)
+                && !log_format::is_agent_output_event(&value)
+                && filters.matches(&value)
+            {
+                emit_line(&full_line, json, use_color, writer)?;
             }
         }
         if !progressed {
@@ -555,10 +488,6 @@ fn emit_line<W: Write + ?Sized>(
     use_color: bool,
     writer: &mut W,
 ) -> io::Result<()> {
-    if json {
-        writeln!(writer, "{raw}")?;
-        return Ok(());
-    }
     let value = match serde_json::from_str::<Value>(raw) {
         Ok(v) => v,
         Err(_) => {
@@ -567,6 +496,13 @@ fn emit_line<W: Write + ?Sized>(
             return Ok(());
         }
     };
+    if log_format::is_agent_output_event(&value) {
+        return Ok(());
+    }
+    if json {
+        writeln!(writer, "{raw}")?;
+        return Ok(());
+    }
     let formatted = format::format_event_line(&value, use_color);
     writeln!(writer, "{formatted}")
 }

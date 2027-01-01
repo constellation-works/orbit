@@ -543,7 +543,22 @@ fn redact_recoverable_vcs_conflict(
 }
 
 pub(super) fn redact_json_with(value: Value, redact: fn(&str) -> String) -> Value {
-    redact_json_walk(value, redact, false)
+    redact_json_walk(value, redact, false, is_credential_json_key)
+}
+
+/// [`redact_json_with`] for a tool response, which returns the caller its own
+/// credentials. The `claim_token` a workspace claim grants is handed back once
+/// to the holder, who presents it on later calls, so the response keeps that
+/// member. Audit rows, logs and every other walk still mask it through
+/// [`is_credential_json_key`].
+pub(super) fn redact_json_with_response_keys(value: Value, redact: fn(&str) -> String) -> Value {
+    redact_json_walk(value, redact, false, is_response_credential_json_key)
+}
+
+/// [`is_credential_json_key`] minus the holder's own `claim_token`, for
+/// [`redact_json_with_response_keys`] only.
+fn is_response_credential_json_key(key: &str) -> bool {
+    !key.eq_ignore_ascii_case("claim_token") && is_credential_json_key(key)
 }
 
 /// [`redact_all_json`] that also redacts object member names.
@@ -554,26 +569,31 @@ pub(super) fn redact_json_with(value: Value, redact: fn(&str) -> String) -> Valu
 /// untrusted objects whole. Names that redact to the same text are kept apart
 /// with a numeric suffix so no member's value is dropped.
 pub fn redact_all_json_with_keys(value: Value) -> Value {
-    redact_json_walk(value, redact_all, true)
+    redact_json_walk(value, redact_all, true, is_credential_json_key)
 }
 
-fn redact_json_walk(value: Value, redact: fn(&str) -> String, redact_keys: bool) -> Value {
+fn redact_json_walk(
+    value: Value,
+    redact: fn(&str) -> String,
+    redact_keys: bool,
+    is_credential: fn(&str) -> bool,
+) -> Value {
     match value {
         Value::String(raw) => Value::String(redact(&raw)),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|item| redact_json_walk(item, redact, redact_keys))
+                .map(|item| redact_json_walk(item, redact, redact_keys, is_credential))
                 .collect(),
         ),
         Value::Object(map) => {
             let mut out = serde_json::Map::with_capacity(map.len());
             let mut next_suffix = HashMap::new();
             for (key, value) in map {
-                let redacted = if is_credential_json_key(&key) {
-                    redact_credential_json_value(value, redact, redact_keys)
+                let redacted = if is_credential(&key) {
+                    redact_credential_json_value(value, redact, redact_keys, is_credential)
                 } else {
-                    redact_json_walk(value, redact, redact_keys)
+                    redact_json_walk(value, redact, redact_keys, is_credential)
                 };
                 let name = if redact_keys {
                     unique_member_name(&out, &mut next_suffix, redact(&key))
@@ -626,6 +646,7 @@ fn redact_credential_json_value(
     value: Value,
     redact: fn(&str) -> String,
     redact_keys: bool,
+    is_credential: fn(&str) -> bool,
 ) -> Value {
     match value {
         Value::String(raw) => {
@@ -638,22 +659,29 @@ fn redact_credential_json_value(
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
-                .map(|item| redact_credential_json_value(item, redact, redact_keys))
+                .map(|item| redact_credential_json_value(item, redact, redact_keys, is_credential))
                 .collect(),
         ),
-        object @ Value::Object(_) => redact_json_walk(object, redact, redact_keys),
+        object @ Value::Object(_) => redact_json_walk(object, redact, redact_keys, is_credential),
         other => other,
     }
 }
 
 /// Whether a JSON object key labels its value as a credential, mirroring
 /// the quoted key-context patterns in `compile_http_default`:
-/// `authorization`, `x-api-key`, the `api[_-]?key` family (bare,
+/// `authorization`, `x-api-key`, `x-orbit-press-token`, `claim_token`,
+/// `cookie`, `set-cookie`, the `api[_-]?key` family (bare,
 /// `*_api_key` / `*-api-key` prefixed and `*ApiKey` camel-case) and
 /// `aws_secret_access_key`. Lookalikes the patterns deliberately spare
 /// (`api_keyboard`, `serviceApiKeyboard`, `capiKey`) return false.
-fn is_credential_json_key(key: &str) -> bool {
-    if key.eq_ignore_ascii_case("authorization") || key.eq_ignore_ascii_case("x-api-key") {
+pub(crate) fn is_credential_json_key(key: &str) -> bool {
+    if key.eq_ignore_ascii_case("authorization")
+        || key.eq_ignore_ascii_case("x-api-key")
+        || key.eq_ignore_ascii_case("x-orbit-press-token")
+        || key.eq_ignore_ascii_case("claim_token")
+        || key.eq_ignore_ascii_case("cookie")
+        || key.eq_ignore_ascii_case("set-cookie")
+    {
         return true;
     }
     let lower = key.to_ascii_lowercase();
