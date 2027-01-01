@@ -6,14 +6,15 @@ use orbit_common::security::redaction::{
     redact_secret_values_with_redactor,
 };
 use orbit_common::{Env, env_vars};
-use orbit_config::ScriptCeilingSettings;
 use orbit_engine::activity_job::ScriptSnapshot;
 use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest};
 use orbit_exec::{
     SCRIPT_SCRATCH_DIRS, ScriptRunEnd, ScriptSandboxInput, ScriptSandboxNetwork,
     ScriptSandboxRequest, ScriptSandboxSpec,
 };
-use orbit_types::workflow::activity_job::{ScriptExecutionRecord, ScriptGrant, script_refusal};
+use orbit_types::workflow::activity_job::{
+    ScriptExecutionRecord, ScriptGrant, ScriptGrantLimits, script_refusal,
+};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -74,7 +75,6 @@ pub(super) struct RunPlan<'a> {
     pub(super) request: &'a ScriptStepRequest,
     pub(super) snapshot: &'a ScriptSnapshot,
     pub(super) grant: &'a ScriptGrant,
-    pub(super) ceilings: ScriptCeilingSettings,
     pub(super) interpreter: &'a [String],
     pub(super) args: &'a [String],
     pub(super) cwd: &'a Path,
@@ -128,7 +128,6 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         request,
         snapshot,
         grant,
-        ceilings,
         interpreter,
         args,
         cwd,
@@ -204,6 +203,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         .collect();
     readable.extend(grant.read_roots.iter().cloned());
     let home = process_env.home();
+    let ceilings = ScriptGrantLimits::default();
     let granted_timeout_seconds = request
         .timeout_seconds
         .or(asset.spec.requests.timeout_seconds)
@@ -219,7 +219,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
             step_id = %request.step_id,
             granted_timeout_seconds,
             timeout_seconds,
-            "machine.script_timeout_max_seconds lowers this script's timeout",
+            "host script timeout ceiling lowers this script's timeout",
         );
     }
 

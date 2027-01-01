@@ -668,8 +668,7 @@ pub struct DeliveryConventions {
     /// `branch.name_template`, else [`DEFAULT_BRANCH_TEMPLATE`].
     pub branch_name: ConventionTemplate,
     /// Tags whose tasks are published without their description, acceptance
-    /// criteria and review findings: `workflow.approval_hold_tags`, or none under
-    /// `pr.publish_held_task_text`.
+    /// criteria and review findings (`workflow.approval_hold_tags`).
     pub withheld_text_tags: Vec<String>,
 }
 

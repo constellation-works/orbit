@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::automation::AutomationNoticePort;
 use crate::app::automation::members::Host;
+use crate::app::notice::DECISION_CHANNEL_NOTICE_AFTER_SECONDS;
 use crate::app::port::AutomationNotice;
 
 /// Why a retained notice member is admitted or released.
@@ -19,8 +20,6 @@ use crate::app::port::AutomationNotice;
 /// `Standing` carries no notice body: the member key is already the notice
 /// id, and that is the fingerprint a successful run assesses.
 enum NoticeDisposition {
-    /// `notice_after` is `off`.
-    Off,
     /// The notice is gone from this owner's effective read.
     Missing,
     Closed,
@@ -115,7 +114,6 @@ impl Host<'_> {
     ) -> Result<MemberAdmission, AutomationError> {
         let now = self.notice_clock(Utc::now());
         Ok(match self.disposition(&member.key, now)? {
-            NoticeDisposition::Off => MemberAdmission::Retire("notice_after_off".into()),
             NoticeDisposition::Missing | NoticeDisposition::Closed => {
                 MemberAdmission::Retire("notice_closed".into())
             }
@@ -170,9 +168,6 @@ impl Host<'_> {
                         result: member.evidence.clone(),
                     });
                 }
-                NoticeDisposition::Off => {
-                    superseded.insert(member.key.clone(), "notice_after_off".into());
-                }
                 NoticeDisposition::Missing | NoticeDisposition::Closed => {
                     superseded.insert(member.key.clone(), "notice_closed".into());
                 }
@@ -223,9 +218,6 @@ impl Host<'_> {
         id: &str,
         now: DateTime<Utc>,
     ) -> Result<NoticeDisposition, AutomationError> {
-        let Some(wait) = self.runtime.base().decision_channel_notice_after() else {
-            return Ok(NoticeDisposition::Off);
-        };
         let now = self.notice_clock(now);
         let Some(notice) = self
             .effective_notices(now)?
@@ -239,7 +231,11 @@ impl Host<'_> {
             EffectiveStatus::Expired => NoticeDisposition::Expired,
             EffectiveStatus::Open => {
                 if !AutomationNotice(self.runtime.stored())
-                    .standing_notices(vec![notice], now, Some(wait))
+                    .standing_notices(
+                        vec![notice],
+                        now,
+                        Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
+                    )
                     .is_empty()
                 {
                     NoticeDisposition::Standing
@@ -251,14 +247,11 @@ impl Host<'_> {
     }
 
     fn standing_notices(&self, now: DateTime<Utc>) -> Result<Vec<Notice>, AutomationError> {
-        let Some(wait) = self.runtime.base().decision_channel_notice_after() else {
-            return Ok(Vec::new());
-        };
         let now = self.notice_clock(now);
         Ok(AutomationNotice(self.runtime.stored()).standing_notices(
             self.effective_notices(now)?,
             now,
-            Some(wait),
+            Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
         ))
     }
 }

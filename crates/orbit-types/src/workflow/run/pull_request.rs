@@ -15,9 +15,9 @@ use crate::workflow::{
     TemplateSurface,
 };
 
-/// The twelve owner-decided `[pr]` keys. Templates and the section policy
-/// travel as configured text, so a value this build cannot read costs that one
-/// key and never the whole receipt.
+/// The eleven live owner-decided `[pr]` keys (plus legacy rolling-upgrade
+/// fields). Templates and the section policy travel as configured text, so a
+/// value this build cannot read costs that one key and never the whole receipt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestSettings {
     /// `pr.task_url_template`.
@@ -43,22 +43,22 @@ pub struct PullRequestSettings {
     pub task_type_labels: BTreeMap<String, String>,
     /// `pr.reviewers`.
     pub reviewers: Vec<String>,
-    /// `pr.publish_held_task_text`.
+    /// Retired `pr.publish_held_task_text` wire field, always emitted `false`.
+    /// Retained with `#[serde(default)]` for rolling distributed upgrades:
+    /// older followers expect the field on the wire, and older owners may
+    /// still send `true`, which [`Self::apply`] refuses to honor.
+    #[serde(default)]
     pub publish_held_task_text: bool,
-    /// The tags whose text `publish_held_task_text` leaves unpublished, from
-    /// the owner's `workflow.approval_hold_tags`. A follower's own list must
-    /// not widen what of the owner's tasks becomes public.
+    /// The tags whose task text stays unpublished, from the owner's
+    /// `workflow.approval_hold_tags`. A follower's own list must not widen
+    /// what of the owner's tasks becomes public.
     pub withheld_text_tags: Vec<String>,
 }
 
 impl PullRequestSettings {
     /// The settings a host's own configuration resolved to.
     #[must_use]
-    pub fn of(
-        conventions: &DeliveryConventions,
-        task_url_template: Option<&str>,
-        publish_held_task_text: bool,
-    ) -> Self {
+    pub fn of(conventions: &DeliveryConventions, task_url_template: Option<&str>) -> Self {
         Self {
             task_url_template: task_url_template.map(ToOwned::to_owned),
             title_template: conventions
@@ -77,7 +77,7 @@ impl PullRequestSettings {
             task_tag_labels: conventions.task_tag_labels.clone(),
             task_type_labels: conventions.task_type_labels.clone(),
             reviewers: conventions.reviewers.clone(),
-            publish_held_task_text,
+            publish_held_task_text: false,
             withheld_text_tags: conventions.withheld_text_tags.clone(),
         }
     }
@@ -128,9 +128,22 @@ impl PullRequestSettings {
             .task_type_labels
             .clone_from(&self.task_type_labels);
         conventions.reviewers.clone_from(&self.reviewers);
-        conventions
-            .withheld_text_tags
-            .clone_from(&self.withheld_text_tags);
+        if self.publish_held_task_text {
+            // A legacy owner with retired `pr.publish_held_task_text = true`
+            // cleared its `withheld_text_tags`. Refuse to drop this host's
+            // held-text privacy tags during rolling upgrades, while still
+            // merging any tags the owner listed.
+            for tag in &self.withheld_text_tags {
+                if !conventions.withheld_text_tags.contains(tag) {
+                    conventions.withheld_text_tags.push(tag.clone());
+                }
+            }
+            unread.push("pr.publish_held_task_text");
+        } else {
+            conventions
+                .withheld_text_tags
+                .clone_from(&self.withheld_text_tags);
+        }
         unread
     }
 
@@ -148,8 +161,8 @@ impl PullRequestSettings {
             .collect()
     }
 
-    /// The twelve keys with their values as a message shows them.
-    fn shown(&self) -> [(&'static str, String); 12] {
+    /// The eleven live keys with their values as a message shows them.
+    fn shown(&self) -> [(&'static str, String); 11] {
         let text = |value: &Option<String>| {
             value
                 .as_deref()
@@ -182,10 +195,49 @@ impl PullRequestSettings {
             ("task_type_labels", format!("{{{}}}", types.join(", "))),
             ("reviewers", list(&self.reviewers)),
             ("task_url_template", text(&self.task_url_template)),
-            (
-                "publish_held_task_text",
-                format!("`{}`", self.publish_held_task_text),
-            ),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pull_request_settings_withholds_held_text_across_rolling_upgrades() {
+        let mut local = DeliveryConventions {
+            withheld_text_tags: vec!["security".into(), "breaking-change".into()],
+            ..DeliveryConventions::default()
+        };
+        let exported = PullRequestSettings::of(&local, None);
+        assert!(!exported.publish_held_task_text);
+        let wire = serde_json::to_value(&exported).expect("serialize settings");
+        // Older followers require `publish_held_task_text` on the wire.
+        assert_eq!(wire["publish_held_task_text"], serde_json::json!(false));
+
+        // Future owners omitting the field still deserialize cleanly.
+        let mut omitted = wire.clone();
+        omitted
+            .as_object_mut()
+            .expect("object")
+            .remove("publish_held_task_text");
+        let parsed: PullRequestSettings =
+            serde_json::from_value(omitted).expect("deserialize omitted field");
+        assert!(!parsed.publish_held_task_text);
+
+        // Legacy owner sending `publish_held_task_text: true` with empty
+        // `withheld_text_tags` cannot clear the follower's held-text tags.
+        let mut legacy = wire;
+        legacy["publish_held_task_text"] = serde_json::json!(true);
+        legacy["withheld_text_tags"] = serde_json::json!([]);
+        let legacy: PullRequestSettings =
+            serde_json::from_value(legacy).expect("deserialize legacy owner");
+        let mut task_url = None;
+        let unread = legacy.apply(&mut local, &mut task_url);
+        assert_eq!(unread, vec!["pr.publish_held_task_text"]);
+        assert_eq!(
+            local.withheld_text_tags,
+            vec!["security".to_string(), "breaking-change".to_string()]
+        );
     }
 }

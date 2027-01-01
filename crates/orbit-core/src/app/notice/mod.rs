@@ -296,6 +296,10 @@ fn refuse(code: NoticeRefusalCode, message: impl Into<String>) -> OrbitError {
     OrbitError::notice_refused(code, message)
 }
 
+/// Built-in wait (in seconds) before a non-operator warn notice counts as
+/// standing for `notice_standing` routines and decision digests (1 hour).
+pub(crate) const DECISION_CHANNEL_NOTICE_AFTER_SECONDS: u64 = 3600;
+
 /// Select the standing notices from an effective-state listing, oldest first.
 pub(crate) fn select_standing_notices(
     notices: Vec<Notice>,

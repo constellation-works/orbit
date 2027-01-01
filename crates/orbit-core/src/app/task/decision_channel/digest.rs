@@ -6,6 +6,7 @@ use orbit_types::task::{
 use std::collections::BTreeSet;
 
 use super::model::{DecisionDigest, DecisionDigestNotice, DecisionSubmitCaller};
+use crate::app::notice::DECISION_CHANNEL_NOTICE_AFTER_SECONDS;
 use crate::app::port::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
@@ -130,37 +131,33 @@ pub fn decision_digest(
     }
     requests.sort_by(|a, b| (a.raised_at, &a.id).cmp(&(b.raised_at, &b.id)));
     let now = chrono::Utc::now();
-    let notices = if rt.base().decision_channel_notice_after().is_some() {
-        let filter = NoticeListFilter {
-            isolate_unreadable: true,
-            status: NoticeStatusFilter::All,
-            include_global: true,
-            all_workspaces: false,
-            limit: None,
-            ..Default::default()
-        };
-        let listing = list_notices(rt.stored(), &filter)?;
-        warnings.extend(listing.degraded);
-        select_standing_notices(
-            listing.notices,
-            now,
-            rt.base().decision_channel_notice_after(),
-        )
-        .into_iter()
-        .map(|notice| DecisionDigestNotice {
-            id: notice.id,
-            title: notice.title,
-            workspace: notice.workspace,
-            linked_task: notice.linked_task,
-            age_seconds: now
-                .signed_duration_since(notice.opened_at)
-                .num_seconds()
-                .max(0) as u64,
-        })
-        .collect()
-    } else {
-        Vec::new()
+    let filter = NoticeListFilter {
+        isolate_unreadable: true,
+        status: NoticeStatusFilter::All,
+        include_global: true,
+        all_workspaces: false,
+        limit: None,
+        ..Default::default()
     };
+    let listing = list_notices(rt.stored(), &filter)?;
+    warnings.extend(listing.degraded);
+    let notices = select_standing_notices(
+        listing.notices,
+        now,
+        Some(DECISION_CHANNEL_NOTICE_AFTER_SECONDS),
+    )
+    .into_iter()
+    .map(|notice| DecisionDigestNotice {
+        id: notice.id,
+        title: notice.title,
+        workspace: notice.workspace,
+        linked_task: notice.linked_task,
+        age_seconds: now
+            .signed_duration_since(notice.opened_at)
+            .num_seconds()
+            .max(0) as u64,
+    })
+    .collect();
     Ok(DecisionDigest {
         requests,
         raised,

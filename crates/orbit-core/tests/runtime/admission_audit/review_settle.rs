@@ -234,49 +234,45 @@ fn fixable_findings_become_one_reviewer_commit_over_the_untouched_implementation
 }
 
 /// The review sections of a task held for a person keep the counts, commands
-/// and outcomes; the reviewer's own words stay on the task, and out of the
-/// reviewer commit, unless the workspace publishes such text.
+/// and outcomes; the reviewer's own words always stay on the task and out of
+/// the reviewer commit.
 fn a_held_tasks_review_sections_leave_out_the_reviewers_words() {
     const NOTE: &str = "The note stays on the task.";
-    for published in [false, true] {
-        let gated = gated_fixture(&format!(
-            "{BEFORE_PR}[pr]\npublish_held_task_text = {published}\n"
-        ));
-        task::force_update_task_with_identity(
-            &gated.fixture.runtime,
-            &gated.task_id,
-            TaskUpdateParams {
-                tags: Some(vec!["security".to_string()]),
-                ..TaskUpdateParams::default()
-            },
-            None,
-            None,
-        )
-        .expect("tag the task");
-        let admission = gated.admit().expect("admit");
-        let attempt_id = admission["attempt_id"].as_str().expect("attempt");
-        gated.reviewer_edits("implementation target\nimplemented\nnote\n");
-        let mut report = report(attempt_id, ReviewVerdict::AcceptWithFixes, true);
-        report.validation[0].note = Some(NOTE.to_string());
-        write_report(&gated.fixture.runtime, &gated.task_id, &report);
+    let gated = gated_fixture(BEFORE_PR);
+    task::force_update_task_with_identity(
+        &gated.fixture.runtime,
+        &gated.task_id,
+        TaskUpdateParams {
+            tags: Some(vec!["security".to_string()]),
+            ..TaskUpdateParams::default()
+        },
+        None,
+        None,
+    )
+    .expect("tag the task");
+    let admission = gated.admit().expect("admit");
+    let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+    gated.reviewer_edits("implementation target\nimplemented\nnote\n");
+    let mut report = report(attempt_id, ReviewVerdict::AcceptWithFixes, true);
+    report.validation[0].note = Some(NOTE.to_string());
+    write_report(&gated.fixture.runtime, &gated.task_id, &report);
 
-        let settled = gated.settle(&admission).expect("fixed findings accept");
-        let fixes = settled["review_fixes"].as_str().expect("review fixes");
-        let message = gated.log("HEAD", "%B");
-        let finding = &report.findings[0];
-        let change = finding.change.as_deref().expect("a described change");
-        for text in [finding.summary.as_str(), change, NOTE] {
-            assert_eq!(fixes.contains(text), published, "{text}: {fixes}");
-        }
-        assert_eq!(message.contains(&report.summary), published, "{message}");
-        assert_eq!(fixes.contains("Findings fixed: 1."), !published, "{fixes}");
-        for text in [gated.log("HEAD", "%H").as_str(), "`make ci-fast` — passed"] {
-            assert!(fixes.contains(text), "{text}: {fixes}");
-        }
-        let comments = gated.comments().join("\n");
-        for text in [finding.summary.as_str(), change] {
-            assert!(comments.contains(text), "{text}: {comments}");
-        }
+    let settled = gated.settle(&admission).expect("fixed findings accept");
+    let fixes = settled["review_fixes"].as_str().expect("review fixes");
+    let message = gated.log("HEAD", "%B");
+    let finding = &report.findings[0];
+    let change = finding.change.as_deref().expect("a described change");
+    for text in [finding.summary.as_str(), change, NOTE] {
+        assert!(!fixes.contains(text), "{text}: {fixes}");
+    }
+    assert!(!message.contains(&report.summary), "{message}");
+    assert!(fixes.contains("Findings fixed: 1."), "{fixes}");
+    for text in [gated.log("HEAD", "%H").as_str(), "`make ci-fast` — passed"] {
+        assert!(fixes.contains(text), "{text}: {fixes}");
+    }
+    let comments = gated.comments().join("\n");
+    for text in [finding.summary.as_str(), change] {
+        assert!(comments.contains(text), "{text}: {comments}");
     }
 }
 

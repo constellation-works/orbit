@@ -72,11 +72,7 @@ pub(crate) fn local_validation_gates(rt: &Base) -> ValidationGates {
 /// resolves them.
 pub(crate) fn local_pull_request_settings(rt: &Base) -> PullRequestSettings {
     let config = rt.pr_config();
-    PullRequestSettings::of(
-        &config.conventions,
-        config.task_url_template.as_deref(),
-        rt.settings().pr_settings().publish_held_task_text,
-    )
+    PullRequestSettings::of(&config.conventions, config.task_url_template.as_deref())
 }
 
 /// The pull request configuration this process delivers under. A claimed leaf

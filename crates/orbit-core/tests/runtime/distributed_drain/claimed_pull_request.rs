@@ -30,7 +30,6 @@ labels = ["replica-label"]
 task_type_labels = { chore = "replica-chore" }
 reviewers = ["replica-reviewer"]
 task_url_template = "https://replica.example/{task_id}"
-publish_held_task_text = true
 "#;
 
 const DESCRIPTION: &str = "Distributed drain fixture task.";
@@ -78,8 +77,7 @@ impl Opened {
 
 /// Open the pull request of a claim admitted under `owner_config` from a
 /// replica configured with `replica_config`. The task carries the tags
-/// `owner-tag` and `security`, so its text is held unless a setting publishes
-/// it.
+/// `owner-tag` and `security`, so its text stays withheld on the pull request.
 fn open_pull_request(owner_config: &str, replica_config: &str, older_owner: bool) -> Opened {
     use std::os::unix::fs::PermissionsExt;
 
@@ -167,19 +165,19 @@ fn a_claimed_leaf_opens_its_pull_request_by_the_owners_settings() {
             "owner-chore",
             "owner-reviewer",
         ],
-        // The replica would publish the held description; the owner does not.
+        // Held task text is always withheld and replica settings do not apply.
         &["replica", DESCRIPTION],
     );
 
     // Unset on the owner is a value too: no replica title, label or reviewer
-    // fills the gap, and the replica's refusal to publish does not apply.
+    // fills the gap, and held task text stays withheld.
     open_pull_request(
-        "[pr]\npublish_held_task_text = true\n",
+        "",
         "[pr]\ntitle_template = \"replica: {{title}}\"\nlabels = [\"replica-label\"]\n\
          reviewers = [\"replica-reviewer\"]\n",
         false,
     )
-    .shows(&["Change src/f0.rs", DESCRIPTION], &["replica"]);
+    .shows(&["Change src/f0.rs"], &["replica", DESCRIPTION]);
 }
 
 fn a_claim_of_an_older_owner_opens_its_pull_request_by_the_replicas_settings() {
@@ -189,13 +187,18 @@ fn a_claim_of_an_older_owner_opens_its_pull_request_by_the_replicas_settings() {
             "replica-label",
             "replica-chore",
             "replica-reviewer",
+        ],
+        &[
+            "owner: ",
+            "owner-label",
+            "owner-reviewer",
+            "Owner evidence",
             DESCRIPTION,
         ],
-        &["owner: ", "owner-label", "owner-reviewer", "Owner evidence"],
     );
-    // Held text stays on the task unless the replica's own setting publishes it.
-    open_pull_request("[pr]\npublish_held_task_text = true\n", "", true)
-        .shows(&["Change src/f0.rs"], &[DESCRIPTION]);
+    // Held text always stays on the task even when an older owner sent no
+    // captured `[pr]` settings.
+    open_pull_request("", "", true).shows(&["Change src/f0.rs"], &[DESCRIPTION]);
 }
 
 /// An older follower's build reads the receipt without knowing the field, and
