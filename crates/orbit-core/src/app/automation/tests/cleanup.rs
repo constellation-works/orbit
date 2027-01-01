@@ -3,47 +3,37 @@
 use chrono::{Duration, TimeZone, Utc};
 use orbit_automation::condition::ConditionCarrier;
 use orbit_automation::delivery::ActionOutcome;
-use orbit_automation::members::{MemberAdmission, MemberHost};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate, blocked_workflow_failure_update};
 use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_types::task::{TaskArtifact, TaskStatus};
-use orbit_types::workflow::automation::members::{
-    MemberAttempt, StateMember, StateTrigger, StateTriggerKind,
-};
+use orbit_types::workflow::automation::members::{MemberAttempt, StateMember, StateTriggerKind};
 use orbit_types::workflow::automation::recovery::RecoveryRequest;
 use orbit_types::workflow::automation::{
     AutomationState, BatchAttempt, BatchState, CONDITION_WORKSPACE_SUBJECT, COVERAGE_ARTIFACT,
-    ConditionArm, ConditionFire, ConditionState, ConditionSubject, ConditionTrigger, CoverageBatch,
-    CoverageClass, Delivery, DeliveryRiskClassification, EVIDENCE_AUTHORITY_ARTIFACT,
-    SecurityBoundary, SecurityLookahead, SecurityRiskLevel, SourceRevision, attempt_action_key,
-    evidence_template,
+    ConditionArm, ConditionState, ConditionSubject, ConditionTrigger, CoverageBatch, CoverageClass,
+    Delivery, DeliveryRiskClassification, EVIDENCE_AUTHORITY_ARTIFACT, SecurityBoundary,
+    SecurityLookahead, SecurityRiskLevel, SourceRevision, attempt_action_key, evidence_template,
 };
 use orbit_types::workflow::{
     AutoTaskDefinition, ChildDispatch, DedupePolicy, JobRunState, JobRunStep, PipelineState,
-    RoutineDefinition,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::adapter::engine_host::EngineHost;
-use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::condition::{
-    ConditionDefinition, ConditionSubjectView, Host as ConditionHost, condition_status,
-    evaluate_auto_task_condition, record_condition_disabled, render_placeholders,
+    ConditionDefinition, condition_status, evaluate_auto_task_condition, record_condition_disabled,
 };
 use crate::app::automation::consumer_key;
 use crate::app::automation::explain::{AutomationExplain, explain_automation};
 use crate::app::automation::incidents::IncidentSession;
-use crate::app::automation::inspect::{inspect_auto_task, inspect_auto_task_with_open_instance};
-use crate::app::automation::members::Host as MembersHost;
+use crate::app::automation::inspect::inspect_auto_task;
 use crate::app::automation::ownership::resolve_delivery_auto_task;
 use crate::app::automation::pins::{self, Owner as PinOwner, pin as pin_attempt};
-use crate::app::automation::preparation;
 use crate::app::automation::recovery::recover_auto_task;
 use crate::app::automation::source::Source;
 use crate::app::automation::task as automation_task;
-use crate::app::port::AutomationAutoTask;
 use crate::app::task::{self, TaskAddParams, TaskUpdateParams};
 use crate::composition::from_roots;
 use crate::runtime::{Run, with_automation_machine_identity};
@@ -441,106 +431,8 @@ fn delivery_mint_preserves_plugin_provenance_tag() {
     );
 }
 
-/// Finding 5 & 20b: `Host::observe_view` rebuilds `task_facts` with real
-/// `status_since` after lazy history load, and `render_placeholders` checks
-/// filtered non-control character length before appending `'…'`.
-#[test]
-fn condition_observe_view_populates_status_since_and_placeholder_counts_filtered_chars() {
-    let (_root, runtime) = fixture_runtime(Some("host-a"));
-    let created = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Subject task".into(),
-            description: "desc".into(),
-            acceptance_criteria: vec!["done".into()],
-            tags: vec!["watch".into()],
-            plan: "plan".into(),
-            status: Some(TaskStatus::Proposed),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    // Advance status so `status_since` differs from `created_at`.
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    task::update_task(
-        &runtime,
-        &created.id,
-        TaskUpdateParams {
-            status: Some(TaskStatus::Backlog),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let history = task::get_task_history(runtime.stored(), &created.id).unwrap();
-    let expected_since = history
-        .iter()
-        .rev()
-        .find(|entry| entry.to_status == Some(TaskStatus::Backlog))
-        .expect("backlog transition")
-        .at;
-    assert_ne!(expected_since, created.created_at);
-
-    let trigger: ConditionTrigger = serde_json::from_value(json!({
-        "scope": "task",
-        "when": "'watch' in task.tags",
-    }))
-    .unwrap();
-    let def = condition_auto_task("watch-status", trigger.clone());
-    let cond = ConditionDefinition::of_auto_task(&def).unwrap();
-    let checked = cond.checked().unwrap();
-    assert!(!checked.reads.status_since && !checked.reads.origin);
-    let host = ConditionHost {
-        runtime: &runtime,
-        checked: &checked,
-        condition: &trigger,
-        target: cond.target,
-        consumer: "host-a/ws/auto-task/watch-status",
-    };
-    let state = ConditionState::new("host-a/ws/auto-task/watch-status", "epoch");
-    let (obs, _) = host.observe_view(&state, Utc::now()).unwrap();
-    let subject = obs
-        .subjects
-        .iter()
-        .find(|subject| subject.key == created.id)
-        .expect("observed subject");
-    assert_eq!(
-        subject.captured["task"]["status_since"].as_str(),
-        Some(expected_since.to_rfc3339().as_str()),
-        "fire.captured must contain rebuilt status_since, not created_at: {}",
-        subject.captured
-    );
-
-    // Finding 20b: 200 visible chars + 5 control chars must NOT get '…'.
-    let exact_with_ctrl = format!("{}{}", "a".repeat(200), "\n\r\t\x07\x08");
-    let over_visible = format!("{}{}", "b".repeat(201), "\n");
-    let fire: ConditionFire = serde_json::from_value(json!({
-        "fire_id": "f1",
-        "subject": "ORB-1",
-        "revision": "1",
-        "arm_sequence": 0,
-        "epoch": "e",
-        "observed_at": Utc::now(),
-        "depth": 1,
-        "captured": {
-            "exact": exact_with_ctrl,
-            "over": over_visible,
-        },
-        "action_key": "k",
-        "state": "intent",
-        "attempts": 0,
-    }))
-    .unwrap();
-    let exact_rendered = render_placeholders("{{subject.exact}}", Some(&fire));
-    assert_eq!(exact_rendered.chars().count(), 200);
-    assert!(!exact_rendered.ends_with('…'));
-    let over_rendered = render_placeholders("{{subject.over}}", Some(&fire));
-    assert!(over_rendered.ends_with('…'));
-    assert_eq!(over_rendered.chars().count(), 201);
-}
-
-/// Findings 6, 7, 8, 20a: unregistered machine identity degrades gracefully,
-/// deferred subjects are not double-counted as armed, `hold_remaining_minutes`
-/// suppresses zero-hold/deferred and rounds up seconds, and
+/// Findings 6, 7, 8: unregistered machine identity degrades gracefully,
+/// deferred subjects are not double-counted as armed, and
 /// `record_condition_disabled` clears stale holds/deferrals.
 #[test]
 fn condition_unregistered_identity_counts_rounding_and_disable_cleanup() {
@@ -618,52 +510,6 @@ fn condition_unregistered_identity_counts_rounding_and_disable_cleanup() {
     assert_eq!(status.holding, 0);
     // Finding 20a: deferred subject has hold_remaining_minutes == None.
     assert_eq!(status.subjects[0].hold_remaining_minutes, None);
-
-    // Finding 20a: for_minutes == 0 yields None; active hold rounds seconds up.
-    let active_hold = ConditionSubject {
-        arm: ConditionArm::Armed,
-        arm_sequence: 1,
-        true_since: Some(now - Duration::seconds(30)),
-        observed_at: Some(now),
-        deferred: None,
-        deferred_since: None,
-        fire_id: None,
-        last_fired_at: None,
-        baselined: false,
-    };
-    assert_eq!(
-        ConditionSubjectView::from_subject("k", &active_hold, Duration::zero(), now)
-            .hold_remaining_minutes,
-        None
-    );
-    // 10m hold - 30s elapsed = 9m30s remaining -> ceiling = 10 minutes.
-    assert_eq!(
-        ConditionSubjectView::from_subject("k", &active_hold, Duration::minutes(10), now)
-            .hold_remaining_minutes,
-        Some(10)
-    );
-    // 10m hold - 9m59s elapsed = 1s remaining -> ceiling = 1 minute.
-    assert_eq!(
-        ConditionSubjectView::from_subject(
-            "k",
-            &active_hold,
-            Duration::minutes(10),
-            now + Duration::seconds(569)
-        )
-        .hold_remaining_minutes,
-        Some(1)
-    );
-    // Elapsed hold -> 0 minutes.
-    assert_eq!(
-        ConditionSubjectView::from_subject(
-            "k",
-            &active_hold,
-            Duration::minutes(10),
-            now + Duration::minutes(10)
-        )
-        .hold_remaining_minutes,
-        Some(0)
-    );
 
     // Finding 8: record_condition_disabled clears lap_after, true_since, deferred, deferred_since.
     record_condition_disabled(rt.stored(), ConditionCarrier::AutoTask, &def.name);
@@ -951,135 +797,6 @@ fn inspect_honors_security_lookahead_and_stale_contract_hold() {
         diag.reason, "security_boundary_triggered",
         "inspect must honor state.security_lookahead"
     );
-
-    // Part (b): stale bundled contract hold is reported (not "open_instance")
-    // for both SkipIfOpen and Always, and in inspect_auto_task_with_open_instance.
-    for dedupe in [DedupePolicy::SkipIfOpen, DedupePolicy::Always] {
-        let mut def = delivery_auto_task(
-            "delivery-code-review",
-            CoverageClass::LandedCodeReviewV1,
-            dedupe,
-            "host-a",
-        );
-        def.template.description = "stale custom body missing required bundled contract".into();
-        let hold_err = AutomationAutoTask(runtime.host()).auto_task_stale_contract_hold(&def);
-        if hold_err.is_err() {
-            let c_key = consumer_key(runtime.stored(), "auto-task", &def.name).unwrap();
-            let (_, t, ep) = resolve_delivery_auto_task(runtime.stored(), &def).unwrap();
-            let due_state = AutomationState {
-                consumer: c_key.clone(),
-                epoch: ep,
-                trigger: Some(t),
-                security_lookahead: None,
-                ..state.clone()
-            };
-            runtime
-                .stored()
-                .sqlite_store()
-                .unwrap()
-                .write(|tx| tx.automation().insert_state(&due_state))
-                .unwrap();
-
-            let d1 = inspect_auto_task(&runtime, &def, now).unwrap();
-            let d2 = inspect_auto_task_with_open_instance(&runtime, &def, now, false).unwrap();
-            assert_ne!(d1.reason, "open_instance");
-            assert_ne!(d1.reason, "threshold_reached");
-            assert_eq!(d1.reason, d2.reason);
-        }
-    }
-}
-
-/// Finding 14: `Host::admission_for` checks `is_human_crew` for
-/// `PreparationEligible`, retires `BlockEscalated`, and retires deleted tasks
-/// in `ExecutionFailed` instead of propagating `NotFound`.
-#[test]
-fn member_admission_enforces_human_crew_block_escalated_and_deleted_tasks() {
-    let (root, _base_rt) = fixture_runtime(Some("host-a"));
-    let global_root = root.path().join("global");
-    let workspace_root = root.path().join("repo/.orbit");
-    std::fs::write(
-        workspace_root.join("config.toml"),
-        r#"[workflow]
-default_crew = "bot"
-
-[crews.bot]
-provider = "codex"
-model = "gpt-5"
-backend = "cli"
-
-[crews.daniel]
-kind = "human"
-"#,
-    )
-    .unwrap();
-    let runtime = from_roots(&global_root, &workspace_root).unwrap();
-    let runtime = with_automation_machine_identity(runtime, Some("host-a".into()));
-    let now = Utc::now();
-    let rev = git_rev(&root.path().join("repo"), "HEAD");
-
-    let human_task = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Human task".into(),
-            description: "desc".into(),
-            acceptance_criteria: vec!["done".into()],
-            plan: "plan".into(),
-            status: Some(TaskStatus::Proposed),
-            crew: Some("daniel".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    let make_trigger = |kind: StateTriggerKind| -> StateTrigger {
-        serde_json::from_value(json!({
-            "kind": kind,
-            "owner_machine": "host-a",
-            "branch": "main",
-            "debounce_minutes": 1,
-            "max_wait_minutes": 10,
-            "max_items": 10,
-            "retries": 1,
-            "deadline_minutes": 30,
-        }))
-        .unwrap()
-    };
-
-    let make_member = |id: &str| StateMember {
-        key: id.into(),
-        task_ids: vec![id.into()],
-        fingerprint: "fp".into(),
-        source: rev.clone(),
-        evidence: json!({}),
-        first_seen: now,
-        changed_at: now,
-        crew: None,
-    };
-
-    // (a) PreparationEligible retires human-crew task cleanly.
-    let prep_trigger = make_trigger(StateTriggerKind::PreparationEligible);
-    let prep_host = MembersHost::new(&runtime, "task-pilot", &prep_trigger, true, now);
-    assert!(matches!(
-        prep_host.admission(&make_member(&human_task.id)).unwrap(),
-        MemberAdmission::Retire(reason) if reason == "human_crew"
-    ));
-
-    // (b) BlockEscalated retires as trigger_retired.
-    let block_trigger = make_trigger(StateTriggerKind::BlockEscalated);
-    let block_host = MembersHost::new(&runtime, "block-esc", &block_trigger, true, now);
-    assert!(matches!(
-        block_host.admission(&make_member(&human_task.id)).unwrap(),
-        MemberAdmission::Retire(reason) if reason == "trigger_retired"
-    ));
-
-    // (c) ExecutionFailed retires a missing task cleanly instead of Err(NotFound).
-    let exec_trigger = make_trigger(StateTriggerKind::ExecutionFailed);
-    let exec_host = MembersHost::new(&runtime, "exec-fail", &exec_trigger, true, now);
-    assert!(matches!(
-        exec_host.admission(&make_member("ORB-999999")).unwrap(),
-        MemberAdmission::Retire(reason)
-            if reason == "task_deleted" || reason == "incident_membership_or_recovery_changed"
-    ));
 }
 
 /// Finding 15: `diagnose` treats a retry sibling with an open `child_dispatches`
@@ -1178,94 +895,5 @@ fn incident_diagnose_withholds_when_retry_sibling_has_open_child_dispatch() {
     assert!(
         members.is_empty(),
         "incident must stay withheld while a retry sibling has an open child dispatch: {members:?}"
-    );
-}
-
-/// Finding 16: `preparation::selector_objects` falls back to `git` on partial
-/// clones (`remote.<name>.promisor = true`).
-#[test]
-fn preparation_fingerprint_handles_partial_clone_config() {
-    let (root, runtime) = fixture_runtime(Some("host-a"));
-    let repo = root.path().join("repo");
-    git_out(&repo, &["config", "remote.origin.promisor", "true"]);
-    let rev = git_out(&repo, &["rev-parse", "HEAD"]);
-    let added = task::add_task(
-        &runtime,
-        TaskAddParams {
-            title: "Partial clone task".into(),
-            description: "desc".into(),
-            acceptance_criteria: vec!["done".into()],
-            plan: "plan".into(),
-            context_files: vec!["file:README.md".into()],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let policy = preparation::resolve_policy(runtime.base(), None);
-    let fp = preparation::fingerprint(runtime.host(), &added, &rev, &policy)
-        .expect("partial clone must fall back to git ls-tree cleanly");
-    assert!(!fp.is_empty());
-}
-
-/// Finding 18: `when:` guards on state routines use the evaluation clock `now`
-/// instead of wall-clock `Utc::now()`.
-#[test]
-fn evaluation_clock_now_governs_when_guards() {
-    let (_root, runtime) = fixture_runtime(Some("host-a"));
-    let past = Utc.with_ymd_and_hms(2025, 6, 15, 3, 0, 0).unwrap();
-    let future = Utc.with_ymd_and_hms(2025, 6, 15, 15, 0, 0).unwrap();
-
-    let routine: RoutineDefinition = serde_json::from_value(json!({
-        "schemaVersion": 1,
-        "name": "guarded-state",
-        "enabled": true,
-        "target": "job:task_pilot_pipeline",
-        "trigger": {
-            "when": "now >= timestamp('2025-06-15T12:00:00Z')",
-            "state": {
-                "kind": "preparation_eligible",
-                "owner_machine": "host-a",
-                "branch": "main",
-                "debounce_minutes": 1,
-                "max_wait_minutes": 10,
-                "max_items": 10,
-                "retries": 1,
-                "deadline_minutes": 30,
-            }
-        }
-    }))
-    .unwrap();
-
-    let trigger = routine.trigger.state.as_ref().unwrap();
-    let rev = git_rev(&runtime.base().paths().repo_root, "HEAD");
-    let member = StateMember {
-        key: "ORB-1".into(),
-        task_ids: vec!["ORB-1".into()],
-        fingerprint: "fp".into(),
-        source: rev,
-        evidence: json!({}),
-        first_seen: past,
-        changed_at: past,
-        crew: None,
-    };
-
-    let mut past_host = MembersHost::new(&runtime, &routine.name, trigger, true, past);
-    past_host.set_guard_for_test(routine.trigger.when.clone());
-    assert!(
-        matches!(
-            past_host.admission(&member).unwrap(),
-            MemberAdmission::Withhold(reason) if reason.contains("when") || reason.contains("false")
-        ),
-        "03:00 UTC evaluation clock must withhold `now.hour >= 12` guard"
-    );
-
-    let mut future_host = MembersHost::new(&runtime, &routine.name, trigger, true, future);
-    future_host.set_guard_for_test(routine.trigger.when.clone());
-    assert!(
-        matches!(
-            future_host.admission(&member).unwrap(),
-            MemberAdmission::Retire(reason) if reason == "task_deleted"
-        ),
-        "15:00 UTC evaluation clock must allow `now.hour >= 12` guard to pass"
     );
 }

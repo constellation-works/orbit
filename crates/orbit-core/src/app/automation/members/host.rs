@@ -102,11 +102,6 @@ impl<'a> Host<'a> {
             &self.policy,
         )
     }
-
-    #[cfg(test)]
-    pub(crate) fn set_guard_for_test(&mut self, guard: Option<String>) {
-        self.guard = guard;
-    }
 }
 
 pub(crate) fn evaluate(
