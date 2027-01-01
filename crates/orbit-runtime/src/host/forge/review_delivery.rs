@@ -30,9 +30,14 @@ pub enum ReviewDelivery {
 #[derive(Debug, Clone)]
 pub struct ReviewDeliveryHead {
     pub head_sha: String,
-    pub is_draft: bool,
-    pub conflicting: bool,
+    /// `None` when GitHub did not say whether this is a draft.
+    pub is_draft: Option<bool>,
+    /// `Some(false)` on a conflict with the base; `None` when GitHub has not
+    /// computed mergeability or did not report it.
+    pub mergeable: Option<bool>,
     pub failed_required_checks: Vec<String>,
+    /// A required check has no result yet, including one classic branch
+    /// protection names that the head has not reported.
     pub pending_required_checks: bool,
     pub base_green: bool,
     pub observed_at: DateTime<Utc>,
@@ -224,7 +229,10 @@ fn delivery_from_evidence(
         .into_iter()
         .collect::<BTreeSet<_>>();
     let mut failed_required_checks = Vec::new();
-    let mut pending_required_checks = false;
+    // A classic required check the head has not reported is still awaited.
+    let mut pending_required_checks = !required
+        .iter()
+        .all(|name| checks.iter().any(|check| check_name(check) == Some(name)));
     for check in rollup.required_checks().ok_or_else(unreadable)? {
         let name = check.name.ok_or_else(unreadable)?;
         required.insert(name.to_owned());
@@ -236,8 +244,13 @@ fn delivery_from_evidence(
     }
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
-    let is_draft = pull.get("isDraft") == Some(&Value::Bool(true));
-    let conflicting = pull["mergeable"] == "CONFLICTING";
+    let is_draft = pull["isDraft"].as_bool();
+    let mergeable = match pull["mergeable"].as_str() {
+        Some("MERGEABLE") => Some(true),
+        Some("CONFLICTING") => Some(false),
+        _ => None,
+    };
+    let conflicting = mergeable == Some(false);
     let pushed_at = pull["headRefName"]
         .as_str()
         .zip(head_push)
@@ -273,7 +286,7 @@ fn delivery_from_evidence(
     Ok(ReviewDelivery::Open(ReviewDeliveryHead {
         head_sha: head.to_owned(),
         is_draft,
-        conflicting,
+        mergeable,
         failed_required_checks,
         pending_required_checks,
         base_green,

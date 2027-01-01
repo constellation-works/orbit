@@ -198,8 +198,8 @@ fn fixture(head: ReviewDeliveryHead) -> (tempfile::TempDir, Run, String, Arc<Rev
 fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
     ReviewDeliveryHead {
         head_sha: HEAD.into(),
-        is_draft: false,
-        conflicting: false,
+        is_draft: Some(false),
+        mergeable: Some(true),
         failed_required_checks: vec!["Required check".into()],
         pending_required_checks: false,
         base_green: false,
@@ -299,6 +299,37 @@ fn cancelled_delivery_before_review_is_listed_with_manual_next_step() {
     assert_eq!(board["run_id"], run_id, "{board}");
     assert_eq!(board["run_state"], "cancelled", "{board}");
 
+    // A hand merge is advised only once checks, mergeability and draft state
+    // are all confirmed; until then the item names what is missing.
+    let ready = green_head(now);
+    let pending = ReviewDeliveryHead {
+        pending_required_checks: true,
+        ..ready.clone()
+    };
+    let unknown_mergeability = ReviewDeliveryHead {
+        mergeable: None,
+        ..ready.clone()
+    };
+    let unknown_draft = ReviewDeliveryHead {
+        is_draft: None,
+        ..ready.clone()
+    };
+    for (head, blocker) in [
+        (pending, "required checks are not green"),
+        (unknown_mergeability, "GitHub has not reported it mergeable"),
+        (unknown_draft, "GitHub has not confirmed it is not a draft"),
+    ] {
+        *forge.0.lock().unwrap() = ReviewDelivery::Open(head);
+        let waiting = attention(&runtime, &id);
+        assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+        let summary = waiting[0]["next"]["summary"].as_str().unwrap();
+        assert!(!summary.contains("and merge"), "{summary}");
+        assert!(summary.contains("do not merge it yet"), "{summary}");
+        assert_eq!(waiting[0]["detail"]["merge_blockers"], json!([blocker]));
+        assert_ne!(waiting[0]["fingerprint"], item["fingerprint"]);
+    }
+    assert_eq!(item["detail"]["merge_blockers"], Value::Null, "{item}");
+
     // Closed PR clears it.
     *forge.0.lock().unwrap() = ReviewDelivery::Closed;
     assert_eq!(attention(&runtime, &id), json!([]));
@@ -350,7 +381,7 @@ fn cancelled_delivery_is_suppressed_by_active_work_review_draft_or_hold() {
 
     // Draft PR stays silent.
     *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
-        is_draft: true,
+        is_draft: Some(true),
         ..head.clone()
     });
     assert_eq!(attention(&runtime, &id), json!([]));
@@ -997,7 +1028,7 @@ fn current_head_must_age_before_a_failing_check_or_conflict_is_reported() {
     );
 
     *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
-        conflicting: true,
+        mergeable: Some(false),
         failed_required_checks: Vec::new(),
         ..aged
     });
