@@ -94,12 +94,12 @@ When the host owns one active workspace, it opens automatically. If a sole owned
 | **Attention** | What [needs attention](/how-to/attention/) in the selected scope, including other registered hosts: the `orbit attention` items. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](/how-to/dashboard/runs/#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
+| **[Fleet](/how-to/dashboard/fleet/#fleet)** | Registered hosts with their health and drains. |
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](/how-to/dashboard/analytics/#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](/how-to/dashboard/analytics/#agents)**, and **Experiments**. |
 | **[Automation](/how-to/dashboard/automation/#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
 | **Knowledge** | **Frictions** (friction records) and **Decisions** (closed decision requests; read-only). Open requests are answered on their task. |
 | **[Plugins](/how-to/dashboard/automation/#plugins)** | Installed plugins, their panels, and declared local pages. |
-| **[Fleet](/how-to/dashboard/fleet/#fleet)** | Registered hosts with their health and drains. |
 | **[Settings](/how-to/dashboard/fleet/#settings)** | Workflow, Execution, Review, Crews, Machine, and Other. |
 
 **Jobs** counts pending and running job runs, plus an **N failing** pill when recent runs failed in a row. **Health** counts doctor errors, warnings, and failing routines.
@@ -130,7 +130,7 @@ reports its state. A failure or an unknown outcome appears as a red alert.
 | --- | --- |
 | A task whose run stopped | **Try again** goes on with the saved work. **Start over** begins from nothing and closes its pull request. |
 | A pull request a rule leaves to you | Open it and merge it yourself, or **Send it back…** with your words. The card says whether the review and the checks passed, and when Orbit looked. |
-| A change that needs your approval | **Approve for landing**, or **Send it back…**. |
+| A change that needs your approval | **Approve for landing**, or **Approve and merge** when that pull request is held, and **Send it back…** when the task can return to the backlog. |
 | A merged task that is still open | **Close it as it is**, or **Send it back…**. After closing it, **Reopen it** takes the close back. |
 | Several proposals whose checks passed | Untick those you do not want and start the rest with one press. |
 | An agent that asks to act in your name | Read **What happens** and **Recorded as** (the asker’s question and option words that get recorded for each button), then use the button named for the act. **Exact call and instructions** shows the complete call when it folds. Commands and calls Orbit cannot summarize stay visible. |
