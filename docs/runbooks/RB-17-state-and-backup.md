@@ -233,7 +233,7 @@ A longer runs window retains more terminal run state than the default. Values be
 
 Cleanup happens only after an operator applies a GC command or enables the daily `store_gc` routine. The seeded routine is disabled by default.
 
-`orbit doctor` warns when the store file exceeds 1 GiB and that routine is not enabled. Freed pages stay in the file until `VACUUM`.
+`orbit doctor --deep` (or `--check store-retention` / `--all`) warns when the store file exceeds 1 GiB and that routine is not enabled. Freed pages stay in the file until `VACUUM`.
 
 | Command | What it prunes |
 |---|---|

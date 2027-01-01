@@ -186,7 +186,7 @@ orbit task update <id> --requires-labels ""   # clears the requirement
 |---|---|---|
 | `machine.labels` | `[]` | Capability labels this machine carries for tasks that require them |
 
-A host carries its `machine.labels` plus its OS (`linux`, `macos` or `windows`) as an implicit label. `orbit doctor` prints the effective set in its `host-labels` row. Orbit gives no other label a meaning and does not auto-detect labels.
+A host carries its `machine.labels` plus its OS (`linux`, `macos` or `windows`) as an implicit label. `orbit doctor --check host-labels` (or `--all`) prints the effective set in its `host-labels` row. Orbit gives no other label a meaning and does not auto-detect labels.
 
 Labels are trimmed and lowercased. They may use ASCII letters, digits, `-`, `_`, `.`, `:` and `/`, up to 64 bytes. Any blank or invalid label in config or a task field is refused.
 

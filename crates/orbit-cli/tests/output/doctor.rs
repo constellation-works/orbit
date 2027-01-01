@@ -2497,3 +2497,79 @@ fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
         "orbit doctor: 1 check fine, 1 skipped, 1 info    1 check not run (store-retention, use --deep)"
     );
 }
+
+#[test]
+fn short_report_counts_multiple_overdue_routines() {
+    let single = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a' last succeeded 20h ago, older than 3× its schedule interval".into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let single_report = doctor::short_report(&[single], &[]);
+    assert!(
+        single_report.contains("a last succeeded 20h ago"),
+        "{single_report}"
+    );
+    assert!(!single_report.contains("(+"), "{single_report}");
+
+    let multi = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a' last succeeded 20h ago, older than 3× its schedule interval; \
+         routine 'b' last succeeded 10h ago, older than 3× its schedule interval"
+            .into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let multi_report = doctor::short_report(&[multi], &[]);
+    assert!(
+        multi_report.contains("a last succeeded 20h ago (+1 more)"),
+        "{multi_report}"
+    );
+    for line in multi_report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+
+    let long_name = "very-long-routine-name-that-overflows";
+    let overflow = short_doctor_warning(
+        "routine-freshness",
+        format!(
+            "routine '{long_name}' has not succeeded since it was first observed 20h ago, \
+             older than 3× its schedule interval; \
+             routine 'b' last succeeded 10h ago, older than 3× its schedule interval; \
+             routine 'c' last succeeded 8h ago, older than 3× its schedule interval"
+        ),
+        Some("Inspect `orbit routine list`."),
+    );
+    let overflow_report = doctor::short_report(&[overflow], &[]);
+    assert!(
+        overflow_report.contains("3 enabled routines are overdue"),
+        "{overflow_report}"
+    );
+    for line in overflow_report
+        .lines()
+        .filter(|line| line.starts_with("  "))
+    {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+
+    let unsafe_multi = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a\u{202e}' last succeeded 20h ago, older than 3× its schedule interval; \
+         routine 'b' last succeeded 10h ago, older than 3× its schedule interval"
+            .into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let unsafe_report = doctor::short_report(&[unsafe_multi], &[]);
+    assert!(
+        unsafe_report.contains("2 enabled routines are overdue"),
+        "{unsafe_report}"
+    );
+    assert!(!unsafe_report.contains("\\u{202e}"), "{unsafe_report}");
+}
