@@ -3055,3 +3055,154 @@ fn detail_views_escape_terminal_controls_and_preserve_json() {
     assert_eq!(shown["title"], PROBE);
     assert_eq!(shown["description"], BODY);
 }
+
+#[cfg(unix)]
+#[test]
+fn attention_short_renders_one_line_per_item_summary_and_compact_json() {
+    let workspace = workspace();
+    let friction_out = workspace.run(
+        &[
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            r#"{"action":"add","title":"Short check friction","body":"Verify short view","tags":["other"]}"#,
+        ],
+        "add friction",
+    );
+    let friction: Value = serde_json::from_slice(&friction_out.stdout).expect("friction JSON");
+    let friction_id = friction["id"].as_str().expect("friction id").to_string();
+    let short_json = serde_json::from_str::<Value>(&utf8(
+        operator(
+            &workspace,
+            "attention --kind friction_untriaged --short --json",
+        )
+        .stdout,
+    ))
+    .expect("short json");
+    let top = short_json.as_object().expect("short object");
+    assert!(top.contains_key("counts"));
+    assert!(top.contains_key("degraded"));
+    assert!(top.contains_key("cursor"));
+    assert!(top.contains_key("items"));
+    for omitted in ["filters", "message", "hosts", "schema_version"] {
+        assert!(
+            !top.contains_key(omitted),
+            "short json leaked {omitted}: {short_json}"
+        );
+    }
+    assert_eq!(short_json["items"].as_array().unwrap().len(), 1);
+    let compact = &short_json["items"][0];
+    assert_eq!(compact["ref"], friction_id);
+    for omitted in ["reason_full", "next", "detail", "fingerprint", "task"] {
+        assert!(
+            compact.get(omitted).is_none(),
+            "compact item leaked {omitted}: {compact}"
+        );
+    }
+
+    // Default JSON stays full and unchanged.
+    let full_json = serde_json::from_str::<Value>(&utf8(
+        operator(&workspace, "attention --kind friction_untriaged --json").stdout,
+    ))
+    .expect("full json");
+    assert!(full_json.get("filters").is_some());
+    assert!(full_json.get("message").is_some());
+    assert!(full_json["items"][0].get("next").is_some());
+    assert!(full_json["items"][0].get("detail").is_some());
+    assert!(full_json["items"][0].get("fingerprint").is_some());
+
+    // Terminal --short prints one line per item with no Next: block plus summary.
+    let rendered = operator_terminal(
+        &workspace,
+        "attention --kind friction_untriaged --short",
+        "120",
+    );
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines.len(), 2, "{rendered}");
+    assert!(lines[0].contains("friction_untriaged"), "{rendered}");
+    assert!(lines[0].contains(&friction_id), "{rendered}");
+    assert!(lines[0].contains(" — "), "{rendered}");
+    assert!(!rendered.contains("Next:"), "{rendered}");
+    assert!(lines[1].contains("1 item"), "{rendered}");
+    assert!(lines[1].contains("degraded: 0"), "{rendered}");
+
+    // Plain --short --header omits NEXT and appends the one-line summary.
+    let plain = utf8(
+        operator(
+            &workspace,
+            "attention --kind friction_untriaged --short --format plain --header",
+        )
+        .stdout,
+    );
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(plain_lines.len(), 3, "{plain}");
+    assert_eq!(
+        plain_lines[0],
+        "SEVERITY\tKIND\tWORKSPACE\tREF\tAGE\tREASON"
+    );
+    assert!(plain_lines[2].contains("degraded: 0"), "{plain}");
+
+    // Renderer boundary check: multi-line reason, degraded entry, terminal escaping.
+    let output = run_child(
+        "table_rendering::render_attention_short_child",
+        ("ORBIT_ATTENTION_SHORT_CHILD", "1"),
+    );
+    let body = marked(&utf8(output.stdout), "ATTENTION_SHORT");
+    let body_lines: Vec<&str> = body.lines().collect();
+    assert_eq!(body_lines.len(), 2, "{body}");
+    assert!(
+        body_lines[0].starts_with("high blocked orbit ORB-9 [2h] — line one line two"),
+        "{body}"
+    );
+    assert!(!body.contains("Next:"), "{body}");
+    assert!(
+        body_lines[1].contains(
+            "1/3 items (high: 1, truncated); degraded: 1 (ws:orbit ci_red:source_timeout)"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn render_attention_short_child() {
+    if std::env::var_os("ORBIT_ATTENTION_SHORT_CHILD").is_none() {
+        return;
+    }
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Table),
+        false,
+    );
+    let short = json!({
+        "counts": {
+            "matching": 3,
+            "returned": 1,
+            "truncated": true,
+            "by_kind": {"blocked": 1},
+            "by_severity": {"high": 1}
+        },
+        "cursor": {"next": "atc1.x", "status": "none"},
+        "degraded": [
+            {"scope": "ws:orbit", "kind": "ci_red", "code": "source_timeout"}
+        ],
+        "items": [
+            {
+                "severity": "high",
+                "kind": "blocked",
+                "awaits": "operator",
+                "workspace": "orbit",
+                "host": "box-1",
+                "ref": "ORB-9",
+                "age_s": 7200,
+                "reason": "line one\n  line two"
+            }
+        ]
+    });
+    let output = attention::envelope_output(short).expect("short envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_SHORT").expect("start marker");
+    render::emit(output, &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_SHORT").expect("end marker");
+}

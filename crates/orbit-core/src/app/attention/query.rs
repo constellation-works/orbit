@@ -507,6 +507,7 @@ impl AttentionQueryExec<'_> {
             echoed.remove("agent");
             echoed.remove("candidate_read");
             echoed.remove("wait_grant");
+            echoed.remove("view");
         }
         echoed["workspace"] = serde_json::json!(workspaces);
         // A cap entry already names whose items it cut.

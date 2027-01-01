@@ -3,6 +3,9 @@
 //! item in plain mode.
 
 use orbit_common::OrbitError;
+use orbit_common::governance::attention::short::{
+    attention_primary_ref_str, attention_single_line_reason,
+};
 use orbit_core::app::attention::{AttentionWaitOutcome, AttentionWaitStatus};
 use orbit_types::plugin::escape_terminal_control;
 use serde_json::{Value, json};
@@ -102,10 +105,169 @@ impl AttentionRow {
     }
 }
 
+#[derive(Debug)]
+struct ShortAttentionRow {
+    severity: String,
+    kind: String,
+    workspace: String,
+    reference: String,
+    age: String,
+    reason: String,
+}
+
+impl ShortAttentionRow {
+    fn terminal_line(&self) -> String {
+        let mut head = format!(
+            "{} {}",
+            escape_terminal_control(&self.severity),
+            escape_terminal_control(&self.kind),
+        );
+        if !self.workspace.is_empty() {
+            head.push(' ');
+            head.push_str(&escape_terminal_control(&self.workspace));
+        }
+        if !self.reference.is_empty() {
+            head.push(' ');
+            head.push_str(&escape_terminal_control(&self.reference));
+        }
+        if !self.age.is_empty() {
+            head.push_str(&format!(" [{}]", escape_terminal_control(&self.age)));
+        }
+        format!("{head} — {}", escape_terminal_control(&self.reason))
+    }
+
+    fn plain_fields(&self) -> [&str; 6] {
+        [
+            self.severity.as_str(),
+            self.kind.as_str(),
+            self.workspace.as_str(),
+            self.reference.as_str(),
+            self.age.as_str(),
+            self.reason.as_str(),
+        ]
+    }
+}
+
 /// Render an attention envelope, local or merged by the federated client.
 /// A federated envelope (one with `hosts`) includes the host in each item.
+/// A `view: "short"` projection renders one line per item plus a one-line summary.
 pub(crate) fn envelope_output(value: Value) -> Result<CommandOutput, OrbitError> {
-    Ok(attention_payload(value, None).into())
+    if is_short_response(&value) {
+        Ok(attention_short_payload(value).into())
+    } else {
+        Ok(attention_payload(value, None).into())
+    }
+}
+
+fn is_short_response(value: &Value) -> bool {
+    value.get("filters").is_none()
+        && value.get("message").is_none()
+        && value.get("items").is_some_and(Value::is_array)
+        && value.get("counts").is_some()
+}
+
+fn short_summary_line(value: &Value, row_count: usize, escape: impl Fn(&str) -> String) -> String {
+    let counts = &value["counts"];
+    let returned = counts["returned"].as_u64().unwrap_or(row_count as u64);
+    let matching = counts["matching"].as_u64().unwrap_or(returned);
+    let truncated = counts["truncated"].as_bool().unwrap_or(false);
+    let head = if truncated {
+        format!("{returned}/{matching} items")
+    } else if returned == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{returned} items")
+    };
+    let mut details = Vec::new();
+    for sev in ["critical", "high", "medium", "low"] {
+        if let Some(count) = counts["by_severity"][sev].as_u64().filter(|n| *n > 0) {
+            details.push(format!("{sev}: {count}"));
+        }
+    }
+    if truncated {
+        details.push("truncated".to_string());
+    }
+    let counts_text = if details.is_empty() {
+        head
+    } else {
+        format!("{head} ({})", details.join(", "))
+    };
+    let degraded = value["degraded"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if degraded.is_empty() {
+        format!("{counts_text}; degraded: 0")
+    } else {
+        let entries = degraded
+            .iter()
+            .map(|entry| {
+                let scope = escape(entry["scope"].as_str().unwrap_or_default());
+                let kind = escape(entry["kind"].as_str().unwrap_or_default());
+                let code = escape(entry["code"].as_str().unwrap_or_default());
+                format!("{scope} {kind}:{code}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{counts_text}; degraded: {} ({entries})", degraded.len())
+    }
+}
+
+fn attention_short_payload(value: Value) -> Payload {
+    let mut records = value["items"].as_array().cloned().unwrap_or_default();
+    let rows = records
+        .iter()
+        .map(|item| {
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+            ShortAttentionRow {
+                severity: text(&item["severity"]),
+                kind: text(&item["kind"]),
+                workspace: text(&item["workspace"]),
+                reference: text(&item["ref"]),
+                age: item["age_s"]
+                    .as_u64()
+                    .map(|age| format!("{}h", age / 3600))
+                    .unwrap_or_default(),
+                reason: attention_single_line_reason(item["reason"].as_str().unwrap_or_default()),
+            }
+        })
+        .collect::<Vec<_>>();
+    let terminal_summary = short_summary_line(&value, rows.len(), |s| {
+        escape_terminal_control(s).into_owned()
+    });
+    let plain_summary = short_summary_line(&value, rows.len(), escape_plain);
+    let mut summary = json!({
+        "counts": value["counts"],
+        "cursor": value["cursor"],
+        "degraded": value["degraded"],
+    });
+    if let Some(wait_grant) = value.get("wait_grant") {
+        summary["wait_grant"] = wait_grant.clone();
+    }
+    records.push(json!({"summary": summary}));
+    let block = Block::custom(move |sink| {
+        if sink.mode() == OutputMode::Table {
+            for row in &rows {
+                println!("{}", sink.wrap_prose(&row.terminal_line()));
+            }
+            println!("{}", sink.wrap_prose(&terminal_summary));
+        } else {
+            if sink.plain_header() && !rows.is_empty() {
+                println!("SEVERITY\tKIND\tWORKSPACE\tREF\tAGE\tREASON");
+            }
+            for row in &rows {
+                let fields = row
+                    .plain_fields()
+                    .into_iter()
+                    .map(escape_plain)
+                    .collect::<Vec<_>>()
+                    .join("\t");
+                println!("{fields}");
+            }
+            println!("{plain_summary}");
+        }
+    });
+    Payload::blocks(value, vec![block]).with_records(records)
 }
 
 /// Render a finished wait: the envelope plus a `wait` record naming why it
@@ -172,41 +334,9 @@ fn attention_payload(value: Value, note: Option<String>) -> Payload {
     let mut rows = Vec::with_capacity(records.len());
     for item in &records {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-        // An act request's item names the request first: its holder task
-        // is Orbit's, not work.
-        let ref_keys: &[&str] = if matches!(item["kind"].as_str(), Some("act_open" | "act_failed"))
-        {
-            &[
-                "decision_id",
-                "task_id",
-                "notice_id",
-                "friction_id",
-                "run_id",
-                "claim_id",
-                "routine",
-                "seat",
-            ]
-        } else {
-            &[
-                "task_id",
-                "notice_id",
-                "friction_id",
-                "run_id",
-                "claim_id",
-                "routine",
-                "seat",
-            ]
-        };
-        let reference = ref_keys
-            .iter()
-            .copied()
-            .find_map(|key| {
-                item["refs"][key]
-                    .as_str()
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_default();
+        let reference =
+            attention_primary_ref_str(item["kind"].as_str().unwrap_or_default(), &item["refs"])
+                .unwrap_or_default();
         rows.push(AttentionRow {
             severity: text(&item["severity"]),
             kind: text(&item["kind"]),
