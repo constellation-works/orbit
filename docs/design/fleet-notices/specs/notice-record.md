@@ -57,8 +57,9 @@ unattended, and dedupe keeps forty agents hitting one bug from producing forty n
 
 The owner store keeps the stored fields in a new table added by a store migration in slice 1
 ([2_design.md §2](../2_design.md#2-placement-in-the-code)). Lists include closed and expired rows
-for 30 days after they stop being in force; older inactive rows are hidden from reads even if they
-remain stored. A changed post physically purges inactive rows past that cutoff in its workspace's
+for 30 days after they stop being in force; older inactive rows are hidden from lists even if they
+remain stored. A read by id (`show`, and close by `id`) still returns a stored row with no cutoff.
+A changed post physically purges inactive rows past that cutoff in its workspace's
 posting transaction. An unchanged repeat skips that purge. The scheduler's closure sweep
 materializes linked-task closures (and reconciles other notice closures); it does not purge notice
 rows. Purge is the only delete.

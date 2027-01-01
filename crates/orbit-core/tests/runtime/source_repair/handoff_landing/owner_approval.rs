@@ -323,6 +323,55 @@ fn awaited_approval_and_merged_past_hold_follow_approval_state() {
             .unwrap();
         assert_eq!(awaited(&f), asked);
     });
+    // Moving an approved held owner pull request to a new accepted head asks a person again,
+    // while the approved head itself still asks nobody (even after the new head is accepted).
+    with_fixture(false, false, |f, forge, v| {
+        let old_head = f.head.clone();
+        let new_head = "b".repeat(40);
+        press(&f, &v, "approve-old-head", false).unwrap();
+        assert_eq!(awaited(&f), None);
+        let mut accepted = TaskHistoryEntry::new(
+            Utc::now(),
+            "independent-reviewer",
+            orbit_types::task::REVIEW_VERDICT_RECORDED_EVENT,
+        )
+        .with_decision(Some(TaskDecision::ReviewVerdict(
+            orbit_types::task::RecordedReviewVerdict {
+                decision: orbit_types::desktop::DesktopReviewDecision::Accept,
+                head: new_head.clone(),
+                pull_request: "https://github.com/owner/repository/pull/17".into(),
+                reviewer: "independent-reviewer".into(),
+            },
+        )));
+        let mut reviewer = orbit_types::identity::RecordActor::new(
+            orbit_types::identity::RecordActorKind::AgentSession,
+            "independent-reviewer",
+        );
+        reviewer.session_id = Some("reviewer-session".into());
+        accepted.actor = Some(Box::new(reviewer));
+        let upd = TaskAutomationUpdate {
+            append_history: vec![accepted],
+            implemented_by: stored_task(&f)
+                .implemented_by
+                .is_none()
+                .then(|| "author".into()),
+            ..Default::default()
+        };
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(&f.task, upd)
+            .unwrap();
+        assert_eq!(awaited(&f), None);
+        forge.set_head(&new_head);
+        assert_eq!(
+            awaited(&f),
+            Some(task::AwaitedApproval {
+                pull_request: 17,
+                head: new_head,
+            })
+        );
+        forge.set_head(&old_head);
+        assert_eq!(awaited(&f), None);
+    });
     // A merge made outside Orbit past an unapproved hold records merged_past_hold.
     with_fixture(false, false, |f, forge, _v| {
         git(&f.repo, &["fetch", "-q", "origin"]);
