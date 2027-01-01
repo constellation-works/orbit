@@ -297,7 +297,6 @@ impl GenerationUpdate {
             return Ok(());
         }
         Err(refusal::upgrade_admission_unwritable(
-            UpgradeAdmissionRefusalKind::Other,
             "this authority's generation record cannot be written from here, so a \
              candidate generation could never be recorded there",
         ))
@@ -344,7 +343,6 @@ impl GenerationUpdate {
             // Admitting here would leave joiners reading a record that names
             // a generation other than the one actually running.
             return Err(refusal::upgrade_admission_unwritable(
-                UpgradeAdmissionRefusalKind::Other,
                 "this executable generation differs from the recorded one and the record \
                  cannot be written from here",
             ));

@@ -48,11 +48,8 @@ pub(crate) fn upgrade_admission_refusal(
     refused(kind, detail, QUIESCE)
 }
 
-pub(super) fn upgrade_admission_unwritable(
-    kind: UpgradeAdmissionRefusalKind,
-    detail: impl std::fmt::Display,
-) -> OrbitError {
-    refused(kind, detail, UNWRITABLE)
+pub(super) fn upgrade_admission_unwritable(detail: impl std::fmt::Display) -> OrbitError {
+    refused(UpgradeAdmissionRefusalKind::Other, detail, UNWRITABLE)
 }
 
 /// A command inside a managed activity met an upgrade it may not wait for.
@@ -127,12 +124,9 @@ pub(super) fn upgrade_holds_admission(pending: Option<&PendingSwitch>) -> OrbitE
 }
 
 /// Admission stayed held past `wait` by other startups alone.
-pub(super) fn upgrade_admission_contended(
-    kind: UpgradeAdmissionRefusalKind,
-    wait: Duration,
-) -> OrbitError {
+pub(super) fn upgrade_admission_contended(wait: Duration) -> OrbitError {
     refused(
-        kind,
+        UpgradeAdmissionRefusalKind::Other,
         format!(
             "admission stayed contended by other starting Orbit processes for {wait:?}, \
              with no upgrade pending"
