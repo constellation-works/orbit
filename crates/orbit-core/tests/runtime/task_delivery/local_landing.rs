@@ -457,6 +457,8 @@ crate::scenario_table!(
     combined_pull_request_and_direct_landings_advance_across_ticks,
     overlapping_direct_intents_at_slot_50_defer_ambiguity,
     direct_intent_overlapping_pr_after_50_directs_is_ambiguous,
+    ineligible_claimed_prefix_does_not_hide_pr_conflict,
+    ineligible_prefix_does_not_hide_direct_span_conflict,
 );
 
 /// 49 prior commits with one direct intent each followed by a 50th commit with
@@ -562,6 +564,104 @@ fn direct_intent_overlapping_pr_after_50_directs_is_ambiguous() {
         state.observed.commit, baseline,
         "observation must not advance past the ambiguous PR commit: {state:?}"
     );
+}
+
+fn ineligible_claimed_prefix_does_not_hide_pr_conflict() {
+    let fixture = BoundedObservationFixture::new();
+    let baseline = fixture.head();
+    let a = fixture.commit("claimed A");
+    fixture.record_direct("seed", &baseline, &a, "seed");
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let seed = store
+        .read()
+        .unwrap()
+        .automation()
+        .delivery_intents(
+            &fixture.state().repository,
+            "main",
+            std::slice::from_ref(&a),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.automation()
+                .delete_delivery_intent(&seed.key, &seed.after.commit)?;
+            for index in 0..49 {
+                let mut intent = seed.clone();
+                intent.key = format!("{}-{index:02}", seed.key);
+                intent.commits.insert(0, baseline.clone());
+                tx.automation().insert_delivery_intent(&intent)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut b = fixture.commit("claimed B");
+    for index in 0..100 {
+        if a < b {
+            break;
+        }
+        fixture.git(&["commit", "--amend", "-m", &format!("claimed B {index}")]);
+        b = fixture.head();
+    }
+    assert!(a < b, "fixture must scan A before B");
+    fixture.record_direct("b1", &a, &b, "b1");
+    fixture.record_direct("b2", &a, &b, "b2");
+    fixture.seed_pr_associations(&[a, b]);
+    let error = fixture.try_evaluate().expect_err("overlap must defer");
+    assert!(
+        matches!(error, orbit_common::OrbitError::Execution(ref message)
+        if message.contains("delivery_grouping_ambiguous")),
+        "{error:?}"
+    );
+    assert_eq!(fixture.state().observed.commit, baseline);
+}
+
+fn ineligible_prefix_does_not_hide_direct_span_conflict() {
+    let fixture = BoundedObservationFixture::new();
+    let baseline = fixture.head();
+    let a = fixture.commit("span A");
+    fixture.record_direct("seed", &baseline, &a, "seed");
+    let store = fixture.runtime.stored().sqlite_store().unwrap();
+    let seed = store
+        .read()
+        .unwrap()
+        .automation()
+        .delivery_intents(
+            &fixture.state().repository,
+            "main",
+            std::slice::from_ref(&a),
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.automation()
+                .delete_delivery_intent(&seed.key, &seed.after.commit)?;
+            for index in 0..48 {
+                let mut intent = seed.clone();
+                intent.key = format!("{}-{index:02}", seed.key);
+                intent.commits.insert(0, baseline.clone());
+                tx.automation().insert_delivery_intent(&intent)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let b = fixture.commit("span B");
+    fixture.record_direct("span", &baseline, &b, "span");
+    fixture.record_direct("b1", &a, &b, "b1");
+    fixture.record_direct("b2", &a, &b, "b2");
+    fixture.seed_no_pr_association(&a);
+    fixture.seed_no_pr_association(&b);
+    let error = fixture.try_evaluate().expect_err("span overlap must defer");
+    assert!(
+        matches!(error, orbit_common::OrbitError::Execution(ref message)
+        if message.contains("delivery_grouping_ambiguous")),
+        "{error:?}"
+    );
+    assert_eq!(fixture.state().observed.commit, baseline);
 }
 
 fn observe_bounded_page(pull_requests: usize, directs: usize) {

@@ -147,16 +147,22 @@ pub(super) fn observe(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    let claimed_intents = lookup_intents(store, &state.repository, &state.branch, &claimed)?;
-    for delivery in claimed_intents {
-        if verify_delivery(source, &available, &page.through.commit, &delivery)?
-            && overlaps_any(&page.deliveries, &delivery)
-        {
-            return Err(AutomationError::Deferred(
-                DeferredReason::DeliveryGroupingAmbiguous,
-            ));
-        }
-    }
+    lookup_intents(
+        store,
+        &state.repository,
+        &state.branch,
+        &claimed,
+        |delivery| {
+            if verify_delivery(source, &available, &page.through.commit, delivery)?
+                && overlaps_any(&page.deliveries, delivery)
+            {
+                return Err(AutomationError::Deferred(
+                    DeferredReason::DeliveryGroupingAmbiguous,
+                ));
+            }
+            Ok(())
+        },
+    )?;
 
     let candidate_intents = store.read().and_then(|snapshot| {
         snapshot
@@ -181,17 +187,16 @@ pub(super) fn observe(
             continue;
         }
 
-        // A multi-commit intent admitted from an earlier commit may still share
-        // a later commit whose sibling intents were skipped at the page boundary
-        // or fell past the first 100 page commits.
-        if delivery.commits.len() > 1 {
-            let span_intents =
-                lookup_intents(store, &state.repository, &state.branch, &delivery.commits)?;
-            for other in span_intents {
-                if other.key == delivery.key && other.after.commit == delivery.after.commit {
-                    continue;
-                }
-                if verify_delivery(source, &available, &page.through.commit, &other)?
+        // Check every claimed commit, including a single commit with more
+        // than one page of intents, before accepting this grouping.
+        lookup_intents(
+            store,
+            &state.repository,
+            &state.branch,
+            &delivery.commits,
+            |other| {
+                if (other.key != delivery.key || other.after.commit != delivery.after.commit)
+                    && verify_delivery(source, &available, &page.through.commit, other)?
                     && other
                         .commits
                         .iter()
@@ -201,8 +206,9 @@ pub(super) fn observe(
                         DeferredReason::DeliveryGroupingAmbiguous,
                     ));
                 }
-            }
-        }
+                Ok(())
+            },
+        )?;
 
         for sha in &delivery.commits {
             page.unresolved.remove(sha);
@@ -219,23 +225,30 @@ fn lookup_intents(
     repository: &str,
     branch: &str,
     commits: &[String],
-) -> Result<Vec<Delivery>, AutomationError> {
-    if commits.is_empty() {
-        return Ok(Vec::new());
-    }
+    mut check: impl FnMut(&Delivery) -> Result<(), AutomationError>,
+) -> Result<(), AutomationError> {
     let snapshot = store.read()?;
     let automation = snapshot.automation();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut intents = Vec::new();
     for chunk in commits.chunks(200) {
-        for delivery in automation.delivery_intents(repository, branch, chunk)? {
-            let id = (delivery.key.clone(), delivery.after.commit.clone());
-            if seen.insert(id) {
-                intents.push(delivery);
+        let mut remaining = chunk;
+        while !remaining.is_empty() {
+            let (intents, scanned, truncated) =
+                automation.delivery_intents_page(repository, branch, remaining)?;
+            for delivery in &intents {
+                check(delivery)?;
             }
+            // A single commit with more than a page of intents cannot be
+            // certified from this bounded scan, even if all those seen are
+            // ineligible. Never persist a grouping on incomplete evidence.
+            if truncated || scanned == 0 {
+                return Err(AutomationError::Deferred(
+                    DeferredReason::DeliveryGroupingAmbiguous,
+                ));
+            }
+            remaining = &remaining[scanned..];
         }
     }
-    Ok(intents)
+    Ok(())
 }
 
 fn verify_delivery(
