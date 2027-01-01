@@ -1287,11 +1287,11 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
         "the unresolved human-crew claim must be retired: {prep_state:?}"
     );
 
-    // A persisted claim is reconciled before the retired trigger's empty
-    // observation can discard it. With no task IDs the later incident loop
-    // would admit it, so only the retired-trigger guard can retire it.
+    // A historical blocked-task claim has the task ID as its key and an
+    // episode timestamp as its fingerprint. Reconciliation must retire it
+    // before the retired trigger's empty observation can discard it.
     let block = make_routine("retired-block-esc", StateTriggerKind::BlockEscalated);
-    let block_consumer = seed_pending(&block, "retired", &human_task.id);
+    let block_consumer = seed_pending(&block, &human_task.id, &human_task.id);
     let before = store
         .read()
         .unwrap()
@@ -1299,15 +1299,21 @@ fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through
         .state(&block_consumer)
         .unwrap()
         .unwrap();
-    let mut member = before.members.as_ref().unwrap().pending["retired"].clone();
-    member.task_ids.clear();
+    let mut member = before.members.as_ref().unwrap().pending[&human_task.id].clone();
+    let episode = (now - Duration::minutes(10)).to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+    member.fingerprint = episode.clone();
+    member.evidence = json!({
+        "task_id": human_task.id,
+        "episode": episode,
+        "basis": "escalated",
+    });
     let mut next = before.clone();
     next.generation += 1;
     next.members
         .as_mut()
         .unwrap()
         .pending
-        .insert("retired".into(), member.clone());
+        .insert(human_task.id.clone(), member.clone());
     next.members.as_mut().unwrap().active = Some(MemberAttempt {
         consumer: block_consumer.clone(),
         kind: StateTriggerKind::BlockEscalated,
