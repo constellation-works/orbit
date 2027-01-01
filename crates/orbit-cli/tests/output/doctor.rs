@@ -1522,6 +1522,31 @@ fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates(
             "no backups allowed on refusal: global={global:?} ws={ws:?}"
         );
     }
+
+    // `machine.worker_containment_strict` loads with enforcement ("strict")
+    // while `config get`/`set` refuse it and `doctor --fix-retired-config-keys`
+    // refuses blind deletion without explicit `machine.worker_containment = "strict"`.
+    let fx = Fx::new();
+    let global = "[machine]\nworker_containment_strict = true\n";
+    let cfg = fx.cfg(global, "");
+    assert_eq!(
+        fx.json("config get machine.worker_containment --json")["value"],
+        "strict"
+    );
+    let get_out = fx.run("config get machine.worker_containment_strict --json");
+    assert!(!get_out.status.success(), "config get must refuse");
+    has(
+        &String::from_utf8_lossy(&get_out.stderr),
+        "machine.worker_containment",
+    );
+    let set_out = fx.run("config set --global machine.worker_containment_strict false");
+    assert!(!set_out.status.success(), "config set must refuse");
+    has(
+        &String::from_utf8_lossy(&set_out.stderr),
+        "machine.worker_containment",
+    );
+    expect_file(&cfg.global, global);
+    assert!(backup_names(&fx.global()).is_empty());
 }
 
 /// Doctor reports mid-run steering's resolved settings from both config layers.

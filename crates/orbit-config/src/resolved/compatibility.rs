@@ -84,14 +84,16 @@ pub(super) fn reject_retired_crew_provider(
     }
 }
 
-/// Refuse boolean `machine.worker_containment` and retired strict-containment
-/// or enabled review-gate keys unless the same document already declares an
-/// explicit canonical replacement.
+/// Refuse boolean `machine.worker_containment` and retired enabled
+/// review-gate keys unless the same document already declares an explicit
+/// canonical replacement.
 ///
-/// Called per raw layer during config load (so one layer cannot mask a retired
-/// strict or enabled gate in another) and by `orbit doctor
-/// --fix-retired-config-keys` before any backup or write.
-pub fn reject_retired_strict_or_review_gate_keys(
+/// Shared by config load (which retains read-time compatibility for deprecated
+/// `machine.worker_containment_strict` via
+/// [`crate::alias::translate_worker_containment_strict`]) and
+/// [`reject_retired_strict_or_review_gate_keys`] (used by `orbit doctor
+/// --fix-retired-config-keys`).
+pub(crate) fn reject_boolean_containment_and_review_gates(
     document: &toml::Value,
     config_path: &Path,
 ) -> Result<(), OrbitError> {
@@ -131,20 +133,6 @@ pub fn reject_retired_strict_or_review_gate_keys(
                  (allowed values: \"off\", \"warn\", \"strict\"){suffix}"
             ),
         ));
-    }
-    if strict_flag {
-        let canonical =
-            config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
-                .and_then(toml::Value::as_str)
-                .map(str::trim);
-        if canonical != Some("strict") {
-            return Err(config_document::invalid_runtime_config(
-                config_path,
-                "retired machine.worker_containment_strict = true is no longer translated and \
-                 would weaken containment to 'warn'; set machine.worker_containment = \"strict\" \
-                 explicitly before removing machine.worker_containment_strict",
-            ));
-        }
     }
     let timing =
         config_document::config_value_at_path(document, crate::operation::REVIEW_TIMING_KEY)
@@ -190,6 +178,42 @@ pub fn reject_retired_strict_or_review_gate_keys(
              review gating to 'off'; set review.timing = \"before_landing\" explicitly before \
              removing review.before_landing",
         ));
+    }
+    Ok(())
+}
+
+/// Refuse boolean `machine.worker_containment`, deprecated
+/// `machine.worker_containment_strict = true` without explicit
+/// `machine.worker_containment = "strict"` in the same file, and retired
+/// enabled review-gate keys unless the same document already declares an
+/// explicit canonical replacement.
+///
+/// Used by `orbit doctor --fix-retired-config-keys` before any backup or write
+/// so blind cleanup can never weaken strict containment or review gating.
+pub fn reject_retired_strict_or_review_gate_keys(
+    document: &toml::Value,
+    config_path: &Path,
+) -> Result<(), OrbitError> {
+    reject_boolean_containment_and_review_gates(document, config_path)?;
+    if config_document::config_value_at_path(
+        document,
+        crate::alias::LEGACY_WORKER_CONTAINMENT_STRICT_KEY,
+    )
+    .and_then(toml::Value::as_bool)
+        == Some(true)
+    {
+        let canonical =
+            config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
+                .and_then(toml::Value::as_str)
+                .map(str::trim);
+        if canonical != Some("strict") {
+            return Err(config_document::invalid_runtime_config(
+                config_path,
+                "retired machine.worker_containment_strict = true is no longer translated and \
+                 would weaken containment to 'warn'; set machine.worker_containment = \"strict\" \
+                 explicitly before removing machine.worker_containment_strict",
+            ));
+        }
     }
     Ok(())
 }

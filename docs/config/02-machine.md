@@ -256,7 +256,7 @@ Memory limits accept bytes with an optional `K`, `M`, `G` or `T` suffix, a perce
 | `strict` | Refuses any launch without kernel containment (`worker_containment_unavailable`) | Refuses every launch (`worker_containment_unavailable`) |
 | `off` | Runs in caller's cgroup with one warning per Linux Orbit process | Disables the watchdog |
 
-Boolean `machine.worker_containment` values (`true`/`false`) are refused on load: set `machine.worker_containment` explicitly to `"off"`, `"warn"`, or `"strict"`. Retired `machine.worker_containment_strict = true` is also refused on load and by `orbit doctor --fix-retired-config-keys` unless `machine.worker_containment = "strict"` is explicitly set in the same file, so containment is never silently weakened to `warn`.
+Boolean `machine.worker_containment` values (`true`/`false`) are refused on load: set `machine.worker_containment` explicitly to `"off"`, `"warn"`, or `"strict"`. Deprecated `machine.worker_containment_strict` still loads with a deprecation warning for compatibility (`true` enforces `"strict"` and `false` enforces `"warn"` when `machine.worker_containment` is unset; an explicit string mode wins; non-boolean values fail closed), and `orbit config get`/`set` refuse it. `orbit doctor --fix-retired-config-keys` still refuses blind deletion of `machine.worker_containment_strict = true` unless `machine.worker_containment = "strict"` is explicitly set in the same file.
 
 Pass `--strict-worker-containment` on `orbit run ship` or `orbit run auto` to require strict mode for one invocation. It is refused when `machine.worker_containment = "off"`, and it cannot be combined with `--pull`. The auto coordinator forwards it to leaf workers via `ORBIT_WORKER_CONTAINMENT_STRICT`.
 
