@@ -35,6 +35,12 @@ const GLOBAL_DEFAULT_DIRS: &[&str] = &[
     "skills",
 ];
 
+#[cfg(feature = "test-support")]
+type RenameFn = Box<dyn FnMut(&Path, &Path) -> std::io::Result<()>>;
+
+#[cfg(feature = "test-support")]
+type MkdirFn = Box<dyn FnMut(&Path) -> std::io::Result<()>>;
+
 #[derive(Debug, Clone)]
 pub struct InitResult {
     pub refreshed_skill_files: usize,
@@ -102,18 +108,74 @@ pub struct InitOptions {
     pub workspace_preset: Option<WorkspacePreset>,
 }
 
+/// Live backup handle returned by [`init_global_tx`] for `--force` and
+/// `--wipe-all` so callers can keep the previous state until every post-swap
+/// step succeeds. Dropping without [`commit`](Self::commit) or
+/// [`rollback`](Self::rollback) preserves the backup on disk.
+pub struct GlobalResetTx {
+    kind: GlobalResetTxKind,
+    finished: bool,
+}
+
+impl GlobalResetTx {
+    /// Discard the backup after every post-swap step succeeded. Returns any
+    /// non-fatal backup cleanup warning.
+    pub fn commit(mut self) -> Vec<String> {
+        self.finished = true;
+        let mut warnings = Vec::new();
+        let GlobalResetTxKind::Swapped { backup_dir, .. } = &mut self.kind;
+        if let Some(dir) = backup_dir.take() {
+            let path = dir.path().to_path_buf();
+            if let Err(error) = dir.close() {
+                warnings.push(format!(
+                    "previous backup at '{}' could not be removed completely: {error}",
+                    path.display()
+                ));
+            }
+        }
+        warnings
+    }
+
+    /// Roll back every swapped item using the live backup. On any restoration
+    /// failure, preserves the backup on disk and names its path in the returned
+    /// error without claiming previous state was restored.
+    pub fn rollback(mut self, context: String) -> OrbitError {
+        self.finished = true;
+        let GlobalResetTxKind::Swapped {
+            backup_dir,
+            swapped,
+        } = &mut self.kind;
+        let Some(dir) = backup_dir.take() else {
+            return OrbitError::Io(format!("{context}; backup was already released"));
+        };
+        rollback_with_preserved_backup(
+            swapped,
+            dir,
+            context,
+            |src, dst| fs::rename(src, dst),
+            remove_path_if_exists,
+        )
+    }
+}
+
+impl Drop for GlobalResetTx {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let GlobalResetTxKind::Swapped { backup_dir, .. } = &mut self.kind;
+        if let Some(dir) = backup_dir.take() {
+            let _ = dir.keep();
+        }
+    }
+}
+
 struct SwappedItem {
     live: PathBuf,
     backup: PathBuf,
     had_live: bool,
     installed_stage: bool,
 }
-
-#[cfg(feature = "test-support")]
-type RenameFn = Box<dyn FnMut(&Path, &Path) -> std::io::Result<()>>;
-
-#[cfg(feature = "test-support")]
-type MkdirFn = Box<dyn FnMut(&Path) -> std::io::Result<()>>;
 
 #[cfg(feature = "test-support")]
 pub struct SwapFaults {
@@ -137,6 +199,13 @@ struct SeededGlobalDefaults {
 struct InitTarget {
     orbit_root: PathBuf,
     skills_links_roots: Vec<PathBuf>,
+}
+
+enum GlobalResetTxKind {
+    Swapped {
+        backup_dir: Option<tempfile::TempDir>,
+        swapped: Vec<SwappedItem>,
+    },
 }
 
 /// Ensures both global and workspace roots are bootstrapped.
@@ -232,26 +301,48 @@ fn ignore_denied_implicit_bootstrap_write<T>(
     }
 }
 
-/// Initialize the global `~/.orbit/` root. Always targets `~/.orbit/`
-/// regardless of cwd, unless `--root` override is provided.
+/// Initialize the global `~/.orbit/` root, committing any reset backup once
+/// the call finishes. Callers with additional post-init steps should use
+/// [`init_global_tx`] instead so the backup survives until those steps succeed.
 pub fn init_global(
     env: &orbit_common::Env,
     root_override: Option<&Path>,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
+    let (mut result, reset_tx) = init_global_tx(env, root_override, options)?;
+    if let Some(tx) = reset_tx {
+        result.managed_asset_warnings.extend(tx.commit());
+    }
+    Ok(result)
+}
+
+/// Initialize the global `~/.orbit/` root, returning a live [`GlobalResetTx`]
+/// when `--force` or `--wipe-all` replaced an existing root so callers can hold
+/// the backup through identity, human-crew, and store initialization.
+pub fn init_global_tx(
+    env: &orbit_common::Env,
+    root_override: Option<&Path>,
+    options: InitOptions,
+) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
     };
-    init_workspace_at_root(
-        env,
-        &global_root,
-        InitOptions {
-            global_only: true,
-            link_global_skills: true,
-            ..options
-        },
-    )
+    let options = InitOptions {
+        global_only: true,
+        link_global_skills: true,
+        ..options
+    };
+    let init_target = resolve_init_target_from_root(&global_root);
+    let orbit_root = init_target.orbit_root.clone();
+    validate_roots(&[&orbit_root])?;
+    if options.wipe_all {
+        return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options);
+    }
+    if options.force && fs::symlink_metadata(&orbit_root).is_ok() {
+        return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
+    }
+    init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
 }
 
 pub fn init_workspace_at_root(
@@ -279,10 +370,20 @@ pub fn init_workspace_at_root(
         validate_roots(&[global_root])?;
     }
     if options.global_only && options.wipe_all {
-        return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options);
+        let (mut result, reset_tx) =
+            wipe_and_seed_global_root(env, &orbit_root, &init_target, &options)?;
+        if let Some(tx) = reset_tx {
+            result.managed_asset_warnings.extend(tx.commit());
+        }
+        return Ok(result);
     }
     if options.global_only && options.force && fs::symlink_metadata(&orbit_root).is_ok() {
-        return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
+        let (mut result, reset_tx) =
+            reset_global_defaults_atomically(env, &orbit_root, &init_target, &options)?;
+        if let Some(tx) = reset_tx {
+            result.managed_asset_warnings.extend(tx.commit());
+        }
+        return Ok(result);
     }
     let claim = claim_root(&orbit_root);
     ignore_denied_implicit_bootstrap_write("product marker", &orbit_root, claim)?;
@@ -673,7 +774,7 @@ fn reset_global_defaults_atomically(
     orbit_root: &Path,
     init_target: &InitTarget,
     options: &InitOptions,
-) -> Result<InitResult, OrbitError> {
+) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let _ = env;
     reject_symlink_path(orbit_root, "global Orbit root")?;
     preflight_writable_dir(orbit_root, "global Orbit root")?;
@@ -716,6 +817,13 @@ fn reset_global_defaults_atomically(
         &swap_paths,
     )?;
 
+    let reset_tx = GlobalResetTx {
+        kind: GlobalResetTxKind::Swapped {
+            backup_dir: Some(backup_dir),
+            swapped,
+        },
+        finished: false,
+    };
     let post_swap: Result<bool, OrbitError> = (|| {
         let claim = claim_root(orbit_root);
         ignore_denied_implicit_bootstrap_write("product marker", orbit_root, claim)?;
@@ -731,46 +839,42 @@ fn reset_global_defaults_atomically(
         Ok(created_skills_symlink)
     })();
     let created_skills_symlink = match post_swap {
-        Ok(created) => {
-            drop(backup_dir);
-            created
-        }
+        Ok(created) => created,
         Err(error) => {
-            return Err(rollback_with_preserved_backup(
-                &swapped,
-                backup_dir,
-                format!("post-swap step during `orbit init --force` failed: {error}"),
-                |src, dst| fs::rename(src, dst),
-                remove_path_if_exists,
-            ));
+            return Err(reset_tx.rollback(format!(
+                "post-swap step during `orbit init --force` failed: {error}"
+            )));
         }
     };
 
-    Ok(InitResult {
-        refreshed_skill_files: seeded.refreshed_skill_files,
-        created_skills_symlink,
-        created_config: seeded.created_config,
-        refreshed_default_activities: seeded.refreshed_default_activities,
-        retired_default_activities: seeded.retired_default_activities,
-        refreshed_default_jobs: seeded.refreshed_default_jobs,
-        retired_default_jobs: seeded.retired_default_jobs,
-        managed_asset_warnings: seeded.managed_asset_warnings,
-        refreshed_default_executors: seeded.refreshed_default_executors,
-        refreshed_default_policies: seeded.refreshed_default_policies,
-        refreshed_default_routines: 0,
-        seeded_default_auto_tasks: 0,
-    })
+    Ok((
+        InitResult {
+            refreshed_skill_files: seeded.refreshed_skill_files,
+            created_skills_symlink,
+            created_config: seeded.created_config,
+            refreshed_default_activities: seeded.refreshed_default_activities,
+            retired_default_activities: seeded.retired_default_activities,
+            refreshed_default_jobs: seeded.refreshed_default_jobs,
+            retired_default_jobs: seeded.retired_default_jobs,
+            managed_asset_warnings: seeded.managed_asset_warnings,
+            refreshed_default_executors: seeded.refreshed_default_executors,
+            refreshed_default_policies: seeded.refreshed_default_policies,
+            refreshed_default_routines: 0,
+            seeded_default_auto_tasks: 0,
+        },
+        Some(reset_tx),
+    ))
 }
 
-/// Atomically wipe and re-seed an entire global Orbit root via a sibling
-/// staging directory and rename swap so a preflight or staging failure never
-/// leaves the live root partially deleted.
+/// Atomically wipe and re-seed an entire global Orbit root while preserving
+/// the `orbit_root` directory inode and any `.generation*` entries in place so
+/// OS locks are never split across inodes.
 fn wipe_and_seed_global_root(
     env: &orbit_common::Env,
     orbit_root: &Path,
     init_target: &InitTarget,
     options: &InitOptions,
-) -> Result<InitResult, OrbitError> {
+) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let _ = env;
     let parent = orbit_root.parent().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
@@ -778,13 +882,46 @@ fn wipe_and_seed_global_root(
             orbit_root.display()
         ))
     })?;
-    if fs::symlink_metadata(orbit_root).is_ok() {
+    let root_existed = fs::symlink_metadata(orbit_root).is_ok();
+    if root_existed {
         reject_symlink_path(orbit_root, "global Orbit root")?;
+        preflight_writable_dir(orbit_root, "global Orbit root")?;
         preflight_writable_dir(parent, "parent of global Orbit root")?;
-        preflight_writable_tree(orbit_root)?;
+        // Preflight every non-generation entry under `orbit_root`.
+        for entry in fs::read_dir(orbit_root).map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!(
+                    "cannot wipe global Orbit root '{}': read directory: {error}",
+                    orbit_root.display()
+                ),
+            )
+        })? {
+            let entry = entry.map_err(|error| {
+                OrbitError::io_with_context(
+                    &error,
+                    format!(
+                        "cannot wipe global Orbit root '{}': read entry: {error}",
+                        orbit_root.display()
+                    ),
+                )
+            })?;
+            let name = entry.file_name();
+            if is_generation_entry(&name) {
+                continue;
+            }
+            let path = entry.path();
+            if !fs::symlink_metadata(&path)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                preflight_writable_tree(&path)?;
+            }
+        }
     } else {
         create_private_dir_all(parent).map_err(OrbitError::from)?;
         preflight_writable_dir(parent, "parent of global Orbit root")?;
+        create_private_dir_all(orbit_root).map_err(OrbitError::from)?;
     }
 
     let stage_dir = create_private_tempdir_in(parent, ".orbit-wipe-stage-")?;
@@ -799,50 +936,122 @@ fn wipe_and_seed_global_root(
     )?;
     record_global_defaults_reconciled_at(stage_dir.path(), orbit_root)?;
 
-    let stage_path = stage_dir.keep();
-    let backup_path = if fs::symlink_metadata(orbit_root).is_ok() {
-        let backup = create_private_tempdir_in(parent, ".orbit-wipe-backup-")?;
-        let backup_path = backup.keep();
-        let _ = fs::remove_dir(&backup_path);
-        fs::rename(orbit_root, &backup_path).map_err(|error| {
-            let _ = remove_path_if_exists(&stage_path);
-            OrbitError::io_with_context(
-                &error,
-                format!(
-                    "move existing global Orbit root '{}' aside before wipe: {error}",
-                    orbit_root.display()
-                ),
-            )
-        })?;
-        Some(backup_path)
-    } else {
-        None
-    };
-
-    if let Err(error) = fs::rename(&stage_path, orbit_root) {
-        if let Some(backup_path) = &backup_path
-            && let Err(restore_err) = fs::rename(backup_path, orbit_root)
-        {
-            let _ = remove_path_if_exists(&stage_path);
-            return Err(OrbitError::Io(format!(
-                "swap wiped global Orbit root into '{}' failed ({error}); rollback failed and \
-                 previous root is preserved at '{}' ({restore_err})",
-                orbit_root.display(),
-                backup_path.display()
-            )));
-        }
-        let _ = remove_path_if_exists(&stage_path);
-        return Err(OrbitError::io_with_context(
+    let backup_dir = create_private_tempdir_in(parent, ".orbit-wipe-backup-")?;
+    // Move every non-generation entry out of `orbit_root` into `backup_dir`,
+    // then move every staged entry from `stage_dir` into `orbit_root`, keeping
+    // the `orbit_root` directory and `.generation*` lock inodes intact.
+    let mut swapped: Vec<SwappedItem> = Vec::new();
+    for entry in fs::read_dir(orbit_root).map_err(|error| {
+        OrbitError::io_with_context(
             &error,
             format!(
-                "swap staged global Orbit root into '{}' failed (previous root restored): {error}",
+                "cannot wipe global Orbit root '{}': list existing entries: {error}",
                 orbit_root.display()
             ),
-        ));
+        )
+    })? {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                return Err(rollback_with_preserved_backup(
+                    &swapped,
+                    backup_dir,
+                    format!(
+                        "list existing entry in '{}' during `--wipe-all` failed: {error}",
+                        orbit_root.display()
+                    ),
+                    |src, dst| fs::rename(src, dst),
+                    remove_path_if_exists,
+                ));
+            }
+        };
+        let name = entry.file_name();
+        if is_generation_entry(&name) {
+            continue;
+        }
+        let live = orbit_root.join(&name);
+        let backup = backup_dir.path().join(&name);
+        if let Err(error) = fs::rename(&live, &backup) {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
+                format!(
+                    "back up '{}' during `--wipe-all` failed: {error}",
+                    live.display()
+                ),
+                |src, dst| fs::rename(src, dst),
+                remove_path_if_exists,
+            ));
+        }
+        swapped.push(SwappedItem {
+            live,
+            backup,
+            had_live: true,
+            installed_stage: false,
+        });
+    }
+    let stage_entries = match fs::read_dir(stage_dir.path()) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
+                format!(
+                    "list staged entries for '{}' during `--wipe-all` failed: {error}",
+                    orbit_root.display()
+                ),
+                |src, dst| fs::rename(src, dst),
+                remove_path_if_exists,
+            ));
+        }
+    };
+    for entry in stage_entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                return Err(rollback_with_preserved_backup(
+                    &swapped,
+                    backup_dir,
+                    format!("read staged entry during `--wipe-all` failed: {error}"),
+                    |src, dst| fs::rename(src, dst),
+                    remove_path_if_exists,
+                ));
+            }
+        };
+        let name = entry.file_name();
+        let stage = stage_dir.path().join(&name);
+        let live = orbit_root.join(&name);
+        let backup = backup_dir.path().join(&name);
+        if let Err(error) = fs::rename(&stage, &live) {
+            return Err(rollback_with_preserved_backup(
+                &swapped,
+                backup_dir,
+                format!(
+                    "install staged '{}' during `--wipe-all` failed: {error}",
+                    live.display()
+                ),
+                |src, dst| fs::rename(src, dst),
+                remove_path_if_exists,
+            ));
+        }
+        swapped.push(SwappedItem {
+            live,
+            backup,
+            had_live: false,
+            installed_stage: true,
+        });
     }
 
-    // Keep `backup_path` alive across every remaining fallible step (skill
-    // links), rolling back on error instead of deleting the previous root.
+    // Keep `backup_dir` alive across every remaining fallible step (skill
+    // links and CLI post-init steps), rolling back on error instead of deleting
+    // the previous root.
+    let reset_tx = GlobalResetTx {
+        kind: GlobalResetTxKind::Swapped {
+            backup_dir: Some(backup_dir),
+            swapped,
+        },
+        finished: false,
+    };
     let links_result: Result<bool, OrbitError> = (|| {
         let mut created_skills_symlink = false;
         if options.link_global_skills {
@@ -858,65 +1067,33 @@ fn wipe_and_seed_global_root(
     let created_skills_symlink = match links_result {
         Ok(created) => created,
         Err(error) => {
-            let mut rollback_failures = Vec::new();
-            if let Err(rm_err) = remove_path_if_exists(orbit_root) {
-                rollback_failures.push(format!(
-                    "remove staged root '{}': {rm_err}",
-                    orbit_root.display()
-                ));
-            }
-            if let Some(backup_path) = &backup_path {
-                if let Err(restore_err) = fs::rename(backup_path, orbit_root) {
-                    rollback_failures.push(format!(
-                        "restore '{}' from '{}': {restore_err}",
-                        orbit_root.display(),
-                        backup_path.display()
-                    ));
-                }
-                if !rollback_failures.is_empty() {
-                    return Err(OrbitError::Io(format!(
-                        "link global skills after `--wipe-all` failed ({error}); rollback failed \
-                         and previous root is preserved at '{}' (failures: {})",
-                        backup_path.display(),
-                        rollback_failures.join("; ")
-                    )));
-                }
-            } else if !rollback_failures.is_empty() {
-                return Err(OrbitError::Io(format!(
-                    "link global skills after `--wipe-all` failed ({error}); cleanup failed ({})",
-                    rollback_failures.join("; ")
-                )));
-            }
-            return Err(OrbitError::Io(format!(
-                "link global skills after `--wipe-all` failed ({error}) (previous root restored)"
+            return Err(reset_tx.rollback(format!(
+                "link global skills after `--wipe-all` failed: {error}"
             )));
         }
     };
 
-    let mut warnings = seeded.managed_asset_warnings;
-    if let Some(backup_path) = backup_path
-        && let Err(error) = remove_path_if_exists(&backup_path)
-    {
-        warnings.push(format!(
-            "previous global Orbit root backup at '{}' could not be removed completely: {error}",
-            backup_path.display()
-        ));
-    }
+    Ok((
+        InitResult {
+            refreshed_skill_files: seeded.refreshed_skill_files,
+            created_skills_symlink,
+            created_config: seeded.created_config,
+            refreshed_default_activities: seeded.refreshed_default_activities,
+            retired_default_activities: seeded.retired_default_activities,
+            refreshed_default_jobs: seeded.refreshed_default_jobs,
+            retired_default_jobs: seeded.retired_default_jobs,
+            managed_asset_warnings: seeded.managed_asset_warnings,
+            refreshed_default_executors: seeded.refreshed_default_executors,
+            refreshed_default_policies: seeded.refreshed_default_policies,
+            refreshed_default_routines: 0,
+            seeded_default_auto_tasks: 0,
+        },
+        Some(reset_tx),
+    ))
+}
 
-    Ok(InitResult {
-        refreshed_skill_files: seeded.refreshed_skill_files,
-        created_skills_symlink,
-        created_config: seeded.created_config,
-        refreshed_default_activities: seeded.refreshed_default_activities,
-        retired_default_activities: seeded.retired_default_activities,
-        refreshed_default_jobs: seeded.refreshed_default_jobs,
-        retired_default_jobs: seeded.retired_default_jobs,
-        managed_asset_warnings: warnings,
-        refreshed_default_executors: seeded.refreshed_default_executors,
-        refreshed_default_policies: seeded.refreshed_default_policies,
-        refreshed_default_routines: 0,
-        seeded_default_auto_tasks: 0,
-    })
+fn is_generation_entry(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with(".generation")
 }
 
 fn seed_global_defaults_into(

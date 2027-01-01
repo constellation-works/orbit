@@ -106,10 +106,10 @@ Do not use `orbit init --force` or `--wipe-all` to migrate an identity.
 `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and
 `[machine]`) via a staged sibling swap, then seeds defaults with a new ID.
 
-It always requires `--confirm` (no stdin prompt). A non-interactive wipe needs
-`--wipe-all --confirm --non-interactive` with `--machine-name` and
-`--task-prefix`. Invalid values are rejected before replacement; see
-`orbit init --help`.
+It reads no stdin and always requires `--confirm`, `--machine-name`, and
+`--task-prefix` (optional `--human-name`, defaulting to the OS user). Invalid
+values are rejected before replacement, and backups stay live until post-init
+steps succeed; see `orbit init --help`.
 
 ```bash
 orbit init

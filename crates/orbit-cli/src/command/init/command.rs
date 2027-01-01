@@ -1,7 +1,7 @@
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_common::{Env, env_vars};
-use orbit_core::app::workspace::{InitOptions, allocated_task_prefix, init_global};
+use orbit_core::app::workspace::{InitOptions, allocated_task_prefix, init_global_tx};
 use orbit_registry::{
     MachineIdentityOutcome, MachineIdentityState, NewMachineIdentity, ensure_machine_identity,
     inspect_machine_identity, os_hostname,
@@ -33,8 +33,10 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
     after_long_help = "--force resets shipped defaults (config outside [machine], skills, \
                        activities, jobs, executors, and policies) atomically while preserving \
                        bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and \
-                       [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a \
-                       staged swap and always requires --confirm.\n\n\
+                       [machine] identity.\n\n\
+                       --wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no \
+                       stdin, and always requires --confirm, --machine-name, and \
+                       --task-prefix.\n\n\
                        On Linux, sandbox preparation failures warn and initialization \
                        continues. linux-bwrap dispatch stays blocked until `orbit doctor \
                        providers` reports the sandbox ready. Fix the cause named in the \
@@ -145,24 +147,39 @@ impl InitCommand {
                     .to_string(),
             ));
         }
-        // Reject a malformed or (non-interactively) missing --machine-name/
+        if (self.force || self.wipe_all)
+            && std::fs::symlink_metadata(&global_root_for_preflight)
+                .is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "cannot reset defaults: global Orbit root '{}' is a symlink; \
+                 refusing to traverse symlinks",
+                global_root_for_preflight.display()
+            )));
+        }
+        // `--wipe-all` never reads stdin (STD-01 R5) and requires explicit
+        // `--machine-name` and `--task-prefix` upfront. `--force` never reads
+        // stdin after the swap.
+        let wipe_non_interactive = self.non_interactive || self.wipe_all;
+        let no_post_swap_stdin = self.non_interactive || self.force || self.wipe_all;
+        // Reject a malformed or (non-interactively / under --wipe-all / when
+        // --force would need a fresh identity) missing --machine-name/
         // --task-prefix before anything is written: skills, activities, jobs,
-        // executors, and config.toml all seed ahead of the machine identity,
-        // so a late validation error left a half-initialized root behind
+        // executors, and config.toml all seed ahead of the machine identity
         // [ORB-12112]. Only `--wipe-all` discards an existing identity;
         // `--force` resets shipped defaults while preserving `[machine]`.
         reject_invalid_fresh_identity_inputs(
             root_override,
             resolved,
             self.wipe_all,
-            self.non_interactive,
+            no_post_swap_stdin,
             self.machine_name.as_deref(),
             self.task_prefix.as_deref(),
         )?;
         human_crew::reject_unusable_human_name(
             &global_root_for_preflight.join("config.toml"),
             self.force || self.wipe_all,
-            self.non_interactive,
+            no_post_swap_stdin,
             self.human_name.as_deref(),
             env,
         )?;
@@ -185,26 +202,23 @@ impl InitCommand {
             root_override,
             resolved,
             self.force || self.wipe_all,
-            self.non_interactive,
+            wipe_non_interactive,
             env,
         )?;
-        // Collect replacement identity inputs BEFORE `init_global` runs a
-        // `--wipe-all` swap so a prompt error or EOF cannot fire after the old
-        // root has been replaced.
-        let (machine_name, task_prefix) = if self.wipe_all {
-            let name = match self.machine_name {
-                Some(name) => Some(name),
-                None => Some(prompt_machine_name()?),
-            };
-            let prefix = match self.task_prefix {
-                Some(prefix) => Some(prefix),
-                None => Some(prompt_task_prefix()?),
-            };
-            (name, prefix)
+        // Hold exclusive maintenance locks over `.generation-admission.lock`
+        // and `.generation.lock` across the entire `--force` / `--wipe-all`
+        // transaction so concurrent participants cannot observe mixed state or
+        // split lock inodes.
+        let _maintenance_guard = if (self.force || self.wipe_all)
+            && std::fs::symlink_metadata(&global_root_for_preflight).is_ok()
+        {
+            Some(orbit_common::fs::generation::acquire_exclusive_maintenance(
+                &global_root_for_preflight,
+            )?)
         } else {
-            (self.machine_name, self.task_prefix)
+            None
         };
-        let result = init_global(
+        let (result, reset_tx) = init_global_tx(
             env,
             root_override,
             InitOptions {
@@ -215,36 +229,49 @@ impl InitCommand {
                 ..Default::default()
             },
         )?;
-        // Machine identity is seeded into the global config.toml here —
-        // `orbit init` is its sole writer. This runs after `init_global` has
-        // written that file so the `[machine]` table joins an existing
-        // document rather than replacing one.
-        let identity = ensure_machine_identity_for_init(
-            env,
-            root_override,
-            resolved,
-            self.non_interactive,
-            machine_name,
-            task_prefix,
-        )?;
-        // After the identity, like it a `config.toml` edit init alone makes:
-        // the operator's own crew for work no agent picks up.
-        let human_crew = human_crew::ensure_human_crew_for_init(
-            &resolve_global_root(root_override, resolved)?.join("config.toml"),
-            self.non_interactive,
-            self.human_name,
-            env,
-        )?;
-        // First-run creation of the scheduler store belongs to init, so the
-        // routine reads that follow find it (STD-01 R31). The store rejects
-        // parent-relative paths, so it takes the canonical root.
-        let global_root = std::fs::canonicalize(resolve_global_root(root_override, resolved)?)?;
-        orbit_core::app::routine::RoutineStore {
-            env,
-            opener: orbit_core::app::workspace::store_opener(),
-            global_root: &global_root,
-        }
-        .ensure()?;
+        // Hold any `--force` / `--wipe-all` backup live until identity,
+        // human-crew, and routine-store creation all succeed.
+        let post_init: Result<(IdentityReport, HumanCrewReport), OrbitError> = (|| {
+            let identity = ensure_machine_identity_for_init(
+                env,
+                root_override,
+                resolved,
+                no_post_swap_stdin,
+                self.machine_name,
+                self.task_prefix,
+            )?;
+            let human_crew = human_crew::ensure_human_crew_for_init(
+                &resolve_global_root(root_override, resolved)?.join("config.toml"),
+                no_post_swap_stdin,
+                self.human_name,
+                env,
+            )?;
+            // First-run creation of the scheduler store belongs to init, so the
+            // routine reads that follow find it (STD-01 R31). The store rejects
+            // parent-relative paths, so it takes the canonical root.
+            let global_root = std::fs::canonicalize(resolve_global_root(root_override, resolved)?)?;
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root: &global_root,
+            }
+            .ensure()?;
+            Ok((identity, human_crew))
+        })();
+        let (identity, human_crew, commit_warnings) = match post_init {
+            Ok((identity, human_crew)) => {
+                let commit_warnings = reset_tx
+                    .map(orbit_core::app::workspace::GlobalResetTx::commit)
+                    .unwrap_or_default();
+                (identity, human_crew, commit_warnings)
+            }
+            Err(error) => {
+                if let Some(tx) = reset_tx {
+                    return Err(tx.rollback(format!("post-init step failed: {error}")));
+                }
+                return Err(error);
+            }
+        };
         // A release that ships a workspace routine or auto-task must reach
         // every registered workspace here, not only at the next `workspace sync`.
         let registered = seed_registered_workspaces(
@@ -252,6 +279,7 @@ impl InitCommand {
             &identity.id,
         );
         let mut managed_asset_warnings = result.managed_asset_warnings;
+        managed_asset_warnings.extend(commit_warnings);
         managed_asset_warnings.extend(registered.warnings);
         let paths = reported_init_paths(root_override, env);
         Ok(init_payload(

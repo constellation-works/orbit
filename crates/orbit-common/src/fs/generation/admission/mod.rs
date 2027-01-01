@@ -11,8 +11,8 @@ pub use guard::{
     GenerationGuard, Participant, ParticipantRequest, pending_switch_for_this_process,
     process_handover, process_participation,
 };
-pub use lock::quiesce_bound;
 pub(super) use lock::{Admission, PROBE_SETTLE, admission};
+pub use lock::{ExclusiveMaintenanceGuard, acquire_exclusive_maintenance, quiesce_bound};
 
 #[cfg(test)]
 mod tests;

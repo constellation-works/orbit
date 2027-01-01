@@ -136,19 +136,24 @@ fn force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root() {
         "refused wipe-all must not seed resources"
     );
 
-    // `--wipe-all --confirm` with closed stdin and missing identity flags must
-    // fail BEFORE replacing the existing root.
-    let eof_before_wipe = fixture.run(&["--wipe-all", "--confirm"]);
+    // `--wipe-all --confirm` without `--non-interactive` and without identity
+    // flags must refuse upfront with zero stdin read (naming the flags).
+    let missing_flags_no_stdin = fixture.run(&["--wipe-all", "--confirm"]);
     assert!(
-        !eof_before_wipe.status.success(),
-        "wipe-all with closed stdin and no identity flags must fail: {eof_before_wipe:?}"
+        !missing_flags_no_stdin.status.success(),
+        "wipe-all without identity flags must refuse: {missing_flags_no_stdin:?}"
+    );
+    let missing_stderr = String::from_utf8_lossy(&missing_flags_no_stdin.stderr);
+    assert!(
+        missing_stderr.contains("--machine-name and --task-prefix"),
+        "refusal must require --machine-name and --task-prefix: {missing_stderr}"
     );
     assert_eq!(
-        load_machine_identity(&root).expect("identity survives pre-wipe EOF"),
+        load_machine_identity(&root).expect("identity survives missing-flag refusal"),
         before_identity
     );
     assert_eq!(
-        fs::read(&sentinel).expect("operator state survives pre-wipe EOF"),
+        fs::read(&sentinel).expect("operator state survives missing-flag refusal"),
         b"preserve existing state"
     );
 
@@ -382,11 +387,19 @@ fn force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity() 
     let before = load_machine_identity(&root).expect("original identity");
     let sentinel = root.join("operator-data");
     fs::write(&sentinel, b"old state").expect("operator state");
+    #[cfg(unix)]
+    let gen_lock_ino_before = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(root.join(".generation.lock"))
+            .expect("generation lock exists after initial init")
+            .ino()
+    };
 
+    // Omit `--non-interactive`: `--wipe-all --confirm` must succeed with closed
+    // stdin using the deterministic OS user name for human crew.
     let output = fixture.run(&[
         "--wipe-all",
         "--confirm",
-        "--non-interactive",
         "--machine-name",
         "replacement-host",
         "--task-prefix",
@@ -396,6 +409,17 @@ fn force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity() 
         output.status.success(),
         "explicit wipe-all reset: {output:?}"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let gen_lock_ino_after = fs::metadata(root.join(".generation.lock"))
+            .expect("generation lock survives wipe-all")
+            .ino();
+        assert_eq!(
+            gen_lock_ino_after, gen_lock_ino_before,
+            "wipe-all must preserve .generation.lock inode in place"
+        );
+    }
     let after = load_machine_identity(&root).expect("valid replacement identity");
     assert_ne!(after.id, before.id, "a full wipe creates a new machine ID");
     assert_eq!(after.name, "replacement-host");
@@ -405,6 +429,75 @@ fn force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity() 
         "an accepted full wipe deletes old state"
     );
     assert!(root.join("resources/executors").is_dir());
+}
+
+#[cfg(unix)]
+fn force_and_wipe_refuse_when_generation_lock_is_held_by_live_participant() {
+    use std::os::unix::io::AsRawFd;
+
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let before = load_machine_identity(&root).expect("original identity");
+    let hosts_file = root.join("hosts.toml");
+    let bin_file = root.join("bin/orbit-sentinel");
+    let tasks_file = root.join("tasks/sentinel.db");
+    for (path, bytes) in [
+        (&hosts_file, b"hosts".as_slice()),
+        (&bin_file, b"binary".as_slice()),
+        (&tasks_file, b"tasks".as_slice()),
+    ] {
+        fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+        fs::write(path, bytes).expect("sentinel");
+    }
+
+    let lock_file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".generation.lock"))
+        .expect("open generation lock");
+    // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+    let locked = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+    assert_eq!(locked, 0, "acquire shared generation lock");
+
+    let force = fixture.run(&["--force", "--non-interactive"]);
+    assert!(
+        !force.status.success(),
+        "--force must refuse under live lock"
+    );
+    let force_stderr = String::from_utf8_lossy(&force.stderr);
+    assert!(
+        force_stderr.contains("generation lock"),
+        "expected generation lock refusal for --force: {force_stderr}"
+    );
+
+    let wipe = fixture.run(&[
+        "--wipe-all",
+        "--confirm",
+        "--machine-name",
+        "replacement",
+        "--task-prefix",
+        "ZZ",
+    ]);
+    assert!(
+        !wipe.status.success(),
+        "--wipe-all must refuse under live lock"
+    );
+    let wipe_stderr = String::from_utf8_lossy(&wipe.stderr);
+    assert!(
+        wipe_stderr.contains("generation lock"),
+        "expected generation lock refusal for --wipe-all: {wipe_stderr}"
+    );
+
+    drop(lock_file);
+    assert_eq!(
+        load_machine_identity(&root).expect("identity intact"),
+        before
+    );
+    assert_eq!(fs::read(&hosts_file).expect("hosts intact"), b"hosts");
+    assert_eq!(fs::read(&bin_file).expect("bin intact"), b"binary");
+    assert_eq!(fs::read(&tasks_file).expect("tasks intact"), b"tasks");
 }
 
 fn ordinary_reinit_still_ignores_identity_flags_and_preserves_the_identity() {
@@ -478,6 +571,11 @@ fn init_identity_contracts() {
         (
             "force_and_wipe_reject_symlinked_roots_and_ancestors",
             force_and_wipe_reject_symlinked_roots_and_ancestors as fn(),
+        ),
+        #[cfg(unix)]
+        (
+            "force_and_wipe_refuse_when_generation_lock_is_held_by_live_participant",
+            force_and_wipe_refuse_when_generation_lock_is_held_by_live_participant as fn(),
         ),
         (
             "force_with_valid_identity_flags_resets_the_root_and_creates_a_new_identity",

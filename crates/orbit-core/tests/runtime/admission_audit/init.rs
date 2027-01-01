@@ -1503,3 +1503,122 @@ fn force_swap_rolls_back_on_error_and_persists_backup_on_rollback_failure() {
         );
     }
 }
+
+#[test]
+fn init_global_tx_rollback_restores_state_for_force_and_wipe_all() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_global_tx_rollback_restores_state_for_force_and_wipe_all",
+    ) {
+        return;
+    }
+
+    use orbit_core::bootstrap::init::init_global_tx;
+
+    let env = orbit_common::Env::capture();
+    for wipe_all in [false, true] {
+        let label = if wipe_all { "wipe_all" } else { "force" };
+        let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+        let global_root = temp.path().join("global/.orbit");
+        init_workspace_at_root(
+            &env,
+            &global_root,
+            InitOptions {
+                global_only: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .expect("seed initial global root");
+
+        let bin_file = global_root.join("bin/sentinel");
+        let tasks_file = global_root.join("tasks/sentinel.db");
+        let hosts_file = global_root.join("hosts.toml");
+        let workspaces_file = global_root.join("workspaces.json");
+        let gen_lock = global_root.join(".generation.lock");
+        let policy_file = global_root.join("resources/policies/default.yaml");
+        let config_file = global_root.join("config.toml");
+        for (path, bytes) in [
+            (&bin_file, b"binary".as_slice()),
+            (&tasks_file, b"tasks".as_slice()),
+            (&hosts_file, b"hosts".as_slice()),
+            (&workspaces_file, b"workspaces".as_slice()),
+            (&gen_lock, b"gen-lock".as_slice()),
+        ] {
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent dir");
+            fs::write(path, bytes).expect("write sentinel");
+        }
+        let mut policy = fs::read_to_string(&policy_file).expect("read policy");
+        policy.push_str("\n# custom-rollback-marker\n");
+        fs::write(&policy_file, &policy).expect("write customized policy");
+        let config_before = fs::read(&config_file).expect("read original config");
+        #[cfg(unix)]
+        let gen_ino_before = {
+            use std::os::unix::fs::MetadataExt;
+            fs::metadata(&gen_lock).expect("gen lock meta").ino()
+        };
+
+        let (_, reset_tx) = init_global_tx(
+            &env,
+            Some(&global_root),
+            InitOptions {
+                force: !wipe_all,
+                wipe_all,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{label} init_global_tx failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{label} must return a live GlobalResetTx"));
+
+        // While the transaction is open, the swap has already landed.
+        let swapped_policy = fs::read_to_string(&policy_file).expect("read swapped policy");
+        assert!(
+            !swapped_policy.contains("# custom-rollback-marker"),
+            "{label}: swap should have replaced customized policy"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock).expect("gen lock meta mid-tx").ino(),
+                gen_ino_before,
+                "{label}: .generation.lock inode must survive swap in place"
+            );
+        }
+
+        let err = tx.rollback("simulated post-init failure".to_string());
+        assert!(
+            err.to_string().contains("previous state restored"),
+            "{label}: clean rollback should report restoration: {err}"
+        );
+        assert_eq!(fs::read(&bin_file).expect("bin restored"), b"binary");
+        assert_eq!(fs::read(&tasks_file).expect("tasks restored"), b"tasks");
+        assert_eq!(fs::read(&hosts_file).expect("hosts restored"), b"hosts");
+        assert_eq!(
+            fs::read(&workspaces_file).expect("workspaces restored"),
+            b"workspaces"
+        );
+        assert_eq!(
+            fs::read(&config_file).expect("config restored"),
+            config_before
+        );
+        assert_eq!(
+            fs::read_to_string(&policy_file).expect("policy restored"),
+            policy
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(&gen_lock)
+                    .expect("gen lock meta after rollback")
+                    .ino(),
+                gen_ino_before,
+                "{label}: .generation.lock inode must survive rollback in place"
+            );
+        }
+    }
+}

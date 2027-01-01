@@ -21,7 +21,9 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
---force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity. --wipe-all deletes all state in ~/.orbit/ via a staged swap and always requires --confirm.
+--force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity.
+
+--wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no stdin, and always requires --confirm, --machine-name, and --task-prefix.
 
 On Linux, sandbox preparation failures warn and initialization continues. linux-bwrap dispatch stays blocked until `orbit doctor providers` reports the sandbox ready. Fix the cause named in the warning, then retry with `orbit init --host-prerequisites-only`.
 
