@@ -468,8 +468,10 @@ still pass the job identity, supported hosted runner, and steps checks.) A
 prior PR workflow run on the old head may conclude `skipped` (keeping the same
 conclusion across observation and re-read, and passing the same head,
 repository, app, and check-suite authentication) only when that workflow
-produces no guaranteed PR contexts; a `skipped` prior run for a workflow with
-guaranteed PR contexts yields no proof (`evidence: null`). The
+produces no guaranteed PR contexts and at least one other completed prior PR
+workflow run on the head concluded `success`; skipped-only runs or a `skipped`
+prior run for a workflow with guaranteed PR contexts yield no proof
+(`evidence: null`). The
 inherited-failure and absent-context paths use durable owner-task reservations.
 Inherited recovery admits up to three updates per handoff, each onto a distinct
 base, while absent-context refresh and auto-fix retain their one-update limits
