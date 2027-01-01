@@ -1,6 +1,7 @@
 mod delivery_recovery;
 mod helper;
 mod observe;
+mod reconcile_pending;
 mod submit;
 
 use base64::Engine as _;

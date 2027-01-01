@@ -359,15 +359,22 @@ pub enum TaskDecision {
     /// repair pull request head.
     CompletionHoldPending(crate::workflow::CompletionHoldPublicationGate),
     /// Reconciliation recorded on `completion_hold_reconciled` after verified
-    /// reviewer publication evidence proved the new head matches no
-    /// `completion.hold` rule.
+    /// publication evidence or explicit operator disposition against an
+    /// observed publication proved the head matches no `completion.hold` rule.
     CompletionHoldReconciled {
-        /// The run whose reviewer publication was reconciled.
+        /// The run whose pending reviewer-publication gate was reconciled.
         run_id: String,
         /// Pull request number reconciled.
         pr_number: String,
-        /// Verified published head SHA reconciled.
+        /// Head SHA reconciled.
         head_sha: String,
+        /// How publication evidence was established before reconciling the gate.
+        #[serde(default)]
+        provenance: crate::workflow::CompletionHoldReconciliationProvenance,
+        /// Operator who recorded an explicit disposition when reconciled from
+        /// an observed publication without a `pr_auto_fix_pushed` receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reconciled_by: Option<String>,
     },
     /// The crew and provenance before and after a crew change, recorded on
     /// the `crew_assigned` or `crew_redrawn` event. Read it through

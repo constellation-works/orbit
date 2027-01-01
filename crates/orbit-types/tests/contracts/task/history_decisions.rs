@@ -2854,8 +2854,10 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
     // Durable pending gate across reviewer publication and reconciliation.
     use orbit_types::workflow::{
         COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
-        CompletionHoldPublicationGate, completion_hold_gate_settled,
-        has_pending_completion_hold_gate,
+        CompletionHoldGateSettlement, CompletionHoldPublicationGate,
+        CompletionHoldReconciliationProvenance, active_pending_completion_hold_gate,
+        completion_hold_gate_settled, has_pending_completion_hold_gate,
+        latest_pending_completion_hold_gate, settled_completion_hold_reconciliation,
     };
     let pending_gate = CompletionHoldPublicationGate {
         run_id: "jrun-repair".into(),
@@ -2878,6 +2880,14 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
         current_completion_hold(TaskStatus::Review, &pending),
         Some(&pending_gate.hold)
     );
+    assert_eq!(
+        active_pending_completion_hold_gate(TaskStatus::Review, &pending),
+        Some(&pending_gate)
+    );
+    assert_eq!(
+        latest_pending_completion_hold_gate(TaskStatus::Review, &pending),
+        Some(&pending_gate)
+    );
     assert!(has_pending_completion_hold_gate(
         &pending,
         "jrun-repair",
@@ -2898,9 +2908,19 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
                 run_id: "jrun-repair".into(),
                 pr_number: "17".into(),
                 head_sha: pending_gate.to_head_sha.clone(),
+                provenance: CompletionHoldReconciliationProvenance::VerifiedPublication,
+                reconciled_by: None,
             })),
     );
     assert_eq!(current_completion_hold(TaskStatus::Review, &pending), None);
+    assert_eq!(
+        active_pending_completion_hold_gate(TaskStatus::Review, &pending),
+        None
+    );
+    assert_eq!(
+        latest_pending_completion_hold_gate(TaskStatus::Review, &pending),
+        Some(&pending_gate)
+    );
     assert!(completion_hold_gate_settled(
         &pending,
         "jrun-repair",
@@ -2908,4 +2928,63 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
         &pending_gate.from_head_sha,
         &pending_gate.to_head_sha,
     ));
+    assert_eq!(
+        settled_completion_hold_reconciliation(
+            &pending,
+            "jrun-repair",
+            "17",
+            &pending_gate.from_head_sha,
+            &pending_gate.to_head_sha,
+        ),
+        Some(CompletionHoldGateSettlement::Reconciled {
+            provenance: CompletionHoldReconciliationProvenance::VerifiedPublication,
+            reconciled_by: None,
+        })
+    );
+
+    // Operator disposition provenance is preserved distinctly from verified publication.
+    let mut operator_reconciled = vec![
+        status_entry("pr_promoted", TaskStatus::InProgress, TaskStatus::Review),
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HOLD_PENDING_EVENT).with_decision(
+            Some(TaskDecision::CompletionHoldPending(pending_gate.clone())),
+        ),
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HOLD_RECONCILED_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHoldReconciled {
+                run_id: "jrun-repair".into(),
+                pr_number: "17".into(),
+                head_sha: pending_gate.to_head_sha.clone(),
+                provenance:
+                    CompletionHoldReconciliationProvenance::ObservedPublicationOperatorDisposition,
+                reconciled_by: Some("operator".into()),
+            })),
+    ];
+    assert_eq!(
+        settled_completion_hold_reconciliation(
+            &operator_reconciled,
+            "jrun-repair",
+            "17",
+            &pending_gate.from_head_sha,
+            &pending_gate.to_head_sha,
+        ),
+        Some(CompletionHoldGateSettlement::Reconciled {
+            provenance:
+                CompletionHoldReconciliationProvenance::ObservedPublicationOperatorDisposition,
+            reconciled_by: Some("operator".into()),
+        })
+    );
+    operator_reconciled.push(status_entry(
+        "status_changed",
+        TaskStatus::Review,
+        TaskStatus::Backlog,
+    ));
+    assert_eq!(
+        settled_completion_hold_reconciliation(
+            &operator_reconciled,
+            "jrun-repair",
+            "17",
+            &pending_gate.from_head_sha,
+            &pending_gate.to_head_sha,
+        ),
+        None
+    );
 }

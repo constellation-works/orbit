@@ -26,9 +26,10 @@ use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
-    CompletionHold, CompletionHoldField, JobRunState, JobTargetType, PR_AUTO_FIX_PUSHED_EVENT,
-    PrAutoFixBlocker, PrAutoFixPush, TaskCancellationPolicy, current_completion_hold,
-    pr_auto_fix_pushes, source_repair_reservations, unresolved_source_repair_completion_hold,
+    CompletionHold, CompletionHoldField, CompletionHoldReconciliationProvenance, JobRunState,
+    JobTargetType, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker, PrAutoFixPush,
+    TaskCancellationPolicy, current_completion_hold, pr_auto_fix_pushes,
+    source_repair_reservations, unresolved_source_repair_completion_hold,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -1183,6 +1184,22 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             reconciled.iter().any(|e| e.event == COMPLETION_HELD_EVENT),
             "historical completion_held evidence remains preserved"
         );
+        assert!(
+            reconciled.iter().any(|e| {
+                e.event == COMPLETION_HOLD_RECONCILED_EVENT
+                    && matches!(
+                        &e.decision,
+                        Some(TaskDecision::CompletionHoldReconciled {
+                            run_id,
+                            pr_number,
+                            head_sha,
+                            provenance: CompletionHoldReconciliationProvenance::VerifiedPublication,
+                            reconciled_by: None,
+                        }) if run_id == &repair_run_id && pr_number == "17" && head_sha == &h2
+                    )
+            }),
+            "proven pr_auto_fix_pushed reconciliation must record VerifiedPublication provenance"
+        );
 
         // Second replay writes zero duplicate reconciled events.
         execute_deterministic_action(
@@ -1205,7 +1222,443 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         );
     }
 
-    // Subcase C: Fresh intent vs proven publication — observed matching remote head H2
+    // Subcase C: PRE-RECEIPT interruption — crash AFTER durable CompletionHoldPending
+    // gate and successful remote write (H1 -> H2) but BEFORE pr_auto_fix_pushed
+    // persistence, for BOTH protected H2 and clean H2:
+    // - Pending gate stays active and blocks auto-land;
+    // - Repeated landing_push replay refuses fail-closed (push_lease_lost +
+    //   ambiguous_landing_publication) with zero duplicate push, zero fabricated
+    //   pr_auto_fix_pushed attribution, and zero duplicate pending gate events;
+    // - source_repair recover without disposition, while run is live, or with wrong
+    //   observed head refuses and keeps the pending gate active;
+    // - Explicit operator disposition via source_repair recover (reconcile_observed_head
+    //   + disposition) once stopped reconciles idempotently with exact provenance
+    //   (ObservedPublicationOperatorDisposition) and NEVER mints pr_auto_fix_pushed.
+    for protected_h2 in [true, false] {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "docs/standards/**".into(),
+            matched: "docs/standards/STD-02.md".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = if protected_h2 {
+            commit_in_dir(
+                &wt,
+                &branch,
+                &[("README.md", Some("clean h1\n"))],
+                "source repair clean h1",
+            )
+        } else {
+            commit_in_dir(
+                &wt,
+                &branch,
+                &[("docs/standards/STD-02.md", Some("protected h1\n"))],
+                "source repair protected h1",
+            )
+        };
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+
+        let h2 = if protected_h2 {
+            commit_on_head_in_dir(
+                &wt,
+                &[(
+                    "docs/standards/STD-02.md",
+                    Some("# Protected reviewer fix\n"),
+                )],
+                "protected reviewer h2",
+            )
+        } else {
+            commit_on_head_in_dir(
+                &wt,
+                &[
+                    ("docs/standards/STD-02.md", None),
+                    ("README.md", Some("clean reviewer fix\n")),
+                ],
+                "clean reviewer h2",
+            )
+        };
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
+        let engine_host = host(&f).with_run_id(&repair_run_id);
+
+        // Simulate crash AFTER durable pending gate + remote write succeeded,
+        // BEFORE LandingPublication::record persists pr_auto_fix_pushed.
+        prepare_landing_push_completion_hold_for_head(&engine_host, &input, &h2).unwrap();
+        git(
+            &wt,
+            &[
+                "push",
+                "-q",
+                &format!("--force-with-lease=refs/heads/{branch}:{h1}"),
+                "origin",
+                &format!("{h2}:refs/heads/{branch}"),
+            ],
+        );
+        set_live_pr_head(&f, &h2);
+        forge.set(&h2, &["help-entrypoint"], &[], &[]);
+
+        let mid_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            pr_auto_fix_pushes(&mid_history, "17").unwrap().is_empty(),
+            "pre-receipt interruption has no pr_auto_fix_pushed entry"
+        );
+        assert!(
+            current_completion_hold(TaskStatus::Review, &mid_history)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "pending gate must protect observed head H2 immediately"
+        );
+        assert!(
+            task::land_completion_authorized_tasks(&f.runtime)
+                .unwrap()
+                .is_empty(),
+            "ambiguous pending gate must refuse auto-landing"
+        );
+
+        // Repeated replay of landing_push refuses fail-closed with zero duplicate
+        // push, zero fabricated pr_auto_fix_pushed, and zero duplicate pending gate.
+        for attempt in 0..2 {
+            let err = execute_deterministic_action(
+                &engine_host,
+                "git_push",
+                &json!({}),
+                &input,
+                false,
+                &HashMap::new(),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                err.contains("push_lease_lost") && err.contains("ambiguous_landing_publication"),
+                "replay {attempt} must refuse as ambiguous_landing_publication: {err}"
+            );
+            let hist = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+            assert!(
+                pr_auto_fix_pushes(&hist, "17").unwrap().is_empty(),
+                "replay {attempt} must never fabricate pr_auto_fix_pushed"
+            );
+            assert_eq!(
+                hist.iter()
+                    .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                    .count(),
+                1,
+                "replay {attempt} must not duplicate completion_hold_pending"
+            );
+            assert!(
+                current_completion_hold(TaskStatus::Review, &hist)
+                    .is_some_and(|h| h.matched.contains("pending reassessment")),
+                "replay {attempt} must keep pending gate active"
+            );
+        }
+
+        // Calling source_repair recover without explicit disposition refuses.
+        let no_disp = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": f.source.run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            no_disp.contains("reconcile_observed_head"),
+            "recover without disposition must guide operator to explicit reconciliation: {no_disp}"
+        );
+
+        // Calling source_repair recover with explicit disposition while the repair run
+        // is still live refuses and keeps the pending gate active.
+        let while_live = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "inspected live PR #17 after pre-receipt interruption",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            while_live.contains("still live"),
+            "recover must refuse while repair run is live: {while_live}"
+        );
+
+        // Mark the interrupted repair run conclusively stopped (owner exited).
+        let mut stopped = show_job_run_observed(f.runtime.stored(), &repair_run_id).unwrap();
+        stopped.state = JobRunState::Interrupted;
+        stopped.finished_at = Some(Utc::now());
+        stopped.pid = None;
+        save_run(&f, &stopped);
+
+        // Wrong reconcile_observed_head refuses and leaves the pending gate active.
+        let wrong_head = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h1,
+                    "disposition": "wrong head check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            wrong_head.contains("does not match pending gate head"),
+            "wrong reconcile_observed_head must refuse: {wrong_head}"
+        );
+
+        // Diverged live PR head refuses and leaves the pending gate active.
+        set_live_pr_head(&f, &h1);
+        let diverged_pr = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "live pr mismatch check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            diverged_pr.contains("disagrees with pending gate"),
+            "diverged live PR head must refuse: {diverged_pr}"
+        );
+        set_live_pr_head(&f, &h2);
+
+        // Explicit operator reconciliation against observed H2 succeeds and preserves
+        // ObservedPublicationOperatorDisposition provenance without minting
+        // pr_auto_fix_pushed.
+        let reconcile_payload = json!({
+            "id": repair_run_id,
+            "source_repair": {
+                "action": "recover",
+                "task_id": f.task,
+                "reconcile_observed_head": h2,
+                "disposition": "inspected live PR #17 after pre-receipt interruption",
+            }
+        });
+        let reconciled_resp = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            reconcile_payload.clone(),
+        )
+        .unwrap();
+        assert_eq!(reconciled_resp["reconciled"], true, "{reconciled_resp}");
+        assert_eq!(
+            reconciled_resp["already_settled"], false,
+            "{reconciled_resp}"
+        );
+        assert_eq!(
+            reconciled_resp["provenance"], "observed_publication_operator_disposition",
+            "{reconciled_resp}"
+        );
+        assert_eq!(
+            reconciled_resp["pr_auto_fix_pushed_recorded"], false,
+            "{reconciled_resp}"
+        );
+
+        let after_reconcile = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            pr_auto_fix_pushes(&after_reconcile, "17")
+                .unwrap()
+                .is_empty(),
+            "operator disposition reconciliation must NEVER mint pr_auto_fix_pushed"
+        );
+        if protected_h2 {
+            let concrete = current_completion_hold(TaskStatus::Review, &after_reconcile)
+                .expect("protected H2 must settle to concrete CompletionHeld");
+            assert_eq!(concrete.rule, "canon-security-paths");
+            assert_eq!(concrete.matched, "docs/standards/STD-02.md");
+            assert_eq!(concrete.run_id, repair_run_id);
+            assert!(
+                after_reconcile.iter().rev().any(|e| {
+                    e.event == COMPLETION_HELD_EVENT
+                        && e.note.as_deref().is_some_and(|n| {
+                            n.contains("observed_publication_operator_disposition")
+                                && n.contains("pr_auto_fix_pushed=absent")
+                                && n.contains(
+                                    "inspected live PR #17 after pre-receipt interruption",
+                                )
+                        })
+                }),
+                "concrete hold history note must preserve operator disposition provenance"
+            );
+            assert!(
+                task::land_completion_authorized_tasks(&f.runtime)
+                    .unwrap()
+                    .is_empty(),
+                "reconciled protected H2 must still refuse auto-landing"
+            );
+        } else {
+            assert_eq!(
+                current_completion_hold(TaskStatus::Review, &after_reconcile),
+                None,
+                "clean H2 must clear active hold via CompletionHoldReconciled"
+            );
+            let expected_provenance =
+                CompletionHoldReconciliationProvenance::ObservedPublicationOperatorDisposition;
+            assert!(
+                after_reconcile.iter().any(|e| {
+                    e.event == COMPLETION_HOLD_RECONCILED_EVENT
+                        && matches!(
+                            &e.decision,
+                            Some(TaskDecision::CompletionHoldReconciled {
+                                run_id,
+                                pr_number,
+                                head_sha,
+                                provenance,
+                                reconciled_by: Some(_),
+                            }) if run_id == &repair_run_id
+                                && pr_number == "17"
+                                && head_sha == &h2
+                                && *provenance == expected_provenance
+                        )
+                }),
+                "clean H2 reconciliation must preserve ObservedPublicationOperatorDisposition provenance"
+            );
+            assert!(
+                after_reconcile
+                    .iter()
+                    .any(|e| e.event == COMPLETION_HELD_EVENT),
+                "historical completion_held evidence remains preserved"
+            );
+        }
+
+        // Repeated operator reconciliation is strictly idempotent: already_settled=true,
+        // same provenance, zero duplicate events, zero pr_auto_fix_pushed.
+        let held_count = after_reconcile
+            .iter()
+            .filter(|e| e.event == COMPLETION_HELD_EVENT)
+            .count();
+        let reconciled_count = after_reconcile
+            .iter()
+            .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+            .count();
+        let pending_count = after_reconcile
+            .iter()
+            .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+            .count();
+        let repeat_resp =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", reconcile_payload).unwrap();
+        assert_eq!(repeat_resp["reconciled"], true, "{repeat_resp}");
+        assert_eq!(repeat_resp["already_settled"], true, "{repeat_resp}");
+        assert_eq!(
+            repeat_resp["provenance"], "observed_publication_operator_disposition",
+            "{repeat_resp}"
+        );
+        assert_eq!(
+            repeat_resp["pr_auto_fix_pushed_recorded"], false,
+            "{repeat_resp}"
+        );
+        let after_repeat = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            after_repeat
+                .iter()
+                .filter(|e| e.event == COMPLETION_HELD_EVENT)
+                .count(),
+            held_count
+        );
+        assert_eq!(
+            after_repeat
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            reconciled_count
+        );
+        assert_eq!(
+            after_repeat
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            pending_count
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_repeat, "17").unwrap().is_empty(),
+            "repeated reconciliation must never mint pr_auto_fix_pushed"
+        );
+
+        // Even after explicit operator reconciliation, replaying landing_push on the
+        // stopped run without a pr_auto_fix_pushed receipt still refuses (no duplicate
+        // push or attribution) and leaves the settled hold state untouched.
+        let post_replay_err = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            post_replay_err.contains("push_lease_lost")
+                || post_replay_err.contains("terminal run admits no further work"),
+            "post-reconciliation replay without push receipt must still refuse: {post_replay_err}"
+        );
+        let after_post_replay = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            pr_auto_fix_pushes(&after_post_replay, "17")
+                .unwrap()
+                .is_empty(),
+            "post-reconciliation replay must never fabricate pr_auto_fix_pushed"
+        );
+        assert_eq!(
+            after_post_replay
+                .iter()
+                .filter(|e| e.event == COMPLETION_HELD_EVENT)
+                .count(),
+            held_count
+        );
+        assert_eq!(
+            after_post_replay
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            reconciled_count
+        );
+    }
+
+    // Subcase D: Fresh intent vs proven publication — observed matching remote head H2
     // WITHOUT a proven pr_auto_fix_pushed write must NOT create a pending gate on first
     // admission and must NOT turn intent (even a pre-existing pending gate) into an
     // attributed pr_auto_fix_pushed record.

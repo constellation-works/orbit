@@ -1,6 +1,7 @@
 use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, SOURCE_REPAIR_READMITTED, current_completion_hold,
+    COMPLETION_HELD_EVENT, CompletionHold, SOURCE_REPAIR_READMITTED,
+    active_pending_completion_hold_gate, current_completion_hold,
     unresolved_source_repair_completion_hold,
 };
 
@@ -33,6 +34,13 @@ pub(in crate::app::run::resume::source_repair) struct Request {
     /// recovery left in its retained checkout. Submit reads the choice from
     /// the binding's `retained_patch`.
     pub(in crate::app::run::resume::source_repair) adopt_retained_edits: Option<bool>,
+    /// Recover only: exact observed pull-request head SHA when explicitly
+    /// reconciling an ambiguous pending completion-hold gate whose
+    /// `pr_auto_fix_pushed` receipt was not persisted.
+    pub(in crate::app::run::resume::source_repair) reconcile_observed_head: Option<String>,
+    /// Recover only: operator inspection rationale accompanying
+    /// `reconcile_observed_head`.
+    pub(in crate::app::run::resume::source_repair) disposition: Option<String>,
 }
 
 struct NormalizedSubmitRequest<'a> {
@@ -572,6 +580,13 @@ pub(crate) fn source_repair_request(
         "orbit.workflow.run.resume",
         input.get("claim_token").and_then(Value::as_str),
     )?;
+    if request.action != "recover"
+        && (request.reconcile_observed_head.is_some() || request.disposition.is_some())
+    {
+        return Err(OrbitError::InvalidInput(
+            "reconcile_observed_head and disposition apply only to recover action".into(),
+        ));
+    }
     match request.action.as_str() {
         "inspect" => {
             let adopt = request.adopt_retained_edits == Some(true);
@@ -643,6 +658,29 @@ pub(crate) fn source_repair_request(
         }
         "recover" => {
             rt.stored().ensure_coordination_task_write_permitted()?;
+            if request.reconcile_observed_head.is_some() || request.disposition.is_some() {
+                if request.reconcile_observed_head.is_none() || request.disposition.is_none() {
+                    return Err(OrbitError::InvalidInput(
+                        "reconcile_observed_head and disposition must both be provided to \
+                         reconcile an ambiguous pending completion-hold gate"
+                            .into(),
+                    ));
+                }
+                return super::reconcile_pending::reconcile_ambiguous_landing_publication(
+                    rt, &source_id, &request, &actor,
+                );
+            }
+            let pre_task = task::get_task(rt.stored(), &request.task_id)?;
+            let pre_history = task::get_task_history(rt.stored(), &request.task_id)?;
+            if let Some(gate) = active_pending_completion_hold_gate(pre_task.status, &pre_history) {
+                return Err(refuse(format!(
+                    "task has an active pending completion-hold gate for observed reviewer \
+                     publication {} on PR #{} (run {}) without a verified settlement; inspect the \
+                     live pull request and pass reconcile_observed_head and disposition to \
+                     reconcile explicitly",
+                    gate.to_head_sha, gate.pr_number, gate.run_id
+                )));
+            }
             let mut result = None;
             rt.stored()
                 .stores()

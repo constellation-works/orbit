@@ -16,10 +16,11 @@ use orbit_common::fs::path_filter::PathFilter;
 use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
-    CompletionHold, CompletionHoldField, CompletionHoldPublicationGate, CompletionHoldRule,
-    PrAutoFixBlocker, PrAutoFixPush, SOURCE_REPAIR_READMITTED, completion_hold_complexity_rank,
-    completion_hold_gate_settled, current_completion_hold, has_pending_completion_hold_gate,
-    normalize_instruction_tag, pending_source_repair_completion_hold, pr_auto_fix_pushes,
+    CompletionHold, CompletionHoldField, CompletionHoldPublicationGate,
+    CompletionHoldReconciliationProvenance, CompletionHoldRule, PrAutoFixBlocker, PrAutoFixPush,
+    SOURCE_REPAIR_READMITTED, completion_hold_complexity_rank, completion_hold_gate_settled,
+    current_completion_hold, has_pending_completion_hold_gate, normalize_instruction_tag,
+    pending_source_repair_completion_hold, pr_auto_fix_pushes,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -620,6 +621,8 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
                 run_id: run_id.clone(),
                 pr_number: pr_number.clone(),
                 head_sha: local_sha.to_string(),
+                provenance: CompletionHoldReconciliationProvenance::VerifiedPublication,
+                reconciled_by: None,
             }));
             host.apply_task_automation_update(
                 &task.id,

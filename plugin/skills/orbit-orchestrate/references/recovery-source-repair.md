@@ -45,6 +45,14 @@ that left the published PR unchanged; an authenticated pre-worktree stop also
 allows a fresh `request_key` on the same `(PR, head)` within the shared PR
 repair budget of three without resetting the budget.
 
+If a before-landing reviewer push (`landing_push`) stopped after advancing the
+remote branch and before persisting `pr_auto_fix_pushed`,
+`completion_hold_pending` stays active and replay never pushes again or
+fabricates `pr_auto_fix_pushed`. Once the repair run stops, inspect the live PR
+and call `action: "recover"` with `reconcile_observed_head` and `disposition`
+to reconcile the gate idempotently with
+`observed_publication_operator_disposition` provenance.
+
 A task comment, with or without that call, neither starts nor changes a repair.
 Where the status needs a plan before `in-progress`, submit refuses a missing or
 placeholder plan before reserving; `backlog` and `in-progress` are exempt, as
