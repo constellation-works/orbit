@@ -26,6 +26,13 @@ const FOREIGN_PID_ROW: &str = "a_number_another_user_has_now_is_not_the_child";
 
 const FOREIGN_PID_UNAVAILABLE: &str = "no other-user process-group leader available on this host";
 
+/// Force the foreign-process observation denied, so a control can observe
+/// the row's unavailable reporting on a host that can read it.
+const FOREIGN_OBSERVATION_DENIED_CONTROL: &str = "ORBIT_TEST_FOREIGN_OBSERVATION_DENIED";
+
+const FOREIGN_OBSERVATION_UNAVAILABLE: &str =
+    "foreign-process observation denied: process-start identity unreadable on this host";
+
 /// Force the Linux Bubblewrap probe to report a refusal, so a control can
 /// observe the script rows' deferral notices on a host with Bubblewrap.
 #[cfg(target_os = "linux")]
@@ -348,8 +355,23 @@ fn run_table_control(test: &str, control_env: &str) -> orbit_common::process::Ca
 /// marker for the row, while executed sibling rows still earn theirs.
 #[test]
 fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
+    assert_foreign_row_unavailable(FOREIGN_PID_UNAVAILABLE_CONTROL, FOREIGN_PID_UNAVAILABLE);
+}
+
+/// Control for the foreign-PID row with its observation denied: the same
+/// named `test-note:` reporting, with the denied-observation reason, no
+/// pass marker for the row, and sibling pass markers kept.
+#[test]
+fn foreign_pid_row_reports_denied_observation_without_a_pass() {
+    assert_foreign_row_unavailable(
+        FOREIGN_OBSERVATION_DENIED_CONTROL,
+        FOREIGN_OBSERVATION_UNAVAILABLE,
+    );
+}
+
+fn assert_foreign_row_unavailable(control_env: &str, reason: &str) {
     const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step";
-    let output = run_table_control(TEST, FOREIGN_PID_UNAVAILABLE_CONTROL);
+    let output = run_table_control(TEST, control_env);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
@@ -358,7 +380,7 @@ fn foreign_pid_row_reports_unavailable_coverage_without_a_pass() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
-    let note = format!("test-note: {FOREIGN_PID_ROW}: {FOREIGN_PID_UNAVAILABLE}");
+    let note = format!("test-note: {FOREIGN_PID_ROW}: {reason}");
     assert!(
         lines.contains(&note.as_str()),
         "missing {note:?}: {context}"
@@ -529,12 +551,33 @@ fn foreign_leader() -> Option<libc::pid_t> {
     })
 }
 
+/// Why the foreign leader's start identity cannot be observed here, if it
+/// cannot. A sandbox that refuses `ps` (and offers no libproc reading for
+/// another user's process) leaves the probe `Unavailable`; production then
+/// correctly refuses to signal the unverified number, so this row has no
+/// observation to verify against and reports `Unavailable` instead of
+/// failing on that refusal. A readable identity (`Token`) leaves the row
+/// to run as before.
+fn foreign_observation_blocker(foreign: libc::pid_t) -> Option<&'static str> {
+    match probe_process_start_identity(foreign as u32) {
+        ProbeOutcome::Token(_) => None,
+        ProbeOutcome::Unavailable => Some(FOREIGN_OBSERVATION_UNAVAILABLE),
+        ProbeOutcome::NoProcess => Some(FOREIGN_PID_UNAVAILABLE),
+    }
+}
+
 /// The number of the step's child may name another user's process by now. That
 /// process cannot be bound, but its start time tells that it is not the child.
 fn a_number_another_user_has_now_is_not_the_child(fx: &Fixture) -> RowOutcome {
+    if std::env::var(FOREIGN_OBSERVATION_DENIED_CONTROL).as_deref() == Ok("1") {
+        return RowOutcome::Unavailable(FOREIGN_OBSERVATION_UNAVAILABLE.into());
+    }
     let Some(foreign) = foreign_leader() else {
         return RowOutcome::Unavailable(FOREIGN_PID_UNAVAILABLE.into());
     };
+    if let Some(reason) = foreign_observation_blocker(foreign) {
+        return RowOutcome::Unavailable(reason.into());
+    }
     let (run_id, marks) = start_headless_group(fx, "reused_number");
     drop(marks);
     rewrite_record(fx, &run_id, "$.pid", &foreign);
