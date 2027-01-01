@@ -371,7 +371,7 @@ fn earlier_attempt_job(
     let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
     let metadata: GitHubCompletedJobMetadata = read_api_json(env, request, guard)
         .map_err(FallbackGap::from_error)?
-        .ok_or_else(|| FallbackGap::from(no_job_reason(requests)))?;
+        .map_err(|_| FallbackGap::from(no_job_reason(requests)))?;
     let other_run = metadata
         .html_url
         .as_deref()
