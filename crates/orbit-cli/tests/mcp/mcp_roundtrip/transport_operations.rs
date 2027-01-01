@@ -2567,3 +2567,107 @@ fn explicit_input_invoke_judges_the_definition_execution_loads() {
     );
     assert_eq!(unknown["code"], "not_found", "{unknown}");
 }
+
+#[test]
+fn stdio_decision_list_refuses_blank_csv_and_array_filters() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap();
+    let config_path = workspace.work.join(".orbit/config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    config.push_str("\n[crews.dk]\nkind = \"human\"\n");
+    std::fs::write(&config_path, config).unwrap();
+
+    let mut client = workspace.serve_with_args(&["--operator"]);
+    let task = client.call_tool_ok(
+        "orbit_task_add",
+        json!({
+            "workspace": selector,
+            "title": "Confirm filter parity",
+            "description": "Disposable decision filter fixture",
+            "complexity": "low",
+            "crew": "dk",
+            "model": "codex",
+        }),
+    );
+    let task_id = task["id"].as_str().unwrap();
+    let raised = client.call_tool_ok(
+        "orbit_decision",
+        json!({
+            "action": "raise",
+            "workspace": selector,
+            "model": "codex",
+            "task_id": task_id,
+            "question": "Keep strict filter parsing?",
+            "options": [
+                {
+                    "label": "Yes",
+                    "consequence": "Blank CSV entries are refused.",
+                    "recommended": true,
+                },
+                {"label": "No", "consequence": "Keep dropping empty entries."},
+            ],
+        }),
+    );
+    let request_id = raised["id"].as_str().unwrap();
+
+    for valid in [
+        json!({"action": "list", "workspace": selector, "state": "open", "gate": "agent_request"}),
+        json!({
+            "action": "list",
+            "workspace": selector,
+            "state": "answered,open",
+            "gate": "block_triage,agent_request",
+        }),
+        json!({
+            "action": "list",
+            "workspace": selector,
+            "state": ["open", "answered"],
+            "gate": ["agent_request", "block_triage"],
+        }),
+    ] {
+        let listed = client.call_tool_ok("orbit_decision", valid.clone());
+        assert_eq!(listed["count"], 1, "{valid}: {listed}");
+        assert_eq!(listed["requests"][0]["id"], request_id, "{valid}: {listed}");
+    }
+    let none = client.call_tool_ok(
+        "orbit_decision",
+        json!({"action": "list", "workspace": selector, "gate": "block_triage"}),
+    );
+    assert_eq!(none["count"], 0, "{none}");
+
+    let bad_states = [
+        json!(""),
+        json!(" "),
+        json!(","),
+        json!(" , "),
+        json!("open,"),
+        json!(",open"),
+        json!("open,,answered"),
+        json!(["open", ""]),
+    ];
+    let bad_gates = [
+        json!(""),
+        json!(" "),
+        json!(","),
+        json!(" , "),
+        json!("agent_request,"),
+        json!(",agent_request"),
+        json!("agent_request,,block_triage"),
+        json!(["agent_request", ""]),
+    ];
+    for (key, bad_values) in [("state", bad_states), ("gate", bad_gates)] {
+        let expected = format!("{key} must not be empty");
+        for bad in bad_values {
+            let input = json!({"action": "list", "workspace": selector, key: bad});
+            let error = client.call_tool_err("orbit_decision", input.clone());
+            assert_eq!(error["code"], "invalid_input", "{input}: {error}");
+            assert!(
+                error["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(&expected),
+                "{input}: {error}"
+            );
+        }
+    }
+}

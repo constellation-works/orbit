@@ -41,13 +41,12 @@ pub(super) struct DecisionAnswerBody {
 
 /// Parse the query string of `GET /api/decisions`.
 ///
-/// `state` and `gate` repeat or comma-separate, and a blank entry is
-/// refused so an empty filter cannot widen the list. `task_id`, `topic`,
-/// `q`, `projection`, `limit`, `offset` and `include_closed` take one
-/// value: a blank or a repeat is refused, so a blank `task_id` is not read
-/// as the whole workspace and a blank `include_closed` is not false.
-/// Other keys, such as `workspace`, are ignored. Named values are checked
-/// in core.
+/// `state` and `gate` repeat or comma-separate; core splits and refuses blank
+/// entries and unknown names. `task_id`, `topic`, `q`, `projection`, `limit`,
+/// `offset` and `include_closed` take one value: a blank or a repeat is
+/// refused, so a blank `task_id` is not read as the whole workspace and a
+/// blank `include_closed` is not false. Other keys, such as `workspace`, are
+/// ignored.
 fn decision_list_query(raw: Option<&str>) -> Result<DecisionListQuery, String> {
     let mut query = DecisionListQuery::default();
     let mut seen_task_id = false;
@@ -59,8 +58,8 @@ fn decision_list_query(raw: Option<&str>) -> Result<DecisionListQuery, String> {
     let mut seen_include_closed = false;
     for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
         match key.as_ref() {
-            "state" => query.states.extend(list_entries("state", &value)?),
-            "gate" => query.gates.extend(list_entries("gate", &value)?),
+            "state" => query.states.push(value.into_owned()),
+            "gate" => query.gates.push(value.into_owned()),
             "task_id" => query.task_id = Some(scalar_text(&mut seen_task_id, "task_id", &value)?),
             "topic" => query.topic = Some(scalar_text(&mut seen_topic, "topic", &value)?),
             "q" => query.q = Some(scalar_text(&mut seen_q, "q", &value)?),
@@ -112,19 +111,6 @@ fn include_closed_value(seen: &mut bool, value: &str) -> Result<bool, String> {
         "false" => Ok(false),
         _ => Err("include_closed must be true or false".to_string()),
     }
-}
-
-/// Comma-separated entries. An empty token is refused rather than dropped.
-fn list_entries(key: &str, value: &str) -> Result<Vec<String>, String> {
-    let entries = value
-        .split(',')
-        .map(str::trim)
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    if entries.iter().any(String::is_empty) {
-        return Err(format!("{key} must not be empty"));
-    }
-    Ok(entries)
 }
 
 /// `GET /api/decisions` — decision requests across the workspace, with the
