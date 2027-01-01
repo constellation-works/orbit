@@ -105,10 +105,13 @@ pub(super) fn discovery_tool_definitions() -> Result<Vec<McpToolDefinition>, Mcp
 }
 
 /// Validate arguments passed to direct `orbit.act.show`. Only identity
-/// transport keys (such as `model`) are accepted; unknown fields are refused.
+/// transport keys (such as `model`) and the `workspace` selector an
+/// unbound session advertises on this tool are accepted (the host-global
+/// read ignores the selector); unknown fields are refused.
 pub fn validate_act_show_input(input: &Value) -> Result<(), OrbitError> {
-    let allowed: Vec<&str> = TOOL_INPUT_IDENTITY_KEYS.to_vec();
-    reject_unknown_tool_fields_with_schema(input, &allowed, &[])
+    let mut allowed: Vec<&str> = TOOL_INPUT_IDENTITY_KEYS.to_vec();
+    allowed.push("workspace");
+    reject_unknown_tool_fields_with_schema(input, &allowed, &["workspace"])
 }
 
 /// Host-global read-only `[acts]` inspection accepts no workspace selector.

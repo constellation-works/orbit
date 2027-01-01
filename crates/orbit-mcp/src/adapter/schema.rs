@@ -115,6 +115,28 @@ pub(super) fn ensure_workspace_selector(
     advertisement: SelectorAdvertisement,
 ) {
     if definition.scope != McpToolScope::WorkspaceRequired {
+        // `orbit.act.show` is host-global, but an unbound authoritative
+        // session advertises a workspace selector on every tool except
+        // workspace discovery so a worktree-backed activity can route by
+        // the advertised argument. Advertise the selector there; the
+        // global-only read ignores it. Bound and federated sessions keep
+        // the selector-free global schema (federated routes by `host`).
+        if definition.schema.name == crate::ACT_SHOW_TOOL
+            && matches!(
+                advertisement,
+                SelectorAdvertisement::Authoritative(WorkspaceBinding::Unbound)
+            )
+            && let Some(properties) = selector_properties(schema)
+        {
+            properties.insert(
+                WORKSPACE_SELECTOR_PARAM.to_string(),
+                json!({
+                    "type": "string",
+                    "description": "Ignored; this host-global read uses the host's global \
+                                    config only.",
+                }),
+            );
+        }
         return;
     }
     let id_routed = definition.rules.id_route == McpIdRoute::Task;

@@ -17,7 +17,7 @@ use crate::command::{CommandOut, ExecuteCore, Payload};
     long_about = "Inspect the host's effective [acts] settings and check command lines against \
                   the pre-approved act entries.\n\nThe [acts] table and [[acts.allow]] entries \
                   live in the global config.toml only. Both subcommands are strictly read-only \
-                  and change nothing. A line matches when it is plain (no shell operator, \
+                  and change nothing.\n\nA line matches when it is plain (no shell operator, \
                   expansion or substitution outside quotes) and its words match an entry's line \
                   word by word, in exactly the entry's directory.",
     subcommand_required = true
