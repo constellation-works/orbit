@@ -113,7 +113,7 @@ fn family_description(family: &ToolFamily) -> &'static str {
         }
         "orbit.run" => "List, show, observe or resume workflow runs.",
         "orbit.workflow" => {
-            "Ship tasks, land one, or observe and control the workspace auto-drain."
+            "Ship tasks, land one, or observe and control the workspace auto-drain. The `auto` status read requires operator capability or a live resident cycle within covered workspaces; other agent sessions should use `orbit run readiness`. Drain controls are operator-only."
         }
         "orbit.auto_task" => "List, add, update or mint recurring auto-task definitions.",
         "orbit.decision" => "List, show or raise human decision requests.",

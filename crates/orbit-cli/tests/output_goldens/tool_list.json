@@ -4181,7 +4181,7 @@
   },
   {
     "name": "orbit.workflow",
-    "description": "Ship tasks, land one, or observe and control the workspace auto-drain.",
+    "description": "Ship tasks, land one, or observe and control the workspace auto-drain. The `auto` status read requires operator capability or a live resident cycle within covered workspaces; other agent sessions should use `orbit run readiness`. Drain controls are operator-only.",
     "enabled": true,
     "active": true,
     "status": "active",
