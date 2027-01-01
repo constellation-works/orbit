@@ -518,8 +518,15 @@ pub(super) fn routed_crew_names(
             names.extend(
                 pool.entries
                     .into_iter()
-                    .filter(|entry| entry.weight > 0 && routing_selects_crew(config, &entry.name))
-                    .map(|entry| entry.name),
+                    .filter(|entry| entry.weight > 0)
+                    // `<crew>@auto` runs the same crew at an effort each draw
+                    // picks, so its provider and credentials are the base's.
+                    .map(|entry| {
+                        orbit_types::identity::auto_effort_base(&entry.name)
+                            .unwrap_or(&entry.name)
+                            .to_string()
+                    })
+                    .filter(|name| routing_selects_crew(config, name)),
             );
         }
     }
