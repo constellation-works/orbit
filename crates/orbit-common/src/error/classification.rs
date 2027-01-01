@@ -175,7 +175,9 @@ impl OrbitError {
             | OrbitError::PrReaderStatusOnly => "execution_failed",
             OrbitError::ProcessTimeout { .. } => "process_timeout",
             OrbitError::TaskBundleCorrupt { .. } => "task_bundle_corrupt",
-            OrbitError::Store(_) | OrbitError::StoreWritableOpenOwed(_) => "store_error",
+            OrbitError::Store(_)
+            | OrbitError::ArtifactPayloadAcknowledgedLost(_)
+            | OrbitError::StoreWritableOpenOwed(_) => "store_error",
             // [ORB-15088] Retryable, unlike `internal_error`: a pull follower
             // retries an owner read that lost only to a lock-wait deadline and
             // never mistakes it for a failure of its candidate.
@@ -767,7 +769,9 @@ impl OrbitError {
     pub fn storage_layer(&self) -> Option<StorageLayer> {
         match self {
             Self::Io(_) => Some(StorageLayer::Io),
-            Self::Store(_) | Self::StoreWritableOpenOwed(_) => Some(StorageLayer::Store),
+            Self::Store(_)
+            | Self::ArtifactPayloadAcknowledgedLost(_)
+            | Self::StoreWritableOpenOwed(_) => Some(StorageLayer::Store),
             Self::Migration(_) => Some(StorageLayer::Migration),
             Self::StorageAccessDenied { layer, .. } | Self::StorageLockBusy { layer, .. } => {
                 Some(*layer)

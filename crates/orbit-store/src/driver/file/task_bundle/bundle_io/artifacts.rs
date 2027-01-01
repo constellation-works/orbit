@@ -138,7 +138,7 @@ pub(crate) fn acknowledged_loss_error(
     file: &ArtifactManifestFileV2,
     loss: &ArtifactPayloadLoss,
 ) -> OrbitError {
-    OrbitError::Store(format!(
+    OrbitError::ArtifactPayloadAcknowledgedLost(format!(
         "artifact '{}' on task '{}' payload is unavailable (operator-acknowledged loss at {} by {}: {}; original sha256={}, {} bytes)",
         file.path,
         task_id,

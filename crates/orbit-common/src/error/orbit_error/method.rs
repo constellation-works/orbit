@@ -20,6 +20,9 @@ impl OrbitError {
                 Self::WorktreeMetadataUnavailable(format!("{message}{suffix}"))
             }
             Self::Store(message) => Self::Store(format!("{message}{suffix}")),
+            Self::ArtifactPayloadAcknowledgedLost(message) => {
+                Self::ArtifactPayloadAcknowledgedLost(format!("{message}{suffix}"))
+            }
             Self::StoreWritableOpenOwed(message) => {
                 Self::StoreWritableOpenOwed(format!("{message}{suffix}"))
             }
