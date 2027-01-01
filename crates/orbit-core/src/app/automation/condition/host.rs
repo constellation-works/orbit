@@ -10,7 +10,7 @@ use orbit_automation::condition::{
     TaskFacts, Truth, own_task_ids, self_facts,
 };
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::{
     CONDITION_FIRED_EVENT, CONDITION_SUBJECTS_PER_PASS, CONDITION_WORKSPACE_SUBJECT, ConditionArm,
     ConditionFire, ConditionOrigin, ConditionScope, ConditionState, ConditionSubject,
@@ -147,7 +147,7 @@ impl Host<'_> {
 
         // One lap of at most 200 prefiltered tasks in ID order, continued
         // from where the last lap stopped, plus tracked subjects outside the
-        // lap that still need observation (holds, deferrals, and non-terminal
+        // lap that still need observation (holds, deferrals, and non-archived
         // fired subjects that can re-arm).
         let selected = facts::prefiltered(&gathered.tasks, &self.checked.prefilter)
             .into_iter()
@@ -420,15 +420,15 @@ impl ConditionHost for Host<'_> {
 }
 
 /// Whether a tracked task outside the current lap still needs observation:
-/// an active hold or deferral, or a non-terminal fired subject waiting to
-/// re-arm. Quiescent armed subjects and terminal fired subjects are omitted
-/// so `compact()` can evict them instead of pinning them in `state.subjects`
-/// forever (terminal fired subjects keep their tombstone for
-/// `CONDITION_FIRED_RETENTION_DAYS`).
+/// an active hold or deferral, or a non-archived fired subject waiting to
+/// re-arm. Quiescent armed subjects and archived fired subjects are omitted
+/// so `compact()` can evict quiescent subjects and retain archived fired
+/// tombstones for `CONDITION_FIRED_RETENTION_DAYS` without refreshing
+/// `observed_at`.
 fn needs_out_of_lap_observation(record: &ConditionSubject, task: &Task) -> bool {
     record.true_since.is_some()
         || record.deferred.is_some()
-        || (record.arm == ConditionArm::Fired && !task.status.is_terminal())
+        || (record.arm == ConditionArm::Fired && task.status != TaskStatus::Archived)
 }
 
 fn condition_entry(note: String) -> TaskHistoryEntry {
