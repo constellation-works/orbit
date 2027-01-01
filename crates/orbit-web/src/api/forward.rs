@@ -36,6 +36,9 @@ use tower::ServiceExt;
 
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;
 use super::authorization_denied;
+use super::forward_log::{
+    FilteredLogSseBody, ForwardedLogRoute, filter_forwarded_log_snapshot, forwarded_log_route,
+};
 use super::routines::{action_capability, authorized_caller};
 #[cfg(unix)]
 use super::write_caller::FORWARDED_SESSION_HEADER;
@@ -74,7 +77,7 @@ const FORWARDED_RESPONSE_HEADERS: [HeaderName; 4] = [
 /// Sandbox policy this dashboard puts on every forwarded response, whatever
 /// the remote sent: no script, no framing, no sub-resources, a unique origin.
 /// The same policy the local artifact route applies.
-const FORWARDED_CSP: &str = "sandbox; default-src 'none'";
+pub(super) const FORWARDED_CSP: &str = "sandbox; default-src 'none'";
 
 /// What the dashboard knows about one host's connection.
 #[derive(Debug, Serialize)]
@@ -258,6 +261,7 @@ pub(super) async fn forward(
         }
     };
     let remote_port = state.host_tunnels().remote_port();
+    let log_route = forwarded_log_route(request.method(), &rest);
     let (request, raw_rest) = match &page {
         Some((namespace, page)) => (
             parts_request(),
@@ -265,10 +269,11 @@ pub(super) async fn forward(
         ),
         None => (request, raw_rest),
     };
-    let upstream = match upstream_request(request, &raw_rest, &query, remote_port) {
-        Ok(upstream) => upstream,
-        Err(message) => return failure(&target.name, HostApiErrorCode::InvalidInput, message),
-    };
+    let upstream =
+        match upstream_request(request, &raw_rest, &query, remote_port, log_route.is_some()) {
+            Ok(upstream) => upstream,
+            Err(message) => return failure(&target.name, HostApiErrorCode::InvalidInput, message),
+        };
     let started = tokio::time::Instant::now();
     let response = match tokio::time::timeout(
         UPSTREAM_TIMEOUT,
@@ -306,7 +311,19 @@ pub(super) async fn forward(
     {
         return remote_page_document(response, deadline, &target.name, &namespace, &page).await;
     }
-    forwarded_response(response, lease, deadline, closing)
+    if log_route == Some(ForwardedLogRoute::Snapshot)
+        && response.status() == axum::http::StatusCode::OK
+    {
+        let _lease = lease;
+        return filter_forwarded_log_snapshot(response, deadline, &target.name).await;
+    }
+    forwarded_response(
+        response,
+        lease,
+        deadline,
+        closing,
+        log_route == Some(ForwardedLogRoute::Stream),
+    )
 }
 
 /// `(namespace, page)` when a forwarded request is a page's document,
@@ -630,6 +647,7 @@ fn upstream_request(
     raw_rest: &str,
     query: &str,
     remote_port: u16,
+    omit_accept_encoding: bool,
 ) -> Result<Request, String> {
     let (parts, body) = request.into_parts();
     let authority = format!("localhost:{remote_port}");
@@ -639,6 +657,9 @@ fn upstream_request(
         .header(header::HOST, &authority)
         .header(header::ORIGIN, format!("http://{authority}"));
     for name in FORWARDED_REQUEST_HEADERS {
+        if omit_accept_encoding && name == header::ACCEPT_ENCODING {
+            continue;
+        }
         for value in parts.headers.get_all(&name) {
             builder = builder.header(&name, value);
         }
@@ -770,6 +791,7 @@ fn forwarded_response(
     lease: Lease,
     deadline: tokio::time::Instant,
     mut closing: tokio::sync::watch::Receiver<bool>,
+    filter_log_sse: bool,
 ) -> Response {
     let (parts, incoming) = response.into_parts();
     let event_stream = parts
@@ -788,7 +810,13 @@ fn forwarded_response(
         }),
         _lease: lease,
     };
-    let mut forwarded = Response::new(Body::from_stream(body));
+    let response_body =
+        if filter_log_sse && event_stream && parts.status == axum::http::StatusCode::OK {
+            Body::from_stream(FilteredLogSseBody::new(body))
+        } else {
+            Body::from_stream(body)
+        };
+    let mut forwarded = Response::new(response_body);
     *forwarded.status_mut() = parts.status;
     for name in FORWARDED_RESPONSE_HEADERS {
         for value in parts.headers.get_all(&name) {
@@ -831,7 +859,7 @@ fn inline_safe_content_type(content_type: Option<&str>) -> bool {
 /// sent as an attachment, so a compromised remote cannot run browser-active
 /// content on this origin. Safe types keep the remote's `Content-Type` and
 /// `Content-Disposition`.
-fn apply_local_response_policy(
+pub(super) fn apply_local_response_policy(
     headers: &mut axum::http::HeaderMap,
     upstream: &axum::http::HeaderMap,
 ) {

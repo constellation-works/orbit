@@ -35,9 +35,22 @@ const REDACTION_TABLE: &[(&str, &str)] = &[
     ("cookie_line", "session_cookie_secret_998877"),
     ("set_cookie_line", "set_cookie_secret_443322"),
     ("json_claim_token", "claim_token_secret_665544"),
+    ("debug_multiline_cookie", "opaque_debug_cookie_112233"),
+    (
+        "debug_multiline_set_cookie",
+        "opaque_debug_setcookie_445566",
+    ),
+    ("debug_crlf_cookie", "opaque_debug_crlf_778899"),
+    ("debug_json_cookie", "opaque_debug_json_cookie_334455"),
+    (
+        "debug_json_set_cookie",
+        "opaque_debug_json_setcookie_556677",
+    ),
 ];
 
 const ORDINARY_COOKIE_PROSE: &str = "ordinary cookie in a sentence stays readable";
+
+const ORDINARY_COOKIE_COLON_PROSE: &str = "note about cookie: harmless prose stays readable";
 
 #[test]
 fn tracing_debug_field_redacts_secret_with_backslash_and_quote() {
@@ -297,13 +310,23 @@ fn secrets_in_span_attributes_and_new_patterns_are_absent_from_log_file_and_stde
         stderr.contains("span_redaction_case") && stderr.contains("[REDACTED_SECRET]"),
         "span should appear redacted on stderr: {stderr}"
     );
+    for prose in [ORDINARY_COOKIE_PROSE, ORDINARY_COOKIE_COLON_PROSE] {
+        assert!(
+            file_text.contains(prose),
+            "ordinary cookie sentence must stay in orbit.jsonl: {file_text}"
+        );
+        assert!(
+            stderr.contains(prose),
+            "ordinary cookie sentence must stay in stderr: {stderr}"
+        );
+    }
     assert!(
-        file_text.contains(ORDINARY_COOKIE_PROSE),
-        "ordinary cookie sentence must stay in orbit.jsonl: {file_text}"
+        file_text.contains("Host: example.com") && file_text.contains("Accept: */*"),
+        "surrounding non-secret headers in Debug multiline fixture must survive: {file_text}"
     );
     assert!(
-        stderr.contains(ORDINARY_COOKIE_PROSE),
-        "ordinary cookie sentence must stay in stderr: {stderr}"
+        stderr.contains("Host: example.com") && stderr.contains("Accept: */*"),
+        "surrounding non-secret headers in Debug multiline fixture must survive on stderr: {stderr}"
     );
 }
 
@@ -338,6 +361,14 @@ fn log_redaction_table_child() {
         r#"{{"claim_token":"{}","workspace":"ws_orbit"}}"#,
         REDACTION_TABLE[6].1
     );
+    let debug_multiline_headers = format!(
+        "Host: example.com\nCookie: sid={}; theme=dark\nSet-Cookie: sid2={}; HttpOnly\r\nCookie: sid3={}\nAccept: */*",
+        REDACTION_TABLE[7].1, REDACTION_TABLE[8].1, REDACTION_TABLE[9].1
+    );
+    let debug_cookie_json = format!(
+        r#"{{"cookie":"sid={}","set-cookie":"sid2={}; HttpOnly","ok":true}}"#,
+        REDACTION_TABLE[10].1, REDACTION_TABLE[11].1
+    );
 
     tracing::info!(
         target: "orbit.test.redact",
@@ -345,7 +376,10 @@ fn log_redaction_table_child() {
         url = press_ticket_url.as_str(),
         cookies = cookie_line.as_str(),
         body = claim_json.as_str(),
+        debug_headers = ?debug_multiline_headers,
+        debug_json = ?debug_cookie_json,
         prose = ORDINARY_COOKIE_PROSE,
+        debug_prose = ?ORDINARY_COOKIE_COLON_PROSE,
         "redaction table row"
     );
 

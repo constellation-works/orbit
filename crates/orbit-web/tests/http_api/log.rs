@@ -946,3 +946,83 @@ fn fresh_stream_delivers_operational_records_appended_after_the_response() {
         },
     );
 }
+
+#[test]
+fn historical_pre_split_agent_relays_in_operational_log_are_skipped_by_api_stream_and_errors() {
+    isolated(
+        "log::historical_pre_split_agent_relays_in_operational_log_are_skipped_by_api_stream_and_errors",
+        || {
+            let fixture = Fixture::new();
+            fixture.seed_run("http-log-fixture", "fixture", JobRunState::Failed);
+            let path = fixture.path("orbit.jsonl");
+            let pre_split_stdout = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:00Z", "level":"INFO",
+                    "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                    "fields":{
+                        "provider":"codex", "stream":"stdout",
+                        "line":"legacy-pre-split-stdout-secret"
+                    },
+                })
+            );
+            let pre_split_stderr = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:01Z", "level":"ERROR",
+                    "target":"orbit_engine::activity_job::cli_runner::supervisor",
+                    "fields":{
+                        "agent_output":true, "provider":"codex", "stream":"stderr",
+                        "job_run_id":"http-log-fixture",
+                        "line":"legacy-pre-split-stderr-secret"
+                    },
+                })
+            );
+            let operational_error = format!(
+                "{}\n",
+                json!({
+                    "timestamp":"2026-10-07T01:00:02Z", "level":"ERROR",
+                    "target":"orbit.job.step_started",
+                    "fields":{"job_run_id":"http-log-fixture","step_id":"operational-error"},
+                })
+            );
+            let initial = format!(
+                "{pre_split_stdout}{}{pre_split_stderr}{operational_error}",
+                line("operational-before")
+            );
+            fs::write(&path, &initial).unwrap();
+            let server = fixture.split_log_server();
+
+            let snapshot = json_ok(server.get("/api/log?limit=20"));
+            let events = snapshot["events"].as_array().unwrap();
+            assert_eq!(events.len(), 2, "only operational events: {snapshot}");
+            assert_step(&events[0], "operational-before");
+            assert_step(&events[1], "operational-error");
+            let snapshot_text = snapshot.to_string();
+            assert!(!snapshot_text.contains("legacy-pre-split-stdout-secret"));
+            assert!(!snapshot_text.contains("legacy-pre-split-stderr-secret"));
+
+            let errors = json_ok(server.get("/api/diagnostics/errors?limit=20"));
+            let items = errors["items"].as_array().unwrap();
+            assert_eq!(items.len(), 1, "only operational error: {errors}");
+            assert_eq!(items[0]["step"], "operational-error");
+
+            let mut live = stream(
+                server
+                    .request("GET", "/api/log/stream")
+                    .query(&[("cursor", snapshot["cursor"].as_str().unwrap())])
+                    .send()
+                    .unwrap(),
+            );
+            append(&path, &pre_split_stdout);
+            append(&path, &pre_split_stderr);
+            append(&path, &line("operational-after"));
+            let (cursor, received) = event(&mut live);
+            assert_step(&received, "operational-after");
+            assert!(
+                cursor > snapshot["offset"].as_u64().unwrap(),
+                "cursor must advance past skipped historical relay rows"
+            );
+        },
+    );
+}

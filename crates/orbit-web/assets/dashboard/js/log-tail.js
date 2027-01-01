@@ -619,6 +619,12 @@ function wireDockModeToggle() {
   });
 }
 
+const AGENT_OUTPUT_TARGET = "orbit_engine::activity_job::cli_runner::supervisor";
+
+function isLegacyAgentLogEvent(ev) {
+  return !ev || ev.agent_stdout === true || ev.target === AGENT_OUTPUT_TARGET;
+}
+
 // ORB-10972: the bottom status bar carries the newest operational log line on
 // every tab, not just Tasks where the full tail is mounted. The SSE connection
 // is opened once at boot and never torn down on a tab change, so mirroring here
@@ -626,6 +632,7 @@ function wireDockModeToggle() {
 let statusEvent = null;
 
 function trackLogStatusEvent(ev) {
+  if (isLegacyAgentLogEvent(ev)) return;
   statusEvent = ev;
 }
 
@@ -808,7 +815,8 @@ function applyLogSnapshot(payload) {
   if (!inner) return false;
   inner.innerHTML = "";
   logRows = [];
-  const events = payload && Array.isArray(payload.events) ? payload.events : [];
+  const events = (payload && Array.isArray(payload.events) ? payload.events : [])
+    .filter((ev) => !isLegacyAgentLogEvent(ev));
   if (
     payload &&
     typeof payload.offset === "number" &&
@@ -1187,6 +1195,10 @@ function connectLogStream() {
       ev = JSON.parse(e.data);
     } catch (err) {
       console.error("Failed to parse SSE event", err);
+      rememberStreamOffset(e.lastEventId);
+      return;
+    }
+    if (isLegacyAgentLogEvent(ev)) {
       rememberStreamOffset(e.lastEventId);
       return;
     }

@@ -139,7 +139,19 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?i)("(?:set-)?cookie"[ \t]*:[ \t]*")((?:\\[^\r\n]|[^"\\\r\n])+)(")"#,
+                    r#"(?i)("(?:set-)?cookie"[ \t\r\n]*:[ \t\r\n]*")((?:\\[^\r\n]|[^"\\\r\n])+)(")"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]${3}",
+                &[
+                    MatchOp::KeepGroup(1),
+                    MatchOp::RedactGroup(2, "[REDACTED_AUTH]"),
+                    MatchOp::KeepGroup(3),
+                ],
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)(\\"(?:set-)?cookie\\"(?:[ \t]|\\[rn])*:(?:[ \t]|\\[rn])*\\")((?:\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])+)(\\")"#,
                 )
                 .expect("valid regex"),
                 "${1}[REDACTED_AUTH]${3}",
@@ -304,15 +316,19 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?im)^([ \t]*"(?:set-)?cookie[ \t]*:[ \t]*)(?:\\[^\r\n]|[^"\\\r\n])+(")$"#,
+                    r#"(?i)((?:(?:^|[^\\])"|\\r\\n|\\n)[ \t]*(?:authorization|x-api-key|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\[^rn\\\r\n]|\\\\|[^"\\\r\n])+"#,
                 )
                 .expect("valid regex"),
-                "${1}[REDACTED_AUTH]${2}",
-                &[
-                    MatchOp::KeepGroup(1),
-                    MatchOp::RedactGap("[REDACTED_AUTH]"),
-                    MatchOp::KeepGroup(2),
-                ],
+                "${1}[REDACTED_AUTH]",
+                OP_KEEP1_REDACT_AUTH,
+            ),
+            PatternRule::new(
+                Regex::new(
+                    r#"(?i)(\\"[ \t]*(?:authorization|x-api-key|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\\\|\\[^rn"\\\r\n]|[^"\\\r\n])+"#,
+                )
+                .expect("valid regex"),
+                "${1}[REDACTED_AUTH]",
+                OP_KEEP1_REDACT_AUTH,
             ),
             // Press enrolment tickets carried in URL fragments or query strings.
             PatternRule::new(
