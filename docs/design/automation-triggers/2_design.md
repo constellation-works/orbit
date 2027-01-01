@@ -63,8 +63,8 @@ A definition has one typed trigger and one action. Supported candidate variants:
 | `deliveries_landed` | Oldest uncovered verified deliveries reach `threshold`, or nonempty pending work reaches `max_wait_minutes`. | Validated coverage of the captured delivery/range obligations. |
 | `condition` | Due on a subject edge (true for `for_minutes`, held until `rearm`), owner only, under a durable fire identity. | Durable condition state per consumer; `orbit automation explain` shows arm state, holds, stalls and fires. |
 | `preparation_eligible` | Eligible proposed/backlog task has no applied assessment, or its description/criteria changed. | Per-task accepted assessment, including an unready verdict. |
-| `execution_failed` | Retired (see §7): still parses, no shipped target job. | None. |
-| `finding_unverified` | Retired [ORB-22844]: still parses, observes nothing, and the loader skips a routine that uses it ([archived finding verification](../_archived/finding-verification/2_design.md)). | None. |
+| `execution_failed` | Still parses and observes qualifying blocked incidents. Its removed stock target is retired only when the workspace catalog does not resolve it; a valid workspace job override can run. | The configured job's accepted outcome. |
+| `finding_unverified` | Still parses and observes no members. The loader does not retire this trigger; its removed stock target is retired only when absent from the workspace catalog. | None. |
 | `pilot_warnings_held` | Retired [ORB-22844] ([§6.1](#61-pilot-warning-holds-pilot_warnings_held)): still parses, and the loader skips a routine that uses it. | None. |
 | `block_escalated` | Retired ([§6.2](#62-retired-escalated-blocks-block_escalated)): still parses on a persisted definition, but the loader skips a routine that uses it. | None. |
 
@@ -672,13 +672,21 @@ once:
 
 ### 6.2 Retired: escalated blocks (`block_escalated`)
 
-Final recovery is the single decider for a blocked task, so there is no
-second lane that reads escalated blocks. It runs bounded mechanical steps
-(resume the run, rerun the failed CI jobs, requeue, complete a no-diff task,
-link a friction) before it escalates, the backstop tick re-checks blocked tasks
-deterministically (merged externally, base green on the failing required
-check, infrastructure cleared), and what remains gets a decision card an
-operator answers ([human decision channel](../human-decision-channel/2_design.md)).
+Final recovery handles failures inside a pipeline; the owner-side backstop
+covers block episodes outside that path, such as a crashed or interrupted run
+or a gate failure before a leaf starts. Before dispatching an agent, the
+backstop rechecks deterministic outcomes: a superseded delivery attempt, an
+external merge, now-green checks that failed as inherited from the base, or
+cleared infrastructure can settle without an agent. Only an unresolved episode
+with no prior final-recovery decision is considered for a backstop run. Episodes
+older than 72 hours, touched by a human after the block, or changed later with
+no recorded actor are left for an operator; these limits apply to agent
+dispatch, not the earlier deterministic recheck. The owner and a non-empty
+final-recovery crew pool are also required. An eligible run can settle the task
+or request human action; a decision card appears only when the recovery outcome
+requires a human answer ([human decision channel](../human-decision-channel/2_design.md)).
+Unlike in-pipeline recovery, the backstop cannot resume its ended run in place
+(`resume`); it can offer `resume_run` or `rerun_ci` where applicable.
 
 The `block_escalated` trigger kind and the `subject: block` claim of
 `escalation_triage_pipeline` are retired with the seeded `blocked_task_triage`
@@ -698,7 +706,7 @@ routine and the `blocked_task_triaged` producer:
 
 ## 7. Retired: failed-run triage
 
-Terminal failed-run triage is retired ([distributed-drain §7.2](../distributed-drain/2_design.md#72-failed-run-triage)): a failed run parks its task in `blocked` with the failure attached. The `execution_failed` trigger kind still parses for persisted state but has no shipped target job and fires nothing.
+Terminal failed-run triage is retired ([distributed-drain §7.2](../distributed-drain/2_design.md#72-failed-run-triage)): a failed run parks its task in `blocked` with the failure attached. `execution_failed` still parses and observes qualifying blocked incidents. Its former stock target, `task_triage_pipeline`, is absent from the shipped catalog, so a definition is retired only when the workspace catalog does not resolve that name. A workspace job with that name loads the routine and can receive the observed incidents.
 
 ## 8. Proposed YAML examples
 

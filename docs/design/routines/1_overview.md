@@ -53,8 +53,10 @@ defaults are `enabled: false`. `crew_performance_refresh` ([ORB-17816]), once se
 with crew-performance weighting in [ORB-22804]; `orbit workspace sync` removes an unedited
 copy. `finding_verification`, `pilot_warning_triage`, `evolution_pass` and `ux-rules` were
 retired in [ORB-22844]: their templates moved to `assets/routines/retired/`, so
-`orbit workspace sync` retires a seeded copy, and a definition targeting a removed job (or the
-`finding_unverified` or `pilot_warnings_held` trigger) loads as retired. [ORB-18378] added disabled weekly
+`orbit workspace sync` retires a seeded copy. A definition targeting a removed job loads as
+retired only when that job is absent from the loaded workspace catalog; a valid workspace job
+with the same name takes precedence. `pilot_warnings_held` is retired at trigger load, while
+`finding_unverified` observes no members but can load when its target resolves. [ORB-18378] added disabled weekly
 `task_publication` (Sunday 04:47 host-local time), which publishes only its own
 owner workspace and skips an unbound publication target. Other scheduled work
 requires an explicit checkout-local opt-in through `enabled: true`. Re-init
@@ -72,10 +74,13 @@ bounded batches and stays quiet for fresh assessments, including unready ones.
 See [State routines and task-pilot configuration](./2_design.md#11-state-routines-and-task-pilot-configuration)
 for the loadable YAML, eligibility/freshness controls and preview commands.
 `resident_cycle` uses `resident_due`
-([resident orchestrator](../resident-orchestrator/2_design.md#51-slice-3-as-implemented)), added by [ORB-21244]. The retired `block_escalated`, failed-run triage's
-`execution_failed`, `finding_unverified` and `pilot_warnings_held` kinds are retained for
-compatibility, and a routine that uses one loads inert (final recovery decides blocked tasks;
-pilot-warning triage runs from the dashboard's Triage action).
+([resident orchestrator](../resident-orchestrator/2_design.md#51-slice-3-as-implemented)), added by [ORB-21244]. `block_escalated` and
+`pilot_warnings_held` are retired at trigger load, even when their target resolves.
+`finding_unverified` observes no members, but can load with a resolving target. `execution_failed`
+still observes qualifying blocked incidents and can submit its configured job when the target
+resolves; its removed stock target is reported retired only when absent from the workspace
+catalog. Final recovery handles blocked tasks; pilot-warning triage runs from the dashboard's
+Triage action.
 Delivery routine configuration and evidence requirements are in
 [Delivery routines](./2_design.md#12-delivery-routines).
 

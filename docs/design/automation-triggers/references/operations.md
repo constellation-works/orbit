@@ -839,23 +839,30 @@ excluded landings with their certificate and assurance label.
 
 ## State preparation [ORB-11331]
 
-> Failed-run triage is retired ([distributed-drain §7.2](../../distributed-drain/2_design.md#72-failed-run-triage)): the `execution_failed`
-> trigger kind still parses but has no shipped target and fires nothing. `finding_unverified` and
-> `pilot_warnings_held` are retired the same way [ORB-22844]. `preparation_eligible` schedules work.
+> Failed-run triage is retired ([distributed-drain §7.2](../../distributed-drain/2_design.md#72-failed-run-triage)), but the `execution_failed`
+> kind still parses and observes qualifying blocked incidents. Its retired stock target is skipped
+> only when no valid workspace job with that name resolves. `finding_unverified` still parses but
+> observes no members; `pilot_warnings_held` is retired at trigger load [ORB-22844].
+> `preparation_eligible` schedules work.
 
 The same routine sweep accepts `trigger.state`. `finding_unverified` [ORB-15662]
-targeted `job:finding_verification_pipeline` until [ORB-22844] removed that job; the kind
-still parses, observes nothing, and a routine on it loads as retired. It observed review-filed bug findings (type `bug` tagged `code-review`,
+targeted `job:finding_verification_pipeline` until [ORB-22844] removed the stock job; the kind
+still parses and observes nothing. The loader does not retire it by trigger kind: if a workspace
+catalog defines a valid job with that name, the routine loads active but has no members; without
+that job, the missing-stock-job rule reports the routine as retired. It observed review-filed bug findings (type `bug` tagged `code-review`,
 `delivery-code-review`, `security-review` or `qa-sweep`) in `proposed`,
 `someday` or `backlog` that carried no CONFIRMED verdict. See
 [archived finding verification](../../_archived/finding-verification/2_design.md#7-state-trigger).
+`execution_failed` targeted the removed stock job `task_triage_pipeline`. It continues to observe
+qualifying blocked incidents and can submit the configured target when a workspace catalog defines
+a valid job with that name; otherwise the missing-stock-job rule reports the routine as retired.
 `pilot_warnings_held` targeted `job:escalation_triage_pipeline` and is retired with its seeded
 `pilot_warning_triage.yaml` [ORB-22844]; the dashboard's Triage action still runs that job for
 one held task. See
 [Pilot warning holds](../2_design.md#61-pilot-warning-holds-pilot_warnings_held).
 `block_escalated` is retired: final recovery decides blocked tasks, so the
 seeded `blocked_task_triage.yaml` is gone and the loader skips a routine on that
-trigger as inert; see
+trigger before target lookup, even if its target resolves; see
 [Retired escalated blocks](../2_design.md#62-retired-escalated-blocks-block_escalated). Core
 supplies authoritative task envelopes, pinned source and run/history evidence;
 `orbit-automation::members` owns due decisions, material fingerprints, incident
