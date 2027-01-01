@@ -80,7 +80,14 @@ pub(super) fn observe_review_pull_request_for_completion_hold(
     {
         return Ok(None);
     }
-    let Some(status) = task::observe_pull_request_status(rt, &pr_number).ok() else {
+    let Some(status) = task::observe_pull_request_status_with_base_tip(
+        rt,
+        &pr_number,
+        reservation
+            .as_ref()
+            .map(|record| record.binding.repository.as_str()),
+    )
+    .ok() else {
         return Ok(None);
     };
     let probe_remote = reservation

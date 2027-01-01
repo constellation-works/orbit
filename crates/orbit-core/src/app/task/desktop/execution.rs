@@ -189,6 +189,28 @@ pub(crate) fn observe_pull_request_status(
     Ok(PullRequestStatus::from_status_response(&response))
 }
 
+/// [`observe_pull_request_status`] that also requests the live base branch tip
+/// (`baseRef.target.oid`) bound to the reserved `repository` (never stale
+/// `baseRefOid`).
+pub(crate) fn observe_pull_request_status_with_base_tip(
+    rt: &Run,
+    selector: &str,
+    repository: Option<&str>,
+) -> Result<PullRequestStatus, OrbitError> {
+    let mut input = serde_json::json!({
+        "pr": selector,
+        "workspace_path": rt.base().paths().repo_root.to_string_lossy(),
+        "include_base_tip": true,
+    });
+    if let Some(repository) = repository.map(str::trim).filter(|repo| !repo.is_empty()) {
+        input["repository"] = serde_json::json!(repository);
+    }
+    let response = rt
+        .engine_host()
+        .run_private_vcs_operation("pr.status", input)?;
+    Ok(PullRequestStatus::from_status_response(&response))
+}
+
 /// The accepted handoff's pull request, read by number. The provider's
 /// answer must identify that delivery: its number, repository, source
 /// branch and landing branch.

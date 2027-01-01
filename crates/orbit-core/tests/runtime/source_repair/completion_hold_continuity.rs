@@ -1573,12 +1573,10 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             "mismatched remote.origin.url must leave push ledger empty"
         );
 
-        // Missing authoritative forge baseRefOid must fail closed and keep pending gate intact.
+        // Missing live baseRef.target.oid (even when stale baseRefOid IS present)
+        // must fail closed and keep pending gate + both ledgers intact.
         let mut missing_base_answer: Value = serde_json::from_slice(&orig_answer).unwrap();
-        missing_base_answer
-            .as_object_mut()
-            .unwrap()
-            .remove("baseRefOid");
+        missing_base_answer["baseRef"] = Value::Null;
         std::fs::write(&f.answer, missing_base_answer.to_string()).unwrap();
         let missing_base_err = run_tool_as_human(
             &f.runtime,
@@ -1589,7 +1587,7 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
                     "action": "recover",
                     "task_id": f.task,
                     "reconcile_observed_head": h2,
-                    "disposition": "missing forge baseRefOid check",
+                    "disposition": "missing live baseRef.target.oid check",
                 }
             }),
         )
@@ -1597,14 +1595,15 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         .to_string();
         std::fs::write(&f.answer, &orig_answer).unwrap();
         assert!(
-            missing_base_err.contains("baseRefOid"),
-            "missing forge baseRefOid must fail closed: {missing_base_err}"
+            missing_base_err.contains("baseRef.target.oid"),
+            "missing live baseRef.target.oid must fail closed even when baseRefOid is present: \
+             {missing_base_err}"
         );
 
         // Retargeted/divergent url.*.insteadOf Git mirror supplying the exact expected
         // head H2 and a different `main` base commit (with local tracking ref agreeing
         // with that mirror) MUST refuse because it disagrees with the forge PR's
-        // authoritative baseRefOid, leaving pending gate and both ledgers intact.
+        // authoritative live baseRef.target.oid, leaving pending gate and both ledgers intact.
         let orig_bare = git(&f.repo, &["ls-remote", "--get-url", "origin"]);
         let orig_local_main = git(&f.repo, &["rev-parse", "refs/heads/main"]);
         let orig_tracking_main = git(&f.repo, &["rev-parse", "refs/remotes/origin/main"]);
@@ -1642,7 +1641,7 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         );
         git(&spoofed_work, &["push", "-q", "origin", "main"]);
         // Retarget url.*.insteadOf to spoofed_bare and align local origin/main + main
-        // with spoofed_base while forge still reports authoritative baseRefOid = orig_local_main.
+        // with spoofed_base while forge still reports live baseRef.target.oid = orig_local_main.
         let orig_instead_key = format!("url.{orig_bare}.insteadOf");
         let spoofed_instead_key = format!("url.{}.insteadOf", spoofed_bare.display());
         git(&f.repo, &["config", "--unset-all", &orig_instead_key]);
@@ -1668,24 +1667,10 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         )
         .unwrap_err()
         .to_string();
-        // Restore legitimate url.*.insteadOf mirror and local main refs.
-        git(&f.repo, &["config", "--unset-all", &spoofed_instead_key]);
-        git(&f.repo, &["config", &orig_instead_key, &orig_remote_url]);
-        git(
-            &f.repo,
-            &["update-ref", "refs/heads/main", &orig_local_main],
-        );
-        git(
-            &f.repo,
-            &[
-                "update-ref",
-                "refs/remotes/origin/main",
-                &orig_tracking_main,
-            ],
-        );
         assert!(
             mirror_mismatch.contains("disagrees with forge pull request"),
-            "retargeted divergent mirror must refuse against forge baseRefOid: {mirror_mismatch}"
+            "retargeted divergent mirror must refuse against live baseRef.target.oid: \
+             {mirror_mismatch}"
         );
         let after_mirror = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         assert!(
@@ -1712,7 +1697,159 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             "divergent mirror refusal must leave push ledger empty"
         );
 
-        // Explicit operator reconciliation against observed H2 succeeds and preserves
+        // Divergent stale baseRefOid vs live baseRef.target.oid via live GraphQL
+        // prBaseRefTip path (as on real GitHub when `main` advances after PR open):
+        // - `gh pr view` omits `baseRef` and carries stale `baseRefOid = orig_local_main`;
+        // - `gh api graphql` (`prBaseRefTip`) returns live `baseRef.target.oid = live_base`;
+        // - A stale mirror + local tracking ref agreeing with stale `baseRefOid` MUST be
+        //   REFUSED (leaving pending gate and both ledgers intact);
+        // - Only the current origin + local tracking ref agreeing with live
+        //   `baseRef.target.oid` is accepted.
+        let stale_bare = f._root.path().join("stale-mirror.git");
+        git(
+            &f.repo,
+            &[
+                "clone",
+                "--bare",
+                "-q",
+                &orig_bare,
+                stale_bare.to_str().unwrap(),
+            ],
+        );
+        let live_work = f._root.path().join("live-base-advance-work");
+        git(
+            &f.repo,
+            &["clone", "-q", &orig_bare, live_work.to_str().unwrap()],
+        );
+        git(&live_work, &["config", "user.name", "Base"]);
+        git(&live_work, &["config", "user.email", "base@example.com"]);
+        git(&live_work, &["checkout", "-q", "main"]);
+        let live_base = commit_on_head_in_dir(
+            &live_work,
+            &[("CHANGELOG.txt", Some("unrelated base advance\n"))],
+            "advance live main past stale baseRefOid",
+        );
+        git(&live_work, &["push", "-q", "origin", "main"]);
+        assert_ne!(live_base, orig_local_main);
+
+        // Remove `baseRef` from `pr.json` (keeping stale `baseRefOid = orig_local_main`)
+        // and have mock `gh` answer `api graphql` with live `baseRef.target.oid = live_base`.
+        let mut stale_view_answer: Value = serde_json::from_slice(&orig_answer).unwrap();
+        stale_view_answer.as_object_mut().unwrap().remove("baseRef");
+        stale_view_answer["baseRefOid"] = json!(orig_local_main);
+        std::fs::write(&f.answer, stale_view_answer.to_string()).unwrap();
+        let gql_answer = f._root.path().join("pr-base-tip.json");
+        std::fs::write(
+            &gql_answer,
+            json!({
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "url": "https://github.com/owner/repository/pull/17",
+                            "number": 17,
+                            "state": "OPEN",
+                            "headRefName": branch,
+                            "headRefOid": h2,
+                            "baseRefName": "main",
+                            "baseRef": { "target": { "oid": live_base } },
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let gh_bin = f._root.path().join("bin/gh");
+        let gh_calls = f._root.path().join("gh-calls");
+        std::fs::write(
+            &gh_bin,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n\
+                 if [ \"$1 $2 $3\" = \"pr view 17\" ]; then cat '{}'; exit 0; fi\n\
+                 if [ \"$1 $2\" = \"api graphql\" ]; then cat '{}'; exit 0; fi\n\
+                 exit 99\n",
+                gh_calls.display(),
+                f.answer.display(),
+                gql_answer.display(),
+            ),
+        )
+        .unwrap();
+
+        // Point mirror + local main/origin/main to stale_bare (which agrees with stale
+        // baseRefOid = orig_local_main, NOT live baseRef.target.oid = live_base).
+        let stale_instead_key = format!("url.{}.insteadOf", stale_bare.display());
+        git(&f.repo, &["config", "--unset-all", &spoofed_instead_key]);
+        git(&f.repo, &["config", &stale_instead_key, &orig_remote_url]);
+        git(
+            &f.repo,
+            &["update-ref", "refs/heads/main", &orig_local_main],
+        );
+        git(
+            &f.repo,
+            &[
+                "update-ref",
+                "refs/remotes/origin/main",
+                &orig_tracking_main,
+            ],
+        );
+        let stale_base_err = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "stale baseRefOid agreement must refuse",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            stale_base_err.contains("disagrees with forge pull request"),
+            "agreeing with stale baseRefOid instead of live baseRef.target.oid must refuse: \
+             {stale_base_err}"
+        );
+        let after_stale = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_stale)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "stale baseRefOid refusal must keep pending gate active"
+        );
+        assert_eq!(
+            after_stale
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            1
+        );
+        assert_eq!(
+            after_stale
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            0
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_stale, "17").unwrap().is_empty(),
+            "stale baseRefOid refusal must leave push ledger empty"
+        );
+
+        // Restore legitimate origin + fetch live_base so origin and local tracking ref
+        // agree with live baseRef.target.oid = live_base while pr.json baseRefOid stays stale.
+        git(&f.repo, &["config", "--unset-all", &stale_instead_key]);
+        git(&f.repo, &["config", &orig_instead_key, &orig_remote_url]);
+        git(&f.repo, &["fetch", "-q", "origin", "main"]);
+        git(&f.repo, &["update-ref", "refs/heads/main", &live_base]);
+        git(
+            &f.repo,
+            &["update-ref", "refs/remotes/origin/main", &live_base],
+        );
+
+        // Explicit operator reconciliation against observed H2 and live baseRef.target.oid
+        // succeeds even though baseRefOid is stale, and preserves
         // ObservedPublicationOperatorDisposition provenance without minting
         // pr_auto_fix_pushed.
         let reconcile_payload = json!({
@@ -1730,6 +1867,7 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             reconcile_payload.clone(),
         )
         .unwrap();
+        assert_eq!(reconciled_resp["base_sha"], live_base, "{reconciled_resp}");
         assert_eq!(reconciled_resp["reconciled"], true, "{reconciled_resp}");
         assert_eq!(
             reconciled_resp["already_settled"], false,

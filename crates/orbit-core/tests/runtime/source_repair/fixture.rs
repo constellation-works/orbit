@@ -517,6 +517,7 @@ impl Fixture {
             "headRefOid": head,
             "baseRefName": "main",
             "baseRefOid": base,
+            "baseRef": { "target": { "oid": base } },
             "url": format!("https://github.com/owner/repository/pull/{number}"),
             "autoMergeRequest": null,
             "mergedAt": null,

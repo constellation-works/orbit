@@ -484,7 +484,12 @@ fn observe_live_pending_publication(
         .pr_number
         .parse::<u64>()
         .map_err(|_| refuse("pending gate pull request number is invalid"))?;
-    let status = task::observe_pull_request_status(rt, &gate.pr_number).map_err(|error| {
+    let status = task::observe_pull_request_status_with_base_tip(
+        rt,
+        &gate.pr_number,
+        Some(&binding.repository),
+    )
+    .map_err(|error| {
         refuse(format!(
             "live pull request #{} could not be observed before reconciliation ({error}); \
              pending gate remains active",
@@ -523,8 +528,8 @@ fn observe_live_pending_publication(
         .filter(|sha| is_sha1_commit_id(sha))
         .ok_or_else(|| {
             refuse(format!(
-                "live pull request #{} omitted an authoritative base commit (baseRefOid); \
-                 pending gate remains active",
+                "live pull request #{} omitted an authoritative live base commit \
+                 (baseRef.target.oid); pending gate remains active",
                 gate.pr_number
             ))
         })?
