@@ -101,9 +101,21 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     .unwrap();
                 assert!(reserved.reserved);
                 if cascade {
-                    // invoke_and_wait already durably linked the blocking
-                    // child. Legacy cancellation of this pending parent is
-                    // intentional and must keep working.
+                    // Admission linked the blocking child in the same
+                    // transaction that created it, so the link precedes any
+                    // sight of the child. Legacy cancellation of this pending
+                    // parent is intentional and must keep working.
+                    let linked =
+                        orbit_core::app::run::read_run_state(runtime.stored(), &fixture.parent)
+                            .unwrap()
+                            .unwrap()
+                            .child_dispatches
+                            .iter()
+                            .any(|d| d.child_run_id == child && d.blocking);
+                    assert!(
+                        linked,
+                        "the parent must name {child} before it is cancelled"
+                    );
                     orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
                     let state =
                         orbit_core::app::run::read_run_state(runtime.stored(), &fixture.parent)
