@@ -1374,7 +1374,15 @@ fn delivery_base_rows_settle_against_the_configured_ref() {
         );
         let applied = c.owner_task();
         assert_eq!(applied["status"], row.status, "{name}: {applied:#}");
-        let comments = comment_text(&applied);
+        // A refusal's full text is on the typed decision, not in its comment.
+        let comments = applied["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["decision"]["outcome"]["escalation"]["diagnosis"].as_str())
+            .fold(comment_text(&applied), |all, diagnosis| {
+                all + "\n" + diagnosis
+            });
         for said in row.says {
             assert!(comments.contains(said), "{name}: no {said:?}: {comments}");
         }

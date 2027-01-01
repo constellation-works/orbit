@@ -1030,7 +1030,7 @@ fn task_show_explains_latest_block() {
     let escalated = fixture.json(&["task", "show", &id, "--json"]);
     assert_eq!(
         escalated["block"]["reason"],
-        "the failure needs an operator"
+        "final recovery (run_id=jrun-latest-escalation) escalated: the failure needs an operator"
     );
     assert_eq!(
         escalated["block"]["next_action"],
@@ -1042,8 +1042,9 @@ fn task_show_explains_latest_block() {
     let index = escalated["block"]["comment_index"].as_u64().unwrap() as usize;
     let message = escalated["comments"][index]["message"].as_str().unwrap();
     assert!(
-        message.contains("\ndecision: dr-") && !message.contains("human_action:"),
-        "the comment names the decision request, which carries the action: {message}"
+        message.ends_with("Next step: move the task back to backlog after fixing the cause")
+            && message.lines().count() == 2,
+        "the comment says the next step in one line: {message}"
     );
     assert_eq!(
         escalated,

@@ -125,7 +125,7 @@ pub(crate) fn apply_classified_final_recovery(
             }
             if !completion_observation
                 && !interrupted_publication
-                && plan.raise.is_some()
+                && plan.decision_request_mut().is_some()
                 && plan.status == TaskStatus::Blocked
                 && task::requeue::run_published_through_pipeline(rt, &task)?
                 && let Some(act) =

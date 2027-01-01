@@ -2,13 +2,13 @@
 //! apply it.
 
 use chrono::Utc;
-use orbit_core::app::task;
 use orbit_engine::{FinalRecoveryApplied, RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{FinalRecoveryDecision, JobRunState, MAX_DECISION_TEXT_CHARS};
 use serde_json::json;
 
 use super::{Fixture, backstop_result, fixture};
+use crate::recovery_fixture::escalation_diagnoses;
 use crate::worker_fixture::OwnedWorkers;
 
 /// A fixture whose submitted runs execute in a substitute worker, with `job`
@@ -89,8 +89,7 @@ fn a_live_run_cannot_resume_the_run_that_blocked_its_task_before() {
         "{applied:?}"
     );
     assert_eq!(fixture.status(&task), "blocked");
-    let comments = task::get_task_comments(fixture.runtime.stored(), &task).unwrap();
-    let reason = &comments.last().unwrap().message;
+    let reason = escalation_diagnoses(&fixture.runtime, &task);
     assert!(
         reason.contains(&earlier) && reason.contains("the failed run is still live"),
         "{reason}"
@@ -98,7 +97,7 @@ fn a_live_run_cannot_resume_the_run_that_blocked_its_task_before() {
 }
 
 /// The answer may name any run and give any reason up to the decision's text
-/// limit. The task's comment still says why the answer was refused.
+/// limit. The escalation's diagnosis still says why the answer was refused.
 fn the_longest_accepted_answer_keeps_the_refusal_explanation() {
     let fixture = fixture("[\"sol\"]");
     let task = fixture.task();
@@ -120,8 +119,7 @@ fn the_longest_accepted_answer_keeps_the_refusal_explanation() {
         matches!(applied, FinalRecoveryApplied::Escalated { .. }),
         "{applied:?}"
     );
-    let comments = task::get_task_comments(fixture.runtime.stored(), &task).unwrap();
-    let message = &comments.last().unwrap().message;
+    let message = escalation_diagnoses(&fixture.runtime, &task);
     for part in [
         "the failed run is still live",
         "jrun-proposed-",

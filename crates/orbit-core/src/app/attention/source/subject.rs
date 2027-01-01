@@ -650,17 +650,12 @@ fn derive_blocked(
         ..Default::default()
     }
     .recorded();
-    let escalation_at = comments
-        .iter()
-        .rev()
-        .find(|comment| Some(&comment.message) == episode.escalation.as_ref())
-        .map(|comment| comment.at);
     Ok(Some(KindDerivation {
         item,
         state: json!({
             "blocked_at": episode.blocked_at,
             "basis": episode.basis,
-            "escalation_at": escalation_at,
+            "escalation_at": episode.escalation_at,
             "decision_id": null,
         }),
         high: true,

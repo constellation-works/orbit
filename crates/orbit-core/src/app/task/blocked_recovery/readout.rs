@@ -1,7 +1,8 @@
 //! Read-only explanation of the current block, independent of recovery eligibility.
 
 use orbit_types::task::{
-    DecisionRequest, RecordedFinalRecovery, TaskDecision, TaskHistoryEntry, TaskStatus,
+    DecisionRequest, RecordedEscalation, RecordedFinalRecovery, TaskDecision, TaskHistoryEntry,
+    TaskStatus, paired_final_recovery_entry,
 };
 use serde_json::{Value, json};
 
@@ -18,6 +19,35 @@ pub(super) fn is_escalation(entry: &TaskHistoryEntry) -> bool {
                     ..
                 })
             ))
+}
+
+/// The typed record of the escalation `entry` explains, with its run: the
+/// entry's own decision, or the one recorded for the same run beside its
+/// status entry. `None` for a record written before escalations were typed,
+/// whose text only its note and comment hold.
+pub(super) fn recorded_escalation<'a>(
+    entry: &'a TaskHistoryEntry,
+    history: &'a [TaskHistoryEntry],
+) -> Option<(&'a str, &'a RecordedEscalation)> {
+    if !is_escalation(entry) {
+        return None;
+    }
+    let decided = match &entry.decision {
+        Some(TaskDecision::FinalRecovery { .. }) => entry,
+        _ => paired_final_recovery_entry(entry, history, entry.transition_run_id()?)?,
+    };
+    match &decided.decision {
+        Some(TaskDecision::FinalRecovery {
+            run_id,
+            outcome:
+                RecordedFinalRecovery::Escalated {
+                    escalation: Some(escalation),
+                    ..
+                },
+            ..
+        }) => Some((run_id, escalation)),
+        _ => None,
+    }
 }
 
 /// An escalation can refine an existing block without a status transition.
@@ -38,8 +68,8 @@ pub(super) fn blocking_run_id(entry: &TaskHistoryEntry) -> Option<&str> {
     entry.transition_run_id()
 }
 
-/// Additive show-only projection. No history or diagnosis parsing belongs in
-/// the browser, and no read here changes the backstop's eligible episodes.
+/// Additive show-only projection. No note or comment parsing belongs in the
+/// browser, and no read here changes the backstop's eligible episodes.
 pub(crate) fn block_json(row: &TaskRow) -> Option<Value> {
     if row.task.status != TaskStatus::Blocked {
         return None;
@@ -66,12 +96,16 @@ pub(crate) fn block_json(row: &TaskRow) -> Option<Value> {
                 })
         })
     });
-    let detail = comment.and_then(|(_, comment)| {
-        comment
-            .message
-            .split_once("\ndiagnosis: ")
-            .map(|(_, detail)| detail)
-    });
+    let recorded = entry.and_then(|entry| recorded_escalation(entry, &row.history));
+    // Only a record written before escalations were typed is read from text.
+    let detail = comment
+        .filter(|_| recorded.is_none())
+        .and_then(|(_, comment)| {
+            comment
+                .message
+                .split_once("\ndiagnosis: ")
+                .map(|(_, detail)| detail)
+        });
     let (diagnosis, next_action) = detail
         .map(|detail| {
             // An escalation that raised a decision request ends with the
@@ -91,8 +125,9 @@ pub(crate) fn block_json(row: &TaskRow) -> Option<Value> {
             .take_while(|entry| entry.to_status != Some(TaskStatus::Blocked))
             .find_map(|entry| DecisionRequest::from_entry(entry)?.human_action)
     };
-    let next_action = next_action
-        .map(str::to_string)
+    let next_action = recorded
+        .and_then(|(_, escalation)| escalation.next_action.clone())
+        .or_else(|| next_action.map(str::to_string))
         .or_else(|| comment.and_then(|_| raised_action()));
     let note = entry
         .and_then(|entry| entry.note.as_deref())
@@ -106,7 +141,10 @@ pub(crate) fn block_json(row: &TaskRow) -> Option<Value> {
         note.split_once(", error=")
             .map_or(note, |(_, reason)| reason)
     };
-    let reason = reason.trim();
+    let reason = recorded.map_or_else(
+        || reason.trim().to_string(),
+        |(run_id, escalation)| escalation.line(run_id),
+    );
     let cause = entry.map(|entry| classify_block(entry, &[]));
     let cause = match cause {
         Some(BlockCause::Infra(_)) => "infra",
