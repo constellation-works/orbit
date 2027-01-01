@@ -541,3 +541,248 @@ fn cooldown_survives_prefilter_exit_and_reentry() {
     tick(&fixture, "cooldown-watch");
     assert_eq!(minted(&fixture, "cooldown-watch").len(), 1);
 }
+
+#[test]
+fn rearms_fired_done_and_rejected_tasks_outside_prefilter() {
+    const TEST: &str =
+        "condition_auto_task_cli::rearms_fired_done_and_rejected_tasks_outside_prefilter";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+
+    // 1. A fired `done` task that drops its required tag leaves the prefilter,
+    // re-arms on pass 1, is evicted on pass 2, and fires again when re-tagged.
+    add_condition(
+        &fixture,
+        "done-release",
+        json!({
+            "scope": "task",
+            "when": "task.status == 'done' && 'release' in task.tags",
+            "max_fires_per_hour": 100,
+            "max_fires_per_day": 100,
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "done-release", "--json"]);
+    tick(&fixture, "done-release");
+
+    let done_subject = add_task(&fixture, "Done release subject");
+    fixture.json(&[
+        "task",
+        "update",
+        &done_subject,
+        "--status",
+        "backlog",
+        "--tag",
+        "release",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &done_subject,
+        "--status",
+        "in-progress",
+        "--plan",
+        "condition fixture",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &done_subject,
+        "--status",
+        "review",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &done_subject,
+        "--status",
+        "done",
+        "--execution-summary",
+        "done",
+        "--lands-nothing",
+        "condition fixture",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "done-release")["reason"], "fired");
+    assert_eq!(minted(&fixture, "done-release").len(), 1);
+    let (_, state) = condition_state(&fixture, "done-release");
+    assert_eq!(state["subjects"][&done_subject]["arm"], "fired", "{state}");
+
+    tag(&fixture, &done_subject, "other");
+    tick(&fixture, "done-release");
+    let (_, state) = condition_state(&fixture, "done-release");
+    assert_eq!(
+        state["subjects"][&done_subject]["arm"], "armed",
+        "done task leaving prefilter must re-arm: {state}"
+    );
+    assert!(
+        state["subjects"][&done_subject]["arm_sequence"]
+            .as_u64()
+            .unwrap_or_default()
+            >= 1,
+        "{state}"
+    );
+    tick(&fixture, "done-release");
+    let (_, state) = condition_state(&fixture, "done-release");
+    assert!(
+        state["subjects"].get(&done_subject).is_none(),
+        "re-armed done task outside prefilter must be evicted on next pass: {state}"
+    );
+
+    tag(&fixture, &done_subject, "release");
+    assert_eq!(tick(&fixture, "done-release")["reason"], "fired");
+    assert_eq!(
+        minted(&fixture, "done-release").len(),
+        2,
+        "re-tagged done task must fire again after re-arm"
+    );
+
+    // 2. A fired `review` task completing directly `review -> done` re-arms on
+    // pass 1 and is evicted immediately on pass 2 instead of pinning a 30-day
+    // tombstone.
+    add_condition(
+        &fixture,
+        "review-watch",
+        json!({
+            "scope": "task",
+            "when": "task.status == 'review'",
+            "max_fires_per_hour": 100,
+            "max_fires_per_day": 100,
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "review-watch", "--json"]);
+    tick(&fixture, "review-watch");
+
+    let review_subject = add_task(&fixture, "Review completion subject");
+    fixture.json(&[
+        "task",
+        "update",
+        &review_subject,
+        "--status",
+        "backlog",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &review_subject,
+        "--status",
+        "in-progress",
+        "--plan",
+        "condition fixture",
+        "--json",
+    ]);
+    fixture.json(&[
+        "task",
+        "update",
+        &review_subject,
+        "--status",
+        "review",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "review-watch")["reason"], "fired");
+    let (_, state) = condition_state(&fixture, "review-watch");
+    assert_eq!(
+        state["subjects"][&review_subject]["arm"], "fired",
+        "{state}"
+    );
+
+    fixture.json(&[
+        "task",
+        "update",
+        &review_subject,
+        "--status",
+        "done",
+        "--execution-summary",
+        "done",
+        "--lands-nothing",
+        "condition fixture",
+        "--json",
+    ]);
+    tick(&fixture, "review-watch");
+    let (_, state) = condition_state(&fixture, "review-watch");
+    assert_eq!(
+        state["subjects"][&review_subject]["arm"], "armed",
+        "review -> done task must re-arm on pass 1: {state}"
+    );
+    tick(&fixture, "review-watch");
+    let (_, state) = condition_state(&fixture, "review-watch");
+    assert!(
+        state["subjects"].get(&review_subject).is_none(),
+        "re-armed review -> done task must be evicted on pass 2: {state}"
+    );
+
+    // 3. A fired `backlog` task that moves directly to `rejected` re-arms on
+    // pass 1, is evicted on pass 2, and fires again when reopened to `backlog`.
+    add_condition(
+        &fixture,
+        "backlog-reopen",
+        json!({
+            "scope": "task",
+            "when": "task.status == 'backlog' && 'watch' in task.tags",
+            "max_fires_per_hour": 100,
+            "max_fires_per_day": 100,
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "backlog-reopen", "--json"]);
+    tick(&fixture, "backlog-reopen");
+
+    let rejected_subject = add_task(&fixture, "Rejected reopen subject");
+    fixture.json(&[
+        "task",
+        "update",
+        &rejected_subject,
+        "--status",
+        "backlog",
+        "--tag",
+        "watch",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "backlog-reopen")["reason"], "fired");
+    assert_eq!(minted(&fixture, "backlog-reopen").len(), 1);
+    let (_, state) = condition_state(&fixture, "backlog-reopen");
+    assert_eq!(
+        state["subjects"][&rejected_subject]["arm"], "fired",
+        "{state}"
+    );
+
+    fixture.json(&[
+        "task",
+        "update",
+        &rejected_subject,
+        "--status",
+        "rejected",
+        "--json",
+    ]);
+    tick(&fixture, "backlog-reopen");
+    let (_, state) = condition_state(&fixture, "backlog-reopen");
+    assert_eq!(
+        state["subjects"][&rejected_subject]["arm"], "armed",
+        "rejected task outside prefilter must re-arm: {state}"
+    );
+    tick(&fixture, "backlog-reopen");
+    let (_, state) = condition_state(&fixture, "backlog-reopen");
+    assert!(
+        state["subjects"].get(&rejected_subject).is_none(),
+        "re-armed rejected task must be evicted on next pass: {state}"
+    );
+
+    fixture.json(&[
+        "task",
+        "update",
+        &rejected_subject,
+        "--status",
+        "backlog",
+        "--json",
+    ]);
+    assert_eq!(tick(&fixture, "backlog-reopen")["reason"], "fired");
+    assert_eq!(
+        minted(&fixture, "backlog-reopen").len(),
+        2,
+        "reopened rejected -> backlog task must fire again"
+    );
+}
