@@ -67,3 +67,5 @@ pub use sweep::{WorktreeGcOptions, WorktreeGcResult};
     feature = "test-support"
 ))]
 pub use host_targets::with_host_target_removal_hook;
+#[cfg(all(unix, feature = "test-support"))]
+pub use state_file::{StateReadBoundary, with_state_read_hook};

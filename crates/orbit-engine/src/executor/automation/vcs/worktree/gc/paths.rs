@@ -149,8 +149,8 @@ pub(super) fn branch_name(
     let admin = autostash::admin_dir(process_env, worktree)?;
     let mut found = None;
     for directory in ["rebase-merge", "rebase-apply"] {
-        let name = admin.join(directory).join("head-name");
-        match state_file::read(&name, NAME_LIMIT) {
+        let name = format!("{directory}/head-name");
+        match state_file::read(&admin, &name, NAME_LIMIT) {
             Ok(Some(value)) => {
                 let full = value.trim();
                 let short = full
@@ -198,7 +198,7 @@ pub(super) fn worktree_lock(
     worktree: &Path,
 ) -> Result<Option<String>, OrbitError> {
     let admin_dir = autostash::admin_dir(process_env, worktree)?;
-    match state_file::read(&admin_dir.join("locked"), NAME_LIMIT) {
+    match state_file::read(&admin_dir, "locked", NAME_LIMIT) {
         Ok(Some(reason)) if reason.trim().is_empty() => {
             Ok(Some("Git holds this worktree locked".into()))
         }
