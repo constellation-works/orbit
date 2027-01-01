@@ -5,6 +5,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockProbe, LeaseFile, probe_file_lock, remove_path_if_exists};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{BoundaryDepth, TaskCommitBoundary, TaskCommitIntent};
@@ -221,10 +222,30 @@ impl TaskCommitBoundary {
         Ok(false)
     }
 
-    /// Remove every lease nobody holds. Caller holds the partition
-    /// exclusively, so no committer is naming a new one.
+    /// Remove every lease nobody holds, except leases for tasks that still
+    /// have an unsettled (`Prepared` or `Committed`) journal row. Caller holds
+    /// the partition exclusively, so no committer can create a new lease or
+    /// journal row; querying unsettled rows before listing leases keeps a
+    /// skipped live committer's newly dead lease intact so bundle-level
+    /// interrupted-commit fencing (`refuse_interrupted_commit`) holds until
+    /// the next recovery replays or aborts it.
     pub(super) fn clear_dead_commit_leases(&self) -> Result<(), OrbitError> {
+        let mut unsettled = HashSet::new();
+        for record in self
+            .store
+            .unsettled_task_commit_journal(&self.workspace_id)?
+        {
+            if let Some(name) = self.commit_lease(&record.task_id)?.file_name() {
+                unsettled.insert(name.to_os_string());
+            }
+        }
         for path in self.commit_leases()? {
+            if path
+                .file_name()
+                .is_some_and(|name| unsettled.contains(name))
+            {
+                continue;
+            }
             if probe_file_lock(&path)? == FileLockProbe::Free {
                 remove_path_if_exists(&path)
                     .map_err(|error| OrbitError::from_write_io(&path, error))?;
@@ -389,6 +410,29 @@ pub(crate) mod unowned_checkpoint {
     }
 
     pub(super) fn run() {
+        if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+    }
+}
+
+/// A hook run after `recover_locked` has scanned unsettled journal rows and
+/// before it calls `clear_dead_commit_leases`, so a test can let a skipped
+/// live committer fail and drop its lease in between.
+#[cfg(test)]
+pub(crate) mod after_recover_scan {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Run `hook` once, in the next `recover_locked` call on this thread.
+    pub(crate) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(in crate::boundary) fn run() {
         if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
             hook();
         }

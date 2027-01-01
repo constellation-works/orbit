@@ -551,3 +551,181 @@ fn damaged_committed_log_prefix_refuses_replay_without_apply_effects() {
         }
     }
 }
+
+/// A skipped live committer that fails in `apply_committed` after
+/// `recover_locked` probed its lease as `Held` must not have its newly dead
+/// lease unlinked while its journal row stays `Committed`.
+#[test]
+fn recover_preserves_dead_lease_when_skipped_committer_fails_before_cleanup() {
+    use crate::boundary::{after_recover_scan, slow_apply};
+    use crate::driver::file::task_bundle::bundle_io::jsonl_append_fault;
+    use orbit_common::fs::io::{FileLockProbe, probe_file_lock};
+    use orbit_types::task::TASK_EVENTS_FILE_NAME;
+    use std::sync::mpsc;
+
+    let owner = Owner::open(1);
+    let admitted = owner.admit("skipped-race");
+    let task_id = admitted.claim.task_id.clone();
+    let before = history_len(&owner, &task_id);
+    let bundle_dir = owner
+        .boundary
+        .bundle_store
+        .bundle_path(&task_id)
+        .expect("bundle dir");
+    let events_path = bundle_dir.join(TASK_EVENTS_FILE_NAME);
+    let lease_dir = owner.boundary.partition_dir.join(COMMIT_LEASE_DIR);
+    let lease_path = lease_dir.join(&task_id);
+
+    // An unrelated free staged lease should still be cleared by recovery.
+    std::fs::create_dir_all(&lease_dir).expect("create lease dir");
+    let staged_lease = lease_dir.join(".staged-orphan");
+    std::fs::write(&staged_lease, b"").expect("write staged lease");
+
+    let (held_tx, held_rx) = mpsc::channel();
+    let (resume_tx, resume_rx) = mpsc::channel();
+    let (failed_tx, failed_rx) = mpsc::channel();
+    let committer_boundary = owner.boundary_with(FileLockOptions {
+        timeout: Duration::from_secs(10),
+        ..FileLockOptions::default()
+    });
+    let committer = std::thread::spawn(move || {
+        slow_apply::set(move || {
+            held_tx.send(()).expect("signal lease held");
+            resume_rx.recv().expect("resume apply");
+        });
+        jsonl_append_fault::set(events_path, 0);
+        let outcome = admitted.try_bind(&committer_boundary);
+        failed_tx
+            .send(outcome.is_err())
+            .expect("report failed apply");
+    });
+
+    held_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("committer holds its lease in apply_deferred");
+
+    let probe_path = lease_path.clone();
+    after_recover_scan::set(move || {
+        resume_tx.send(()).expect("release committer to fail");
+        let failed = failed_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("committer finished apply");
+        assert!(failed, "committer apply must fail");
+        assert_eq!(
+            probe_file_lock(&probe_path).expect("probe lease"),
+            FileLockProbe::Free,
+            "committer unlocked its lease before clear_dead_commit_leases ran"
+        );
+    });
+
+    owner
+        .boundary
+        .commit_boundary()
+        .recover()
+        .expect("recovery completes without clearing the unsettled lease");
+    committer.join().expect("committer thread");
+
+    assert!(
+        !staged_lease.exists(),
+        "unrelated free staged lease is still cleared"
+    );
+    let unsettled = owner
+        .boundary
+        .store
+        .unsettled_task_commit_journal(owner.boundary.workspace_id())
+        .expect("journal");
+    assert_eq!(unsettled.len(), 1, "unapplied commit stays unsettled");
+    assert_eq!(unsettled[0].state, TaskCommitJournalState::Committed);
+    assert_eq!(unsettled[0].task_id, task_id);
+    assert_eq!(
+        leases(&owner),
+        vec![lease_path.clone()],
+        "unsettled commit's dead lease remains intact"
+    );
+    owner
+        .boundary
+        .bundle_store
+        .read_bundle_lightweight(&task_id)
+        .expect_err("bundle read stays fenced until replay");
+    owner
+        .boundary
+        .bundle_store
+        .with_bundle_write_lock(&task_id, || Ok(()))
+        .expect_err("bundle write stays fenced until replay");
+
+    // The next recovery replays the committed bind and then clears the lease.
+    owner
+        .boundary
+        .recover_if_pending()
+        .expect("subsequent recovery replays the commit");
+    assert!(
+        owner
+            .boundary
+            .store
+            .unsettled_task_commit_journal(owner.boundary.workspace_id())
+            .expect("journal")
+            .is_empty(),
+        "replay settles the journal"
+    );
+    assert!(leases(&owner).is_empty(), "replay clears the lease");
+    let row = owner
+        .tasks
+        .get_task_row_bare(&task_id, false)
+        .expect("read")
+        .expect("task");
+    assert_eq!(row.task.job_run_id.as_deref(), Some("leaf-skipped-race"));
+    assert!(!appended(&owner, &task_id, before).is_empty());
+}
+
+/// `commit_locked_effects` returns the finalized coordination rows produced by
+/// `make_rows` rather than the placeholder `params.rows`.
+#[test]
+fn commit_locked_effects_returns_finalized_rows_from_make_rows() {
+    use crate::contract::{
+        ClaimCommitEffects, ClaimEvidence, TaskCoordinationCommitOutcome,
+        TaskCoordinationCommitParams, TaskCoordinationRow,
+    };
+
+    let owner = Owner::open(1);
+    let admitted = owner.admit("finalized-rows");
+    let task_id = admitted.claim.task_id.clone();
+    let placeholder = TaskCoordinationRow {
+        kind: "test-finalized-row-v1".into(),
+        row_id: "row-1".into(),
+        payload_json: r#"{"stage":"placeholder"}"#.into(),
+    };
+    let finalized = TaskCoordinationRow {
+        kind: "test-finalized-row-v1".into(),
+        row_id: "row-1".into(),
+        payload_json: r#"{"stage":"finalized"}"#.into(),
+    };
+    let params = TaskCoordinationCommitParams {
+        task_id,
+        actor: "test".into(),
+        rows: vec![placeholder.clone()],
+        ..Default::default()
+    };
+
+    let boundary = owner.boundary.commit_boundary();
+    let outcome = boundary
+        .with_admission(|| {
+            boundary.commit_locked_effects(
+                &params,
+                &mut |_| Ok(vec![finalized.clone()]),
+                &ClaimCommitEffects::default(),
+                &ClaimEvidence::default(),
+                None,
+            )
+        })
+        .expect("commit_locked_effects");
+    let TaskCoordinationCommitOutcome::Committed(committed) = outcome else {
+        panic!("expected Committed outcome, got {outcome:?}");
+    };
+    assert_eq!(committed.rows, vec![finalized.clone()]);
+    assert_ne!(committed.rows, vec![placeholder]);
+    let stored = boundary
+        .coordination_row(&finalized.kind, &finalized.row_id)
+        .expect("read coordination row")
+        .expect("row stored");
+    assert_eq!(stored, finalized);
+}
