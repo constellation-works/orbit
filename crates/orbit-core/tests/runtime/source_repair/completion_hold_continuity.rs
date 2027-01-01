@@ -1464,6 +1464,111 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         );
         set_live_pr_head(&f, &h2);
 
+        // Mismatched repository/PR URL (same PR number, branch, base, and head SHA)
+        // must refuse and leave both the pending gate and push ledger intact.
+        let orig_answer = std::fs::read(&f.answer).unwrap();
+        let mut wrong_url_answer: Value = serde_json::from_slice(&orig_answer).unwrap();
+        wrong_url_answer["url"] = json!("https://github.com/other-org/other-repo/pull/17");
+        std::fs::write(&f.answer, wrong_url_answer.to_string()).unwrap();
+        let wrong_pr_url = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "mismatched pr url check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        std::fs::write(&f.answer, &orig_answer).unwrap();
+        assert!(
+            wrong_pr_url.contains("disagrees with pending gate"),
+            "mismatched PR URL must refuse: {wrong_pr_url}"
+        );
+        let after_wrong_url = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_wrong_url)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "mismatched PR URL must keep pending gate active"
+        );
+        assert_eq!(
+            after_wrong_url
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            1
+        );
+        assert_eq!(
+            after_wrong_url
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            0
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_wrong_url, "17")
+                .unwrap()
+                .is_empty(),
+            "mismatched PR URL must leave push ledger empty"
+        );
+
+        // Mismatched checkout remote.origin.url (even pointing via insteadOf at a repo
+        // carrying matching branch/head/base) must refuse and leave pending gate + ledgers intact.
+        let orig_remote_url = git(&f.repo, &["config", "--get", "remote.origin.url"]);
+        let spoofed_remote = "https://github.com/other-org/other-repo.git";
+        git(&f.repo, &["remote", "set-url", "origin", spoofed_remote]);
+        let wrong_origin = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            json!({
+                "id": repair_run_id,
+                "source_repair": {
+                    "action": "recover",
+                    "task_id": f.task,
+                    "reconcile_observed_head": h2,
+                    "disposition": "mismatched origin remote_url check",
+                }
+            }),
+        )
+        .unwrap_err()
+        .to_string();
+        git(&f.repo, &["remote", "set-url", "origin", &orig_remote_url]);
+        assert!(
+            wrong_origin.contains("disagrees with reserved source_repair remote_url"),
+            "mismatched remote.origin.url must refuse: {wrong_origin}"
+        );
+        let after_wrong_origin = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_wrong_origin)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "mismatched remote.origin.url must keep pending gate active"
+        );
+        assert_eq!(
+            after_wrong_origin
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            1
+        );
+        assert_eq!(
+            after_wrong_origin
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            0
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_wrong_origin, "17")
+                .unwrap()
+                .is_empty(),
+            "mismatched remote.origin.url must leave push ledger empty"
+        );
+
         // Explicit operator reconciliation against observed H2 succeeds and preserves
         // ObservedPublicationOperatorDisposition provenance without minting
         // pr_auto_fix_pushed.

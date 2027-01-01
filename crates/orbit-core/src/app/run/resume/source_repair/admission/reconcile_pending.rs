@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::submit::{MAX_UNMET_ACCEPTANCE_BYTES, Request};
-use super::{refuse, run_finished_and_owner_stopped};
+use super::{refuse, run_finished_and_owner_stopped, task_pr_association};
 use crate::app::run::{get_job_run_backend, read_run_state};
 use crate::app::task::{self, EngineHostPort};
 use crate::runtime::Run;
@@ -46,6 +46,10 @@ struct AuthenticatedPendingGate {
 }
 
 struct ObservedPendingPublication {
+    remote_url: String,
+    pull_request_url: String,
+    base_branch: String,
+    head_sha: String,
     remote_base_sha: String,
 }
 
@@ -216,6 +220,17 @@ fn settle_pending_gate_in_lock(
              retry recover",
         )
     })?;
+    verify_checkout_origin_matches_binding(rt, &auth.reservation.binding, &gate.pr_number)?;
+    if observed.remote_url != auth.reservation.binding.remote_url
+        || observed.pull_request_url != auth.reservation.binding.pull_request_url
+        || observed.base_branch != auth.expected_base_branch
+        || observed.head_sha != gate.to_head_sha
+    {
+        return Err(refuse(
+            "observed repository, pull request URL, base branch, or head changed before lock \
+             acquisition; pending gate remains active",
+        ));
+    }
     let repo_root = &rt.base().paths().repo_root;
     let local_base_sha = resolve_local_base_commit(rt, repo_root, &auth.expected_base_branch)
         .ok_or_else(|| {
@@ -397,6 +412,7 @@ fn authenticate_pending_gate(
             "pending completion-hold gate disagrees with source_repair reservation binding",
         ));
     }
+    task_pr_association(task, &gate.pr_number, &reservation.binding.pull_request_url)?;
     if requested_run_id != gate.run_id && requested_run_id != reservation.binding.source_run_id {
         return Err(refuse(format!(
             "run id '{requested_run_id}' does not match pending gate repair run '{}' or source run '{}'",
@@ -460,6 +476,8 @@ fn observe_live_pending_publication(
     auth: &AuthenticatedPendingGate,
 ) -> Result<ObservedPendingPublication, OrbitError> {
     let gate = &auth.gate;
+    let binding = &auth.reservation.binding;
+    verify_checkout_origin_matches_binding(rt, binding, &gate.pr_number)?;
     let expected_pr_num = gate
         .pr_number
         .parse::<u64>()
@@ -471,63 +489,111 @@ fn observe_live_pending_publication(
             gate.pr_number
         ))
     })?;
-    if status.number != Some(expected_pr_num)
+    if status.url.as_deref() != Some(binding.pull_request_url.as_str())
+        || status.number != Some(expected_pr_num)
         || status.state.as_deref() != Some("OPEN")
-        || status.head_branch.as_deref() != Some(auth.reservation.binding.branch.as_str())
+        || status.head_branch.as_deref() != Some(binding.branch.as_str())
         || status.base_branch.as_deref() != Some(auth.expected_base_branch.as_str())
         || status.head_sha.as_deref() != Some(gate.to_head_sha.as_str())
+        || !status.merge_absence_confirmed()
+        || status.merge_commit.is_some()
+        || status.merged_at.is_some()
     {
         return Err(refuse(format!(
-            "live pull request #{} disagrees with pending gate (expected OPEN branch={} base={} \
-             head={}, observed state={:?} branch={:?} base={:?} head={:?}); pending gate remains active",
+            "live pull request #{} disagrees with pending gate (expected OPEN url={} branch={} \
+             base={} head={}, observed state={:?} url={:?} branch={:?} base={:?} head={:?}); \
+             pending gate remains active",
             gate.pr_number,
-            auth.reservation.binding.branch,
+            binding.pull_request_url,
+            binding.branch,
             auth.expected_base_branch,
             gate.to_head_sha,
             status.state,
+            status.url,
             status.head_branch,
             status.base_branch,
             status.head_sha
         )));
     }
-    let remote_head_sha = observe_remote_branch_sha(rt, &auth.reservation.binding.branch)
+    let remote_head_sha = observe_remote_branch_sha(rt, &binding.remote_url, &binding.branch)
         .ok_or_else(|| {
             refuse(format!(
-                "remote branch 'origin/{}' could not be read; pending gate remains active",
-                auth.reservation.binding.branch
+                "remote branch '{}' at authorized origin '{}' could not be read; \
+                 pending gate remains active",
+                binding.branch, binding.remote_url
             ))
         })?;
     if remote_head_sha != gate.to_head_sha {
         return Err(refuse(format!(
-            "remote branch 'origin/{}' is at {remote_head_sha}, not observed head {}; \
+            "remote branch '{}' is at {remote_head_sha}, not observed head {}; \
              pending gate remains active",
-            auth.reservation.binding.branch, gate.to_head_sha
+            binding.branch, gate.to_head_sha
         )));
     }
     let remote_base_sha =
-        observe_remote_branch_sha(rt, &auth.expected_base_branch).ok_or_else(|| {
-            refuse(format!(
-                "remote base branch 'origin/{}' could not be read; pending gate remains active",
-                auth.expected_base_branch
-            ))
-        })?;
+        observe_remote_branch_sha(rt, &binding.remote_url, &auth.expected_base_branch).ok_or_else(
+            || {
+                refuse(format!(
+                    "remote base branch '{}' at authorized origin '{}' could not be read; \
+                     pending gate remains active",
+                    auth.expected_base_branch, binding.remote_url
+                ))
+            },
+        )?;
     let repo_root = &rt.base().paths().repo_root;
     if !local_commit_exists(rt, repo_root, &gate.to_head_sha) {
-        let branch = auth
-            .reservation
-            .binding
+        let branch = binding
             .branch
             .strip_prefix("origin/")
-            .unwrap_or(&auth.reservation.binding.branch);
+            .unwrap_or(&binding.branch);
         let full_ref = format!("refs/heads/{branch}");
         let _ = run_git_within(
             rt.base().env(),
             repo_root,
-            &["fetch", "--no-tags", "origin", &full_ref],
+            &["fetch", "--no-tags", "--", &binding.remote_url, &full_ref],
             GIT_REMOTE_TIMEOUT,
         );
     }
-    Ok(ObservedPendingPublication { remote_base_sha })
+    Ok(ObservedPendingPublication {
+        remote_url: binding.remote_url.clone(),
+        pull_request_url: binding.pull_request_url.clone(),
+        base_branch: auth.expected_base_branch.clone(),
+        head_sha: gate.to_head_sha.clone(),
+        remote_base_sha,
+    })
+}
+
+fn verify_checkout_origin_matches_binding(
+    rt: &Run,
+    binding: &orbit_types::workflow::SourceRepairBinding,
+    pr_number: &str,
+) -> Result<(), OrbitError> {
+    let repo_root = &rt.base().paths().repo_root;
+    let remote_url = git2::Repository::open(repo_root)
+        .and_then(|repo| repo.config()?.get_string("remote.origin.url"))
+        .map_err(|error| refuse(format!("origin configuration unreadable: {error}")))?;
+    let remote_url = remote_url.trim();
+    if remote_url != binding.remote_url {
+        return Err(refuse(format!(
+            "checkout remote.origin.url '{}' disagrees with reserved source_repair remote_url \
+             '{}'; pending gate remains active",
+            remote_url, binding.remote_url
+        )));
+    }
+    let identity = orbit_types::workspace::git_remote_identity(remote_url)
+        .map_err(|error| refuse(error.to_string()))?;
+    let repository = identity
+        .strip_prefix("github.com/")
+        .ok_or_else(|| refuse("source repair requires an exact GitHub origin identity"))?;
+    let expected_pr_url = format!("https://github.com/{repository}/pull/{pr_number}");
+    if repository != binding.repository || expected_pr_url != binding.pull_request_url {
+        return Err(refuse(format!(
+            "checkout repository '{repository}' / PR URL '{expected_pr_url}' disagrees with \
+             reserved binding '{}' / '{}'; pending gate remains active",
+            binding.repository, binding.pull_request_url
+        )));
+    }
+    Ok(())
 }
 
 fn recorded_operator_from_held_settlement(
@@ -613,13 +679,20 @@ fn latest_readmission_reservation_for_run(
         .find(|record| record.request_key == linked_key)
 }
 
-fn observe_remote_branch_sha(rt: &Run, branch: &str) -> Option<String> {
+fn observe_remote_branch_sha(rt: &Run, remote_url: &str, branch: &str) -> Option<String> {
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
     let full_ref = format!("refs/heads/{branch}");
     let output = run_git_within(
         rt.base().env(),
         &rt.base().paths().repo_root,
-        &["ls-remote", "--exit-code", "--heads", "origin", &full_ref],
+        &[
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            "--",
+            remote_url,
+            &full_ref,
+        ],
         GIT_REMOTE_TIMEOUT,
     )
     .ok()?;

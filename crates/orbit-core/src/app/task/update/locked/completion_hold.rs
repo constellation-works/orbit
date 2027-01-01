@@ -45,6 +45,7 @@ const REPAIR_PUBLICATION_STEP_TARGETS: &[&str] = &[
 pub(super) struct ObservedReviewPullRequest {
     pub(super) pr_number: String,
     pub(super) status: orbit_engine::PullRequestStatus,
+    pub(super) remote_url: Option<String>,
     pub(super) remote_base_sha: Option<String>,
 }
 
@@ -65,24 +66,37 @@ pub(super) fn observe_review_pull_request_for_completion_hold(
     if unresolved_source_repair_completion_hold(task.status, &history).is_none() {
         return Ok(None);
     }
-    let pr_number = latest_readmission_reservation(&history)
-        .map(|record| record.binding.pull_request)
+    let reservation = latest_readmission_reservation(&history);
+    let pr_number = reservation
+        .as_ref()
+        .map(|record| record.binding.pull_request.clone())
         .or_else(|| task.github_pr_number().map(ToOwned::to_owned));
     let Some(pr_number) = pr_number else {
         return Ok(None);
     };
+    let remote_url = read_checkout_origin_url(rt);
+    if let Some(record) = reservation.as_ref()
+        && remote_url.as_deref() != Some(record.binding.remote_url.as_str())
+    {
+        return Ok(None);
+    }
     let Some(status) = task::observe_pull_request_status(rt, &pr_number).ok() else {
         return Ok(None);
     };
+    let probe_remote = reservation
+        .as_ref()
+        .map(|record| record.binding.remote_url.as_str())
+        .unwrap_or("origin");
     let remote_base_sha = status
         .base_branch
         .as_deref()
         .map(str::trim)
         .filter(|base| !base.is_empty())
-        .and_then(|base| observe_remote_base_sha(rt, base));
+        .and_then(|base| observe_remote_base_sha(rt, probe_remote, base));
     Ok(Some(ObservedReviewPullRequest {
         pr_number,
         status,
+        remote_url,
         remote_base_sha,
     }))
 }
@@ -204,8 +218,7 @@ pub(super) fn reassess_stopped_source_repair_completion_hold(
         let verified = authenticated_open_pr_commits(
             rt,
             observed_pr,
-            &reservation.binding.pull_request,
-            &reservation.binding.branch,
+            &reservation.binding,
             repair_base_branch,
         );
         if let Some((live_head, verified_base_sha)) = verified
@@ -238,8 +251,7 @@ pub(super) fn reassess_stopped_source_repair_completion_hold(
     if let Some((live_head, verified_base_sha)) = authenticated_open_pr_commits(
         rt,
         observed_pr,
-        &reservation.binding.pull_request,
-        &reservation.binding.branch,
+        &reservation.binding,
         &reservation.binding.base_branch,
     ) {
         if live_head == reservation.binding.head_sha.as_str() {
@@ -317,23 +329,26 @@ fn fail_closed_hold(prior_hold: &CompletionHold, run_id: &str, reason: &str) -> 
 }
 
 /// Authenticate the live open PR's exact `(head_sha, base_commit_sha)` against
-/// the expected PR number, head branch, exact base branch name, remote base
-/// commit, and locally resolved base commit (with zero fallback to a stale or
-/// disagreeing local base ref).
+/// the reserved PR number, PR URL, origin remote URL, head branch, exact base
+/// branch name, remote base commit, and locally resolved base commit (with zero
+/// fallback to a stale or disagreeing local base ref).
 fn authenticated_open_pr_commits<'a>(
     rt: &Run,
     observed_pr: Option<&'a ObservedReviewPullRequest>,
-    expected_pr_number: &str,
-    expected_branch: &str,
+    binding: &orbit_types::workflow::SourceRepairBinding,
     expected_base_branch: &str,
 ) -> Option<(&'a str, &'a str)> {
     let observed = observed_pr?;
-    let expected_num = expected_pr_number.parse::<u64>().ok()?;
+    let expected_num = binding.pull_request.parse::<u64>().ok()?;
     let status = &observed.status;
-    if observed.pr_number != expected_pr_number
+    let current_remote_url = read_checkout_origin_url(rt)?;
+    if current_remote_url != binding.remote_url
+        || observed.remote_url.as_deref() != Some(binding.remote_url.as_str())
+        || observed.pr_number != binding.pull_request
         || status.number != Some(expected_num)
+        || status.url.as_deref() != Some(binding.pull_request_url.as_str())
         || status.state.as_deref() != Some("OPEN")
-        || status.head_branch.as_deref() != Some(expected_branch)
+        || status.head_branch.as_deref() != Some(binding.branch.as_str())
         || status.base_branch.as_deref() != Some(expected_base_branch)
     {
         return None;
@@ -359,13 +374,27 @@ fn authenticated_open_pr_commits<'a>(
     Some((head_sha, remote_base_sha))
 }
 
-fn observe_remote_base_sha(rt: &Run, base_branch: &str) -> Option<String> {
+fn read_checkout_origin_url(rt: &Run) -> Option<String> {
+    git2::Repository::open(&rt.base().paths().repo_root)
+        .and_then(|repo| repo.config()?.get_string("remote.origin.url"))
+        .ok()
+        .map(|url| url.trim().to_string())
+}
+
+fn observe_remote_base_sha(rt: &Run, remote_url: &str, base_branch: &str) -> Option<String> {
     let branch = base_branch.strip_prefix("origin/").unwrap_or(base_branch);
     let full_ref = format!("refs/heads/{branch}");
     let output = run_git_within(
         rt.base().env(),
         &rt.base().paths().repo_root,
-        &["ls-remote", "--exit-code", "--heads", "origin", &full_ref],
+        &[
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            "--",
+            remote_url,
+            &full_ref,
+        ],
         GIT_REMOTE_TIMEOUT,
     )
     .ok()?;
