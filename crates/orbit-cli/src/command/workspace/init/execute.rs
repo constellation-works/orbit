@@ -30,6 +30,12 @@ impl WorkspaceInitArgs {
             RegisteredRuntimeFactory::resolve_bootstrap_roots_for_cwd(env, &cwd, root_override)?;
         let orbit_dir = roots.shared_root;
         let global_root = roots.global_root;
+        RegisteredRuntimeFactory::ensure_workspace_init_directory(
+            env,
+            &cwd,
+            &orbit_dir,
+            root_override,
+        )?;
 
         // Registry path validation canonicalizes its parent before reading or
         // locking the registry. Create a fresh global root here so first-time

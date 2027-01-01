@@ -651,7 +651,13 @@ pub(super) fn checkout_crosses_nested_git_boundary(
         let git_marker = ancestor.join(".git");
         git_marker.is_dir() || git_marker.is_file()
     }) else {
-        return false;
+        // Outside any Git work tree, only a checkout rooted at `cwd` itself
+        // may supply a bootstrap hint; an ancestor checkout must not capture
+        // a non-git subdirectory.
+        return !std::iter::once(&checkout.repo_root)
+            .chain(&checkout.path_overrides)
+            .map(|root| canonical_path(root))
+            .any(|root| root == cwd);
     };
     let git_root = canonical_path(git_root);
 
