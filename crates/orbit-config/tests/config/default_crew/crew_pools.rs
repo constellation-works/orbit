@@ -54,6 +54,7 @@ fn final_recovery_pool_admits_weighted_pools_and_empty_disables_it() {
 #[test]
 fn unset_final_recovery_pool_keeps_only_crews_a_custom_registry_defines() {
     let defaults = final_recovery_pool("").expect("default pool");
+    assert_eq!(defaults, ["neon:20", "opus:20", "sol:100"]);
     let entry = defaults.first().expect("non-empty default pool");
     let name = entry.split(':').next().expect("entry has a crew name");
     let name = toml::Value::String(name.to_string());

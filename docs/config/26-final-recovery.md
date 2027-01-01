@@ -30,12 +30,12 @@ crew from that weighted pool, once per run.
 
 ```toml
 [workflow.purpose_crews]
-final_recovery = ["sol:100", "opus:20"]
+final_recovery = ["sol:100", "opus:20", "neon:20"]
 ```
 
 | Value | Effect |
 |---|---|
-| Unset | `["sol:100", "opus:20"]`, filtered to crews defined in `[crews.*]`. With neither defined, the pool is empty and final recovery is off, without a validation error |
+| Unset | `["sol:100", "opus:20", "neon:20"]`, filtered to crews defined in `[crews.*]`. With none defined, the pool is empty and final recovery is off, without a validation error |
 | Explicit | Standard pool grammar, `crew[@effort]` or `crew[@effort]:weight`. Every named crew must exist in `[crews.*]` |
 | `[]` | Disables final recovery |
 
