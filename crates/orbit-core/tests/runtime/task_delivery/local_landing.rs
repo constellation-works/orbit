@@ -149,9 +149,19 @@ impl BoundedObservationFixture {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let output = crate::git_test_support::command()
+        let mut command = crate::git_test_support::command();
+        // Git config environment variables are not part of the authority
+        // scrub. In particular, inherited i18n.commitEncoding changes commit
+        // bytes and can reorder the fixture's hash-sorted commit scan.
+        for (name, _) in std::env::vars_os() {
+            if name == "GIT_CONFIG" || name.to_string_lossy().starts_with("GIT_CONFIG_") {
+                command.env_remove(name);
+            }
+        }
+        let output = command
             .args(args)
             .current_dir(&self.repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_AUTHOR_NAME", "Orbit Test")
             .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
             .env("GIT_COMMITTER_NAME", "Orbit Test")
