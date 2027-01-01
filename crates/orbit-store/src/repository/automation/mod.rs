@@ -187,6 +187,18 @@ impl<Access> AutomationRepository<'_, Access> {
         branch: &str,
         commits: &[String],
     ) -> Result<Vec<Delivery>, OrbitError> {
+        self.delivery_intents_page(repository, branch, commits)
+            .map(|(deliveries, _, _)| deliveries)
+    }
+
+    /// Return one bounded page, the number of commits scanned, and whether a
+    /// single commit had more intents than fit in the page.
+    pub fn delivery_intents_page(
+        &self,
+        repository: &str,
+        branch: &str,
+        commits: &[String],
+    ) -> Result<(Vec<Delivery>, usize, bool), OrbitError> {
         if commits.len() > 200 {
             return Err(OrbitError::InvalidInput(
                 "delivery lookup exceeds page limit".into(),
@@ -210,6 +222,8 @@ impl<Access> AutomationRepository<'_, Access> {
         );
         let mut stmt = self.conn.prepare(&query).map_err(sqlite_store_error)?;
 
+        let mut scanned = 0;
+        let mut truncated = false;
         for sha in commits {
             if found.len() >= PAGE {
                 break;
@@ -229,6 +243,9 @@ impl<Access> AutomationRepository<'_, Access> {
             if found.len() + new_count > PAGE && !found.is_empty() {
                 break;
             }
+            if found.is_empty() && new_count > PAGE {
+                truncated = true;
+            }
             for (id, raw) in rows {
                 if found.contains_key(&id) {
                     continue;
@@ -238,9 +255,10 @@ impl<Access> AutomationRepository<'_, Access> {
                 }
                 found.insert(id, decode(&raw)?);
             }
+            scanned += 1;
         }
 
-        Ok(found.into_values().collect())
+        Ok((found.into_values().collect(), scanned, truncated))
     }
 
     pub fn delivery_intent(&self, delivery: &Delivery) -> Result<Option<Delivery>, OrbitError> {
