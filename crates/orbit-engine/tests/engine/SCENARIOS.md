@@ -22,7 +22,9 @@ budgets and cleanup continue to use real clocks. The held-slot fixtures retain
 real locks and admission heartbeats, then advance the existing supervision clock
 after the wrapper signals that its queue interval earned the capped credit.
 The shared checkout, substitute forge, delivery host, and child harness live in
-[`pr_landing_fixture/`](pr_landing_fixture/).
+[`pr_landing_fixture/`](pr_landing_fixture/), with the table macros, step calls,
+assertions, shipped-pipeline runners and record builders the scenarios in
+`pr_landing.rs` share.
 
 ## Retired nextest entries and surviving rows
 
