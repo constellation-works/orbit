@@ -40,7 +40,7 @@ use crate::output::common::sink::OutputMode;
                        orbit clock tick --json\n  \
                        orbit --workspace <name> clock tick --dry-run --verbose"
 )]
-pub struct ClockTickArgs {
+pub(crate) struct ClockTickArgs {
     /// Report what would fire without dispatching or minting it
     #[arg(long)]
     pub dry_run: bool,

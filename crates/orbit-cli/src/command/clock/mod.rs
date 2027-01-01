@@ -5,9 +5,9 @@ mod install;
 mod repair;
 pub(crate) mod tick;
 
-pub use command::{ClockCommand, ClockSubcommand};
-pub use install::ClockInstallArgs;
-pub use tick::ClockTickArgs;
+pub(crate) use command::{ClockCommand, ClockSubcommand};
+pub(crate) use install::ClockInstallArgs;
+pub(crate) use tick::ClockTickArgs;
 
 #[cfg(test)]
 mod tests;
