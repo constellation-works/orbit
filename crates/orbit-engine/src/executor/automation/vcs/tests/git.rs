@@ -389,10 +389,9 @@ fn real_ssh_fetch_starts_under_lock_and_reaps_before_release() {
             let probe_errno = (alive == -1).then(|| probe_error.raw_os_error());
             assert!(
                 now < shim_deadline,
-                "SSH shim pid {ssh_pid} still exists when the cleanup limit ends \
-                 (child of Git pid {git_pid}, after {:?} of {cleanup_limit:?}): \
-                 kill(ssh_pid, 0) returned {alive} (errno {probe_errno:?}); \
-                 Git must reap its SSH child before returning",
+                "SSH shim pid {ssh_pid} still exists at the cleanup deadline \
+                 (after {:?} of {cleanup_limit:?}): \
+                 kill(ssh_pid, 0) returned {alive} (errno {probe_errno:?})",
                 now.duration_since(terminating),
             );
             thread::sleep(Duration::from_millis(10).min(shim_deadline - now));
