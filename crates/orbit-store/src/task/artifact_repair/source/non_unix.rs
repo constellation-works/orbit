@@ -1,13 +1,23 @@
 //! Recovery source traversal on non-Unix hosts.
 
+// Always compiled as a module so Linux Rust extraction sees this file; its
+// items remain gated to non-Unix targets.
+
+#[cfg(not(unix))]
 use orbit_common::OrbitError;
+#[cfg(not(unix))]
 use orbit_common::fs::io::apply_no_follow_flags;
+#[cfg(not(unix))]
 use std::fs::{self, OpenOptions};
+#[cfg(not(unix))]
 use std::io::Read;
+#[cfg(not(unix))]
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(not(unix))]
 use super::OpenedSource;
 
+#[cfg(not(unix))]
 pub(super) fn validate_source_paths(paths: &[PathBuf]) -> Result<Vec<OpenedSource>, OrbitError> {
     let mut validated = Vec::with_capacity(paths.len());
     for raw in paths {
@@ -45,6 +55,7 @@ pub(super) fn validate_source_paths(paths: &[PathBuf]) -> Result<Vec<OpenedSourc
     Ok(validated)
 }
 
+#[cfg(not(unix))]
 fn reject_symlink_ancestors_for_source(raw: &Path) -> Result<PathBuf, OrbitError> {
     if raw.as_os_str().is_empty() {
         return Err(OrbitError::InvalidInput(
@@ -109,6 +120,7 @@ fn reject_symlink_ancestors_for_source(raw: &Path) -> Result<PathBuf, OrbitError
     })
 }
 
+#[cfg(not(unix))]
 fn collect_contained_source_dir_files(
     canonical_root: &Path,
     dir: &Path,
@@ -161,6 +173,7 @@ fn collect_contained_source_dir_files(
     Ok(())
 }
 
+#[cfg(not(unix))]
 pub(super) fn read_source_file_no_follow(path: &Path) -> Result<Vec<u8>, OrbitError> {
     let mut options = OpenOptions::new();
     options.read(true);

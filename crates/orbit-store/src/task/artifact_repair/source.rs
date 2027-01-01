@@ -1,6 +1,5 @@
 //! Open recovery sources and match their verified bytes against missing blobs.
 
-#[cfg(not(unix))]
 mod non_unix;
 #[cfg(unix)]
 mod unix;
