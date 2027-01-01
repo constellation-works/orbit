@@ -491,7 +491,7 @@ and the task holding it.
 
 | Mode | Returns |
 |---|---|
-| Ordinary | Full task record (including `not_before`, `started_at`, and `scheduled_hold`). Its `history` holds the newest 20 rows, with `history_omitted` counting the rest, and an artifact-backed task-pilot receipt's `message` is its one-line summary. `fields: ["history"]` and `fields: ["comments"]` return the stored values. Or the task-record fields named in `fields`/`field`, or delivery evidence with `field: "delivery"` (plus optional `run_id`). |
+| Ordinary | Full task record (including `not_before`, `started_at`, and `scheduled_hold`). Its `history` holds the newest 20 rows, with `history_omitted` counting the rest, and `comments` the newest 20, with `comments_omitted` counting the rest. A JSON history note over 1,000 characters is replaced by a one-line summary on a row marked `note_summarized: true`, and an artifact-backed task-pilot receipt's `message` is its one-line summary. `fields: ["history"]` and `fields: ["comments"]` return the stored values. Or the task-record fields named in `fields`/`field`, or delivery evidence with `field: "delivery"` (plus optional `run_id`). |
 | `snapshot: true` | Bounded versioned snapshot, or `fields`/`field` projections over the snapshot fields below. A supplied `limit` is ignored and adds `note`. |
 | `view: "bounded"` | Paginated bounded snapshot. Rejects projections (`fields`, `field`, `run_id`) and `snapshot`. |
 | Claimed pagination (`limit` or offsets without `snapshot`/`view`) | Paginated task read. Rejects projections. |

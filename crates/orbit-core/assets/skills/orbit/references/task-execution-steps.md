@@ -62,7 +62,9 @@ read only paths present in the returned metadata array (MCP may wrap it in
 `value`).
 
 Read `comments` (chronological, each with `by` and `at`) alongside the
-canonical description.
+canonical description. The default read holds the newest 20; when
+`comments_omitted` is set and you need the older ones, read
+`fields: ["comments"]`.
 
 A `task-pilot` receipt comment's `pilot` object is comment metadata, not an
 `orbit.task.show` field. It names the `assessment_artifact` path and its

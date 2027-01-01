@@ -100,8 +100,9 @@ template:
        `blocked`), delivered, and no-op. For each `done` chore read
        `orbit tool run orbit.task.show --input '{"id":"<chore>","field":"delivery","model":"<agent-family>"}'`
        and use `delivery_status`: `landed` is delivered. When that read is
-       not `landed`, read the chore's own full `orbit.task.show` history for
-       authoritative settlement evidence: an owner `landing_completed` event,
+       not `landed`, read the chore's own full history (`orbit.task.show` with
+       `fields: ["history"]`) for authoritative settlement evidence: an owner
+       `landing_completed` event,
        or the latest transition into `done` whose note records a full merge
        commit (the ordinary owner pull-request completion or a settlement
        from a pull request merged outside Orbit). Such a chore is delivered;
