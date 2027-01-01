@@ -584,6 +584,7 @@ spec:
         base: "{{ steps.sync_base.output.base }}"
         base_ref: "{{ steps.sync_base.output.base_ref }}"
         base_sync: "{{ input.base_sync }}"
+        expected_local_sha: "{{ steps.landing_review_gate_settle.output.reviewed_head_sha }}"
         lease_remote_sha: "{{ steps.push.output.local_sha }}"
         pr_number: "{{ steps.pr_open.output.pr_number }}"
 

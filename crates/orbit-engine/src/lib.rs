@@ -120,7 +120,8 @@ pub use executor::automation::vcs::{
 };
 pub use executor::automation::vcs::{
     MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
-    candidate_completion_hold, merged_pull_completion_hold,
+    candidate_completion_hold, fetch_merged_pull_for_completion_hold, merged_pull_completion_hold,
+    merged_pull_completion_hold_local,
 };
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
 pub use executor::automation::vcs::{

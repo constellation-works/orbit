@@ -30,9 +30,7 @@ use crate::context::{
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::fetch_merged_pull;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
-use crate::executor::automation::vcs::worktree::{
-    Checkout, commit_at, current_branch, is_contained_in,
-};
+use crate::executor::automation::vcs::worktree::{Checkout, is_contained_in};
 
 /// The merged pull request whose diff [`merged_pull_completion_hold`] reads.
 pub struct MergedPullDiff<'a> {
@@ -411,12 +409,14 @@ fn source_repair_review_prior_hold(history: &[TaskHistoryEntry]) -> Option<Compl
         .cloned()
 }
 
-/// Record a durable pending completion-hold gate BEFORE a before-landing
-/// reviewer fix push (`landing_push`) moves a held repair PR head, closing the
-/// crash/store-failure window between publication and hold reassessment.
-pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
+/// Record a durable pending completion-hold gate for the exact verified
+/// `pinned_local_sha` right BEFORE a before-landing reviewer fix push
+/// (`landing_push`) moves a held repair PR head, closing the crash/store-failure
+/// window between publication and hold reassessment.
+pub fn prepare_landing_push_completion_hold_for_head<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
+    pinned_local_sha: &str,
 ) -> Result<(), OrbitError> {
     if host.worker_claim().is_some() {
         return Ok(());
@@ -434,36 +434,23 @@ pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + 
     if !has_tasks {
         return Ok(());
     }
+    if let Some(expected) = input_string_field(input, "expected_local_sha")
+        && expected != pinned_local_sha
+    {
+        return Err(OrbitError::Execution(format!(
+            "landing_push: pinned head {pinned_local_sha} disagrees with expected_local_sha {expected}"
+        )));
+    }
+    if pinned_local_sha == lease {
+        return Ok(());
+    }
     let context = load_handoff_context(host, input, "git_push")?;
     let settings = host.run_settings();
-    let branch = input_string_field(input, "branch")
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| {
-            current_branch(&settings.execution.delivery, &context.workspace_path)
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        });
-    if branch.is_empty() || branch == "HEAD" {
-        return Ok(());
-    }
-    let Ok(local_sha) = commit_at(
-        &settings.execution.delivery,
-        &context.workspace_path,
-        &branch,
-    ) else {
-        return Ok(());
-    };
-    if input_string_field(input, "expected_local_sha").is_some_and(|expected| expected != local_sha)
-        || local_sha == lease
-    {
-        return Ok(());
-    }
     if !is_contained_in(
         &settings.execution.delivery,
         &context.workspace_path,
         &lease,
-        &local_sha,
+        pinned_local_sha,
     )
     .unwrap_or(false)
     {
@@ -481,8 +468,14 @@ pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + 
         let Some(prior_hold) = source_repair_review_prior_hold(&history) else {
             continue;
         };
-        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, &local_sha)
-            || has_pending_completion_hold_gate(&history, &run_id, &pr_number, &lease, &local_sha)
+        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, pinned_local_sha)
+            || has_pending_completion_hold_gate(
+                &history,
+                &run_id,
+                &pr_number,
+                &lease,
+                pinned_local_sha,
+            )
         {
             continue;
         }
@@ -491,7 +484,7 @@ pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + 
             field: prior_hold.field,
             pattern: prior_hold.pattern.clone(),
             matched: format!(
-                "pending reassessment for reviewer publication {local_sha} (prior match: {})",
+                "pending reassessment for reviewer publication {pinned_local_sha} (prior match: {})",
                 prior_hold.matched
             ),
             matched_task_id: None,
@@ -501,14 +494,14 @@ pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + 
             run_id: run_id.clone(),
             pr_number: pr_number.clone(),
             from_head_sha: lease.clone(),
-            to_head_sha: local_sha.clone(),
+            to_head_sha: pinned_local_sha.to_string(),
             hold: pending_hold,
         };
         let entry =
             TaskHistoryEntry::new(chrono::Utc::now(), "system", COMPLETION_HOLD_PENDING_EVENT)
                 .with_note(Some(format!(
-                    "pending completion hold across reviewer publication {lease} -> {local_sha} \
-             (PR #{pr_number}, run {run_id})"
+                    "pending completion hold across reviewer publication {lease} -> \
+                     {pinned_local_sha} (PR #{pr_number}, run {run_id})"
                 )))
                 .with_decision(Some(TaskDecision::CompletionHoldPending(gate)));
         host.apply_task_automation_update(
@@ -542,6 +535,14 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
     let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
         return Ok(());
     };
+    if let Some(expected) = input_string_field(input, "expected_local_sha")
+        && expected != local_sha
+    {
+        return Err(OrbitError::Execution(format!(
+            "landing_push completion-hold reconciliation refused: published head {local_sha} \
+             disagrees with expected_local_sha {expected}"
+        )));
+    }
     if local_sha == lease {
         return Ok(());
     }
@@ -664,6 +665,62 @@ pub fn candidate_completion_hold(
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
 
+/// Fetch the merged pull request commits into `workspace` outside any task
+/// write lock so [`merged_pull_completion_hold_local`] can evaluate the diff
+/// with zero network I/O under the lock.
+pub fn fetch_merged_pull_for_completion_hold(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    merged: &MergedPullDiff<'_>,
+) -> Result<(), String> {
+    fetch_merged_pull(
+        process_env,
+        workspace,
+        merged.base_branch,
+        merged.head_sha,
+        merged.head_branch,
+        merged.pull_request,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Evaluate completion holds on a merged pull request using only local git
+/// objects and a `fetch_outcome` acquired outside the task write lock.
+/// Never performs network I/O; missing or failed fetch evidence fails closed.
+pub fn merged_pull_completion_hold_local(
+    process_env: &dyn VcsEnvironment,
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    workspace: &Path,
+    merged: &MergedPullDiff<'_>,
+    fetch_outcome: Option<&Result<(), String>>,
+    run_id: &str,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let tasks = std::slice::from_ref(task);
+    if let Some(hold) = evaluate_completion_hold(rules, tasks, &ChangedPaths::NoDiff, run_id)? {
+        return Ok(Some(hold));
+    }
+    if rules.iter().all(|rule| rule.paths.is_empty()) {
+        return Ok(None);
+    }
+    let checkout = Checkout::local(process_env, workspace);
+    let changed = match fetch_outcome {
+        None => ChangedPaths::Unreadable(
+            "merged pull diff was not fetched outside the task lock".to_string(),
+        ),
+        Some(Err(reason)) => ChangedPaths::Unreadable(reason.clone()),
+        Some(Ok(())) if merged.merge_commit == merged.head_sha => {
+            ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
+        }
+        Some(Ok(())) => candidate_commit_changed_paths(
+            &checkout,
+            &format!("{}^", merged.merge_commit),
+            merged.head_sha,
+        ),
+    };
+    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+}
+
 /// Evaluate completion holds on a merged pull request no run published, so
 /// no base commit was pinned for it: the base is the merge commit's first
 /// parent. A base moved forward to the head leaves no such commit, and a
@@ -683,27 +740,16 @@ pub fn merged_pull_completion_hold(
     if rules.iter().all(|rule| rule.paths.is_empty()) {
         return Ok(None);
     }
-    let fetched = fetch_merged_pull(
+    let fetched = fetch_merged_pull_for_completion_hold(process_env, workspace, merged);
+    merged_pull_completion_hold_local(
         process_env,
+        rules,
+        task,
         workspace,
-        merged.base_branch,
-        merged.head_sha,
-        merged.head_branch,
-        merged.pull_request,
-    );
-    let checkout = Checkout::local(process_env, workspace);
-    let changed = if let Err(error) = fetched {
-        ChangedPaths::Unreadable(error.to_string())
-    } else if merged.merge_commit == merged.head_sha {
-        ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
-    } else {
-        candidate_commit_changed_paths(
-            &checkout,
-            &format!("{}^", merged.merge_commit),
-            merged.head_sha,
-        )
-    };
-    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+        merged,
+        Some(&fetched),
+        run_id,
+    )
 }
 
 /// Evaluate completion holds against the base commit a published candidate

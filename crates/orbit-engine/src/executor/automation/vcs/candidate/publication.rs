@@ -3,7 +3,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::{
     EngineDeterministicAction, ForgeUnavailableHold, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker,
-    PrAutoFixPush, has_pending_completion_hold_gate, pr_auto_fix_pushes,
+    PrAutoFixPush, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,10 @@ enum PreservedRepair {
     Unpushed(String),
 }
 
+/// Callback invoked only after remote lease and local candidate verification
+/// succeed, right before the push writer publishes the pinned commit.
+pub type BeforePushHook<'a> = &'a dyn Fn(&str) -> Result<(), OrbitError>;
+
 /// A before-landing reviewer push (`landing_push`), bound onto the PR's
 /// host-recorded published-head chain so completion conflict recovery and
 /// repair adoption authenticate the post-review head.
@@ -84,6 +88,9 @@ impl LandingPublication {
     }
 
     fn record<H: RunLifecycle + ?Sized>(&self, host: &H, output: &Value) -> Result<(), OrbitError> {
+        if output.get("decision").and_then(Value::as_str) == Some("reused_current") {
+            return Ok(());
+        }
         let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
             return Ok(());
         };
@@ -118,6 +125,17 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    push_batch_changes_with_prepare(host, input, None)
+}
+
+/// [`push_batch_changes`] with an optional pre-write hook invoked only after
+/// the remote lease and local candidate are verified, right before the push
+/// writer publishes `pinned_local_sha`.
+pub fn push_batch_changes_with_prepare<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    before_write: Option<BeforePushHook<'_>>,
+) -> Result<Value, OrbitError> {
     let handoff = input
         .get("completed_task_ids")
         .and_then(Value::as_array)
@@ -144,7 +162,16 @@ pub fn push_batch_changes<H: RunLifecycle + ReviewGate + HostEnvironment + ?Size
         Some(landing) => landing.require_readable_ledger(host),
         None => Ok(()),
     }
-    .and_then(|()| push_with_writer(host, input, &workspace_path, writer, executing.as_deref()));
+    .and_then(|()| {
+        push_with_writer(
+            host,
+            input,
+            &workspace_path,
+            writer,
+            executing.as_deref(),
+            before_write,
+        )
+    });
     match pushed {
         Ok(output) => {
             if let Some(landing) = &landing {
@@ -274,7 +301,14 @@ pub(in crate::executor::automation::vcs) fn push_batch_changes_inner<
     let executing = executing_git_run(host, input)?;
     let fallback = operations::HostWriter::new(host);
     let writer = host.git_writer(executing.as_deref())?.unwrap_or(&fallback);
-    push_with_writer(host, input, workspace_path, writer, executing.as_deref())
+    push_with_writer(
+        host,
+        input,
+        workspace_path,
+        writer,
+        executing.as_deref(),
+        None,
+    )
 }
 
 fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
@@ -283,6 +317,7 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     workspace_path: &Path,
     writer: &dyn git::Writer,
     executing: Option<&str>,
+    before_write: Option<BeforePushHook<'_>>,
 ) -> Result<Value, OrbitError> {
     let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
     let branch = input_string_field(input, "branch")
@@ -494,10 +529,18 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     if let Some(run_id) = run_id.as_deref() {
         ensure_executing_run_not_terminal(host, run_id, "git_push")?;
     }
+    if let Some(prepare) = before_write {
+        prepare(&local_sha)?;
+    }
+    let pinned_local_sha = if lease.is_some() {
+        Some(local_sha.as_str())
+    } else {
+        expected_local.as_deref()
+    };
     let pushed = writer.push(git::Push {
         workspace: workspace_path,
         branch: &branch,
-        expected_local_sha: expected_local.as_deref(),
+        expected_local_sha: pinned_local_sha,
         lease: if force_with_lease {
             git::Lease::Expect(remote_sha.as_deref())
         } else if let Some(lease) = &lease {
@@ -565,16 +608,7 @@ fn verified_landing_push_replay<H: RunLifecycle + HostEnvironment + ?Sized>(
         run_id: run_id.clone(),
     };
     let primary_history = host.get_task_history(primary_task)?;
-    if pr_auto_fix_pushes(&primary_history, &pr_number)?.contains(&expected_push) {
-        return Ok(true);
-    }
-    for task_id in &task_ids {
-        let history = host.get_task_history(task_id)?;
-        if has_pending_completion_hold_gate(&history, &run_id, &pr_number, lease, local_sha) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(pr_auto_fix_pushes(&primary_history, &pr_number)?.contains(&expected_push))
 }
 
 fn resolve_workspace_path<H: HostEnvironment + ?Sized>(

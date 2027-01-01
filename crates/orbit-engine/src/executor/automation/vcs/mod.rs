@@ -26,7 +26,7 @@ pub(super) use candidate::claim::{claim_candidate_carry, claim_handoff, claim_va
 pub use candidate::light_delivery::judge_light_delivery;
 pub(crate) use candidate::reconcile_resumed_failure_handoff;
 pub(crate) use candidate::refreshed_input;
-pub use candidate::{git_commit, push_batch_changes};
+pub use candidate::{git_commit, push_batch_changes_with_prepare};
 pub(super) use candidate::{prepare_pr_handoff, rebase_pr_branch};
 pub use checks::verify_refreshed_head_from_base;
 pub use checks::{HandoffHeadVerificationError, MergedBaseRefresh, verify_merged_base_refresh};
@@ -56,8 +56,9 @@ pub(crate) use delivery::{
 pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
     MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
-    candidate_completion_hold, merged_pull_completion_hold,
-    paths_have_unresolved_adoption_conflicts, prepare_landing_push_completion_hold,
+    candidate_completion_hold, fetch_merged_pull_for_completion_hold, merged_pull_completion_hold,
+    merged_pull_completion_hold_local, paths_have_unresolved_adoption_conflicts,
+    prepare_landing_push_completion_hold_for_head,
 };
 pub(crate) use delivery::{
     adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,
@@ -95,6 +96,8 @@ pub use worktree::{
 
 #[cfg(feature = "test-support")]
 pub use crate::context::retry_wait::with_vcs_retry_wait;
+#[cfg(feature = "test-support")]
+pub use candidate::push_batch_changes;
 #[cfg(feature = "test-support")]
 pub use git::remote_probe::with_remote_probe_backoff;
 #[cfg(feature = "test-support")]

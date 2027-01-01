@@ -18,7 +18,9 @@ use orbit_core::app::run::{
 };
 use orbit_core::app::task::{self, TaskUpdateParams};
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
-use orbit_engine::test_support::{prepare_landing_push_completion_hold, push_batch_changes};
+use orbit_engine::test_support::{
+    prepare_landing_push_completion_hold_for_head, push_batch_changes_with_prepare,
+};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate, execute_deterministic_action};
 use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
@@ -858,8 +860,9 @@ fn landing_push_input(
     repair_run_id: &str,
     branch: &str,
     lease_remote_sha: &str,
+    expected_local_sha: Option<&str>,
 ) -> Value {
-    json!({
+    let mut input = json!({
         "run_id": repair_run_id,
         "job_run_id": repair_run_id,
         "completed_task_ids": [f.task],
@@ -870,7 +873,17 @@ fn landing_push_input(
         "base_sync": "local",
         "lease_remote_sha": lease_remote_sha,
         "pr_number": "17",
-    })
+    });
+    if let Some(sha) = expected_local_sha {
+        input["expected_local_sha"] = json!(sha);
+    }
+    input
+}
+
+fn set_live_pr_base(f: &Fixture, base_branch: &str) {
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["baseRefName"] = json!(base_branch);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
 }
 
 fn set_live_pr_head(f: &Fixture, head_sha: &str) {
@@ -912,10 +925,11 @@ fn record_run_push_checkpoint(f: &Fixture, repair_run_id: &str, branch: &str, lo
 }
 
 fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently() {
-    // Subcase A: pr_promote clears hold on unprotected H1; reviewer commit H2 touches a
-    // protected path; interruption happens right after git push (before landing.record
-    // and reassessment). Durable pending gate stays active immediately, and replaying
-    // landing_push succeeds and reconciles idempotently to concrete CompletionHeld.
+    // Subcase A: Proven write (push_batch_changes_with_prepare validates lease, writes
+    // durable CompletionHoldPending gate, pushes protected H2, records pr_auto_fix_pushed),
+    // then crashes BEFORE reassess_landing_push_completion_hold.
+    // Durable pending gate protects H2 immediately, and replay succeeds and reconciles
+    // idempotently to concrete CompletionHeld with zero duplicates on second replay.
     {
         let (mut f, _, _) = supported_incident();
         let wt = branch_worktree(&f);
@@ -964,13 +978,16 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             &[("docs/standards/STD-02.md", Some("# Reviewer edit\n"))],
             "reviewer follow-up commit",
         );
-        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
         let engine_host = host(&f).with_run_id(&repair_run_id);
 
-        // Simulate crash right after durable pending gate + remote git push (before
-        // landing.record and before reassess_landing_push_completion_hold).
-        prepare_landing_push_completion_hold(&engine_host, &input).unwrap();
-        git(&wt, &["push", "-q", "origin", &branch]);
+        // Simulate crash right after push_batch_changes_with_prepare (gate armed, remote
+        // pushed, pr_auto_fix_pushed recorded) and BEFORE reassessment.
+        let prepare = |pinned: &str| {
+            prepare_landing_push_completion_hold_for_head(&engine_host, &input, pinned)
+        };
+        let pushed = push_batch_changes_with_prepare(&engine_host, &input, Some(&prepare)).unwrap();
+        assert_eq!(pushed["local_sha"], h2);
         set_live_pr_head(&f, &h2);
         forge.set(&h2, &["help-entrypoint"], &[], &[]);
 
@@ -993,7 +1010,7 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         );
 
         // Replay landing_push with the exact original lease_remote_sha = H1 while
-        // origin/<branch> is already at H2: must reconcile cleanly, not push_lease_lost.
+        // origin/<branch> is already at H2: proven pr_auto_fix_pushed reconciles cleanly.
         let replay = execute_deterministic_action(
             &engine_host,
             "git_push",
@@ -1016,7 +1033,7 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
                 blocker: PrAutoFixBlocker::LandingReview,
                 run_id: repair_run_id.clone(),
             }),
-            "replay must record verified publication evidence: {pushes:?}"
+            "proven publication evidence must be recorded: {pushes:?}"
         );
         let concrete = current_completion_hold(TaskStatus::Review, &reconciled)
             .expect("reconciled hold must be active for protected reviewer head H2");
@@ -1074,9 +1091,9 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
 
     // Subcase B: H1 held on docs/standards/STD-02.md; reviewer commit H2 removes
     // docs/standards/STD-02.md (absent on main) and edits only README.md. Crash
-    // between push_batch_changes and reassessment leaves pending gate active; replay
-    // reconciles to CompletionHoldReconciled (current hold None) while keeping
-    // original completion_held evidence intact.
+    // between push_batch_changes_with_prepare and reassessment leaves pending gate
+    // active; replay reconciles to CompletionHoldReconciled (current hold None)
+    // while keeping original completion_held evidence intact.
     {
         let (mut f, _, _) = supported_incident();
         let wt = branch_worktree(&f);
@@ -1121,13 +1138,13 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
             ],
             "reviewer clean h2",
         );
-        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
         let engine_host = host(&f).with_run_id(&repair_run_id);
 
-        // Simulate crash right after push_batch_changes (after landing.record, before
-        // reassess_landing_push_completion_hold).
-        prepare_landing_push_completion_hold(&engine_host, &input).unwrap();
-        let pushed = push_batch_changes(&engine_host, &input).unwrap();
+        let prepare = |pinned: &str| {
+            prepare_landing_push_completion_hold_for_head(&engine_host, &input, pinned)
+        };
+        let pushed = push_batch_changes_with_prepare(&engine_host, &input, Some(&prepare)).unwrap();
         assert_eq!(pushed["local_sha"], h2);
         set_live_pr_head(&f, &h2);
         forge.set(&h2, &["help-entrypoint"], &[], &[]);
@@ -1188,7 +1205,226 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         );
     }
 
-    // Subcase C: Genuine third-party push moving origin/<branch> to an unrelated commit
+    // Subcase C: Fresh intent vs proven publication — observed matching remote head H2
+    // WITHOUT a proven pr_auto_fix_pushed write must NOT create a pending gate on first
+    // admission and must NOT turn intent (even a pre-existing pending gate) into an
+    // attributed pr_auto_fix_pushed record.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"source.txt\", \"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("clean h1\n"))],
+            "source repair clean h1",
+        );
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+
+        // Remote is moved to H2 externally (no pr_auto_fix_pushed recorded by this run).
+        let h2 = commit_on_head_in_dir(
+            &wt,
+            &[("docs/standards/STD-02.md", Some("# External push\n"))],
+            "unattributed matching head",
+        );
+        git(&wt, &["push", "-q", "origin", &branch]);
+        set_live_pr_head(&f, &h2);
+        forge.set(&h2, &["help-entrypoint"], &[], &[]);
+
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
+        let engine_host = host(&f).with_run_id(&repair_run_id);
+
+        // Fresh call with matching remote head must refuse BEFORE creating any gate or
+        // minting pr_auto_fix_pushed.
+        let err = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("push_lease_lost"),
+            "observed matching remote without proven write must fail with push_lease_lost: {err}"
+        );
+        let after_fresh = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            after_fresh
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            0,
+            "lease must be validated before first pending-gate preparation"
+        );
+        assert!(
+            pr_auto_fix_pushes(&after_fresh, "17").unwrap().is_empty(),
+            "observed matching remote must never mint pr_auto_fix_pushed"
+        );
+
+        // Even with a pre-existing pending gate (intent without proven pr_auto_fix_pushed),
+        // replay must STILL refuse and keep the pending gate active (fail closed).
+        prepare_landing_push_completion_hold_for_head(&engine_host, &input, &h2).unwrap();
+        let err2 = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err2.contains("push_lease_lost"),
+            "pending-gate intent alone must not authorize attributed publication: {err2}"
+        );
+        let after_intent = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            pr_auto_fix_pushes(&after_intent, "17").unwrap().is_empty(),
+            "intent alone must never turn into pr_auto_fix_pushed"
+        );
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_intent)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "pre-existing pending gate must remain fail-closed when push is unproven"
+        );
+    }
+
+    // Subcase D: Source ref changing across the publication boundary (both before
+    // preflight via expected_local_sha mismatch and between gate preparation and
+    // writer.push) must refuse without publishing the changed head and stay fail-closed.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"source.txt\", \"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("clean h1\n"))],
+            "source repair clean h1",
+        );
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+
+        let h2 = commit_on_head_in_dir(&wt, &[("README.md", Some("reviewed h2\n"))], "h2");
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
+        let engine_host = host(&f).with_run_id(&repair_run_id);
+
+        // Mutate the local branch to H3 right after preparing the gate (across the
+        // publication boundary before writer.push executes).
+        let prepare_then_mutate = |pinned: &str| {
+            prepare_landing_push_completion_hold_for_head(&engine_host, &input, pinned)?;
+            let _h3 = commit_on_head_in_dir(
+                &wt,
+                &[("docs/standards/STD-02.md", Some("# Unverified race\n"))],
+                "unverified head change",
+            );
+            Ok(())
+        };
+        let err = push_batch_changes_with_prepare(&engine_host, &input, Some(&prepare_then_mutate))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("no longer matches its validated head"),
+            "writer must refuse source ref mutation across boundary, got: {err}"
+        );
+        let remote_now = git(
+            &wt,
+            &[
+                "ls-remote",
+                "--heads",
+                "origin",
+                &format!("refs/heads/{branch}"),
+            ],
+        );
+        assert!(
+            remote_now.starts_with(&h1),
+            "unverified H3 must never reach remote; remote={remote_now}"
+        );
+        let after_race = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            pr_auto_fix_pushes(&after_race, "17").unwrap().is_empty(),
+            "refused boundary race must not record pr_auto_fix_pushed"
+        );
+        assert!(
+            current_completion_hold(TaskStatus::Review, &after_race)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "pending gate must stay fail-closed after refused boundary race"
+        );
+
+        // Subsequent call with stale expected_local_sha = H2 while branch is at H3 also refuses.
+        let err_preflight = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err_preflight.contains("moved from validated head"),
+            "expected_local_sha mismatch must refuse before write, got: {err_preflight}"
+        );
+    }
+
+    // Subcase E: Genuine third-party push moving origin/<branch> to an unrelated commit
     // is still rejected with push_lease_lost.
     {
         let (mut f, _, _) = supported_incident();
@@ -1224,13 +1460,13 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         set_live_pr_head(&f, &foreign);
         forge.set(&foreign, &["help-entrypoint"], &[], &[]);
         git(&wt, &["reset", "--hard", "-q", &h1]);
-        let _h2 = commit_on_head_in_dir(
+        let h2 = commit_on_head_in_dir(
             &wt,
             &[("README.md", Some("local h2\n"))],
             "local reviewer h2",
         );
 
-        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1, Some(&h2));
         let err = execute_deterministic_action(
             &host(&f).with_run_id(&repair_run_id),
             "git_push",
@@ -1431,9 +1667,110 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         assert_eq!(hold.run_id, repair_run_id);
     }
 
-    // Subcase C: Cancelled post-worktree source_repair with observed merged replacement
-    // delivery (`block_on_run_failure.rs`) evaluates the observed merged commit rather
-    // than admission's old pre-repair head, attributing to repair_run_id.
+    // Subcase C: Disagreement between observed PR base and locally resolved base
+    // (both base-branch-name mismatch and remote-vs-local base commit divergence)
+    // must preserve hold / fail closed under repair_run_id even when H1 looks clean.
+    for diverge_remote_base_commit in [false, true] {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let clean_h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("clean against stale local main\n"))],
+            "clean post-push head",
+        );
+        if let Some(mut st) = read_run_state(f.runtime.stored(), &repair_run_id).unwrap() {
+            st.record_pipeline_output("worktree", json!({"job_run_id": repair_run_id}));
+            st.record_pipeline_output("sync_base", json!({"base": "main", "head": f.branch}));
+            st.record_pipeline_output("push", json!({"local_sha": clean_h1}));
+            write_run_state(f.runtime.stored(), &repair_run_id, &st).unwrap();
+        }
+        let mut run = show_job_run_observed(f.runtime.stored(), &repair_run_id).unwrap();
+        run.state = JobRunState::Failed;
+        run.pid = None;
+        run.finished_at = Some(Utc::now());
+        save_run(&f, &run);
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Blocked),
+                    job_run_id: Some(repair_run_id.clone()),
+                    status_event: Some("workflow_run_failed".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        set_live_pr_head(&f, &clean_h1);
+
+        if diverge_remote_base_commit {
+            // Advance origin's refs/heads/main from a separate clone without updating
+            // f.repo's refs/remotes/origin/main or refs/heads/main.
+            let origin_url = git(&f.repo, &["ls-remote", "--get-url", "origin"]);
+            let other = f._root.path().join("other-clone");
+            git(
+                &f.repo,
+                &["clone", "-q", &origin_url, other.to_str().unwrap()],
+            );
+            git(&other, &["config", "user.name", "Fixture"]);
+            git(&other, &["config", "user.email", "fixture@example.com"]);
+            git(&other, &["checkout", "-q", "main"]);
+            std::fs::write(other.join("base-advance.txt"), "origin base moved\n").unwrap();
+            git(&other, &["add", "base-advance.txt"]);
+            git(&other, &["commit", "-qm", "advance origin main"]);
+            git(&other, &["push", "-q", "origin", "main"]);
+        } else {
+            // Observed PR base branch disagrees with checkpoint base ("main").
+            set_live_pr_base(&f, "release");
+        }
+
+        task::force_update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let hold = current_completion_hold(TaskStatus::Review, &history)
+            .expect("base disagreement must fail closed and preserve completion_hold");
+        assert!(
+            hold.matched.contains("unverified published candidate"),
+            "expected fail-closed base disagreement hold (diverge={diverge_remote_base_commit}), \
+             got: {hold:?}"
+        );
+        assert_eq!(hold.run_id, repair_run_id);
+    }
+
+    // Subcase D: Cancelled post-worktree source_repair with observed merged replacement
+    // delivery (`block_on_run_failure.rs`) fetches remote diff evidence OUTSIDE the task
+    // write lock (verified via OS flock check inside remote.origin.uploadpack) and
+    // evaluates the observed merged commit under repair_run_id.
     {
         let (mut f, _, _) = supported_incident();
         configure_completion_hold_rules(
@@ -1456,15 +1793,26 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
-        // Create a real merged replacement commit touching docs/standards/STD-02.md.
-        let h1 = commit_candidate_branch(
-            &f,
-            "orbit/repair-merged-candidate",
-            &[("docs/standards/STD-02.md", Some("# Merged replacement\n"))],
-        );
-        git(&f.repo, &["checkout", "-q", "main"]);
+        // Create the merged replacement commit in a separate clone and push to origin so
+        // f.repo does NOT have H1/M locally and MUST run `git fetch` to read the diff.
+        let origin_url = git(&f.repo, &["ls-remote", "--get-url", "origin"]);
+        let merger = f._root.path().join("merger-clone");
         git(
             &f.repo,
+            &["clone", "-q", &origin_url, merger.to_str().unwrap()],
+        );
+        git(&merger, &["config", "user.name", "Fixture"]);
+        git(&merger, &["config", "user.email", "fixture@example.com"]);
+        git(&merger, &["checkout", "-q", "-B", "main", "origin/main"]);
+        let h1 = commit_in_dir(
+            &merger,
+            "orbit/repair-merged-candidate",
+            &[("docs/standards/STD-02.md", Some("# Merged replacement\n"))],
+            "merged replacement commit",
+        );
+        git(&merger, &["checkout", "-q", "main"]);
+        git(
+            &merger,
             &[
                 "merge",
                 "--no-ff",
@@ -1474,8 +1822,78 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
                 "orbit/repair-merged-candidate",
             ],
         );
-        let merge_commit = git(&f.repo, &["rev-parse", "HEAD"]);
-        git(&f.repo, &["push", "-q", "origin", "main"]);
+        let merge_commit = git(&merger, &["rev-parse", "HEAD"]);
+        git(
+            &merger,
+            &[
+                "push",
+                "-q",
+                "origin",
+                "main",
+                "orbit/repair-merged-candidate",
+            ],
+        );
+
+        // Install a remote.origin.uploadpack wrapper that proves the task bundle's
+        // exclusive write lock is NOT held when `git fetch` executes.
+        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &f.runtime.base().global_root(),
+            ),
+        )
+        .unwrap();
+        let bundle = registry
+            .canonical_task_bundle_path(&f.runtime.base().workspace_id().unwrap(), &f.task)
+            .unwrap();
+        let target = orbit_store::test_support::bundle_lock_target(&bundle);
+        let lock_name = target.file_name().unwrap().to_str().unwrap();
+        let lock_file = target.with_file_name(format!(".{lock_name}.lock"));
+        let probe_log = f._root.path().join("uploadpack-probe.log");
+        let probe_script = f._root.path().join("uploadpack-probe.sh");
+        std::fs::write(
+            &probe_script,
+            format!(
+                "#!/bin/sh\n\
+                 PATH=\"$PATH:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin\"\n\
+                 export PATH\n\
+                 if python3 -c 'import fcntl, sys; f=open(sys.argv[1], \"a+\"); \
+                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' '{}'; then\n\
+                   echo uploadpack_unlocked >> '{}'\n\
+                 else\n\
+                   echo uploadpack_locked >> '{}'\n\
+                   exit 99\n\
+                 fi\n\
+                 exec git upload-pack \"$@\"\n",
+                lock_file.display(),
+                probe_log.display(),
+                probe_log.display(),
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&probe_script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&probe_script, perms).unwrap();
+        }
+        git(
+            &f.repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                &format!("file://{origin_url}"),
+            ],
+        );
+        git(
+            &f.repo,
+            &[
+                "config",
+                "remote.origin.uploadpack",
+                probe_script.to_str().unwrap(),
+            ],
+        );
 
         // Mark post-worktree + pr_open + non-blocking cancellation policy so
         // block_on_run_failure returns the task to review via cancelled_review_update.
@@ -1546,6 +1964,12 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         )
         .unwrap();
 
+        let probe_output = std::fs::read_to_string(&probe_log)
+            .expect("pre-lock fetch must have invoked uploadpack");
+        assert!(
+            probe_output.contains("uploadpack_unlocked"),
+            "git fetch must run outside the task write lock: {probe_output}"
+        );
         let task = get_task(&f, &f.task);
         assert_eq!(task.status, TaskStatus::Review);
         let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();

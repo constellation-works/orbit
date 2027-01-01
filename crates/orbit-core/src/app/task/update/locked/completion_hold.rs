@@ -1,8 +1,9 @@
-//! Authenticate the actual published candidate when a stopped managed
-//! `source_repair` task returns to `review` via `update_task`, failing closed
-//! when exact candidate proof is unavailable.
+//! Authenticate the actual published candidate (both head and base commits)
+//! when a stopped managed `source_repair` task returns to `review` via
+//! `update_task`, failing closed when exact candidate proof is unavailable.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::git::{GIT_REMOTE_TIMEOUT, run_git, run_git_within};
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
@@ -11,6 +12,7 @@ use orbit_types::workflow::{
     source_repair_authorizations, unresolved_source_repair_completion_hold,
 };
 use serde_json::Value;
+use std::path::Path;
 
 use crate::app::task;
 use crate::runtime::Run;
@@ -38,14 +40,23 @@ const REPAIR_PUBLICATION_STEP_TARGETS: &[&str] = &[
     "pr_complete",
 ];
 
-/// Observe the pull request from the forge before taking the task write lock
-/// when a task with an unresolved `source_repair` completion hold is returning
-/// to `review`. A failed provider lookup returns `Ok(None)` so the locked write
-/// fails closed rather than aborting the update.
+/// Live pull-request and remote base commit observation captured outside the
+/// task write lock before returning a stopped `source_repair` task to `review`.
+pub(super) struct ObservedReviewPullRequest {
+    pub(super) pr_number: String,
+    pub(super) status: orbit_engine::PullRequestStatus,
+    pub(super) remote_base_sha: Option<String>,
+}
+
+/// Observe the pull request and its remote base commit from the provider/remote
+/// before taking the task write lock when a task with an unresolved
+/// `source_repair` completion hold is returning to `review`. A failed lookup
+/// returns `Ok(None)` (or `remote_base_sha: None`) so the locked write fails
+/// closed rather than aborting the update.
 pub(super) fn observe_review_pull_request_for_completion_hold(
     rt: &Run,
     id: &str,
-) -> Result<Option<(String, orbit_engine::PullRequestStatus)>, OrbitError> {
+) -> Result<Option<ObservedReviewPullRequest>, OrbitError> {
     let task = task::get_task(rt.stored(), id)?;
     if task.status == TaskStatus::Review {
         return Ok(None);
@@ -60,23 +71,36 @@ pub(super) fn observe_review_pull_request_for_completion_hold(
     let Some(pr_number) = pr_number else {
         return Ok(None);
     };
-    Ok(task::observe_pull_request_status(rt, &pr_number)
-        .ok()
-        .map(|status| (pr_number, status)))
+    let Some(status) = task::observe_pull_request_status(rt, &pr_number).ok() else {
+        return Ok(None);
+    };
+    let remote_base_sha = status
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+        .and_then(|base| observe_remote_base_sha(rt, base));
+    Ok(Some(ObservedReviewPullRequest {
+        pr_number,
+        status,
+        remote_base_sha,
+    }))
 }
 
 /// Re-evaluate an unresolved `source_repair` completion hold against the
-/// authenticated actual published candidate when returning a task to `review`.
+/// authenticated actual published candidate (exact verified head AND base
+/// commits) when returning a task to `review`.
 ///
 /// Never trusts a pre-repair reservation SHA after a repair run published a
-/// replacement or when live provider proof is unavailable; fails closed and
-/// attributes the hold to the repair run whenever the candidate may have moved.
+/// replacement, never falls back to a disagreeing local base ref, and fails
+/// closed under the repair run whenever either commit identity or diff proof is
+/// unavailable.
 pub(super) fn reassess_stopped_source_repair_completion_hold(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
     prior_hold: &CompletionHold,
-    observed_pr: Option<&(String, orbit_engine::PullRequestStatus)>,
+    observed_pr: Option<&ObservedReviewPullRequest>,
 ) -> Result<Option<CompletionHold>, OrbitError> {
     let Some((readmit_index, reservation)) = latest_readmission_with_reservation(history) else {
         let attributed = task.job_run_id.as_deref().unwrap_or(&prior_hold.run_id);
@@ -175,19 +199,22 @@ pub(super) fn reassess_stopped_source_repair_completion_hold(
                 .iter()
                 .any(|step| step.target_id == "worktree" && step.state == JobRunState::Success)
         });
-    let live_open_head = authenticated_open_pr_head(
-        observed_pr,
-        &reservation.binding.pull_request,
-        &reservation.binding.branch,
-        &[repair_base_branch, &reservation.binding.base_branch],
-    );
 
     if let Some(published_head) = repair_published_head.as_deref() {
-        if live_open_head == Some(published_head) {
+        let verified = authenticated_open_pr_commits(
+            rt,
+            observed_pr,
+            &reservation.binding.pull_request,
+            &reservation.binding.branch,
+            repair_base_branch,
+        );
+        if let Some((live_head, verified_base_sha)) = verified
+            && live_head == published_head
+        {
             return evaluate_verified_candidate(
                 rt,
                 task,
-                repair_base_branch,
+                verified_base_sha,
                 published_head,
                 attributed_repair_id,
                 prior_hold,
@@ -208,18 +235,23 @@ pub(super) fn reassess_stopped_source_repair_completion_hold(
         )));
     }
 
-    if live_open_head == Some(reservation.binding.head_sha.as_str()) {
-        return evaluate_verified_candidate(
-            rt,
-            task,
-            &reservation.binding.base_branch,
-            &reservation.binding.head_sha,
-            &reservation.binding.source_run_id,
-            prior_hold,
-        );
-    }
-
-    if live_open_head.is_some() {
+    if let Some((live_head, verified_base_sha)) = authenticated_open_pr_commits(
+        rt,
+        observed_pr,
+        &reservation.binding.pull_request,
+        &reservation.binding.branch,
+        &reservation.binding.base_branch,
+    ) {
+        if live_head == reservation.binding.head_sha.as_str() {
+            return evaluate_verified_candidate(
+                rt,
+                task,
+                verified_base_sha,
+                &reservation.binding.head_sha,
+                &reservation.binding.source_run_id,
+                prior_hold,
+            );
+        }
         return Ok(Some(fail_closed_hold(
             prior_hold,
             attributed_repair_id,
@@ -241,8 +273,8 @@ pub(super) fn reassess_stopped_source_repair_completion_hold(
 fn evaluate_verified_candidate(
     rt: &Run,
     task: &Task,
-    base_branch: &str,
-    head_sha: &str,
+    verified_base_sha: &str,
+    verified_head_sha: &str,
     attributed_run_id: &str,
     prior_hold: &CompletionHold,
 ) -> Result<Option<CompletionHold>, OrbitError> {
@@ -254,13 +286,13 @@ fn evaluate_verified_candidate(
             "unverified across stopped source_repair: no completion.hold rules loaded",
         )));
     }
-    match orbit_engine::candidate_completion_hold(
+    match orbit_engine::candidate_commit_completion_hold(
         rt.base().env(),
         rules,
         task,
         &rt.base().paths().repo_root,
-        base_branch,
-        head_sha,
+        verified_base_sha,
+        verified_head_sha,
         attributed_run_id,
     )? {
         Some(hold)
@@ -284,29 +316,101 @@ fn fail_closed_hold(prior_hold: &CompletionHold, run_id: &str, reason: &str) -> 
     }
 }
 
-fn authenticated_open_pr_head<'a>(
-    observed_pr: Option<&'a (String, orbit_engine::PullRequestStatus)>,
+/// Authenticate the live open PR's exact `(head_sha, base_commit_sha)` against
+/// the expected PR number, head branch, exact base branch name, remote base
+/// commit, and locally resolved base commit (with zero fallback to a stale or
+/// disagreeing local base ref).
+fn authenticated_open_pr_commits<'a>(
+    rt: &Run,
+    observed_pr: Option<&'a ObservedReviewPullRequest>,
     expected_pr_number: &str,
     expected_branch: &str,
-    expected_bases: &[&str],
-) -> Option<&'a str> {
-    let (pr_number, status) = observed_pr?;
+    expected_base_branch: &str,
+) -> Option<(&'a str, &'a str)> {
+    let observed = observed_pr?;
     let expected_num = expected_pr_number.parse::<u64>().ok()?;
-    if pr_number != expected_pr_number
+    let status = &observed.status;
+    if observed.pr_number != expected_pr_number
         || status.number != Some(expected_num)
         || status.state.as_deref() != Some("OPEN")
         || status.head_branch.as_deref() != Some(expected_branch)
-        || !status
-            .base_branch
-            .as_deref()
-            .is_some_and(|base| expected_bases.contains(&base))
+        || status.base_branch.as_deref() != Some(expected_base_branch)
     {
         return None;
     }
-    status
+    let head_sha = status
         .head_sha
         .as_deref()
-        .filter(|sha| is_sha1_commit_id(sha))
+        .filter(|sha| is_sha1_commit_id(sha))?;
+    let remote_base_sha = observed
+        .remote_base_sha
+        .as_deref()
+        .filter(|sha| is_sha1_commit_id(sha))?;
+    let repo_root = &rt.base().paths().repo_root;
+    let local_base_sha = resolve_local_base_commit(rt, repo_root, expected_base_branch)?;
+    if local_base_sha != remote_base_sha {
+        return None;
+    }
+    if !local_commit_exists(rt, repo_root, remote_base_sha)
+        || !local_commit_exists(rt, repo_root, head_sha)
+    {
+        return None;
+    }
+    Some((head_sha, remote_base_sha))
+}
+
+fn observe_remote_base_sha(rt: &Run, base_branch: &str) -> Option<String> {
+    let branch = base_branch.strip_prefix("origin/").unwrap_or(base_branch);
+    let full_ref = format!("refs/heads/{branch}");
+    let output = run_git_within(
+        rt.base().env(),
+        &rt.base().paths().repo_root,
+        &["ls-remote", "--exit-code", "--heads", "origin", &full_ref],
+        GIT_REMOTE_TIMEOUT,
+    )
+    .ok()?;
+    if !output.success {
+        return None;
+    }
+    output.stdout.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let sha = fields.next()?;
+        (fields.next() == Some(full_ref.as_str()) && is_sha1_commit_id(sha)).then(|| sha.to_owned())
+    })
+}
+
+fn resolve_local_base_commit(rt: &Run, repo_root: &Path, base_branch: &str) -> Option<String> {
+    let branch = base_branch.strip_prefix("origin/").unwrap_or(base_branch);
+    for reference in [
+        format!("refs/remotes/origin/{branch}"),
+        format!("refs/heads/{branch}"),
+    ] {
+        let spec = format!("{reference}^{{commit}}");
+        let Ok(output) = run_git(
+            rt.base().env(),
+            repo_root,
+            &["rev-parse", "--verify", "--quiet", &spec],
+        ) else {
+            continue;
+        };
+        if output.success {
+            let sha = output.stdout.trim().to_string();
+            if is_sha1_commit_id(&sha) {
+                return Some(sha);
+            }
+        }
+    }
+    None
+}
+
+fn local_commit_exists(rt: &Run, repo_root: &Path, sha: &str) -> bool {
+    let spec = format!("{sha}^{{commit}}");
+    run_git(
+        rt.base().env(),
+        repo_root,
+        &["rev-parse", "--verify", "--quiet", &spec],
+    )
+    .is_ok_and(|output| output.success)
 }
 
 fn latest_readmission_reservation(history: &[TaskHistoryEntry]) -> Option<SourceRepairAdmission> {

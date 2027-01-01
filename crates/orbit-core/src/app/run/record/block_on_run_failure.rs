@@ -110,6 +110,14 @@ const WORKFLOW_RUN_CANCELLED_EVENT: &str = "workflow_run_cancelled";
 /// retries the footprint once the holders release it.
 const FOOTPRINT_UNAVAILABLE_REQUEUED_EVENT: &str = "footprint_unavailable_requeued";
 
+/// Landed delivery and pre-lock diff fetch outcome observed for a task coupled
+/// to a cancelled run. Remote reads happen before acquiring the task write lock.
+#[derive(Debug, Clone)]
+struct PreparedCancelledLanding {
+    landing: CancelledTaskLanding,
+    merged_fetch: Option<Result<(), String>>,
+}
+
 /// Landed delivery observed for a task coupled to a cancelled run.
 #[derive(Debug, Clone)]
 enum CancelledTaskLanding {
@@ -339,16 +347,19 @@ fn block_tasks_for_terminal_run(
             }
         }
     }
-    // Check landed deliveries before acquiring per-task write locks so forge
-    // reads never hold a task lock.
+    // Check landed deliveries (and prefetch any merged PR diff needed for
+    // `completion.hold` reassessment) before acquiring per-task write locks so
+    // network/forge reads never hold a task lock.
     let mut cancelled_landings = BTreeMap::new();
     if state == JobRunState::Cancelled
         && task_cancellation_policy
             .as_ref()
             .is_some_and(|policy| !policy.block)
     {
+        let rules = rt.base().completion_hold_rules();
+        let needs_path_diff = rules.iter().any(|rule| !rule.paths.is_empty());
         for task in tasks.values() {
-            if task_coupled_to_run(rt.stored(), &run, state, task)?.is_some() {
+            if let Some(pre_history) = task_coupled_to_run(rt.stored(), &run, state, task)? {
                 let observation =
                     super::delivery::observe_run_delivery_for_task(rt, &run.run_id, task).ok();
                 let target_branch = task::delivery_target_branch(rt.stored(), task);
@@ -360,7 +371,41 @@ fn block_tasks_for_terminal_run(
                     task,
                     observation,
                 ) {
-                    cancelled_landings.insert(task.id.clone(), landing);
+                    let merged_fetch = if needs_path_diff
+                        && pending_source_repair_completion_hold(task.status, &pre_history)
+                            .is_some()
+                    {
+                        match &landing {
+                            CancelledTaskLanding::PullRequest {
+                                pr_number,
+                                base_branch: Some(base_branch),
+                                head_branch: Some(head_branch),
+                                head_sha: Some(head_sha),
+                                merge_commit: Some(merge_commit),
+                                ..
+                            } => Some(orbit_engine::fetch_merged_pull_for_completion_hold(
+                                rt.base().env(),
+                                &rt.base().paths().repo_root,
+                                &orbit_engine::MergedPullDiff {
+                                    head_sha,
+                                    merge_commit,
+                                    base_branch,
+                                    head_branch,
+                                    pull_request: *pr_number,
+                                },
+                            )),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    cancelled_landings.insert(
+                        task.id.clone(),
+                        PreparedCancelledLanding {
+                            landing,
+                            merged_fetch,
+                        },
+                    );
                 }
             }
         }
@@ -592,9 +637,9 @@ fn block_tasks_for_terminal_run(
                     .as_ref()
                     .filter(|policy| !policy.block)
             {
-                if let Some(landing) = cancelled_landing {
+                if let Some(prepared) = cancelled_landing {
                     let mut review_update =
-                        cancelled_review_update(&run, &current, policy, landing)?;
+                        cancelled_review_update(&run, &current, policy, &prepared.landing)?;
                     if let Some(prior_hold) =
                         pending_source_repair_completion_hold(current.status, &history).cloned()
                         && let Some(preserved_hold) = reassess_cancelled_landing_completion_hold(
@@ -602,7 +647,7 @@ fn block_tasks_for_terminal_run(
                             &current,
                             &run,
                             run_state.as_ref(),
-                            landing,
+                            prepared,
                             &prior_hold,
                         )?
                     {
@@ -993,7 +1038,8 @@ fn cancelled_review_update(
 }
 
 /// Re-evaluate an unresolved `source_repair` completion hold against the actual
-/// landed delivery observed on cancellation (never the pre-repair admission
+/// landed delivery observed outside the task write lock (never performing
+/// network fetches inside the lock and never reading the pre-repair admission
 /// head), failing closed under the cancelled repair run's id when exact proof
 /// is unavailable or no rules are loaded.
 fn reassess_cancelled_landing_completion_hold(
@@ -1001,7 +1047,7 @@ fn reassess_cancelled_landing_completion_hold(
     task: &Task,
     run: &JobRun,
     run_state: Option<&PipelineState>,
-    landing: &CancelledTaskLanding,
+    prepared: &PreparedCancelledLanding,
     prior_hold: &CompletionHold,
 ) -> Result<Option<CompletionHold>, OrbitError> {
     let fail_closed = |reason: &str| CompletionHold {
@@ -1018,7 +1064,7 @@ fn reassess_cancelled_landing_completion_hold(
             "unverified across cancelled source_repair: no completion.hold rules loaded",
         )));
     }
-    match landing {
+    match &prepared.landing {
         CancelledTaskLanding::PullRequest {
             pr_number,
             base_branch: Some(base_branch),
@@ -1026,7 +1072,7 @@ fn reassess_cancelled_landing_completion_hold(
             head_sha: Some(head_sha),
             merge_commit: Some(merge_commit),
             ..
-        } => orbit_engine::merged_pull_completion_hold(
+        } => orbit_engine::merged_pull_completion_hold_local(
             rt.base().env(),
             rules,
             task,
@@ -1038,6 +1084,7 @@ fn reassess_cancelled_landing_completion_hold(
                 head_branch,
                 pull_request: *pr_number,
             },
+            prepared.merged_fetch.as_ref(),
             &run.run_id,
         ),
         CancelledTaskLanding::LocalFastForward {

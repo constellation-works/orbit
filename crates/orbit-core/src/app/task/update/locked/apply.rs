@@ -5,7 +5,9 @@ use orbit_types::task::Task;
 use orbit_types::workflow::RESIDENT_TAG;
 
 use super::admission::may_publish_live_mandate;
-use super::completion_hold::observe_review_pull_request_for_completion_hold;
+use super::completion_hold::{
+    ObservedReviewPullRequest, observe_review_pull_request_for_completion_hold,
+};
 use super::effect::{DeferredTaskUpdateEffects, run_deferred_task_update_effects};
 use super::write::update_task_locked;
 use crate::app::port::TaskResident;
@@ -24,7 +26,7 @@ pub(in crate::app::task::update) struct ForgeObservations {
     pub(super) manual_delivery: Option<task::ObservedManualDelivery>,
     pub(super) landing: Option<TaskLanding>,
     pub(super) asks_landing: bool,
-    pub(super) review_pull_request: Option<(String, orbit_engine::PullRequestStatus)>,
+    pub(super) review_pull_request: Option<ObservedReviewPullRequest>,
 }
 
 /// Apply an update, holding the task's write lock across the whole
