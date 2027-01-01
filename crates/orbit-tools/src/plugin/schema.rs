@@ -80,11 +80,16 @@ impl PartialEq for CompiledSchema {
 
 /// Refuse a `$ref` that resolves to nothing, at any depth.
 ///
-/// The library compiles an unresolvable pointer without complaint and then
-/// fails every instance it is asked to check, which is the failure §4.9
-/// moves to load. A schema document may only reference itself: the manifest's
-/// own `{ $ref: <path> }` form is resolved against the plugin root before
-/// this runs, and nothing here can fetch a file or a URL.
+/// `jsonschema` 0.68, the version pinned in the workspace `Cargo.toml`, refuses
+/// an unresolvable pointer under a keyword the selected draft uses. Under a
+/// keyword the draft ignores, it builds the same dangling `$ref` without error,
+/// so this walk stays for three reasons. It refuses any reference that is not a
+/// `#/…` pointer into this document, so nothing can fetch a file or a URL. Its
+/// error names the unresolved pointer. And it also walks the keywords the draft
+/// ignores, so a dangling reference there is refused at load, except under the
+/// instance-data keywords in `SCHEMA_DATA_KEYWORDS` (see the Draft 7 decision in
+/// `docs/design/plugins/4_decisions.md`). The manifest's own `{ $ref: <path> }`
+/// form is resolved against the plugin root before this runs.
 fn refuse_unresolvable_refs(root: &Value, node: &Value) -> Result<(), String> {
     match node {
         Value::Object(fields) => {
