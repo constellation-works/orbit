@@ -235,14 +235,14 @@ flag.
 | `related_to` | Task | A plain cross-reference. | |
 | `covered_by` | Task, or `github-pr:<number>` or `github-pr:<URL>` | The target handles this task's failure. | |
 | `produces` | Task or friction | This task produced the target. | |
-| `resolves` | Friction | Reaching `done` closes that friction. | |
+| `resolves` | Friction, as its bare workspace ID (`F2026-12-001`) | Reaching `done` closes that friction. | |
 
 ```json
 {
   "id": "<task-id>",
   "relations": [
     { "type": "blocked_by", "target": "<task-id>" },
-    { "type": "resolves", "target": "<friction-id>" }
+    { "type": "resolves", "target": "F2026-12-001" }
   ]
 }
 ```
@@ -267,6 +267,12 @@ statuses. Only a `resolves` relation closes a friction. When the task reaches
 `done`, Orbit closes each friction its `resolves` relations name, whether a
 landed pull request or a manual move got it there. Naming a friction ID in the
 title, description or acceptance criteria closes nothing.
+
+The `resolves` target is the friction's bare workspace ID, such as
+`F2026-12-001`, for a friction in the same workspace as the task. Task
+relations refuse the canonical `FR-0001` form; that form belongs to the
+`orbit friction` commands, which also accept the bare workspace ID. See
+[Refer to a record](/how-to/friction/#refer-to-a-record).
 
 Filing a task that names a friction ID without a `resolves` relation still
 succeeds. Orbit warns with the unlinked IDs and how to add the relation. Add
