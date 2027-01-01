@@ -786,3 +786,233 @@ fn rearms_fired_done_and_rejected_tasks_outside_prefilter() {
         "reopened rejected -> backlog task must fire again"
     );
 }
+
+#[test]
+fn condition_capture_renders_rebuilt_status_since_and_filtered_placeholder_cap() {
+    const TEST: &str = concat!(
+        "condition_auto_task_cli::",
+        "condition_capture_renders_rebuilt_status_since_and_filtered_placeholder_cap",
+    );
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+
+    // Subject 1: advance status so `status_since` differs from `created_at`.
+    let subject = add_task(&fixture, "Status transition subject");
+    let created = fixture.json(&["task", "show", &subject, "--json"]);
+    let created_at = created["created_at"].as_str().unwrap().to_string();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fixture.json(&["task", "update", &subject, "--status", "backlog", "--json"]);
+    let updated = fixture.json(&["task", "show", &subject, "--json"]);
+    let expected_since = updated["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|entry| entry["to_status"] == "backlog")
+        .expect("backlog transition")["at"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let expected_since = chrono::DateTime::parse_from_rfc3339(&expected_since)
+        .unwrap()
+        .to_rfc3339();
+    assert_ne!(
+        expected_since,
+        chrono::DateTime::parse_from_rfc3339(&created_at)
+            .unwrap()
+            .to_rfc3339()
+    );
+
+    // Subject 2: 200 visible chars + 5 control chars must NOT get '…'.
+    let exact_title = format!("{}{}", "a".repeat(200), "\n\r\t\x07\x08");
+    let exact_subject = add_task(&fixture, &exact_title);
+
+    // Subject 3: 201 visible chars + 1 control char MUST get '…'.
+    let over_title = format!("{}{}", "b".repeat(201), "\n");
+    let over_subject = add_task(&fixture, &over_title);
+
+    // Condition does NOT read `status_since` or `origin`; lazy history loading
+    // must still rebuild `task_facts` before capturing and rendering.
+    let input = json!({
+        "action": "add",
+        "name": "capture-and-render",
+        "description": "condition capture and placeholder cap",
+        "schedule": {"condition": {"scope": "task", "when": "'watch' in task.tags"}},
+        "template": {
+            "title": "Rendered {{subject.key}}",
+            "description": "since={{subject.task.status_since}}\ntitle={{subject.task.title}}",
+        },
+        "dedupe": "always",
+    })
+    .to_string();
+    fixture
+        .command(&["tool", "run", "orbit.auto_task", "--input", &input])
+        .assert()
+        .success();
+    fixture.json(&["auto-task", "enable", "capture-and-render", "--json"]);
+    let baseline = tick(&fixture, "capture-and-render");
+    assert_eq!(baseline["action"], "condition", "{baseline}");
+
+    tag(&fixture, &subject, "watch");
+    tag(&fixture, &exact_subject, "watch");
+    tag(&fixture, &over_subject, "watch");
+
+    let fired = tick(&fixture, "capture-and-render");
+    assert_eq!(fired["reason"], "fired", "{fired}");
+
+    let tasks = minted(&fixture, "capture-and-render");
+    assert_eq!(tasks.len(), 3, "{tasks:?}");
+    let minted_for = |subject_id: &str| {
+        tasks
+            .iter()
+            .find(|task| task["title"] == format!("[auto-task] Rendered {subject_id}"))
+            .unwrap_or_else(|| panic!("no minted task for {subject_id}: {tasks:?}"))
+    };
+    let description_of = |subject_id: &str| {
+        let id = minted_for(subject_id)["id"].as_str().unwrap();
+        let shown = fixture.json(&["task", "show", id, "--json"]);
+        shown["description"].as_str().unwrap().to_string()
+    };
+
+    let status_desc = description_of(&subject);
+    assert!(
+        status_desc.contains(&format!("since={expected_since}\n")),
+        "rendered placeholder must use rebuilt status_since, not created_at={created_at}: {status_desc}"
+    );
+    assert!(
+        status_desc.contains(&format!("\"status_since\": \"{expected_since}\"")),
+        "captured JSON must contain rebuilt status_since: {status_desc}"
+    );
+
+    let exact_desc = description_of(&exact_subject);
+    let exact_line = exact_desc
+        .lines()
+        .find_map(|line| line.strip_prefix("title="))
+        .unwrap_or_else(|| panic!("missing rendered title line: {exact_desc}"));
+    assert_eq!(exact_line.chars().count(), 200, "{exact_line:?}");
+    assert!(!exact_line.ends_with('…'), "{exact_line:?}");
+
+    let over_desc = description_of(&over_subject);
+    let over_line = over_desc
+        .lines()
+        .find_map(|line| line.strip_prefix("title="))
+        .unwrap_or_else(|| panic!("missing rendered title line: {over_desc}"));
+    assert_eq!(over_line.chars().count(), 201, "{over_line:?}");
+    assert!(over_line.ends_with('…'), "{over_line:?}");
+}
+
+#[test]
+fn explain_projects_hold_remaining_minutes_and_deferred_counts() {
+    const TEST: &str =
+        "condition_auto_task_cli::explain_projects_hold_remaining_minutes_and_deferred_counts";
+    if crate::isolated_test::run_in_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let now = chrono::Utc::now();
+
+    // 1. Hold of 10m rounds remaining seconds up, suppresses deferred holds, and
+    // reports deferred subjects as waiting=1, armed=0, holding=0.
+    let active_id = add_task(&fixture, "Active hold subject");
+    let near_end_id = add_task(&fixture, "Near-end hold subject");
+    let elapsed_id = add_task(&fixture, "Elapsed hold subject");
+    let deferred_id = add_task(&fixture, "Deferred subject");
+    for id in [&active_id, &near_end_id, &elapsed_id, &deferred_id] {
+        tag(&fixture, id, "hold");
+    }
+    add_condition(
+        &fixture,
+        "hold-projection",
+        json!({
+            "scope": "task",
+            "when": "'hold' in task.tags",
+            "for_minutes": 10,
+            "max_matches": 10,
+        }),
+    );
+    fixture.json(&["auto-task", "enable", "hold-projection", "--json"]);
+    tick(&fixture, "hold-projection");
+
+    let (consumer, mut state) = condition_state(&fixture, "hold-projection");
+    state["subjects"][&active_id] = json!({
+        "arm": "armed",
+        "arm_sequence": 1,
+        "true_since": (now - chrono::Duration::seconds(30)).to_rfc3339(),
+        "observed_at": now.to_rfc3339(),
+    });
+    state["subjects"][&near_end_id] = json!({
+        "arm": "armed",
+        "arm_sequence": 1,
+        "true_since": (now - chrono::Duration::seconds(550)).to_rfc3339(),
+        "observed_at": now.to_rfc3339(),
+    });
+    state["subjects"][&elapsed_id] = json!({
+        "arm": "armed",
+        "arm_sequence": 1,
+        "true_since": (now - chrono::Duration::seconds(610)).to_rfc3339(),
+        "observed_at": now.to_rfc3339(),
+    });
+    state["subjects"][&deferred_id] = json!({
+        "arm": "armed",
+        "arm_sequence": 1,
+        "true_since": (now - chrono::Duration::seconds(30)).to_rfc3339(),
+        "observed_at": now.to_rfc3339(),
+        "deferred": "cooldown",
+        "deferred_since": now.to_rfc3339(),
+    });
+    write_condition_state(&fixture, &consumer, &state);
+
+    let explained = fixture.json(&["automation", "explain", "hold-projection", "--json"]);
+    assert_eq!(explained["tracking"]["waiting"], 1, "{explained}");
+    assert_eq!(explained["tracking"]["holding"], 3, "{explained}");
+    assert_eq!(explained["tracking"]["armed"], 0, "{explained}");
+
+    let match_for = |id: &str| {
+        explained["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["subject"] == id)
+            .unwrap_or_else(|| panic!("missing match for {id}: {explained}"))
+            .clone()
+    };
+    assert_eq!(match_for(&active_id)["hold_remaining_minutes"], 10);
+    assert_eq!(match_for(&near_end_id)["hold_remaining_minutes"], 1);
+    assert_eq!(match_for(&elapsed_id)["hold_remaining_minutes"], 0);
+    assert!(
+        match_for(&deferred_id)["hold_remaining_minutes"].is_null(),
+        "deferred subject must suppress hold_remaining_minutes: {explained}"
+    );
+
+    // 2. for_minutes == 0 yields null hold_remaining_minutes even with true_since set.
+    let zero_id = add_task(&fixture, "Zero-hold subject");
+    tag(&fixture, &zero_id, "zerohold");
+    add_condition(
+        &fixture,
+        "zero-hold",
+        json!({"scope": "task", "when": "'zerohold' in task.tags", "for_minutes": 0}),
+    );
+    fixture.json(&["auto-task", "enable", "zero-hold", "--json"]);
+    tick(&fixture, "zero-hold");
+    let (consumer, mut state) = condition_state(&fixture, "zero-hold");
+    state["subjects"][&zero_id] = json!({
+        "arm": "armed",
+        "arm_sequence": 1,
+        "true_since": (now - chrono::Duration::seconds(30)).to_rfc3339(),
+        "observed_at": now.to_rfc3339(),
+    });
+    write_condition_state(&fixture, &consumer, &state);
+    let explained = fixture.json(&["automation", "explain", "zero-hold", "--json"]);
+    let zero_match = explained["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["subject"] == zero_id.as_str())
+        .unwrap_or_else(|| panic!("missing match for {zero_id}: {explained}"));
+    assert!(
+        zero_match["hold_remaining_minutes"].is_null(),
+        "zero-hold condition must suppress hold_remaining_minutes: {explained}"
+    );
+}

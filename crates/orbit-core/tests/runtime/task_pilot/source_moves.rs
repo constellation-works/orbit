@@ -1049,9 +1049,386 @@ fn a_leading_whitespace_prepared_path_is_stale_while_disjoint_siblings_apply() {
     }
 }
 
+fn evaluation_clock_now_governs_when_guards_through_evaluate_routine() {
+    let workspace = Workspace::new();
+    let task = workspace.task("guarded task");
+    let past = chrono::TimeZone::timestamp_opt(
+        &chrono::Utc,
+        chrono::NaiveDate::from_ymd_opt(2025, 6, 15)
+            .unwrap()
+            .and_hms_opt(3, 0, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp(),
+        0,
+    )
+    .unwrap();
+    let future = past + Duration::hours(12);
+
+    let routine: RoutineDefinition = serde_json::from_value(json!({
+        "schemaVersion": 1,
+        "name": "fixture-pilot",
+        "enabled": true,
+        "target": "job:task_pilot_pipeline",
+        "trigger": {
+            "when": "now >= timestamp('2025-06-15T12:00:00Z')",
+            "state": {
+                "kind": "preparation_eligible",
+                "owner_machine": "fixture-machine",
+                "branch": "main",
+                "debounce_minutes": 1,
+                "max_wait_minutes": 10,
+                "max_items": 10,
+                "retries": 1,
+                "deadline_minutes": 30,
+            }
+        }
+    }))
+    .unwrap();
+
+    // Observe the pending member before debounce expires under `past`.
+    evaluate_routine(
+        &workspace.runtime,
+        &routine,
+        false,
+        past - Duration::minutes(5),
+    )
+    .unwrap();
+
+    // At 03:00 UTC (past debounce, before guard threshold), admission must
+    // withhold via the `when:` guard evaluated against `now = past`.
+    let withheld = evaluate_routine(&workspace.runtime, &routine, true, past).unwrap();
+    assert!(
+        withheld.reason.contains("withheld")
+            || withheld.reason.contains("when")
+            || withheld.reason.contains("false"),
+        "03:00 UTC evaluation clock must withhold `now >= 12:00Z`: {withheld:?}"
+    );
+    assert!(
+        withheld.batch.is_empty(),
+        "withheld evaluation must not admit: {withheld:?}"
+    );
+
+    // At 15:00 UTC (past guard threshold), the same evaluation admits the task.
+    let admitted = evaluate_routine(&workspace.runtime, &routine, true, future).unwrap();
+    assert_eq!(
+        admitted.reason, "would_fire",
+        "15:00 UTC evaluation clock must allow `now >= 12:00Z`: {admitted:?}"
+    );
+    assert_eq!(admitted.batch.len(), 1);
+    assert_eq!(admitted.batch[0].task_ids, std::slice::from_ref(&task.id));
+}
+
+fn member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through_evaluate_routine()
+{
+    let config = concat!(
+        "[crews.fixture]\n",
+        "model = \"fixture-model\"\n",
+        "provider = \"codex\"\n",
+        "backend = \"cli\"\n",
+        "[crews.daniel]\n",
+        "kind = \"human\"\n",
+        "[workflow]\n",
+        "default_crew = \"fixture\"\n",
+    );
+    let workspace = Workspace::with_config(config);
+    let now = Utc::now();
+    let head = orbit_types::workflow::automation::SourceRevision {
+        commit: workspace.git(&["rev-parse", "HEAD^{commit}"]),
+        tree: workspace.git(&["rev-parse", "HEAD^{tree}"]),
+    };
+
+    let make_routine = |name: &str, kind: StateTriggerKind| -> RoutineDefinition {
+        serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "name": name,
+            "enabled": true,
+            "target": format!("job:{}", kind.job_name()),
+            "trigger": {
+                "state": {
+                    "kind": kind,
+                    "owner_machine": "fixture-machine",
+                    "branch": "main",
+                    "debounce_minutes": 1,
+                    "max_wait_minutes": 10,
+                    "max_items": 10,
+                    "retries": 1,
+                    "deadline_minutes": 30,
+                }
+            }
+        }))
+        .unwrap()
+    };
+
+    let seed_pending = |routine: &RoutineDefinition, key: &str, task_id: &str| {
+        // Let production initialize the consumer state (epoch, repository,
+        // baseline) before inserting the pending member that admission must
+        // evaluate and retire.
+        evaluate_routine(
+            &workspace.runtime,
+            routine,
+            false,
+            now - Duration::minutes(5),
+        )
+        .unwrap();
+        let consumer = consumer_key(workspace.runtime.stored(), "routine", &routine.name).unwrap();
+        let store = workspace.runtime.stored().sqlite_store().unwrap();
+        let before = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .expect("initialized member state");
+        let mut next = before.clone();
+        next.generation += 1;
+        next.members.as_mut().unwrap().pending.insert(
+            key.to_string(),
+            orbit_types::workflow::automation::members::StateMember {
+                key: key.to_string(),
+                task_ids: vec![task_id.to_string()],
+                fingerprint: "fp".into(),
+                source: head.clone(),
+                evidence: json!({}),
+                first_seen: now - Duration::minutes(5),
+                changed_at: now - Duration::minutes(5),
+                crew: None,
+            },
+        );
+        assert!(
+            store
+                .write(|tx| {
+                    orbit_core::test_support::automation_checkpoint::commit_state(
+                        tx, &before, &next, None,
+                    )
+                })
+                .unwrap()
+        );
+        consumer
+    };
+
+    // (a) PreparationEligible retires a human-crew task cleanly.
+    let human_task = task::add_task(
+        &workspace.runtime,
+        TaskAddParams {
+            title: "Human task".into(),
+            description: "desc".into(),
+            acceptance_criteria: vec!["done".into()],
+            plan: "plan".into(),
+            status: Some(TaskStatus::Proposed),
+            crew: Some("daniel".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let prep = make_routine("human-crew-prep", StateTriggerKind::PreparationEligible);
+    let prep_consumer = seed_pending(&prep, &human_task.id, &human_task.id);
+    let prep_diag = evaluate_routine(&workspace.runtime, &prep, false, now).unwrap();
+    assert!(prep_diag.batch.is_empty(), "{prep_diag:?}");
+    let prep_state = workspace
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .read()
+        .unwrap()
+        .automation()
+        .state(&prep_consumer)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !prep_state
+            .members
+            .as_ref()
+            .unwrap()
+            .pending
+            .contains_key(&human_task.id),
+        "human-crew member must be retired from pending: {prep_state:?}"
+    );
+
+    // (b) BlockEscalated retires as trigger_retired.
+    let block = make_routine("retired-block-esc", StateTriggerKind::BlockEscalated);
+    let block_consumer = seed_pending(&block, &human_task.id, &human_task.id);
+    let block_diag = evaluate_routine(&workspace.runtime, &block, false, now).unwrap();
+    assert!(block_diag.batch.is_empty(), "{block_diag:?}");
+    let block_state = workspace
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .read()
+        .unwrap()
+        .automation()
+        .state(&block_consumer)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !block_state
+            .members
+            .as_ref()
+            .unwrap()
+            .pending
+            .contains_key(&human_task.id),
+        "block_escalated member must be retired from pending: {block_state:?}"
+    );
+
+    // (c) ExecutionFailed retires a missing task instead of propagating NotFound.
+    let exec = make_routine("deleted-exec-fail", StateTriggerKind::ExecutionFailed);
+    let exec_consumer = seed_pending(&exec, "ORB-999999", "ORB-999999");
+    let exec_diag = evaluate_routine(&workspace.runtime, &exec, false, now)
+        .expect("missing task must retire cleanly, not fail with NotFound");
+    assert!(exec_diag.batch.is_empty(), "{exec_diag:?}");
+    let exec_state = workspace
+        .runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .read()
+        .unwrap()
+        .automation()
+        .state(&exec_consumer)
+        .unwrap()
+        .unwrap();
+    assert!(
+        !exec_state
+            .members
+            .as_ref()
+            .unwrap()
+            .pending
+            .contains_key("ORB-999999"),
+        "deleted task member must be retired from pending: {exec_state:?}"
+    );
+}
+
+fn partial_clone_with_absent_selector_tree_matches_complete_clone_fingerprint() {
+    let setup = Workspace::new();
+    setup.commit_file("nested/selected.rs", "pub fn ok() {}\n", "add nested file");
+    let commit = head(&setup);
+    let origin = setup.root.path().join("origin.git");
+    setup.git(&["clone", "--bare", ".", origin.to_str().unwrap()]);
+    let git_in_dir = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?} in {}: {}",
+            dir.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git_in_dir(&origin, &["config", "uploadpack.allowfilter", "true"]);
+    git_in_dir(
+        &origin,
+        &["config", "uploadpack.allowanysha1inwant", "true"],
+    );
+    let nested_tree = git_in_dir(&origin, &["rev-parse", &format!("{commit}:nested")]);
+
+    let make_workspace = |partial: bool| {
+        let ws = Workspace::new();
+        ws.install_pilot_job();
+        let target = ws
+            .root
+            .path()
+            .join(if partial { "partial" } else { "full" });
+        let origin_url = format!("file://{}", origin.display());
+        let mut args = vec!["clone", "--no-local"];
+        if partial {
+            args.push("--filter=tree:0");
+            args.push("--no-checkout");
+        }
+        args.push(&origin_url);
+        args.push(target.to_str().unwrap());
+        let out = std::process::Command::new("git")
+            .args(&args)
+            .output()
+            .expect("git clone");
+        assert!(
+            out.status.success(),
+            "git clone {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Copy `.orbit` config into the cloned repo and open a runtime bound to it.
+        std::fs::create_dir_all(target.join(".orbit")).unwrap();
+        std::fs::copy(
+            ws.repo.join(".orbit/config.toml"),
+            target.join(".orbit/config.toml"),
+        )
+        .unwrap();
+        let runtime = runtime_at(&ws.runtime.base().global_root(), &target.join(".orbit"));
+        let jobs = orbit_core::runtime::JobRuns::shared(
+            runtime.stored().sqlite_store().unwrap(),
+            runtime.base().workspace_id().unwrap(),
+        );
+        Workspace {
+            workers: None,
+            root: ws.root,
+            runtime,
+            repo: target,
+            jobs,
+        }
+    };
+
+    let full = make_workspace(false);
+    let partial = make_workspace(true);
+
+    // Prove the selector's tree object is genuinely absent locally in the
+    // partial clone, so the parent libgit2 branch fails to open it.
+    let libgit2_repo = git2::Repository::open(&partial.repo).expect("open partial repo");
+    let tree_oid = git2::Oid::from_str(&nested_tree).expect("tree oid");
+    assert!(
+        libgit2_repo.find_tree(tree_oid).is_err(),
+        "selector tree object {nested_tree} must be absent locally from the partial clone"
+    );
+
+    let add_selector_task = |ws: &Workspace| {
+        task::add_task(
+            &ws.runtime,
+            TaskAddParams {
+                title: "Partial clone selector task".into(),
+                description: "Prepare selected nested file.".into(),
+                acceptance_criteria: vec!["Selectors identify the implementation scope.".into()],
+                plan: "Inspect nested/selected.rs.".into(),
+                context_files: vec!["file:nested/selected.rs".into()],
+                status: Some(TaskStatus::Proposed),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let full_task = add_selector_task(&full);
+    let partial_task = add_selector_task(&partial);
+
+    let full_prepared = full.prepare(&[&full_task.id]);
+    let expected_fp = full_prepared["tasks"][0]["material_fingerprint"]
+        .as_str()
+        .expect("complete clone material_fingerprint")
+        .to_string();
+    assert!(!expected_fp.is_empty());
+
+    let partial_prepared = partial.prepare(&[&partial_task.id]);
+    let actual_fp = partial_prepared["tasks"][0]["material_fingerprint"]
+        .as_str()
+        .expect("partial clone material_fingerprint")
+        .to_string();
+    assert_eq!(
+        partial_prepared["source"]["source_revision"],
+        full_prepared["source"]["source_revision"]
+    );
+    assert_eq!(
+        actual_fp, expected_fp,
+        "partial clone preparation must fetch missing selector tree via git and match complete clone fingerprint"
+    );
+}
+
 crate::scenario_table!(
     deleted_pending_member_scenarios,
-    deleting_a_pending_pilot_task_does_not_block_its_successor
+    deleting_a_pending_pilot_task_does_not_block_its_successor,
+    evaluation_clock_now_governs_when_guards_through_evaluate_routine,
+    member_admission_retires_human_crew_block_escalated_and_deleted_tasks_through_evaluate_routine,
+    partial_clone_with_absent_selector_tree_matches_complete_clone_fingerprint
 );
 
 // Related boundary scenarios share the isolated table fixture.

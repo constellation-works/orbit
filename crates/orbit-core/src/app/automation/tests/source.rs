@@ -1789,12 +1789,30 @@ fn observe_matches_github_full_name_case_insensitively() {
     assert_eq!(page.deliveries[0].commits, vec![head_sha]);
 }
 
+#[cfg(unix)]
 #[test]
 fn release_survey_peels_annotated_tags_to_commits() {
+    use std::os::unix::fs::PermissionsExt;
+
     let root = tempfile::tempdir().expect("tempdir");
+    let repo = root.path().join("repo");
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let real_git = String::from_utf8(
+        std::process::Command::new("which")
+            .arg("git")
+            .output()
+            .expect("which git")
+            .stdout,
+    )
+    .expect("utf-8 git path")
+    .trim()
+    .to_string();
+
     let run_git = |args: &[&str]| -> String {
-        let out = std::process::Command::new("git")
-            .current_dir(root.path())
+        let out = std::process::Command::new(&real_git)
+            .current_dir(&repo)
             .args(args)
             .output()
             .expect("git");
@@ -1808,26 +1826,138 @@ fn release_survey_peels_annotated_tags_to_commits() {
     run_git(&["init", "-b", "main"]);
     run_git(&["config", "user.name", "Orbit Test"]);
     run_git(&["config", "user.email", "orbit@example.test"]);
-    std::fs::write(root.path().join("f.txt"), "1\n").unwrap();
+    std::fs::write(repo.join("f.txt"), "1\n").unwrap();
     run_git(&["add", "f.txt"]);
     run_git(&["commit", "-m", "v1 commit"]);
     let tag_commit = run_git(&["rev-parse", "HEAD"]);
     run_git(&["tag", "-a", "v1.0.0", "-m", "release v1"]);
-    std::fs::write(root.path().join("f.txt"), "2\n").unwrap();
+    std::fs::write(repo.join("f.txt"), "2\n").unwrap();
     run_git(&["add", "f.txt"]);
     run_git(&["commit", "-m", "post-release change"]);
-    let head = run_git(&["rev-parse", "HEAD"]);
+    let pinned_commit = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["branch", "release", &pinned_commit]);
 
-    let source = Source::read_only(root.path(), &orbit_common::Env::capture());
-    let survey = source.release_survey("HEAD").expect("release survey");
+    // A later commit tagged v2.0.0 and a follow-up commit that `refs/heads/release`
+    // advances to right after `rev-parse release^{commit}` returns.
+    std::fs::write(repo.join("f.txt"), "3\n").unwrap();
+    run_git(&["add", "f.txt"]);
+    run_git(&["commit", "-m", "v2 commit"]);
+    run_git(&["tag", "-a", "v2.0.0", "-m", "release v2"]);
+    std::fs::write(repo.join("f.txt"), "4\n").unwrap();
+    run_git(&["add", "f.txt"]);
+    run_git(&["commit", "-m", "after v2"]);
+    let moved_commit = run_git(&["rev-parse", "HEAD"]);
+
+    let log_path = root.path().join("git-args.log");
+    let shim = bin.join("git");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> '{log}'\n\
+             out=$('{real_git}' \"$@\")\n\
+             status=$?\n\
+             if [ \"$status\" -ne 0 ]; then\n\
+               exit \"$status\"\n\
+             fi\n\
+             case \"$*\" in\n\
+               *'rev-parse --verify --end-of-options release^{{commit}}'*)\n\
+                 '{real_git}' update-ref refs/heads/release '{moved_commit}'\n\
+                 ;;\n\
+               *'rev-parse --verify --end-of-options v1.0.0^{{commit}}'*)\n\
+                 '{real_git}' tag -f -a v1.0.0 -m 'moved v1' '{pinned_commit}' >/dev/null\n\
+                 ;;\n\
+             esac\n\
+             printf '%s\\n' \"$out\"\n",
+            log = log_path.display(),
+            real_git = real_git,
+            moved_commit = moved_commit,
+            pinned_commit = pinned_commit,
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Verify the parent unpeeled command sequence against the same shim sees the
+    // moved refs (`v2.0.0` and `after v2`) instead of the pinned snapshot.
+    let shim_git = |args: &[&str]| -> String {
+        let out = std::process::Command::new(&shim)
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .expect("shim git");
+        assert!(
+            out.status.success(),
+            "shim git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let _ = shim_git(&[
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        "release^{commit}",
+    ]);
+    let old_tag = shim_git(&[
+        "tag",
+        "--merged",
+        "release",
+        "--list",
+        "v*",
+        "--sort=-version:refname",
+    ]);
+    assert_eq!(
+        old_tag.lines().next(),
+        Some("v2.0.0"),
+        "parent unpeeled `tag --merged release` observes the moved branch: {old_tag}"
+    );
+    let old_log = shim_git(&[
+        "log",
+        "--no-merges",
+        "--reverse",
+        "--pretty=%H%x09%s",
+        "v2.0.0..release",
+    ]);
+    assert!(
+        old_log.contains(&moved_commit),
+        "parent unpeeled `log v2.0.0..release` observes the moved branch: {old_log}"
+    );
+
+    // Reset refs and exercise `Source::release_survey("release")` through the shim.
+    run_git(&["update-ref", "refs/heads/release", &pinned_commit]);
+    run_git(&["tag", "-f", "-a", "v1.0.0", "-m", "release v1", &tag_commit]);
+    std::fs::remove_file(&log_path).unwrap();
+
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+    ]);
+    let source = Source::read_only(&repo, &env);
+    let survey = source.release_survey("release").expect("release survey");
     assert_eq!(survey.latest_tag.as_deref(), Some("v1.0.0"));
     assert_eq!(
         survey.latest_tag_revision.as_deref(),
         Some(tag_commit.as_str())
     );
     assert_eq!(survey.commits.len(), 1);
-    assert_eq!(survey.commits[0].sha, head);
+    assert_eq!(survey.commits[0].sha, pinned_commit);
     assert_eq!(survey.commits[0].subject, "post-release change");
+
+    let recorded = std::fs::read_to_string(&log_path).unwrap();
+    assert!(
+        recorded.contains(&format!("tag --merged {pinned_commit} --list v*")),
+        "release_survey must pass peeled pinned commit to `git tag --merged`: {recorded}"
+    );
+    assert!(
+        recorded.contains(&format!(
+            "log --no-merges --reverse --pretty=%H%x09%s --end-of-options {tag_commit}..{pinned_commit}"
+        )),
+        "release_survey must pass --end-of-options and peeled SHAs to `git log`: {recorded}"
+    );
 }
 
 #[cfg(unix)]
