@@ -141,8 +141,13 @@ impl Tool for GithubRunLogsTool {
         ) {
             Ok(read) => read,
             Err(error) => {
-                if let Some(repo_error) =
-                    github::base_repo_refusal_error(ctx, &input, &error.to_string())
+                // Only an untyped execution failure can be the missing-remote
+                // refusal. A typed throttle (`PrivateVcs`), timeout or invalid
+                // input already names its own cause; rewriting it from text
+                // that happens to mention the refusal would drop that class.
+                if let OrbitError::Execution(diagnostic) = &error
+                    && let Some(repo_error) =
+                        github::base_repo_refusal_error(ctx, &input, diagnostic)
                 {
                     return Err(repo_error);
                 }

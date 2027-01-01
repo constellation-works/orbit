@@ -7,10 +7,17 @@ use serde_json::Value;
 use crate::ToolContext;
 use crate::github_quota::GithubCaller;
 
-/// The `gh` refusal that opens every "cannot tell which repository this
-/// directory belongs to" diagnostic: the directory's git remotes point to no
-/// known GitHub host, so `gh` cannot resolve an omitted `repo`.
-const BASE_REPO_REFUSAL_MARKER: &str = "failed to determine base repo";
+/// Lowercased sentence `gh` prints when the directory's git remotes point to
+/// no known GitHub host, so an omitted `repo` cannot be resolved.
+///
+/// `gh run` prefixes it with `failed to determine base repo:`. Other commands
+/// prefix a path or placeholder error (`unable to expand placeholder in path:`,
+/// `error parsing "owner" value:`). Every shape contains this sentence.
+/// Matching the `gh run` prefix would miss the other commands, and would also
+/// treat network, credential and quota failures that share that prefix as a
+/// missing GitHub remote.
+const BASE_REPO_REFUSAL_MARKER: &str =
+    "none of the git remotes configured for this repository point to a known github host";
 
 /// The checkout a repository-scoped `gh` call made through a registered tool
 /// runs in: the caller's selected workspace, else its cwd.
@@ -82,10 +89,12 @@ fn repo_omitted(input: &Value) -> bool {
         .is_some_and(|repo| !repo.trim().is_empty())
 }
 
-/// The invalid-input error for `gh` failing to determine the base repository
-/// in the directory it ran in, or `None` when `diagnostic` is any other
-/// failure. A missing login also mentions `gh auth login`, but without this
-/// marker it stays on the execution-error path.
+/// The invalid-input error for `gh` refusing an omitted `repo` because the
+/// directory has no GitHub remote, or `None` when `diagnostic` is any other
+/// failure. A missing login also mentions `gh auth login`, but without the
+/// non-GitHub-remote sentence it stays on the execution-error path. The
+/// `gh run` wrapper `failed to determine base repo:` is not itself this
+/// refusal.
 ///
 /// The message is built fresh rather than quoting `gh`: `gh`'s own text
 /// advises `gh auth login`, which does not help when the directory simply
