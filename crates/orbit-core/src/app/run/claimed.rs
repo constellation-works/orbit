@@ -97,6 +97,13 @@ pub(crate) fn delivery_pr_config(rt: &Run) -> orbit_engine::PrConfig {
                         unread.join(", ")
                     );
                 }
+                if config.conventions.withhold_all_task_text {
+                    tracing::warn!(
+                        "the owner still sets the removed `pr.publish_held_task_text`, so its \
+                         hold tags are unknown here; this delivery publishes no task's \
+                         description, acceptance criteria or review findings"
+                    );
+                }
             }
         }
         Err(error) => tracing::warn!(

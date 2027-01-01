@@ -34,6 +34,8 @@ task_url_template = "https://replica.example/{task_id}"
 
 const DESCRIPTION: &str = "Distributed drain fixture task.";
 
+const CRITERION: &str = "The fixture criterion stays on the task.";
+
 /// Records each call's arguments, one per line, under `__FORGE__`.
 const FAKE_GH: &str = r#"#!/bin/sh
 set -eu
@@ -57,6 +59,16 @@ case "$1 ${2:-}" in
 esac
 "#;
 
+/// Which settings the owner's build sends with a claim.
+#[derive(Clone, Copy, PartialEq)]
+enum OwnerBuild {
+    Current,
+    /// Predates the captured settings and sends none.
+    SendsNone,
+    /// Still sets the removed `pr.publish_held_task_text`.
+    PublishesHeldText,
+}
+
 /// What the forge was asked: the create call with its body, and every call.
 struct Opened {
     create: String,
@@ -77,19 +89,26 @@ impl Opened {
 
 /// Open the pull request of a claim admitted under `owner_config` from a
 /// replica configured with `replica_config`. The task carries the tags
-/// `owner-tag` and `security`, so its text stays withheld on the pull request.
-fn open_pull_request(owner_config: &str, replica_config: &str, older_owner: bool) -> Opened {
+/// `owner-tag` and `hold_tag`.
+fn open_pull_request(
+    owner_config: &str,
+    replica_config: &str,
+    owner: OwnerBuild,
+    hold_tag: &str,
+) -> Opened {
     use std::os::unix::fs::PermissionsExt;
 
     let leaf = ReviewedLeaf::admit_launched(owner_config, replica_config, |pair, drain| {
-        *pair.wire.gateless.lock().unwrap() = older_owner;
+        *pair.wire.gateless.lock().unwrap() = owner == OwnerBuild::SendsNone;
+        *pair.wire.publishes_held_text.lock().unwrap() = owner == OwnerBuild::PublishesHeldText;
         // Before the claim, which alone may change its task afterwards.
         task::update_task_with_identity(
             &pair.wire.owner,
             &pair.tasks[0],
             orbit_core::app::task::TaskUpdateParams {
                 execution_summary: Some("Outcome: success\nChanged the fixture.".into()),
-                tags: Some(vec!["owner-tag".into(), "security".into()]),
+                acceptance_criteria: Some(vec![CRITERION.into()]),
+                tags: Some(vec!["owner-tag".into(), hold_tag.into()]),
                 ..Default::default()
             },
             Some("codex".into()),
@@ -105,7 +124,7 @@ fn open_pull_request(owner_config: &str, replica_config: &str, older_owner: bool
             .unwrap()
             .pull_request_settings
             .is_none(),
-        older_owner
+        owner == OwnerBuild::SendsNone
     );
     // The template belongs to the delivery's base revision.
     let repo = leaf.pair.follower_repo.clone();
@@ -114,7 +133,7 @@ fn open_pull_request(owner_config: &str, replica_config: &str, older_owner: bool
     std::fs::create_dir_all(repo.join("docs")).unwrap();
     std::fs::write(
         repo.join("docs/owner-body.md"),
-        "From the owner's template.\n\n{{description}}\n\n## Owner evidence\n",
+        "From the owner's template.\n\n{{description}}\n\n{{acceptance_criteria}}\n\n## Owner evidence\n",
     )
     .unwrap();
     git(&repo, &["add", "docs"]);
@@ -154,7 +173,7 @@ fn open_pull_request(owner_config: &str, replica_config: &str, older_owner: bool
 }
 
 fn a_claimed_leaf_opens_its_pull_request_by_the_owners_settings() {
-    open_pull_request(OWNER_PR, REPLICA_PR, false).shows(
+    open_pull_request(OWNER_PR, REPLICA_PR, OwnerBuild::Current, "security").shows(
         &[
             "owner: Change src/f0.rs",
             "From the owner's template.",
@@ -166,7 +185,7 @@ fn a_claimed_leaf_opens_its_pull_request_by_the_owners_settings() {
             "owner-reviewer",
         ],
         // Held task text is always withheld and replica settings do not apply.
-        &["replica", DESCRIPTION],
+        &["replica", DESCRIPTION, CRITERION],
     );
 
     // Unset on the owner is a value too: no replica title, label or reviewer
@@ -175,13 +194,29 @@ fn a_claimed_leaf_opens_its_pull_request_by_the_owners_settings() {
         "",
         "[pr]\ntitle_template = \"replica: {{title}}\"\nlabels = [\"replica-label\"]\n\
          reviewers = [\"replica-reviewer\"]\n",
-        false,
+        OwnerBuild::Current,
+        "security",
     )
-    .shows(&["Change src/f0.rs"], &["replica", DESCRIPTION]);
+    .shows(&["Change src/f0.rs"], &["replica", DESCRIPTION, CRITERION]);
+}
+
+/// An older owner that still publishes held text sends no hold tags, so this
+/// replica cannot tell which of its tasks are held. It publishes the text of
+/// none, whether the body comes from the owner's template or Orbit's.
+fn a_claim_of_an_owner_that_publishes_held_text_withholds_every_tasks_text() {
+    for owner_config in [OWNER_PR, ""] {
+        open_pull_request(
+            owner_config,
+            REPLICA_PR,
+            OwnerBuild::PublishesHeldText,
+            "owner-only-hold",
+        )
+        .shows(&["Change src/f0.rs"], &["replica", DESCRIPTION, CRITERION]);
+    }
 }
 
 fn a_claim_of_an_older_owner_opens_its_pull_request_by_the_replicas_settings() {
-    open_pull_request(OWNER_PR, REPLICA_PR, true).shows(
+    open_pull_request(OWNER_PR, REPLICA_PR, OwnerBuild::SendsNone, "security").shows(
         &[
             "replica: Change src/f0.rs",
             "replica-label",
@@ -194,11 +229,13 @@ fn a_claim_of_an_older_owner_opens_its_pull_request_by_the_replicas_settings() {
             "owner-reviewer",
             "Owner evidence",
             DESCRIPTION,
+            CRITERION,
         ],
     );
     // Held text always stays on the task even when an older owner sent no
     // captured `[pr]` settings.
-    open_pull_request("", "", true).shows(&["Change src/f0.rs"], &[DESCRIPTION]);
+    open_pull_request("", "", OwnerBuild::SendsNone, "security")
+        .shows(&["Change src/f0.rs"], &[DESCRIPTION, CRITERION]);
 }
 
 /// An older follower's build reads the receipt without knowing the field, and
@@ -226,6 +263,7 @@ fn an_older_follower_ignores_the_captured_settings() {
 crate::scenario_table!(
     a_claimed_leaf_opens_its_pull_request_by_the_owners_settings_scenarios,
     a_claimed_leaf_opens_its_pull_request_by_the_owners_settings,
+    a_claim_of_an_owner_that_publishes_held_text_withholds_every_tasks_text,
     a_claim_of_an_older_owner_opens_its_pull_request_by_the_replicas_settings,
     an_older_follower_ignores_the_captured_settings
 );

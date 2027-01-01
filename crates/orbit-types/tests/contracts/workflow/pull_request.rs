@@ -25,8 +25,8 @@ fn held_task_text_stays_withheld_across_rolling_upgrades() {
         serde_json::from_value(omitted).expect("deserialize omitted field");
     assert!(!parsed.publish_held_task_text);
 
-    // Legacy owner sending `publish_held_task_text: true` with empty
-    // `withheld_text_tags` cannot clear the follower's held-text tags.
+    // A legacy owner that sends `true` names no hold tag, so the follower
+    // cannot tell which tasks are held and withholds the text of every one.
     let mut legacy = wire;
     legacy["publish_held_task_text"] = serde_json::json!(true);
     legacy["withheld_text_tags"] = serde_json::json!([]);
@@ -34,9 +34,13 @@ fn held_task_text_stays_withheld_across_rolling_upgrades() {
         serde_json::from_value(legacy).expect("deserialize legacy owner");
     let mut task_url = None;
     let unread = legacy.apply(&mut local, &mut task_url);
-    assert_eq!(unread, vec!["pr.publish_held_task_text"]);
-    assert_eq!(
-        local.withheld_text_tags,
-        vec!["security".to_string(), "breaking-change".to_string()]
-    );
+    assert!(unread.is_empty(), "{unread:?}");
+    for tags in [vec!["owner-only-hold".to_string()], Vec::new()] {
+        assert!(local.withholds_task_text(&tags), "{tags:?}");
+    }
+
+    // An owner that sends `false` decides by its own tags alone.
+    parsed.apply(&mut local, &mut task_url);
+    assert!(local.withholds_task_text(&["security".to_string()]));
+    assert!(!local.withholds_task_text(&["owner-only-hold".to_string()]));
 }

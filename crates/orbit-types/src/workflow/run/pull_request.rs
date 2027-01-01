@@ -46,7 +46,7 @@ pub struct PullRequestSettings {
     /// Retired `pr.publish_held_task_text` wire field, always emitted `false`.
     /// Retained with `#[serde(default)]` for rolling distributed upgrades:
     /// older followers expect the field on the wire, and older owners may
-    /// still send `true`, which [`Self::apply`] refuses to honor.
+    /// still send `true`, on which [`Self::apply`] withholds every task's text.
     #[serde(default)]
     pub publish_held_task_text: bool,
     /// The tags whose task text stays unpublished, from the owner's
@@ -128,22 +128,12 @@ impl PullRequestSettings {
             .task_type_labels
             .clone_from(&self.task_type_labels);
         conventions.reviewers.clone_from(&self.reviewers);
-        if self.publish_held_task_text {
-            // A legacy owner with retired `pr.publish_held_task_text = true`
-            // cleared its `withheld_text_tags`. Refuse to drop this host's
-            // held-text privacy tags during rolling upgrades, while still
-            // merging any tags the owner listed.
-            for tag in &self.withheld_text_tags {
-                if !conventions.withheld_text_tags.contains(tag) {
-                    conventions.withheld_text_tags.push(tag.clone());
-                }
-            }
-            unread.push("pr.publish_held_task_text");
-        } else {
-            conventions
-                .withheld_text_tags
-                .clone_from(&self.withheld_text_tags);
-        }
+        conventions
+            .withheld_text_tags
+            .clone_from(&self.withheld_text_tags);
+        // A legacy owner that set `pr.publish_held_task_text = true` sends no
+        // hold tags, and this host's own say nothing about the owner's tasks.
+        conventions.withhold_all_task_text = self.publish_held_task_text;
         unread
     }
 

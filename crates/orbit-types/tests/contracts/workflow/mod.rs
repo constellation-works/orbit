@@ -22,6 +22,7 @@ mod pr_completion_provenance;
 mod pull_request;
 mod review_history;
 mod review_report;
+mod script_grant;
 mod stale_branch_guidance;
 mod tool_allowlist;
 mod trusted_host;

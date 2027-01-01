@@ -204,14 +204,14 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
     readable.extend(grant.read_roots.iter().cloned());
     let home = process_env.home();
     let ceilings = ScriptGrantLimits::default();
-    let granted_timeout_seconds = request
+    let requested_timeout_seconds = request
         .timeout_seconds
         .or(asset.spec.requests.timeout_seconds)
-        .unwrap_or(DEFAULT_SCRIPT_TIMEOUT_SECONDS)
-        .min(grant.limits.timeout_max_seconds);
-    let timeout_seconds = granted_timeout_seconds
-        .min(ceilings.timeout_max_seconds)
-        .max(1);
+        .unwrap_or(DEFAULT_SCRIPT_TIMEOUT_SECONDS);
+    let granted_timeout_seconds = requested_timeout_seconds.min(grant.limits.timeout_max_seconds);
+    let timeout_seconds = grant
+        .limits
+        .effective_timeout_seconds(requested_timeout_seconds);
     if timeout_seconds < granted_timeout_seconds {
         tracing::warn!(
             target: "orbit.core.job_run",

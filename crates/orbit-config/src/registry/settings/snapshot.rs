@@ -523,6 +523,7 @@ impl ConfigSnapshot {
                 .and_then(|raw| ConventionTemplate::parse_branch("branch.name_template", raw).ok())
                 .unwrap_or(defaults.branch_name),
             withheld_text_tags: self.workflow_approval_hold_tags.clone(),
+            withhold_all_task_text: false,
         }
     }
 }
