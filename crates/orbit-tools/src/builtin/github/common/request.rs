@@ -1,10 +1,16 @@
 use orbit_common::OrbitError;
+use orbit_common::security::redaction::redact_all;
 use orbit_exec::ExecRequest;
-use orbit_types::tool::{ToolParam, ToolSchema};
+use orbit_types::tool::{ExecutionResult, ToolParam, ToolSchema};
 use serde_json::Value;
 
 use crate::ToolContext;
 use crate::github_quota::GithubCaller;
+
+/// The `gh` refusal that opens every "cannot tell which repository this
+/// directory belongs to" diagnostic: the directory's git remotes point to no
+/// known GitHub host, so `gh` cannot resolve an omitted `repo`.
+const BASE_REPO_REFUSAL_MARKER: &str = "failed to determine base repo";
 
 /// The checkout a repository-scoped `gh` call made through a registered tool
 /// runs in: the caller's selected workspace, else its cwd.
@@ -64,6 +70,70 @@ pub(in crate::builtin::github) fn gh_schema(
         builtin: true,
         additional_properties: None,
     }
+}
+
+/// Whether the caller omitted `repo` (absent, null, non-string or blank, the
+/// same spellings [`super::push_repo_flag`] and friends treat as absent), so
+/// `gh` had to resolve the repository from its working directory.
+fn repo_omitted(input: &Value) -> bool {
+    !input
+        .get("repo")
+        .and_then(Value::as_str)
+        .is_some_and(|repo| !repo.trim().is_empty())
+}
+
+/// The invalid-input error for `gh` failing to determine the base repository
+/// in the directory it ran in, or `None` when `diagnostic` is any other
+/// failure. A missing login also mentions `gh auth login`, but without this
+/// marker it stays on the execution-error path.
+///
+/// The message is built fresh rather than quoting `gh`: `gh`'s own text
+/// advises `gh auth login`, which does not help when the directory simply
+/// has no GitHub remote. Redaction still applies, to the directory name.
+pub(in crate::builtin::github) fn base_repo_refusal_error(
+    ctx: &ToolContext,
+    input: &Value,
+    diagnostic: &str,
+) -> Option<OrbitError> {
+    if !repo_omitted(input) {
+        return None;
+    }
+    if !diagnostic
+        .to_ascii_lowercase()
+        .contains(BASE_REPO_REFUSAL_MARKER)
+    {
+        return None;
+    }
+    let message = match tool_workspace_dir(ctx) {
+        Some(dir) => format!(
+            "gh could not determine the GitHub repository for directory \"{dir}\": none of \
+             its git remotes point to a known GitHub host. Pass `repo` as owner/name, or \
+             select a workspace whose remote is on GitHub, and retry."
+        ),
+        None => "gh could not determine the GitHub repository for the directory it ran in: \
+                 none of its git remotes point to a known GitHub host. Pass `repo` as \
+                 owner/name, or select a workspace whose remote is on GitHub, and retry."
+            .to_string(),
+    };
+    Some(OrbitError::InvalidInput(redact_all(&message)))
+}
+
+/// [`crate::check_exec_result`] for a tool with an optional `repo`: a
+/// base-repository refusal becomes the invalid-input error above, and every
+/// other failure keeps the shared execution-error path with `gh`'s text.
+pub(in crate::builtin::github) fn check_gh_result(
+    ctx: &ToolContext,
+    input: &Value,
+    result: &ExecutionResult,
+    label: &str,
+) -> Result<(), OrbitError> {
+    if result.success {
+        return Ok(());
+    }
+    if let Some(error) = base_repo_refusal_error(ctx, input, &result.stderr) {
+        return Err(error);
+    }
+    crate::check_exec_result(result, label)
 }
 
 /// Parse a `gh --json` payload, naming the command in the failure.

@@ -2,8 +2,8 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
+use crate::TIMEOUT_DEFAULT_MS;
 use crate::builtin::github;
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
 
 /// The `gh pr list --json` fields this tool projects.
 const PR_LIST_FIELDS: &str =
@@ -47,8 +47,8 @@ github::gh_tool! {
     request: |ctx, input| {
         build_exec_request(input).map(|request| github::in_tool_workspace(request, ctx))
     }
-    response: |_ctx, _input, result| {
-        check_exec_result(result, "gh pr list")?;
+    response: |ctx, input, result| {
+        github::check_gh_result(ctx, input, result, "gh pr list")?;
 
         let entries = github::parse_gh_json(&result.stdout, "gh pr list")?;
         let pull_requests: Vec<Value> = entries
