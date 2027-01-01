@@ -37,6 +37,248 @@ impl Fixture {
     }
 }
 
+struct BoundedObservationFixture {
+    _root: tempfile::TempDir,
+    repo: std::path::PathBuf,
+    runtime: orbit_core::runtime::Run,
+    task_id: String,
+    definition: orbit_types::workflow::AutoTaskDefinition,
+    consumer: String,
+}
+
+impl BoundedObservationFixture {
+    fn new() -> Self {
+        use chrono::Utc;
+        use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+        use orbit_types::workflow::automation::{CoverageClass, DeliveryTrigger};
+        use orbit_types::workflow::{
+            AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate,
+            DedupePolicy,
+        };
+
+        use crate::dispatch_admission::PressureProbe;
+
+        let root =
+            tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let global = root.path().join("home/.orbit");
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(&global).unwrap();
+        std::fs::create_dir_all(repo.join(".orbit")).unwrap();
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        std::fs::write(
+            repo.join(".orbit/config.toml"),
+            "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
+             [workflow]\ndefault_crew = \"fixture\"\n",
+        )
+        .unwrap();
+        let runtime = orbit_core::runtime::with_automation_machine_identity(
+            orbit_core::runtime::with_host_resource_probe(
+                orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
+                PressureProbe::calm(),
+            ),
+            Some("fixture-machine".into()),
+        );
+        let task_id = orbit_core::app::task::add_task(
+            &runtime,
+            orbit_core::app::task::TaskAddParams {
+                title: "Landed note".into(),
+                description: "A documentation landing.".into(),
+                acceptance_criteria: vec!["The note is updated.".into()],
+                tags: vec![orbit_types::task::SKIP_REVIEW_TAG.into()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id;
+        let now = Utc::now();
+        let definition = AutoTaskDefinition {
+            schema_version: AUTO_TASK_SCHEMA_VERSION,
+            name: "landed-doc-review".into(),
+            description: "Review landed documentation.".into(),
+            enabled: true,
+            schedule: AutoTaskSchedule::deliveries(DeliveryTrigger {
+                owner_machine: Some("fixture-machine".into()),
+                branch: "main".into(),
+                threshold: 50,
+                max_wait_minutes: 10_080,
+                coverage: CoverageClass::LandedCodeReviewV1,
+                max_items: 50,
+                retries: 0,
+                security_policy: None,
+            }),
+            skip_if_unchanged: None,
+            skip_unless_blocked_candidates: false,
+            completion: None,
+            template: AutoTaskTemplate {
+                title: "Review landed deliveries".into(),
+                description: "Review landed documentation.".into(),
+                acceptance_criteria: vec!["Review is recorded.".into()],
+                task_type: TaskType::Chore,
+                tags: vec![],
+                context_files: vec![],
+                required_tools: vec![],
+                crew: Some("fixture".into()),
+                priority: TaskPriority::Medium,
+                complexity: None,
+                status: TaskStatus::Backlog,
+            },
+            dedupe: DedupePolicy::SkipIfOpen,
+            granted_tools: vec![],
+            created_by: Some("system".into()),
+            created_at: now.to_rfc3339(),
+            updated_by: Some("system".into()),
+            updated_at: now.to_rfc3339(),
+        };
+        let mut fixture = Self {
+            _root: root,
+            repo,
+            runtime,
+            task_id,
+            definition,
+            consumer: String::new(),
+        };
+        fixture.git(&["init", "-b", "main"]);
+        std::fs::write(fixture.repo.join(".gitignore"), ".orbit/\n").unwrap();
+        std::fs::write(fixture.repo.join("docs/landed.md"), "baseline\n").unwrap();
+        fixture.git(&["add", "."]);
+        fixture.git(&["commit", "-m", "baseline"]);
+        let baseline = fixture.evaluate();
+        assert_eq!(baseline.reason, "baselined", "{baseline:?}");
+        fixture.consumer = baseline.state.unwrap().consumer;
+        fixture
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let output = crate::git_test_support::command()
+            .args(args)
+            .current_dir(&self.repo)
+            .env("GIT_AUTHOR_NAME", "Orbit Test")
+            .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
+            .env("GIT_COMMITTER_NAME", "Orbit Test")
+            .env("GIT_COMMITTER_EMAIL", "orbit-test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    fn commit(&self, message: &str) -> String {
+        std::fs::write(self.repo.join("docs/landed.md"), format!("{message}\n")).unwrap();
+        self.git(&["add", "docs/landed.md"]);
+        self.git(&["commit", "-m", message]);
+        self.head()
+    }
+
+    fn record_direct(&self, run_id: &str, before: &str, after: &str, handoff_id: &str) {
+        use orbit_engine::RunLifecycle;
+        use orbit_types::workflow::automation::DirectLandingRequest;
+
+        orbit_core::test_support::EngineHost::new(&self.runtime)
+            .record_direct_landing_intent(&DirectLandingRequest {
+                run_id: run_id.into(),
+                branch: "main".into(),
+                before_commit: before.into(),
+                after_commit: after.into(),
+                task_ids: vec![self.task_id.clone()],
+                handoff_id: Some(handoff_id.into()),
+            })
+            .unwrap();
+    }
+
+    fn seed_no_pr_association(&self, sha: &str) {
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        let previous = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&self.consumer))
+            .unwrap()
+            .unwrap();
+        let mut next = previous.clone();
+        next.generation = previous.generation + 1;
+        next.associations.insert(sha.to_string(), None);
+        assert!(
+            store
+                .write(|tx| tx.automation().replace_state(&previous, &next))
+                .unwrap(),
+            "non-PR association seed did not replace the checkpoint"
+        );
+    }
+
+    fn seed_pr_associations(&self, shas: &[String]) {
+        use chrono::Utc;
+        use orbit_types::workflow::automation::DeliveryAssociation;
+
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        let previous = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&self.consumer))
+            .unwrap()
+            .unwrap();
+        let mut next = previous.clone();
+        next.generation = previous.generation + 1;
+        for (index, sha) in shas.iter().enumerate() {
+            let number = index + 1;
+            next.associations.insert(
+                sha.clone(),
+                Some(DeliveryAssociation {
+                    key: format!("pr:{}:main:{number}", previous.repository),
+                    anchor: sha.clone(),
+                    reference: format!("pull-{number}"),
+                    landed_at: Utc::now(),
+                    head: Some(sha.clone()),
+                }),
+            );
+        }
+        assert!(
+            store
+                .write(|tx| tx.automation().replace_state(&previous, &next))
+                .unwrap(),
+            "association seed did not replace the checkpoint"
+        );
+    }
+
+    fn state(&self) -> orbit_types::workflow::automation::AutomationState {
+        let store = self.runtime.stored().sqlite_store().unwrap();
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&self.consumer))
+            .unwrap()
+            .unwrap()
+    }
+
+    fn evaluate(&self) -> orbit_types::workflow::automation::AutomationDiagnostic {
+        self.try_evaluate().unwrap()
+    }
+
+    fn try_evaluate(
+        &self,
+    ) -> Result<orbit_types::workflow::automation::AutomationDiagnostic, orbit_common::OrbitError>
+    {
+        use chrono::Utc;
+        use std::time::Instant;
+
+        let started = Instant::now();
+        orbit_core::test_support::with_delivery_source_clock(
+            move || started,
+            || {
+                orbit_core::app::automation::evaluate_auto_task(
+                    &self.runtime,
+                    &self.definition,
+                    false,
+                    Utc::now(),
+                )
+            },
+        )
+    }
+}
+
 /// A completion-authorized run whose commit was performed and whose local
 /// landing checkpoint is `merge`.
 fn local_run(fixture: &Fixture, merge: Value) -> String {
@@ -213,201 +455,142 @@ crate::scenario_table!(
     local_landing_observation_bounds,
     direct_landings_beyond_one_page_advance_across_ticks,
     combined_pull_request_and_direct_landings_advance_across_ticks,
+    overlapping_direct_intents_at_slot_50_defer_ambiguity,
+    direct_intent_overlapping_pr_after_50_directs_is_ambiguous,
 );
 
+/// 49 prior commits with one direct intent each followed by a 50th commit with
+/// two overlapping direct intents never resolve only one of the 50th commit's
+/// intents: the first tick leaves commit 50 unresolved and the second tick
+/// raises `delivery_grouping_ambiguous`.
+fn overlapping_direct_intents_at_slot_50_defer_ambiguity() {
+    let fixture = BoundedObservationFixture::new();
+    let mut slot_50 = (String::new(), String::new());
+    for index in 0..50 {
+        let before = fixture.head();
+        let after = fixture.commit(&format!("direct {index}"));
+        fixture.record_direct(
+            &format!("run-{index}"),
+            &before,
+            &after,
+            &format!("handoff-{index:02}"),
+        );
+        if index == 49 {
+            slot_50 = (before, after);
+        }
+    }
+    fixture.record_direct(
+        "run-49-conflict",
+        &slot_50.0,
+        &slot_50.1,
+        "handoff-49-conflict",
+    );
+
+    let tip = fixture.head();
+    let first = fixture.evaluate();
+    let first_state = first.state.as_ref().unwrap();
+    assert_eq!(first_state.observed.commit, tip, "{first:?}");
+    assert_eq!(first_state.pending_commits.len(), 1, "{first:?}");
+    assert!(
+        first_state.unresolved.contains_key(&slot_50.1),
+        "slot 50 must remain unresolved on tick 1: {first:?}"
+    );
+    assert_eq!(first.reason, "evidence_unavailable", "{first:?}");
+
+    let second = fixture
+        .try_evaluate()
+        .expect_err("slot 50 overlap must defer ambiguity on tick 2");
+    assert!(
+        matches!(
+            second,
+            orbit_common::OrbitError::Execution(ref message)
+                if message.contains("delivery_grouping_ambiguous")
+        ),
+        "{second:?}"
+    );
+    let second_state = fixture.state();
+    assert_eq!(second_state.observed.commit, tip, "{second_state:?}");
+    assert!(
+        second_state.unresolved.contains_key(&slot_50.1),
+        "slot 50 must remain unresolved after ambiguity: {second_state:?}"
+    );
+}
+
+/// 50 direct intents preceding a 51st commit already claimed by a PR delivery
+/// that also carries a conflicting direct intent raise
+/// `delivery_grouping_ambiguous` instead of silently advancing past commit 51.
+fn direct_intent_overlapping_pr_after_50_directs_is_ambiguous() {
+    let fixture = BoundedObservationFixture::new();
+    let baseline = fixture.head();
+    for index in 0..50 {
+        let before = fixture.head();
+        let after = fixture.commit(&format!("direct {index}"));
+        fixture.record_direct(
+            &format!("run-{index}"),
+            &before,
+            &after,
+            &format!("handoff-{index:02}"),
+        );
+    }
+
+    let pr_before = fixture.head();
+    let pr_after = fixture.commit("pull request 51");
+    fixture.record_direct(
+        "run-pr-conflict",
+        &pr_before,
+        &pr_after,
+        "handoff-pr-conflict",
+    );
+    // Mark commit 50 as confirmed non-PR so provider grouping emits the PR
+    // delivery on commit 51 into `page.deliveries` on this tick.
+    fixture.seed_no_pr_association(&pr_before);
+    fixture.seed_pr_associations(std::slice::from_ref(&pr_after));
+
+    let error = fixture
+        .try_evaluate()
+        .expect_err("PR vs direct overlap after 50 directs must defer ambiguity");
+    assert!(
+        matches!(
+            error,
+            orbit_common::OrbitError::Execution(ref message)
+                if message.contains("delivery_grouping_ambiguous")
+        ),
+        "{error:?}"
+    );
+    let state = fixture.state();
+    assert_eq!(
+        state.observed.commit, baseline,
+        "observation must not advance past the ambiguous PR commit: {state:?}"
+    );
+}
+
 fn observe_bounded_page(pull_requests: usize, directs: usize) {
-    use chrono::Utc;
-    use orbit_engine::RunLifecycle;
-    use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
-    use orbit_types::workflow::automation::{
-        CoverageClass, DeliveryAssociation, DeliveryTrigger, DirectLandingRequest,
-    };
-    use orbit_types::workflow::{
-        AUTO_TASK_SCHEMA_VERSION, AutoTaskDefinition, AutoTaskSchedule, AutoTaskTemplate,
-        DedupePolicy,
-    };
-    use std::time::Instant;
-
-    use crate::dispatch_admission::PressureProbe;
-
     assert!(
         pull_requests + directs > 50,
         "the fixture must exceed one delivery page"
     );
-    let root = tempfile::TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
-    let repo = root.path().join("repo");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(repo.join(".orbit")).unwrap();
-    std::fs::create_dir_all(repo.join("docs")).unwrap();
-    std::fs::write(
-        repo.join(".orbit/config.toml"),
-        "[crews.fixture]\nmodel = \"fixture-model\"\nprovider = \"codex\"\nbackend = \"cli\"\n\
-         [workflow]\ndefault_crew = \"fixture\"\n",
-    )
-    .unwrap();
-    let git = |args: &[&str]| {
-        let output = crate::git_test_support::command()
-            .args(args)
-            .current_dir(&repo)
-            .env("GIT_AUTHOR_NAME", "Orbit Test")
-            .env("GIT_AUTHOR_EMAIL", "orbit-test@example.com")
-            .env("GIT_COMMITTER_NAME", "Orbit Test")
-            .env("GIT_COMMITTER_EMAIL", "orbit-test@example.com")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let head = || git(&["rev-parse", "HEAD"]).trim().to_string();
-    git(&["init", "-b", "main"]);
-    std::fs::write(repo.join(".gitignore"), ".orbit/\n").unwrap();
-    std::fs::write(repo.join("docs/landed.md"), "baseline\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-m", "baseline"]);
-
-    let runtime = orbit_core::runtime::with_automation_machine_identity(
-        orbit_core::runtime::with_host_resource_probe(
-            orbit_core::composition::from_roots(&global, &repo.join(".orbit")).unwrap(),
-            PressureProbe::calm(),
-        ),
-        Some("fixture-machine".into()),
-    );
-    let task_id = orbit_core::app::task::add_task(
-        &runtime,
-        orbit_core::app::task::TaskAddParams {
-            title: "Landed note".into(),
-            description: "A documentation landing.".into(),
-            acceptance_criteria: vec!["The note is updated.".into()],
-            tags: vec![orbit_types::task::SKIP_REVIEW_TAG.into()],
-            ..Default::default()
-        },
-    )
-    .unwrap()
-    .id;
-    let now = Utc::now();
-    let definition = AutoTaskDefinition {
-        schema_version: AUTO_TASK_SCHEMA_VERSION,
-        name: "landed-doc-review".into(),
-        description: "Review landed documentation.".into(),
-        enabled: true,
-        schedule: AutoTaskSchedule::deliveries(DeliveryTrigger {
-            owner_machine: Some("fixture-machine".into()),
-            branch: "main".into(),
-            threshold: 50,
-            max_wait_minutes: 10_080,
-            coverage: CoverageClass::LandedCodeReviewV1,
-            max_items: 50,
-            retries: 0,
-            security_policy: None,
-        }),
-        skip_if_unchanged: None,
-        skip_unless_blocked_candidates: false,
-        completion: None,
-        template: AutoTaskTemplate {
-            title: "Review landed deliveries".into(),
-            description: "Review landed documentation.".into(),
-            acceptance_criteria: vec!["Review is recorded.".into()],
-            task_type: TaskType::Chore,
-            tags: vec![],
-            context_files: vec![],
-            required_tools: vec![],
-            crew: Some("fixture".into()),
-            priority: TaskPriority::Medium,
-            complexity: None,
-            status: TaskStatus::Backlog,
-        },
-        dedupe: DedupePolicy::SkipIfOpen,
-        granted_tools: vec![],
-        created_by: Some("system".into()),
-        created_at: now.to_rfc3339(),
-        updated_by: Some("system".into()),
-        updated_at: now.to_rfc3339(),
-    };
-    let evaluate = || {
-        let started = Instant::now();
-        orbit_core::test_support::with_delivery_source_clock(
-            move || started,
-            || {
-                orbit_core::app::automation::evaluate_auto_task(
-                    &runtime,
-                    &definition,
-                    false,
-                    Utc::now(),
-                )
-                .unwrap()
-            },
-        )
-    };
-    let baseline = evaluate();
-    assert_eq!(baseline.reason, "baselined", "{baseline:?}");
-    let consumer = baseline.state.unwrap().consumer;
-
+    let fixture = BoundedObservationFixture::new();
     let mut pull_request_shas = Vec::with_capacity(pull_requests);
     for index in 0..pull_requests {
-        std::fs::write(
-            repo.join("docs/landed.md"),
-            format!("pull request {index}\n"),
-        )
-        .unwrap();
-        git(&["add", "docs/landed.md"]);
-        git(&["commit", "-m", &format!("pull request {index}")]);
-        pull_request_shas.push(head());
+        pull_request_shas.push(fixture.commit(&format!("pull request {index}")));
     }
-    let host = orbit_core::test_support::EngineHost::new(&runtime);
     for index in 0..directs {
-        let before = head();
-        std::fs::write(repo.join("docs/landed.md"), format!("direct {index}\n")).unwrap();
-        git(&["add", "docs/landed.md"]);
-        git(&["commit", "-m", &format!("direct {index}")]);
-        let after = head();
-        host.record_direct_landing_intent(&DirectLandingRequest {
-            run_id: format!("run-{index}"),
-            branch: "main".into(),
-            before_commit: before,
-            after_commit: after,
-            task_ids: vec![task_id.clone()],
-            handoff_id: Some(format!("handoff-{index:02}")),
-        })
-        .unwrap();
-    }
-    if !pull_request_shas.is_empty() {
-        let store = runtime.stored().sqlite_store().unwrap();
-        let previous = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))
-            .unwrap()
-            .unwrap();
-        let mut next = previous.clone();
-        next.generation = previous.generation + 1;
-        for (index, sha) in pull_request_shas.iter().enumerate() {
-            let number = index + 1;
-            next.associations.insert(
-                sha.clone(),
-                Some(DeliveryAssociation {
-                    key: format!("pr:{}:main:{number}", previous.repository),
-                    anchor: sha.clone(),
-                    reference: format!("pull-{number}"),
-                    landed_at: Utc::now(),
-                    head: Some(sha.clone()),
-                }),
-            );
-        }
-        assert!(
-            store
-                .write(|tx| tx.automation().replace_state(&previous, &next))
-                .unwrap(),
-            "association seed did not replace the checkpoint"
+        let before = fixture.head();
+        let after = fixture.commit(&format!("direct {index}"));
+        fixture.record_direct(
+            &format!("run-{index}"),
+            &before,
+            &after,
+            &format!("handoff-{index:02}"),
         );
     }
+    if !pull_request_shas.is_empty() {
+        fixture.seed_pr_associations(&pull_request_shas);
+    }
 
-    let tip = head();
+    let tip = fixture.head();
     let remainder = pull_requests + directs - 50;
-    let first = evaluate();
+    let first = fixture.evaluate();
     let first_state = first.state.as_ref().unwrap();
     assert_eq!(first_state.observed.commit, tip, "{first:?}");
     assert!(first_state.active.is_none(), "{first:?}");
@@ -423,7 +606,7 @@ fn observe_bounded_page(pull_requests: usize, directs: usize) {
     }
     assert_eq!(first.reason, "evidence_unavailable", "{first:?}");
 
-    let second = evaluate();
+    let second = fixture.evaluate();
     let second_state = second.state.as_ref().unwrap();
     assert_eq!(second_state.observed.commit, tip, "{second:?}");
     assert!(second_state.active.is_none(), "{second:?}");
