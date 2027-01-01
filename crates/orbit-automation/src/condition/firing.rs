@@ -281,6 +281,10 @@ fn baseline(
         next.enabled = true;
         next.epoch = epoch.to_string();
         next.lap_after = observation.lap_after.clone();
+        // Evict quiescent armed subjects and expired tombstones omitted from
+        // the full observation before enforcing the retention cap, so
+        // re-enable can recover from a previously saturated state.
+        compact(&mut next, observation, now);
         let fire_existing = trigger.on_enable == ConditionOnEnable::FireExisting;
         for subject in &observation.subjects {
             if !next.subjects.contains_key(&subject.key)
