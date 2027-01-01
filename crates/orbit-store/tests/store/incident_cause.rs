@@ -347,6 +347,12 @@ fn incident_cause_role_letter_run_ids_share_one_incident_and_hyphenated_words_st
         normalize_message("legacy run jrun-20260816-0634-8"),
         normalize_message("legacy run jrun-20260816-0634-9")
     );
+    let two_roles = normalize_message("minted jrun-20261129-2341-c1-t2");
+    assert!(
+        two_roles.contains("jrun-20261129-2341-c1-t2"),
+        "a second role-letter segment is not one id: {two_roles}"
+    );
+    assert!(!two_roles.contains("<id>"), "{two_roles}");
 
     let words = normalize_message("the well-known pre-commit check failed on a non-empty tree");
     assert!(words.contains("well-known"), "{words}");
@@ -377,4 +383,92 @@ fn incident_cause_role_letter_run_ids_share_one_incident_and_hyphenated_words_st
         "hyphenated words stay distinct signatures"
     );
     assert_ne!(distinct[0].signature, distinct[1].signature);
+}
+
+#[test]
+fn target_levels_outside_the_cascade_window_keep_distinct_signatures() {
+    use orbit_types::telemetry::incident::normalize_message;
+
+    let v2 = "the current target does not support x86-64-v2";
+    let v3 = "the current target does not support x86-64-v3";
+    assert_eq!(normalize_message(v2), v2);
+    assert_eq!(normalize_message(v3), v3);
+
+    // Far enough apart that a same-run cascade window cannot fold two signatures.
+    let same_run = "run-targets";
+    let row_v2 = IncidentRow::new("job worker", same_run, 0, v2);
+    let row_v3 = IncidentRow::new("job worker", same_run, 3, v3);
+    let grouped = group_failure_incidents(&[event(1, &row_v2), event(2, &row_v3)]);
+    assert_eq!(
+        grouped.len(),
+        2,
+        "target levels on one source and run stay distinct incidents outside the cascade window"
+    );
+    let signatures: Vec<&str> = grouped
+        .iter()
+        .map(|incident| incident.signature.as_str())
+        .collect();
+    assert_ne!(signatures[0], signatures[1]);
+    assert!(
+        signatures
+            .iter()
+            .any(|signature| signature.contains("x86-64-v2")),
+        "{signatures:?}"
+    );
+    assert!(
+        signatures
+            .iter()
+            .any(|signature| signature.contains("x86-64-v3")),
+        "{signatures:?}"
+    );
+}
+
+#[test]
+fn punctuated_pilot_refusals_collapse_minted_and_legacy_run_ids() {
+    use orbit_types::telemetry::incident::normalize_message;
+
+    // `OrbitError::TaskPilotRefused` renders `{code}: {message}`, and
+    // `TaskPilotRefusal::PilotRunning` ends the cited run with a semicolon.
+    fn refusal(run_id: &str) -> String {
+        format!(
+            "task_pilot_already_running: task ORB-30519 is already held by pilot run {run_id}; \
+             wait for it to finish or cancel it"
+        )
+    }
+
+    let child = refusal("jrun-20261129-2341-c1");
+    let top = refusal("jrun-20261021-0100-t1");
+    let normalized = normalize_message(&child);
+    assert_eq!(normalized, normalize_message(&top));
+    assert!(
+        normalized.contains("<id>"),
+        "a punctuated minted run id normalizes to <id>: {normalized}"
+    );
+    assert!(
+        !normalized.contains("jrun-"),
+        "the semicolon must not preserve the minted run id: {normalized}"
+    );
+    assert!(
+        normalized.contains("wait for it to finish or cancel it"),
+        "{normalized}"
+    );
+
+    let legacy_a = refusal("jrun-20260816-0634-8");
+    let legacy_b = refusal("jrun-20260816-0634-9");
+    let legacy = normalize_message(&legacy_a);
+    assert_eq!(legacy, normalize_message(&legacy_b));
+    assert!(legacy.contains("<id>"), "{legacy}");
+    assert!(!legacy.contains("jrun-"), "{legacy}");
+
+    let same_run = "run-shared";
+    let child_row = IncidentRow::new("job worker", same_run, 0, &child);
+    let top_row = IncidentRow::new("job worker", same_run, 1, &top);
+    let grouped = group_failure_incidents(&[event(1, &child_row), event(2, &top_row)]);
+    assert_eq!(
+        grouped.len(),
+        1,
+        "two complete pilot refusals that differ only by the cited run are one signature"
+    );
+    assert!(grouped[0].signature.contains("<id>"));
+    assert!(!grouped[0].signature.contains("jrun-"));
 }
