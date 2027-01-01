@@ -14,9 +14,12 @@
 //! The same holds for the `created`, `commit` and `attempt` narrowing inputs of
 //! the run tools. A `gh` base-repository refusal without `repo` is likewise
 //! invalid input, naming the directory `gh` ran in (ORB-45097). Each
-//! repo-optional command prints that refusal in its own shape. A `gh run`
-//! prefix around a network, credential or quota failure is not that refusal
-//! and keeps the original execution or throttle error.
+//! repo-optional command prints that refusal in its own shape. A checkout
+//! with no git remotes at all refuses with `no git remotes found` instead of
+//! the configured-non-GitHub-remote sentence, in the same per-command shapes
+//! (ORB-45131). A `gh run` prefix around a network, credential or quota
+//! failure is not that refusal and keeps the original execution or throttle
+//! error.
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
@@ -29,6 +32,10 @@ const NO_GITHUB_REMOTE: &str = concat!(
     "none of the git remotes configured for this repository point to a known GitHub host. ",
     "To tell gh about a new GitHub host, please use `gh auth login`"
 );
+
+/// The cause every `gh` command prints when the checkout has no git remotes
+/// at all, in the same per-command wrappers as [`NO_GITHUB_REMOTE`].
+const NO_GIT_REMOTES: &str = "no git remotes found";
 
 /// Repo-optional tools and the input that reaches `gh` with `repo` omitted.
 const REPO_OPTIONAL_TOOLS: &[(&str, &str)] = &[
@@ -223,6 +230,21 @@ esac
             String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice(&output.stdout).expect("tool list JSON")
+    }
+}
+
+/// The stderr `gh` 2.108 prints for `tool` when the checkout has no git remotes.
+fn no_remotes_stderr(tool: &str) -> String {
+    match tool {
+        "github.pr.list" | "github.pr.state" => NO_GIT_REMOTES.to_string(),
+        "github.tag.list" => format!("unable to expand placeholder in path: {NO_GIT_REMOTES}"),
+        "github.ref.checks" | "github.pr.delivery" => {
+            format!("error parsing \"owner\" value: {NO_GIT_REMOTES}")
+        }
+        "github.run.list" | "github.run.view" | "github.run.logs" => {
+            format!("failed to determine base repo: {NO_GIT_REMOTES}")
+        }
+        other => panic!("no zero-remotes stderr shape for {other}"),
     }
 }
 
@@ -539,6 +561,35 @@ fn base_repo_refusal_uses_each_commands_real_non_github_remote_stderr() {
         lane.install_refusing_gh(&non_github_remote_stderr(tool));
         assert_base_repo_invalid_input(&lane, &lane.run_tool(tool, input));
     }
+}
+
+#[test]
+fn base_repo_refusal_uses_each_commands_real_zero_remotes_stderr() {
+    let lane = Lane::new();
+    for (tool, input) in REPO_OPTIONAL_TOOLS {
+        lane.install_refusing_gh(&no_remotes_stderr(tool));
+        assert_base_repo_invalid_input(&lane, &lane.run_tool(tool, input));
+    }
+}
+
+#[test]
+fn zero_remotes_with_explicit_repo_stays_an_execution_failure() {
+    let lane = Lane::new();
+    let refusal = no_remotes_stderr("github.run.list");
+    lane.install_refusing_gh(&refusal);
+
+    let error = tool_error(&lane.run_tool("github.run.list", r#"{"repo":"owner/name"}"#));
+    assert_eq!(error["code"], "execution_failed", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains("failed to determine base repo"),
+        "an explicit repo keeps gh's own failure text: {message}"
+    );
+    assert!(
+        message.contains(NO_GIT_REMOTES),
+        "an explicit repo keeps gh's zero-remotes cause: {message}"
+    );
+    assert!(!message.contains("invalid input:"), "{message}");
 }
 
 #[test]

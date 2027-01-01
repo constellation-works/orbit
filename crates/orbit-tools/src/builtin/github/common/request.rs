@@ -7,17 +7,24 @@ use serde_json::Value;
 use crate::ToolContext;
 use crate::github_quota::GithubCaller;
 
-/// Lowercased sentence `gh` prints when the directory's git remotes point to
-/// no known GitHub host, so an omitted `repo` cannot be resolved.
+/// Lowercased sentence `gh` prints when the directory's configured git
+/// remotes point to no known GitHub host, so an omitted `repo` cannot be
+/// resolved.
 ///
 /// `gh run` prefixes it with `failed to determine base repo:`. Other commands
 /// prefix a path or placeholder error (`unable to expand placeholder in path:`,
-/// `error parsing "owner" value:`). Every shape contains this sentence.
-/// Matching the `gh run` prefix would miss the other commands, and would also
-/// treat network, credential and quota failures that share that prefix as a
-/// missing GitHub remote.
-const BASE_REPO_REFUSAL_MARKER: &str =
+/// `error parsing "owner" value:`), or print it bare. Every shape contains
+/// this sentence. Matching the `gh run` prefix would miss the other commands,
+/// and would also treat network, credential and quota failures that share
+/// that prefix as a missing GitHub remote.
+const NON_GITHUB_REMOTE_MARKER: &str =
     "none of the git remotes configured for this repository point to a known github host";
+
+/// Lowercased cause `gh` prints when the directory has no git remotes at all,
+/// in the same per-command wrappers as [`NON_GITHUB_REMOTE_MARKER`]: the
+/// `failed to determine base repo:` prefix on `gh run`, a placeholder wrapper
+/// on `gh api`, or bare on `gh pr`.
+const NO_GIT_REMOTES_MARKER: &str = "no git remotes found";
 
 /// The checkout a repository-scoped `gh` call made through a registered tool
 /// runs in: the caller's selected workspace, else its cwd.
@@ -90,11 +97,12 @@ fn repo_omitted(input: &Value) -> bool {
 }
 
 /// The invalid-input error for `gh` refusing an omitted `repo` because the
-/// directory has no GitHub remote, or `None` when `diagnostic` is any other
-/// failure. A missing login also mentions `gh auth login`, but without the
-/// non-GitHub-remote sentence it stays on the execution-error path. The
-/// `gh run` wrapper `failed to determine base repo:` is not itself this
-/// refusal.
+/// directory has no usable GitHub remote — none configured, or none pointing
+/// at a known GitHub host — or `None` when `diagnostic` is any other failure.
+/// A missing login also mentions `gh auth login`, but without either cause it
+/// stays on the execution-error path. The `gh run` wrapper
+/// `failed to determine base repo:` is not itself this refusal: network,
+/// credential and quota failures share that wrapper.
 ///
 /// The message is built fresh rather than quoting `gh`: `gh`'s own text
 /// advises `gh auth login`, which does not help when the directory simply
@@ -107,22 +115,25 @@ pub(in crate::builtin::github) fn base_repo_refusal_error(
     if !repo_omitted(input) {
         return None;
     }
-    if !diagnostic
-        .to_ascii_lowercase()
-        .contains(BASE_REPO_REFUSAL_MARKER)
-    {
+    let lowered = diagnostic.to_ascii_lowercase();
+    let cause = if lowered.contains(NON_GITHUB_REMOTE_MARKER) {
+        "none of its git remotes point to a known GitHub host"
+    } else if lowered.contains(NO_GIT_REMOTES_MARKER) {
+        "it has no git remotes"
+    } else {
         return None;
-    }
+    };
+    let remedy = "Pass `repo` as owner/name, or select a workspace whose remote is on \
+                  GitHub, and retry.";
     let message = match tool_workspace_dir(ctx) {
         Some(dir) => format!(
-            "gh could not determine the GitHub repository for directory \"{dir}\": none of \
-             its git remotes point to a known GitHub host. Pass `repo` as owner/name, or \
-             select a workspace whose remote is on GitHub, and retry."
+            "gh could not determine the GitHub repository for directory \"{dir}\": \
+             {cause}. {remedy}"
         ),
-        None => "gh could not determine the GitHub repository for the directory it ran in: \
-                 none of its git remotes point to a known GitHub host. Pass `repo` as \
-                 owner/name, or select a workspace whose remote is on GitHub, and retry."
-            .to_string(),
+        None => format!(
+            "gh could not determine the GitHub repository for the directory it ran in: \
+             {cause}. {remedy}"
+        ),
     };
     Some(OrbitError::InvalidInput(redact_all(&message)))
 }
