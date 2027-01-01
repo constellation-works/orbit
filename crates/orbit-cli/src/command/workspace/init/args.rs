@@ -33,6 +33,9 @@ pub struct WorkspaceInitArgs {
     /// Install the headless browser kit without asking, if there is a web UI
     #[arg(long)]
     pub install_browser_kit: bool,
+    /// Skip interactive prompts and never wait on stdin
+    #[arg(long)]
+    pub non_interactive: bool,
     /// Reconcile an already registered workspace after validating its binding
     #[arg(long)]
     pub force: bool,
