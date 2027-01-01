@@ -73,7 +73,15 @@ fn purged_expired_keys_are_reported_as_unknown_and_ignored() {
 #[test]
 fn boolean_worker_containment_is_rejected() {
     for (body, expected_mode) in [
-        ("[machine]\nworker_containment = true\n", "\"strict\""),
+        ("[machine]\nworker_containment = true\n", "\"warn\""),
+        (
+            "[machine]\nworker_containment = true\nworker_containment_strict = true\n",
+            "\"strict\"",
+        ),
+        (
+            "[machine]\nworker_containment = false\nworker_containment_strict = true\n",
+            "conflicts with retired machine.worker_containment_strict = true",
+        ),
         ("[machine]\nworker_containment = false\n", "\"off\""),
     ] {
         let global = tempdir().expect("global tempdir");

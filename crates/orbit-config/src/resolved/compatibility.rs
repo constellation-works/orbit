@@ -95,24 +95,44 @@ pub fn reject_retired_strict_or_review_gate_keys(
     document: &toml::Value,
     config_path: &Path,
 ) -> Result<(), OrbitError> {
+    let strict_flag =
+        config_document::config_value_at_path(document, "machine.worker_containment_strict")
+            .and_then(toml::Value::as_bool)
+            == Some(true);
     if let Some(value) =
         config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
         && let Some(enabled) = value.as_bool()
     {
-        let replacement = if enabled { "strict" } else { "off" };
+        if !enabled && strict_flag {
+            return Err(config_document::invalid_runtime_config(
+                config_path,
+                "boolean machine.worker_containment = false conflicts with retired \
+                 machine.worker_containment_strict = true; set machine.worker_containment = \
+                 \"strict\" (or \"off\"/\"warn\") explicitly, then remove \
+                 machine.worker_containment_strict",
+            ));
+        }
+        let replacement = match (enabled, strict_flag) {
+            (true, true) => "strict",
+            (true, false) => "warn",
+            (false, false) => "off",
+            (false, true) => unreachable!(),
+        };
+        let suffix = if enabled && strict_flag {
+            "; then remove machine.worker_containment_strict"
+        } else {
+            ""
+        };
         return Err(config_document::invalid_runtime_config(
             config_path,
             format!(
                 "boolean machine.worker_containment = {enabled} is no longer supported; \
                  set machine.worker_containment = \"{replacement}\" explicitly \
-                 (allowed values: \"off\", \"warn\", \"strict\")"
+                 (allowed values: \"off\", \"warn\", \"strict\"){suffix}"
             ),
         ));
     }
-    if config_document::config_value_at_path(document, "machine.worker_containment_strict")
-        .and_then(toml::Value::as_bool)
-        == Some(true)
-    {
+    if strict_flag {
         let canonical =
             config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
                 .and_then(toml::Value::as_str)

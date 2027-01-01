@@ -1481,6 +1481,11 @@ fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates(
         (
             "[machine]\nworker_containment = true\n",
             "",
+            "machine.worker_containment = \"warn\"",
+        ),
+        (
+            "[machine]\nworker_containment = true\nworker_containment_strict = true\n",
+            "",
             "machine.worker_containment = \"strict\"",
         ),
         (
