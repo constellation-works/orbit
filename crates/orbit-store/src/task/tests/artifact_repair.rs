@@ -3,10 +3,13 @@
 //! under-lock manifest identity drift refusal, and Unix descriptor-pinned
 //! atomic `linkat` publication against concurrent leaf/ancestor substitution.
 
+use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{
-    ArtifactManifestV2, TASK_ARTIFACTS_DIR_NAME, TaskArtifact, TaskPriority, TaskStatus, TaskType,
+    ArtifactManifestV2, ArtifactPayloadLoss, TASK_ARTIFACT_SCHEMA_VERSION, TASK_ARTIFACTS_DIR_NAME,
+    TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskArtifact, TaskEnvelopeV2, TaskEventRowV2,
+    TaskHistoryEntry, TaskPriority, TaskStatus, TaskType,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -15,11 +18,17 @@ use tempfile::{TempDir, tempdir};
 
 use crate::Store;
 use crate::boundary::TaskCommitBoundary;
-use crate::contract::{ArtifactBlobRepairRequest, TaskCreateParams};
+use crate::contract::{
+    ArtifactBlobRepairRequest, TaskArtifactUpdateParams, TaskCreateParams, TaskHistoryUpdateParams,
+};
 use crate::driver::file::task_bundle::artifact_blob::{
-    BlobReadError, restored_blob_publish_hook, write_contained_restored_artifact_blob,
+    BlobReadError, has_contained_bundle_artifact_file, journal_publish_hook,
+    read_contained_bundle_artifact_file, remove_contained_bundle_artifact_file,
+    restored_blob_publish_hook, write_contained_bundle_artifact_file_no_replace,
+    write_contained_restored_artifact_blob,
 };
 use crate::driver::file::task_bundle::read_events_at;
+use crate::repository::task_bundle::next_event_id;
 use crate::repository::task_index::{BindWorkspaceParams, TaskRegistryStore, task_registry_path};
 use crate::task::TaskV2Store;
 use crate::task::artifact_repair::{fault_hook, has_pending_repair_journal};
@@ -322,5 +331,492 @@ fn racy_leaf_overwrite_and_ancestor_substitution_cannot_clobber_or_escape() {
     assert_eq!(
         fs::read(moved_files.join(".blob-race-ancestor")).expect("in original physical dir"),
         b"pinned-bytes"
+    );
+}
+
+#[test]
+fn interrupted_repair_with_intervening_ordinary_event_preserves_audit_and_monotonic_updated_at() {
+    let temp = TempDir::new().expect("tempdir");
+    let store = test_store(&temp);
+
+    // Part 1: Fenced ordinary task mutation settles the pending journal first
+    // before appending its own event (no collision, no lost audit).
+    let bytes_a = b"fenced-ordinary-write-blob\n";
+    let (task_a, bundle_a, blob_a) = create_task_with_artifact(&store, "logs/fenced.log", bytes_a);
+    fs::remove_file(&blob_a).expect("remove blob");
+    let source_a = temp.path().join("fenced-source.log");
+    fs::write(&source_a, bytes_a).expect("write source");
+    let request_a = ArtifactBlobRepairRequest {
+        task_ids: vec![task_a.clone()],
+        source_paths: vec![source_a],
+        acknowledge_loss: false,
+        reason: None,
+        actor: "human:tester".into(),
+        write_provenance: None,
+        confirm: true,
+    };
+
+    fault_hook::arm_after_manifest_fault(Some(task_a.clone()));
+    let _ = store
+        .repair_artifact_blobs(&request_a)
+        .expect_err("injected crash");
+    fault_hook::clear_after_manifest_fault();
+    assert!(has_pending_repair_journal(&bundle_a).expect("journal exists"));
+
+    let history_params = TaskHistoryUpdateParams {
+        actor: "human:tester".into(),
+        status: None,
+        status_event: None,
+        status_note: None,
+        status_decision: None,
+        append_history: vec![TaskHistoryEntry {
+            at: Utc::now(),
+            by: "human:tester".into(),
+            event: "updated".into(),
+            note: Some("ordinary intervening note".into()),
+            from_status: None,
+            to_status: None,
+            operation_id: None,
+            decision: None,
+            surface: None,
+            caller: None,
+            actor: None,
+        }],
+        append_comments: Vec::new(),
+        expected_status: None,
+        operator_comment: false,
+        answers_reopening: false,
+        planned_by: None,
+        implemented_by: None,
+        write_provenance: None,
+    };
+    store
+        .update_task_history(&task_a, &history_params)
+        .expect("ordinary task mutation must settle journal and succeed");
+    assert!(
+        !has_pending_repair_journal(&bundle_a).expect("journal cleared by fence"),
+        "ordinary task write must settle pending repair journal before mutating"
+    );
+    let events_a = read_events_at(&bundle_a).expect("events").expect("settled");
+    let repair_pos = events_a
+        .iter()
+        .position(|ev| ev.event_type == "artifact_blobs_repaired")
+        .expect("repair event committed by fence");
+    let ordinary_pos = events_a
+        .iter()
+        .position(|ev| ev.note.as_deref() == Some("ordinary intervening note"))
+        .expect("ordinary event committed");
+    assert!(
+        repair_pos < ordinary_pos,
+        "fenced repair settlement must precede the ordinary event"
+    );
+    assert!(
+        events_a[repair_pos].operation_id.is_some(),
+        "repair event must record unique operation_id"
+    );
+
+    // Retrying repair afterwards is a clean idempotent no-op.
+    store
+        .repair_artifact_blobs(&request_a)
+        .expect("retry after fenced settlement succeeds");
+    let events_a_after = read_events_at(&bundle_a).expect("events").expect("settled");
+    assert_eq!(
+        events_a_after
+            .iter()
+            .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+            .count(),
+        1
+    );
+
+    // Part 2: Even if an intervening ordinary event already claimed the next
+    // sequential EV-(max+1) slot and advanced envelope.updated_at before
+    // recovery runs, recovery matches strictly by unique operation_id,
+    // allocates a fresh safe event_id, and never regresses updated_at.
+    let bytes_b = b"preexisting-ordinary-event-blob\n";
+    let (task_b, bundle_b, blob_b) =
+        create_task_with_artifact(&store, "logs/collision.log", bytes_b);
+    fs::remove_file(&blob_b).expect("remove blob");
+    let source_b = temp.path().join("collision-source.log");
+    fs::write(&source_b, bytes_b).expect("write source");
+    let request_b = ArtifactBlobRepairRequest {
+        task_ids: vec![task_b.clone()],
+        source_paths: vec![source_b],
+        acknowledge_loss: false,
+        reason: None,
+        actor: "human:tester".into(),
+        write_provenance: None,
+        confirm: true,
+    };
+
+    fault_hook::arm_after_manifest_fault(Some(task_b.clone()));
+    let _ = store
+        .repair_artifact_blobs(&request_b)
+        .expect_err("injected crash");
+    fault_hook::clear_after_manifest_fault();
+    assert!(has_pending_repair_journal(&bundle_b).expect("journal exists"));
+
+    let existing_events = read_events_at(&bundle_b).expect("events").expect("settled");
+    let colliding_id = next_event_id(&existing_events);
+    let later_at = Utc::now() + Duration::seconds(120);
+    let intervening_row = TaskEventRowV2 {
+        actor: None,
+        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+        event_id: colliding_id.clone(),
+        at: later_at,
+        by: "human:tester".into(),
+        event_type: "updated".into(),
+        note: Some("pre-existing ordinary event claiming next sequential id".into()),
+        from_status: None,
+        to_status: None,
+        operation_id: None,
+        decision: None,
+        surface: None,
+        caller: None,
+    };
+    let events_path = bundle_b.join(TASK_EVENTS_FILE_NAME);
+    let mut events_raw = fs::read_to_string(&events_path).expect("read events");
+    events_raw.push_str(&serde_json::to_string(&intervening_row).expect("json"));
+    events_raw.push('\n');
+    fs::write(&events_path, events_raw).expect("append intervening event");
+
+    let env_path = bundle_b.join(TASK_ENVELOPE_FILE_NAME);
+    let mut envelope: TaskEnvelopeV2 =
+        serde_yaml::from_str(&fs::read_to_string(&env_path).expect("read envelope"))
+            .expect("parse envelope");
+    envelope.updated_at = later_at;
+    fs::write(&env_path, serde_yaml::to_string(&envelope).expect("yaml"))
+        .expect("advance envelope updated_at");
+
+    store
+        .repair_artifact_blobs(&request_b)
+        .expect("retry must recover despite sequential event ID collision");
+    assert!(!has_pending_repair_journal(&bundle_b).expect("journal cleared"));
+
+    let events_b = read_events_at(&bundle_b).expect("events").expect("settled");
+    let repair_events: Vec<_> = events_b
+        .iter()
+        .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+        .collect();
+    assert_eq!(
+        repair_events.len(),
+        1,
+        "repair audit event must not be dropped when an ordinary event claimed {colliding_id}"
+    );
+    assert_ne!(
+        repair_events[0].event_id, colliding_id,
+        "recovery must allocate a fresh event_id instead of colliding with {colliding_id}"
+    );
+    assert!(repair_events[0].operation_id.is_some());
+
+    let envelope_after: TaskEnvelopeV2 =
+        serde_yaml::from_str(&fs::read_to_string(&env_path).expect("read envelope after"))
+            .expect("parse envelope after");
+    assert!(
+        envelope_after.updated_at >= later_at,
+        "recovery must never regress envelope.updated_at ({}) below {}",
+        envelope_after.updated_at,
+        later_at
+    );
+}
+
+#[test]
+fn interrupted_repair_with_intervening_artifact_replacement_never_misattributes_or_clears_loss() {
+    let temp = TempDir::new().expect("tempdir");
+    let store = test_store(&temp);
+
+    // Part 1: Fenced `upsert_task_artifacts` settles the pending repair journal
+    // first, preserving both the repair audit event and the replacement bytes.
+    let v1_bytes = b"fenced-v1-bytes\n";
+    let (task_a, bundle_a, blob_a) =
+        create_task_with_artifact(&store, "logs/replace.log", v1_bytes);
+    fs::remove_file(&blob_a).expect("remove v1 blob");
+    let source_a = temp.path().join("v1-source.log");
+    fs::write(&source_a, v1_bytes).expect("write source");
+    let request_a = ArtifactBlobRepairRequest {
+        task_ids: vec![task_a.clone()],
+        source_paths: vec![source_a],
+        acknowledge_loss: false,
+        reason: None,
+        actor: "human:tester".into(),
+        write_provenance: None,
+        confirm: true,
+    };
+
+    fault_hook::arm_after_manifest_fault(Some(task_a.clone()));
+    let _ = store
+        .repair_artifact_blobs(&request_a)
+        .expect_err("injected crash");
+    fault_hook::clear_after_manifest_fault();
+    assert!(has_pending_repair_journal(&bundle_a).expect("journal exists"));
+
+    let v2_bytes = b"fenced-v2-replacement-bytes\n";
+    store
+        .upsert_task_artifacts(
+            &task_a,
+            &TaskArtifactUpdateParams {
+                origin: None,
+                actor: "human:tester".into(),
+                owner_run_id: None,
+                writer: None,
+                upsert_artifacts: vec![TaskArtifact {
+                    path: "logs/replace.log".into(),
+                    media_type: "text/plain".into(),
+                    content: v2_bytes.to_vec(),
+                    created_by: Some("human:tester".into()),
+                }],
+                write_provenance: None,
+            },
+        )
+        .expect("artifact replacement settles pending journal first");
+    assert!(!has_pending_repair_journal(&bundle_a).expect("journal cleared"));
+    let events_a = read_events_at(&bundle_a).expect("events").expect("settled");
+    assert_eq!(
+        events_a
+            .iter()
+            .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+            .count(),
+        1
+    );
+    let current = store
+        .get_task_artifact(&task_a, "logs/replace.log")
+        .expect("read replaced artifact")
+        .expect("artifact exists");
+    assert_eq!(current.content, v2_bytes);
+
+    // Part 2: Out-of-band manifest replacement before recovery: even if the
+    // logical path now points to a completely different (blob, sha256, size)
+    // with its own payload_loss marker (or its own valid blob), recovery checks
+    // the full planned entry tuple and neither clears the replacement's loss
+    // marker nor falsely attributes the replacement to the interrupted repair.
+    let orig_bytes = b"original-v1-blob\n";
+    let (task_b, bundle_b, blob_b) = create_task_with_artifact(&store, "logs/swap.log", orig_bytes);
+    fs::remove_file(&blob_b).expect("remove orig blob");
+
+    // Mark v1 acknowledged-lost first so a restore journal records expected_payload_loss.
+    store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_b.clone()],
+            source_paths: vec![],
+            acknowledge_loss: true,
+            reason: Some("original v1 loss".into()),
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: true,
+        })
+        .expect("ack v1 loss");
+
+    // Start restoring v1 and crash right after manifest commit.
+    let orig_source = temp.path().join("orig-v1.log");
+    fs::write(&orig_source, orig_bytes).expect("write v1 source");
+    fault_hook::arm_after_manifest_fault(Some(task_b.clone()));
+    let _ = store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_b.clone()],
+            source_paths: vec![orig_source],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: true,
+        })
+        .expect_err("injected crash");
+    fault_hook::clear_after_manifest_fault();
+    assert!(has_pending_repair_journal(&bundle_b).expect("journal exists"));
+
+    // Simulate an unrelated replacement of `logs/swap.log` in manifest.yaml
+    // with a different blob/sha256/size and its own distinct payload_loss.
+    let manifest_path = bundle_b.join(TASK_ARTIFACTS_DIR_NAME).join("manifest.yaml");
+    let mut manifest: ArtifactManifestV2 =
+        serde_yaml::from_str(&fs::read_to_string(&manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    let replacement_bytes = b"unrelated-replacement-v2-payload\n";
+    let replacement_blob = "files/unrelated-v2.blob";
+    fs::write(
+        bundle_b
+            .join(TASK_ARTIFACTS_DIR_NAME)
+            .join(replacement_blob),
+        replacement_bytes,
+    )
+    .expect("write v2 blob");
+    let unrelated_loss = ArtifactPayloadLoss {
+        acknowledged_at: Utc::now() + Duration::seconds(10),
+        acknowledged_by: "human:other".into(),
+        reason: "unrelated v2 loss must stay intact".into(),
+    };
+    manifest.files[0].blob = replacement_blob.into();
+    manifest.files[0].sha256 = sha256_hex(replacement_bytes);
+    manifest.files[0].size_bytes = replacement_bytes.len() as u64;
+    manifest.files[0].payload_loss = Some(unrelated_loss.clone());
+    fs::write(
+        &manifest_path,
+        serde_yaml::to_string(&manifest).expect("yaml"),
+    )
+    .expect("rewrite manifest with unrelated v2");
+
+    // Run recovery directly via a confirmed no-op repair pass.
+    let events_before_recovery = read_events_at(&bundle_b).expect("events").expect("settled");
+    let repair_count_before = events_before_recovery
+        .iter()
+        .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+        .count();
+    store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_b.clone()],
+            source_paths: vec![],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: true,
+        })
+        .expect("recovery pass succeeds");
+    assert!(!has_pending_repair_journal(&bundle_b).expect("journal cleared"));
+
+    // Unrelated replacement's payload_loss MUST remain untouched and no false
+    // repair event may be emitted for it.
+    let manifest_after = store
+        .get_task_artifact_manifest(&task_b)
+        .expect("manifest")
+        .expect("files");
+    assert_eq!(
+        manifest_after[0].payload_loss,
+        Some(unrelated_loss),
+        "recovery must never clear an unrelated replacement artifact's payload_loss"
+    );
+    let events_after_recovery = read_events_at(&bundle_b).expect("events").expect("settled");
+    let repair_count_after = events_after_recovery
+        .iter()
+        .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+        .count();
+    assert_eq!(
+        repair_count_after, repair_count_before,
+        "recovery must not emit a false repair event attributing an unrelated replacement"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn journal_descriptor_io_refuses_symlink_ancestors_leaves_and_races() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempdir().expect("tempdir");
+    let bundle_dir = temp.path().join("ORB-99999");
+    let artifacts_dir = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+    fs::create_dir_all(&artifacts_dir).expect("create artifacts dir");
+
+    let journal_name = ".repair-pending.yaml";
+
+    // 1. Concurrent regular file appearing before `linkat` is never overwritten.
+    let journal_path = artifacts_dir.join(journal_name);
+    let journal_for_hook = journal_path.clone();
+    journal_publish_hook::set(move || {
+        fs::write(&journal_for_hook, b"pre-existing-journal").expect("race regular journal");
+    });
+    let err =
+        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"new-journal")
+            .expect_err("linkat must refuse overwriting an existing journal file");
+    journal_publish_hook::clear();
+    assert!(
+        OrbitError::from(err)
+            .to_string()
+            .contains("refusing to overwrite existing artifact file")
+    );
+    assert_eq!(
+        fs::read(&journal_path).expect("existing journal intact"),
+        b"pre-existing-journal"
+    );
+    fs::remove_file(&journal_path).expect("clean regular race file");
+
+    // 2. Concurrent symlink leaf appearing before `linkat` fails closed as
+    // OutsideRoot without creating the outside target.
+    let outside_target = temp.path().join("outside-journal-victim.yaml");
+    let sym_for_hook = journal_path.clone();
+    let victim_for_hook = outside_target.clone();
+    journal_publish_hook::set(move || {
+        symlink(&victim_for_hook, &sym_for_hook).expect("race symlink journal");
+    });
+    let err =
+        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"new-journal")
+            .expect_err("linkat must refuse symlinked journal leaf");
+    journal_publish_hook::clear();
+    assert!(matches!(err, BlobReadError::OutsideRoot(_)));
+    assert!(
+        !outside_target.exists(),
+        "outside symlink target must never be created"
+    );
+
+    // 3. Existing symlink leaf is refused by has/read/remove and never unlinks
+    // the outside target.
+    fs::write(&outside_target, b"keep-outside-intact").expect("create outside victim");
+    assert!(matches!(
+        has_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert!(matches!(
+        read_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert!(matches!(
+        remove_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert_eq!(
+        fs::read(&outside_target).expect("outside target untouched"),
+        b"keep-outside-intact"
+    );
+    fs::remove_file(&journal_path).expect("remove test symlink");
+
+    // 4. Concurrent swap of `bundle_dir/artifacts` to a symlink to outside
+    // after `artifacts_fd` is pinned publishes strictly into the original
+    // physical `artifacts` directory and never into the outside directory.
+    let outside_dir = temp.path().join("outside-artifacts-dir");
+    fs::create_dir_all(&outside_dir).expect("create outside dir");
+    let moved_artifacts = temp.path().join("moved-original-artifacts");
+    let artifacts_for_hook = artifacts_dir.clone();
+    let moved_for_hook = moved_artifacts.clone();
+    let outside_for_hook = outside_dir.clone();
+    journal_publish_hook::set(move || {
+        fs::rename(&artifacts_for_hook, &moved_for_hook).expect("move original artifacts dir");
+        symlink(&outside_for_hook, &artifacts_for_hook)
+            .expect("swap artifacts dir with outside symlink");
+    });
+    write_contained_bundle_artifact_file_no_replace(
+        &bundle_dir,
+        journal_name,
+        b"pinned-journal-bytes",
+    )
+    .expect("pinned artifacts_fd publishes into original physical directory");
+    journal_publish_hook::clear();
+    assert!(
+        !outside_dir.join(journal_name).exists(),
+        "ancestor swap must never redirect journal write into outside directory"
+    );
+    assert_eq!(
+        fs::read(moved_artifacts.join(journal_name)).expect("in original physical dir"),
+        b"pinned-journal-bytes"
+    );
+
+    // 5. With `bundle_dir/artifacts` now a symlink to `outside_dir`, every
+    // journal operation (has/read/write/remove) fails closed as OutsideRoot.
+    fs::write(outside_dir.join(journal_name), b"outside-journal").expect("seed outside");
+    assert!(matches!(
+        has_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert!(matches!(
+        read_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert!(matches!(
+        write_contained_bundle_artifact_file_no_replace(&bundle_dir, journal_name, b"x"),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert!(matches!(
+        remove_contained_bundle_artifact_file(&bundle_dir, journal_name),
+        Err(BlobReadError::OutsideRoot(_))
+    ));
+    assert_eq!(
+        fs::read(outside_dir.join(journal_name)).expect("outside file untouched"),
+        b"outside-journal"
     );
 }

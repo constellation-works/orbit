@@ -655,12 +655,12 @@ mod non_unix_source {
 use chrono::{DateTime, Utc};
 #[cfg(not(unix))]
 use orbit_common::fs::io::apply_no_follow_flags;
-use orbit_common::fs::io::{atomic_write_private_text, sync_parent_dir};
 use orbit_common::security::release::sha256_hex;
+use orbit_common::security::token::random_hex;
 use orbit_common::{ArtifactPayloadFault, NotFoundKind, OrbitError};
 use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactManifestV2, ArtifactPayloadLoss, TASK_ARTIFACT_SCHEMA_VERSION,
-    TASK_ARTIFACTS_DIR_NAME, TaskEventRowV2, TaskWriteProvenance,
+    TASK_ARTIFACTS_DIR_NAME, TaskEventRowV2, TaskWriteProvenance, validate_orb_task_id,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -678,8 +678,10 @@ use crate::contract::{
     ArtifactBlobRepairReport, ArtifactBlobRepairRequest,
 };
 use crate::driver::file::task_bundle::artifact_blob::{
-    BlobReadError, read_contained_artifact_blob, reject_symlink_artifact_blob_components,
-    resolve_contained_artifact_blob, write_contained_restored_artifact_blob,
+    BlobReadError, has_contained_bundle_artifact_file, read_contained_bundle_artifact_file,
+    reject_symlink_artifact_blob_components, remove_contained_bundle_artifact_file,
+    resolve_contained_artifact_blob, write_contained_bundle_artifact_file_no_replace,
+    write_contained_restored_artifact_blob,
 };
 use crate::driver::file::task_bundle::{
     ManifestBlobReadFailure, TaskBundleV2, read_artifact_manifest_at, read_verified_manifest_blob,
@@ -689,27 +691,45 @@ use crate::repository::task_bundle::{StatusWrite, next_event_id};
 const PENDING_ARTIFACT_REPAIR_FILE_NAME: &str = ".repair-pending.yaml";
 
 struct RepairHistoryEvent<'a> {
-    event_id: &'a str,
+    operation_id: &'a str,
     at: DateTime<Utc>,
     actor: &'a str,
     note: String,
     write_provenance: Option<&'a TaskWriteProvenance>,
 }
 
-/// Durable journal written inside `artifacts/.repair-pending.yaml` before any
-/// restored blob or manifest mutation takes effect, and removed only after the
-/// `artifact_blobs_repaired` event commits to `events.jsonl`.
+/// Full identity of one planned artifact blob repair persisted in the durable
+/// repair journal so crash recovery matches only the exact original manifest
+/// entry and never touches or falsely attributes an unrelated replacement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PendingRepairEntry {
+    path: String,
+    blob: String,
+    sha256: String,
+    size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_payload_loss: Option<ArtifactPayloadLoss>,
+}
+
+/// Durable journal written inside `artifacts/.repair-pending.yaml` via
+/// descriptor-relative no-follow/no-replace I/O before any restored blob or
+/// manifest mutation takes effect, and removed only after the
+/// `artifact_blobs_repaired` event with matching `operation_id` commits to
+/// `events.jsonl`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PendingArtifactBlobRepair {
     schema_version: u32,
-    event_id: String,
+    operation_id: String,
     at: DateTime<Utc>,
     by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    write_provenance: Option<TaskWriteProvenance>,
     #[serde(default)]
-    restored_paths: Vec<String>,
+    restored_entries: Vec<PendingRepairEntry>,
     #[serde(default)]
-    acknowledged_paths: Vec<String>,
+    acknowledged_entries: Vec<PendingRepairEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
     note: String,
@@ -798,14 +818,7 @@ impl TaskV2Store {
         // committed manifest/blob change ever loses its audit history event.
         if request.confirm {
             for task_id in &pending_journal_tasks {
-                self.in_boundary(|| {
-                    self.with_task_lock(task_id, || {
-                        self.recover_pending_repair_journal(
-                            task_id,
-                            request.write_provenance.as_ref(),
-                        )
-                    })
-                })?;
+                self.with_task_lock(task_id, || Ok(()))?;
             }
         }
 
@@ -999,6 +1012,135 @@ impl TaskV2Store {
         })
     }
 
+    /// Settle any pending `.repair-pending.yaml` journal for `task_id` while
+    /// the caller holds the task's exclusive bundle write lock.
+    ///
+    /// Called automatically before every ordinary task mutation inside
+    /// `with_task_lock` / `with_task_comment_lock` /
+    /// `with_task_handed_off_comment_lock` as well as on repair retry so an
+    /// interrupted repair never loses its audit history event or collides with
+    /// subsequent sequential event IDs.
+    pub(super) fn recover_pending_repair_journal(&self, task_id: &str) -> Result<bool, OrbitError> {
+        let bundle_dir = match self.bundle_store.bundle_path(task_id) {
+            Ok(path) => path,
+            Err(OrbitError::NotFound { .. }) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        let Some(raw_bytes) =
+            read_contained_bundle_artifact_file(&bundle_dir, PENDING_ARTIFACT_REPAIR_FILE_NAME)?
+        else {
+            return Ok(false);
+        };
+        let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+        let raw = String::from_utf8(raw_bytes).map_err(|err| {
+            OrbitError::Store(format!(
+                "invalid UTF-8 in pending repair journal for {task_id}: {err}"
+            ))
+        })?;
+        let journal: PendingArtifactBlobRepair = serde_yaml::from_str(&raw).map_err(|err| {
+            OrbitError::Store(format!(
+                "invalid pending repair journal for {task_id}: {err}"
+            ))
+        })?;
+        if journal.schema_version != TASK_ARTIFACT_SCHEMA_VERSION {
+            return Err(OrbitError::Store(format!(
+                "unsupported pending repair journal schema_version {} for {task_id}",
+                journal.schema_version
+            )));
+        }
+        if journal.operation_id.trim().is_empty() {
+            return Err(OrbitError::Store(format!(
+                "pending repair journal for {task_id} is missing operation_id"
+            )));
+        }
+
+        let mut bundle = self.bundle_store.read_bundle_lightweight(task_id)?;
+        let already_recorded = bundle.events.iter().any(|event| {
+            event.event_type == "artifact_blobs_repaired"
+                && event.operation_id.as_deref() == Some(journal.operation_id.as_str())
+        });
+        if already_recorded {
+            remove_pending_repair_journal(&bundle_dir)?;
+            return Ok(false);
+        }
+
+        let mut actually_restored = Vec::new();
+        let mut actually_acknowledged = Vec::new();
+        if let Some(mut manifest) = bundle.artifact_manifest.take() {
+            let mut manifest_needs_fix = false;
+            for planned in &journal.restored_entries {
+                let Some(file) = manifest.files.iter_mut().find(|file| {
+                    file.path == planned.path
+                        && file.blob == planned.blob
+                        && file.sha256 == planned.sha256
+                        && file.size_bytes == planned.size_bytes
+                }) else {
+                    continue;
+                };
+                if read_verified_manifest_blob(&artifacts_root, file).is_ok() {
+                    if file.payload_loss.is_some()
+                        && file.payload_loss == planned.expected_payload_loss
+                    {
+                        file.payload_loss = None;
+                        manifest_needs_fix = true;
+                    }
+                    actually_restored.push(file.path.clone());
+                }
+            }
+            for planned in &journal.acknowledged_entries {
+                let Some(file) = manifest.files.iter().find(|file| {
+                    file.path == planned.path
+                        && file.blob == planned.blob
+                        && file.sha256 == planned.sha256
+                        && file.size_bytes == planned.size_bytes
+                }) else {
+                    continue;
+                };
+                let stamped_by_this_repair = file.payload_loss.as_ref().is_some_and(|loss| {
+                    loss.acknowledged_at == journal.at
+                        && loss.acknowledged_by == journal.by
+                        && loss.reason == journal.reason.as_deref().unwrap_or_default()
+                });
+                if stamped_by_this_repair {
+                    actually_acknowledged.push(file.path.clone());
+                }
+            }
+            if manifest_needs_fix {
+                let mut manifest_write = self.bundle_store.begin_manifest_write(task_id)?;
+                manifest_write.publish_manifest(&manifest)?;
+                manifest_write.finish()?;
+            }
+        }
+
+        if !actually_restored.is_empty() || !actually_acknowledged.is_empty() {
+            let note = if actually_restored.len() == journal.restored_entries.len()
+                && actually_acknowledged.len() == journal.acknowledged_entries.len()
+            {
+                journal.note.clone()
+            } else {
+                build_repair_event_note(
+                    &actually_restored,
+                    &actually_acknowledged,
+                    journal.reason.as_deref(),
+                )
+            };
+            self.append_repair_history_event(
+                task_id,
+                &mut bundle,
+                RepairHistoryEvent {
+                    operation_id: &journal.operation_id,
+                    at: journal.at,
+                    actor: &journal.by,
+                    note,
+                    write_provenance: journal.write_provenance.as_ref(),
+                },
+            )?;
+        }
+
+        remove_pending_repair_journal(&bundle_dir)?;
+        Ok(true)
+    }
+
     fn resolve_repair_targets(
         &self,
         task_ids: &[String],
@@ -1025,99 +1167,6 @@ impl TaskV2Store {
         Ok(selected)
     }
 
-    fn recover_pending_repair_journal(
-        &self,
-        task_id: &str,
-        write_provenance: Option<&orbit_types::task::TaskWriteProvenance>,
-    ) -> Result<bool, OrbitError> {
-        let bundle_dir = self.bundle_store.bundle_path(task_id)?;
-        let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
-        let Some(raw_bytes) =
-            read_contained_artifact_blob(&artifacts_root, PENDING_ARTIFACT_REPAIR_FILE_NAME)?
-        else {
-            return Ok(false);
-        };
-        let raw = String::from_utf8(raw_bytes).map_err(|err| {
-            OrbitError::Store(format!(
-                "invalid UTF-8 in pending repair journal for {task_id}: {err}"
-            ))
-        })?;
-        let journal: PendingArtifactBlobRepair = serde_yaml::from_str(&raw).map_err(|err| {
-            OrbitError::Store(format!(
-                "invalid pending repair journal for {task_id}: {err}"
-            ))
-        })?;
-        if journal.schema_version != TASK_ARTIFACT_SCHEMA_VERSION {
-            return Err(OrbitError::Store(format!(
-                "unsupported pending repair journal schema_version {} for {task_id}",
-                journal.schema_version
-            )));
-        }
-
-        let mut bundle = self.bundle_store.read_bundle_lightweight(task_id)?;
-        let already_recorded = bundle
-            .events
-            .iter()
-            .any(|event| event.event_id == journal.event_id);
-        if already_recorded {
-            remove_pending_repair_journal(&artifacts_root)?;
-            return Ok(false);
-        }
-
-        let mut actually_restored = Vec::new();
-        let mut actually_acknowledged = Vec::new();
-        if let Some(mut manifest) = bundle.artifact_manifest.take() {
-            let mut manifest_needs_fix = false;
-            for file in &mut manifest.files {
-                if journal.restored_paths.contains(&file.path)
-                    && read_verified_manifest_blob(&artifacts_root, file).is_ok()
-                {
-                    if file.payload_loss.take().is_some() {
-                        manifest_needs_fix = true;
-                    }
-                    actually_restored.push(file.path.clone());
-                } else if journal.acknowledged_paths.contains(&file.path)
-                    && file.payload_loss.is_some()
-                {
-                    actually_acknowledged.push(file.path.clone());
-                }
-            }
-            if manifest_needs_fix {
-                let mut manifest_write = self.bundle_store.begin_manifest_write(task_id)?;
-                manifest_write.publish_manifest(&manifest)?;
-                manifest_write.finish()?;
-            }
-        }
-
-        if !actually_restored.is_empty() || !actually_acknowledged.is_empty() {
-            let note = if actually_restored.len() == journal.restored_paths.len()
-                && actually_acknowledged.len() == journal.acknowledged_paths.len()
-            {
-                journal.note.clone()
-            } else {
-                build_repair_event_note(
-                    &actually_restored,
-                    &actually_acknowledged,
-                    journal.reason.as_deref(),
-                )
-            };
-            self.append_repair_history_event(
-                task_id,
-                &mut bundle,
-                RepairHistoryEvent {
-                    event_id: &journal.event_id,
-                    at: journal.at,
-                    actor: &journal.by,
-                    note,
-                    write_provenance,
-                },
-            )?;
-        }
-
-        remove_pending_repair_journal(&artifacts_root)?;
-        Ok(true)
-    }
-
     fn apply_task_blob_repairs(
         &self,
         task_id: &str,
@@ -1129,249 +1178,259 @@ impl TaskV2Store {
         #[cfg(test)]
         fault_hook::run_before_task_lock(task_id);
 
-        self.in_boundary(|| {
-            self.with_task_lock(task_id, || {
-                self.recover_pending_repair_journal(task_id, request.write_provenance.as_ref())?;
+        self.with_task_lock(task_id, || {
+            let mut bundle = self.bundle_store.read_bundle_lightweight(task_id)?;
+            let bundle_dir = self.bundle_store.bundle_path(task_id)?;
+            let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+            let mut manifest = bundle.artifact_manifest.take().ok_or_else(|| {
+                OrbitError::Store(format!(
+                    "task '{task_id}' artifact manifest disappeared before repair"
+                ))
+            })?;
 
-                let mut bundle = self.bundle_store.read_bundle_lightweight(task_id)?;
-                let bundle_dir = self.bundle_store.bundle_path(task_id)?;
-                let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
-                let mut manifest = bundle.artifact_manifest.take().ok_or_else(|| {
-                    OrbitError::Store(format!(
-                        "task '{task_id}' artifact manifest disappeared before repair"
-                    ))
-                })?;
+            // Bind full entry identity (path + blob + sha256 + size + condition)
+            // under the exclusive lock so concurrent manifest updates can never
+            // cause a stale scan to overwrite or mis-acknowledge a changed entry.
+            let planned_by_path: BTreeMap<&str, &PlannedTaskEntry> = planned
+                .iter()
+                .map(|entry| (entry.file.path.as_str(), entry))
+                .collect();
 
-                // Bind full entry identity (path + blob + sha256 + size + condition)
-                // under the exclusive lock so concurrent manifest updates can never
-                // cause a stale scan to overwrite or mis-acknowledge a changed entry.
-                let planned_by_path: BTreeMap<&str, &PlannedTaskEntry> = planned
-                    .iter()
-                    .map(|entry| (entry.file.path.as_str(), entry))
-                    .collect();
+            let now = Utc::now();
+            let mut planned_restore_entries = Vec::new();
+            let mut planned_ack_entries = Vec::new();
+            let mut planned_restore_paths = Vec::new();
+            let mut planned_ack_paths = Vec::new();
 
-                let now = Utc::now();
-                let mut planned_restore_paths = Vec::new();
-                let mut planned_ack_paths = Vec::new();
+            for (path, expected) in &planned_by_path {
+                let Some(live_file) = manifest.files.iter().find(|file| file.path == *path) else {
+                    return Err(OrbitError::Store(format!(
+                        "task '{task_id}' artifact '{path}' changed concurrently (removed \
+                         from manifest since scan); re-run `orbit doctor artifact-blobs`"
+                    )));
+                };
+                if live_file.blob != expected.file.blob
+                    || live_file.sha256 != expected.file.sha256
+                    || live_file.size_bytes != expected.file.size_bytes
+                {
+                    return Err(OrbitError::Store(format!(
+                        "task '{task_id}' artifact '{path}' changed concurrently (digest, \
+                         size, or blob path differs from scan); re-run `orbit doctor \
+                         artifact-blobs` to inspect current state"
+                    )));
+                }
+                let Some((live_condition, live_detail)) =
+                    inspect_blob_condition(&artifacts_root, live_file)?
+                else {
+                    return Err(OrbitError::Store(format!(
+                        "task '{task_id}' artifact '{path}' changed concurrently (blob is no \
+                         longer missing); re-run `orbit doctor artifact-blobs`"
+                    )));
+                };
+                if is_corrupt_or_containment(live_condition) {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "refusing to repair damaged or uncontained artifact blob \
+                         '{task_id}:{path}': {}",
+                        live_detail.as_deref().unwrap_or(live_condition.as_str())
+                    )));
+                }
+                if live_condition != expected.condition {
+                    return Err(OrbitError::Store(format!(
+                        "task '{task_id}' artifact '{path}' changed concurrently (condition \
+                         changed from {} to {}); re-run `orbit doctor artifact-blobs`",
+                        expected.condition.as_str(),
+                        live_condition.as_str()
+                    )));
+                }
+                let key = (live_file.size_bytes, live_file.sha256.clone());
+                if matched_sources.contains_key(&key) {
+                    planned_restore_paths.push(live_file.path.clone());
+                    planned_restore_entries.push(PendingRepairEntry {
+                        path: live_file.path.clone(),
+                        blob: live_file.blob.clone(),
+                        sha256: live_file.sha256.clone(),
+                        size_bytes: live_file.size_bytes,
+                        expected_payload_loss: live_file.payload_loss.clone(),
+                    });
+                } else if request.acknowledge_loss
+                    && live_condition == ArtifactBlobCondition::Missing
+                {
+                    planned_ack_paths.push(live_file.path.clone());
+                    planned_ack_entries.push(PendingRepairEntry {
+                        path: live_file.path.clone(),
+                        blob: live_file.blob.clone(),
+                        sha256: live_file.sha256.clone(),
+                        size_bytes: live_file.size_bytes,
+                        expected_payload_loss: None,
+                    });
+                }
+            }
 
-                for (path, expected) in &planned_by_path {
-                    let Some(live_file) = manifest.files.iter().find(|file| file.path == *path)
-                    else {
-                        return Err(OrbitError::Store(format!(
-                            "task '{task_id}' artifact '{path}' changed concurrently (removed \
-                             from manifest since scan); re-run `orbit doctor artifact-blobs`"
-                        )));
-                    };
-                    if live_file.blob != expected.file.blob
-                        || live_file.sha256 != expected.file.sha256
-                        || live_file.size_bytes != expected.file.size_bytes
+            let operation_id = format!("artifact-blob-repair-{}", random_hex(16)?);
+            let event_note =
+                build_repair_event_note(&planned_restore_paths, &planned_ack_paths, reason);
+
+            // Write durable repair intent journal BEFORE touching any blob or
+            // manifest, anchored on the verified bundle dirfd with no-replace
+            // publication, so any crash settles the audit history event cleanly.
+            if !planned_restore_entries.is_empty() || !planned_ack_entries.is_empty() {
+                let journal = PendingArtifactBlobRepair {
+                    schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
+                    operation_id: operation_id.clone(),
+                    at: now,
+                    by: request.actor.clone(),
+                    write_provenance: request.write_provenance.clone(),
+                    restored_entries: planned_restore_entries,
+                    acknowledged_entries: planned_ack_entries,
+                    reason: reason.map(ToOwned::to_owned),
+                    note: event_note.clone(),
+                };
+                write_pending_repair_journal(&bundle_dir, &journal)?;
+            }
+
+            let mut restored_paths = Vec::new();
+            let mut acknowledged_paths = Vec::new();
+            let mut entries_out = Vec::new();
+            let mut manifest_changed = false;
+
+            let mut manifest_write = self.bundle_store.begin_manifest_write(task_id)?;
+
+            for file in &mut manifest.files {
+                let Some(expected) = planned_by_path.get(file.path.as_str()) else {
+                    continue;
+                };
+                let key = (file.size_bytes, file.sha256.clone());
+                if let Some(source_blob) = matched_sources.get(&key) {
+                    if source_blob.bytes.len() as u64 != file.size_bytes
+                        || sha256_hex(&source_blob.bytes) != file.sha256
                     {
-                        return Err(OrbitError::Store(format!(
-                            "task '{task_id}' artifact '{path}' changed concurrently (digest, \
-                             size, or blob path differs from scan); re-run `orbit doctor \
-                             artifact-blobs` to inspect current state"
-                        )));
-                    }
-                    let Some((live_condition, live_detail)) =
-                        inspect_blob_condition(&artifacts_root, live_file)?
-                    else {
-                        return Err(OrbitError::Store(format!(
-                            "task '{task_id}' artifact '{path}' changed concurrently (blob is no \
-                             longer missing); re-run `orbit doctor artifact-blobs`"
-                        )));
-                    };
-                    if is_corrupt_or_containment(live_condition) {
                         return Err(OrbitError::InvalidInput(format!(
-                            "refusing to repair damaged or uncontained artifact blob \
-                             '{task_id}:{path}': {}",
-                            live_detail.as_deref().unwrap_or(live_condition.as_str())
+                            "verified source bytes no longer match expected SHA-256 and size \
+                             for '{task_id}:{}'",
+                            file.path
                         )));
                     }
-                    if live_condition != expected.condition {
-                        return Err(OrbitError::Store(format!(
-                            "task '{task_id}' artifact '{path}' changed concurrently (condition \
-                             changed from {} to {}); re-run `orbit doctor artifact-blobs`",
-                            expected.condition.as_str(),
-                            live_condition.as_str()
-                        )));
-                    }
-                    let key = (live_file.size_bytes, live_file.sha256.clone());
-                    if matched_sources.contains_key(&key) {
-                        planned_restore_paths.push(live_file.path.clone());
-                    } else if request.acknowledge_loss
-                        && live_condition == ArtifactBlobCondition::Missing
-                    {
-                        planned_ack_paths.push(live_file.path.clone());
-                    }
-                }
-
-                let event_id = next_event_id(&bundle.events);
-                let event_note =
-                    build_repair_event_note(&planned_restore_paths, &planned_ack_paths, reason);
-
-                // Write durable repair intent journal BEFORE touching any blob
-                // or manifest so any crash after this point settles the audit
-                // history event on retry.
-                if !planned_restore_paths.is_empty() || !planned_ack_paths.is_empty() {
-                    let journal = PendingArtifactBlobRepair {
-                        schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
-                        event_id: event_id.clone(),
-                        at: now,
-                        by: request.actor.clone(),
-                        restored_paths: planned_restore_paths.clone(),
-                        acknowledged_paths: planned_ack_paths.clone(),
-                        reason: reason.map(ToOwned::to_owned),
-                        note: event_note.clone(),
-                    };
-                    write_pending_repair_journal(&artifacts_root, &journal)?;
-                }
-
-                let mut restored_paths = Vec::new();
-                let mut acknowledged_paths = Vec::new();
-                let mut entries_out = Vec::new();
-                let mut manifest_changed = false;
-
-                let mut manifest_write = self.bundle_store.begin_manifest_write(task_id)?;
-
-                for file in &mut manifest.files {
-                    let Some(expected) = planned_by_path.get(file.path.as_str()) else {
-                        continue;
-                    };
-                    let key = (file.size_bytes, file.sha256.clone());
-                    if let Some(source_blob) = matched_sources.get(&key) {
-                        if source_blob.bytes.len() as u64 != file.size_bytes
-                            || sha256_hex(&source_blob.bytes) != file.sha256
-                        {
-                            return Err(OrbitError::InvalidInput(format!(
-                                "verified source bytes no longer match expected SHA-256 and size \
-                                 for '{task_id}:{}'",
-                                file.path
-                            )));
-                        }
-                        write_contained_restored_artifact_blob(
-                            &artifacts_root,
-                            &file.blob,
-                            &source_blob.bytes,
-                        )?;
-                        read_verified_manifest_blob(&artifacts_root, file).map_err(|failure| {
-                            match failure {
-                                ManifestBlobReadFailure::Payload(fault) => {
-                                    OrbitError::Store(format!(
-                                        "restored blob verification failed for '{task_id}:{}': \
-                                         {fault:?}",
-                                        file.path
-                                    ))
-                                }
-                                ManifestBlobReadFailure::Error(error) => error.into(),
-                            }
-                        })?;
-                        if file.payload_loss.take().is_some() {
-                            manifest_changed = true;
-                        }
-                        restored_paths.push(file.path.clone());
-                        entries_out.push(ArtifactBlobRepairEntry {
-                            task_id: task_id.to_string(),
-                            artifact_path: file.path.clone(),
-                            blob: file.blob.clone(),
-                            expected_sha256: file.sha256.clone(),
-                            expected_size_bytes: file.size_bytes,
-                            condition: expected.condition,
-                            local_match: true,
-                            matched_source: Some(source_blob.display_path.clone()),
-                            action: ArtifactBlobRepairAction::Restored,
-                            payload_loss: None,
-                            detail: None,
-                        });
-                    } else if request.acknowledge_loss
-                        && expected.condition == ArtifactBlobCondition::Missing
-                    {
-                        reject_symlink_artifact_blob_components(&artifacts_root, &file.blob)?;
-                        if resolve_contained_artifact_blob(&artifacts_root, &file.blob)?.is_some() {
-                            return Err(OrbitError::Store(format!(
-                                "artifact blob '{task_id}:{}' reappeared before loss \
-                                 acknowledgment",
-                                file.path
-                            )));
-                        }
-                        let loss = ArtifactPayloadLoss {
-                            acknowledged_at: now,
-                            acknowledged_by: request.actor.clone(),
-                            reason: reason
-                                .ok_or_else(|| {
-                                    OrbitError::InvalidInput(
-                                        "--acknowledge-loss requires a non-empty --reason".into(),
-                                    )
-                                })?
-                                .to_string(),
-                        };
-                        file.payload_loss = Some(loss.clone());
-                        manifest_changed = true;
-                        acknowledged_paths.push(file.path.clone());
-                        entries_out.push(ArtifactBlobRepairEntry {
-                            task_id: task_id.to_string(),
-                            artifact_path: file.path.clone(),
-                            blob: file.blob.clone(),
-                            expected_sha256: file.sha256.clone(),
-                            expected_size_bytes: file.size_bytes,
-                            condition: expected.condition,
-                            local_match: false,
-                            matched_source: None,
-                            action: ArtifactBlobRepairAction::AcknowledgedLoss,
-                            payload_loss: Some(loss),
-                            detail: None,
-                        });
-                    } else {
-                        let action = match expected.condition {
-                            ArtifactBlobCondition::AcknowledgedLoss => {
-                                ArtifactBlobRepairAction::AlreadyAcknowledged
-                            }
-                            _ => ArtifactBlobRepairAction::Unrecoverable,
-                        };
-                        entries_out.push(ArtifactBlobRepairEntry {
-                            task_id: task_id.to_string(),
-                            artifact_path: file.path.clone(),
-                            blob: file.blob.clone(),
-                            expected_sha256: file.sha256.clone(),
-                            expected_size_bytes: file.size_bytes,
-                            condition: expected.condition,
-                            local_match: false,
-                            matched_source: None,
-                            action,
-                            payload_loss: file.payload_loss.clone(),
-                            detail: expected.detail.clone(),
-                        });
-                    }
-                }
-
-                if manifest_changed {
-                    manifest_write.publish_manifest(&manifest)?;
-                }
-                manifest_write.finish()?;
-                drop(manifest_write);
-
-                #[cfg(test)]
-                if let Some(error) = fault_hook::take_after_manifest_fault(task_id) {
-                    return Err(error);
-                }
-
-                if !restored_paths.is_empty() || !acknowledged_paths.is_empty() {
-                    self.append_repair_history_event(
-                        task_id,
-                        &mut bundle,
-                        RepairHistoryEvent {
-                            event_id: &event_id,
-                            at: now,
-                            actor: &request.actor,
-                            note: event_note,
-                            write_provenance: request.write_provenance.as_ref(),
-                        },
+                    write_contained_restored_artifact_blob(
+                        &artifacts_root,
+                        &file.blob,
+                        &source_blob.bytes,
                     )?;
-                    remove_pending_repair_journal(&artifacts_root)?;
+                    read_verified_manifest_blob(&artifacts_root, file).map_err(|failure| {
+                        match failure {
+                            ManifestBlobReadFailure::Payload(fault) => OrbitError::Store(format!(
+                                "restored blob verification failed for '{task_id}:{}': \
+                                 {fault:?}",
+                                file.path
+                            )),
+                            ManifestBlobReadFailure::Error(error) => error.into(),
+                        }
+                    })?;
+                    if file.payload_loss.take().is_some() {
+                        manifest_changed = true;
+                    }
+                    restored_paths.push(file.path.clone());
+                    entries_out.push(ArtifactBlobRepairEntry {
+                        task_id: task_id.to_string(),
+                        artifact_path: file.path.clone(),
+                        blob: file.blob.clone(),
+                        expected_sha256: file.sha256.clone(),
+                        expected_size_bytes: file.size_bytes,
+                        condition: expected.condition,
+                        local_match: true,
+                        matched_source: Some(source_blob.display_path.clone()),
+                        action: ArtifactBlobRepairAction::Restored,
+                        payload_loss: None,
+                        detail: None,
+                    });
+                } else if request.acknowledge_loss
+                    && expected.condition == ArtifactBlobCondition::Missing
+                {
+                    reject_symlink_artifact_blob_components(&artifacts_root, &file.blob)?;
+                    if resolve_contained_artifact_blob(&artifacts_root, &file.blob)?.is_some() {
+                        return Err(OrbitError::Store(format!(
+                            "artifact blob '{task_id}:{}' reappeared before loss \
+                             acknowledgment",
+                            file.path
+                        )));
+                    }
+                    let loss = ArtifactPayloadLoss {
+                        acknowledged_at: now,
+                        acknowledged_by: request.actor.clone(),
+                        reason: reason
+                            .ok_or_else(|| {
+                                OrbitError::InvalidInput(
+                                    "--acknowledge-loss requires a non-empty --reason".into(),
+                                )
+                            })?
+                            .to_string(),
+                    };
+                    file.payload_loss = Some(loss.clone());
+                    manifest_changed = true;
+                    acknowledged_paths.push(file.path.clone());
+                    entries_out.push(ArtifactBlobRepairEntry {
+                        task_id: task_id.to_string(),
+                        artifact_path: file.path.clone(),
+                        blob: file.blob.clone(),
+                        expected_sha256: file.sha256.clone(),
+                        expected_size_bytes: file.size_bytes,
+                        condition: expected.condition,
+                        local_match: false,
+                        matched_source: None,
+                        action: ArtifactBlobRepairAction::AcknowledgedLoss,
+                        payload_loss: Some(loss),
+                        detail: None,
+                    });
+                } else {
+                    let action = match expected.condition {
+                        ArtifactBlobCondition::AcknowledgedLoss => {
+                            ArtifactBlobRepairAction::AlreadyAcknowledged
+                        }
+                        _ => ArtifactBlobRepairAction::Unrecoverable,
+                    };
+                    entries_out.push(ArtifactBlobRepairEntry {
+                        task_id: task_id.to_string(),
+                        artifact_path: file.path.clone(),
+                        blob: file.blob.clone(),
+                        expected_sha256: file.sha256.clone(),
+                        expected_size_bytes: file.size_bytes,
+                        condition: expected.condition,
+                        local_match: false,
+                        matched_source: None,
+                        action,
+                        payload_loss: file.payload_loss.clone(),
+                        detail: expected.detail.clone(),
+                    });
                 }
+            }
 
-                entries_out.sort_by(|left, right| left.artifact_path.cmp(&right.artifact_path));
-                Ok(entries_out)
-            })
+            if manifest_changed {
+                manifest_write.publish_manifest(&manifest)?;
+            }
+            manifest_write.finish()?;
+            drop(manifest_write);
+
+            #[cfg(test)]
+            if let Some(error) = fault_hook::take_after_manifest_fault(task_id) {
+                return Err(error);
+            }
+
+            if !restored_paths.is_empty() || !acknowledged_paths.is_empty() {
+                self.append_repair_history_event(
+                    task_id,
+                    &mut bundle,
+                    RepairHistoryEvent {
+                        operation_id: &operation_id,
+                        at: now,
+                        actor: &request.actor,
+                        note: event_note,
+                        write_provenance: request.write_provenance.as_ref(),
+                    },
+                )?;
+                remove_pending_repair_journal(&bundle_dir)?;
+            }
+
+            entries_out.sort_by(|left, right| left.artifact_path.cmp(&right.artifact_path));
+            Ok(entries_out)
         })
     }
 
@@ -1381,20 +1440,21 @@ impl TaskV2Store {
         bundle: &mut TaskBundleV2,
         event: RepairHistoryEvent<'_>,
     ) -> Result<(), OrbitError> {
+        let event_id = next_event_id(&bundle.events);
         let mut pending = self
             .bundle_store
             .begin_pending_write(task_id, StatusWrite::Kept)?;
         let mut pending_events = vec![TaskEventRowV2 {
             actor: None,
             schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
-            event_id: event.event_id.to_string(),
+            event_id,
             at: event.at,
             by: event.actor.to_string(),
             event_type: "artifact_blobs_repaired".to_string(),
             note: Some(event.note),
             from_status: None,
             to_status: None,
-            operation_id: None,
+            operation_id: Some(event.operation_id.to_string()),
             decision: None,
             surface: None,
             caller: None,
@@ -1405,7 +1465,11 @@ impl TaskV2Store {
             event.write_provenance,
         );
         self.bundle_store.append_events(task_id, &pending_events)?;
-        bundle.envelope.updated_at = event.at;
+        // Never regress envelope `updated_at` backward when settling a prior
+        // repair after a newer event has already advanced the envelope timestamp.
+        if event.at > bundle.envelope.updated_at {
+            bundle.envelope.updated_at = event.at;
+        }
         self.bundle_store
             .publish_pending_envelope(&mut pending, task_id, &bundle.envelope)?;
         pending.finish()?;
@@ -1440,41 +1504,26 @@ fn build_repair_event_note(
 }
 
 pub(super) fn has_pending_repair_journal(bundle_dir: &Path) -> Result<bool, OrbitError> {
-    let path = bundle_dir
-        .join(TASK_ARTIFACTS_DIR_NAME)
-        .join(PENDING_ARTIFACT_REPAIR_FILE_NAME);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(OrbitError::InvalidInput(format!(
-            "pending repair journal '{}' must not be a symbolic link",
-            path.display()
-        ))),
-        Ok(_) => Ok(true),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(err) => Err(OrbitError::Io(err.to_string())),
-    }
+    has_contained_bundle_artifact_file(bundle_dir, PENDING_ARTIFACT_REPAIR_FILE_NAME)
+        .map_err(Into::into)
 }
 
 fn write_pending_repair_journal(
-    artifacts_root: &Path,
+    bundle_dir: &Path,
     journal: &PendingArtifactBlobRepair,
 ) -> Result<(), OrbitError> {
-    reject_symlink_artifact_blob_components(artifacts_root, PENDING_ARTIFACT_REPAIR_FILE_NAME)?;
     let yaml = serde_yaml::to_string(journal).map_err(|err| OrbitError::Store(err.to_string()))?;
-    let path = artifacts_root.join(PENDING_ARTIFACT_REPAIR_FILE_NAME);
-    atomic_write_private_text(&path, &yaml).map_err(|err| OrbitError::from_write_io(&path, err))
+    write_contained_bundle_artifact_file_no_replace(
+        bundle_dir,
+        PENDING_ARTIFACT_REPAIR_FILE_NAME,
+        yaml.as_bytes(),
+    )
+    .map_err(Into::into)
 }
 
-fn remove_pending_repair_journal(artifacts_root: &Path) -> Result<(), OrbitError> {
-    let path = artifacts_root.join(PENDING_ARTIFACT_REPAIR_FILE_NAME);
-    match fs::remove_file(&path) {
-        Ok(()) => {
-            let dir = File::open(artifacts_root)
-                .map_err(|err| OrbitError::from_write_io(artifacts_root, err))?;
-            sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(artifacts_root, err))
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(OrbitError::from_write_io(&path, err)),
-    }
+fn remove_pending_repair_journal(bundle_dir: &Path) -> Result<(), OrbitError> {
+    remove_contained_bundle_artifact_file(bundle_dir, PENDING_ARTIFACT_REPAIR_FILE_NAME)
+        .map_err(Into::into)
 }
 
 fn validate_repair_request_inputs(
@@ -1486,7 +1535,7 @@ fn validate_repair_request_inputs(
         ));
     }
     for task_id in &request.task_ids {
-        orbit_types::task::validate_orb_task_id(task_id)?;
+        validate_orb_task_id(task_id)?;
     }
     let trimmed_reason = request
         .reason
