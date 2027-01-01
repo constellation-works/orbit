@@ -143,6 +143,8 @@ impl InitCommand {
                 "Linux sandbox: {}",
                 self.prepare_linux_host(env, self.non_interactive)?.reason
             );
+            #[cfg(not(target_os = "linux"))]
+            eprintln!("{}", host_prerequisites_noop_notice(std::env::consts::OS));
             return Ok(CommandOutput::Silent);
         }
         if self.confirm && !self.wipe_all {
@@ -402,6 +404,15 @@ fn resolve_global_root(
         Some(root) => Ok(root.to_path_buf()),
         None => resolved.global_orbit_dir().map(Path::to_path_buf),
     }
+}
+
+/// The one line `--host-prerequisites-only` prints off Linux, where there is no
+/// sandbox to prepare. Without it the command exits 0 in silence.
+#[cfg(not(target_os = "linux"))]
+fn host_prerequisites_noop_notice(os: &str) -> String {
+    format!(
+        "Linux sandbox preparation is a no-op on {os}; this host has no Linux sandbox prerequisites to prepare."
+    )
 }
 
 /// Validate operator-supplied `--machine-name`/`--task-prefix` inputs for a

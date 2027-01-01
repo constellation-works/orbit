@@ -16,7 +16,7 @@ use super::agent_detect::DetectedAgents;
 use super::prompt_stdin;
 use crate::output::common::sink;
 
-const AGENT_FAMILY_LABELS: [&str; 8] = [
+const AGENT_FAMILY_LABELS: [&str; 7] = [
     "Claude CLI",
     "Codex CLI",
     "Antigravity CLI",
@@ -24,7 +24,6 @@ const AGENT_FAMILY_LABELS: [&str; 8] = [
     "Grok CLI",
     "Copilot CLI",
     "Muse Code CLI",
-    "Ollama CLI",
 ];
 
 pub struct StdinPrompter;
@@ -145,7 +144,6 @@ fn agent_families(detected: &DetectedAgents) -> impl Iterator<Item = (&'static s
         detected.grok_cli,
         detected.copilot_cli,
         detected.muse_cli,
-        detected.ollama_cli,
     ])
 }
 
