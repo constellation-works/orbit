@@ -563,6 +563,30 @@ fn snake_case_identifiers_are_one_word() {
         "an open retry policy beside a snake_case identifier must still hold",
     );
     assert_public_hold(&workspace, &mixed, "the policy choice");
+
+    for description in [
+        "The retry policy is undecided. The retry policy calls `keep_current`.",
+        "The retry policy is undecided. In `policy_cache`, the retry policy calls `keep_current`.",
+        "The retry policy is undecided. The retry policy calls `should_keep`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+
+    let resolved = filed(
+        &workspace,
+        "The retry policy is undecided. In `policy_cache`, keep the retry policy.",
+    );
+    assert_no_consequential_hold(
+        &assess(&workspace, &resolved, json!([])),
+        "prose keep resolves the policy",
+    );
+    assert_public_clear(&workspace, &resolved);
 }
 
 fn filed(workspace: &Workspace, description: &str) -> Task {

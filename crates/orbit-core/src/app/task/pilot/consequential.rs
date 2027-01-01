@@ -341,8 +341,8 @@ fn resolution_verb_applies(lower: &str, verb: &str) -> bool {
     while let Some(relative) = lower[from..].find(verb) {
         let at = from + relative;
         let end = at + verb.len();
-        let word = (at == 0 || !lower.as_bytes()[at - 1].is_ascii_alphanumeric())
-            && (end >= lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric());
+        let word = (at == 0 || !is_word_byte(lower.as_bytes()[at - 1]))
+            && (end >= lower.len() || !is_word_byte(lower.as_bytes()[end]));
         if word && !resolution_verb_negated(lower, at) {
             return true;
         }
