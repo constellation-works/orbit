@@ -41,7 +41,7 @@ impl Commands {
                 core_dispatch!(Act),
             )
             .beside_run_broker(BesideRunBroker::Reads),
-            Commands::Init(command) => {
+            Commands::Init(_) => {
                 let mut operation = CommandOperation::new(
                     RuntimeNeed::Forbidden,
                     Some(admin_meta("init", None, Some("config"), None)),
@@ -49,9 +49,11 @@ impl Commands {
                     dispatch_init,
                 )
                 .beside_run_broker(BesideRunBroker::RefusedOnHost);
-                // `--force` and `--wipe-all` acquire exclusive maintenance
-                // locks themselves after validation instead of joining shared.
-                operation.skip_generation_pin = command.force || command.wipe_all;
+                // `orbit init` validates inputs and collects prompts before
+                // pinning its generation (or, for `--force` / `--wipe-all`,
+                // acquiring exclusive maintenance locks) so a refused init
+                // leaves an empty root untouched.
+                operation.skip_generation_pin = true;
                 operation
             }
             Commands::Workspace(command) => workspace_operation(command),
