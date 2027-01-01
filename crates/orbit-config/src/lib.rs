@@ -194,6 +194,7 @@ pub use resolved::{
     RETIRED_SYSTEM_CREW_WARNING, ResolvedConfig, compatibility_config_keys_at,
     compatibility_config_keys_present, disabled_crew_message, executor_host_os,
     is_disabled_crew_message, is_retired_builtin_crew_message, names_retired_system_crew,
+    reject_retired_strict_or_review_gate_keys,
 };
 pub use review_skip_tags::ReviewSkipSettings;
 pub use roots::ConfigRoots;

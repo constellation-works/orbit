@@ -84,6 +84,96 @@ pub(super) fn reject_retired_crew_provider(
     }
 }
 
+/// Refuse boolean `machine.worker_containment` and retired strict-containment
+/// or enabled review-gate keys unless the same document already declares an
+/// explicit canonical replacement.
+///
+/// Called per raw layer during config load (so one layer cannot mask a retired
+/// strict or enabled gate in another) and by `orbit doctor
+/// --fix-retired-config-keys` before any backup or write.
+pub fn reject_retired_strict_or_review_gate_keys(
+    document: &toml::Value,
+    config_path: &Path,
+) -> Result<(), OrbitError> {
+    if let Some(value) =
+        config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
+        && let Some(enabled) = value.as_bool()
+    {
+        let replacement = if enabled { "strict" } else { "off" };
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            format!(
+                "boolean machine.worker_containment = {enabled} is no longer supported; \
+                 set machine.worker_containment = \"{replacement}\" explicitly \
+                 (allowed values: \"off\", \"warn\", \"strict\")"
+            ),
+        ));
+    }
+    if config_document::config_value_at_path(document, "machine.worker_containment_strict")
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+    {
+        let canonical =
+            config_document::config_value_at_path(document, crate::alias::WORKER_CONTAINMENT_KEY)
+                .and_then(toml::Value::as_str)
+                .map(str::trim);
+        if canonical != Some("strict") {
+            return Err(config_document::invalid_runtime_config(
+                config_path,
+                "retired machine.worker_containment_strict = true is no longer translated and \
+                 would weaken containment to 'warn'; set machine.worker_containment = \"strict\" \
+                 explicitly before removing machine.worker_containment_strict",
+            ));
+        }
+    }
+    let timing =
+        config_document::config_value_at_path(document, crate::operation::REVIEW_TIMING_KEY)
+            .and_then(toml::Value::as_str)
+            .and_then(|raw| ReviewTimingSetting::parse(raw).ok());
+    let has_before_pr_or_landing = matches!(
+        timing,
+        Some(ReviewTimingSetting::BeforePr | ReviewTimingSetting::BeforeLanding)
+    );
+    let has_before_landing = matches!(timing, Some(ReviewTimingSetting::BeforeLanding));
+    if config_document::config_value_at_path(document, "operation.review_policy")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|raw| matches!(raw.trim(), "before-pr" | "before_pr"))
+        && !has_before_pr_or_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired operation.review_policy = \"before-pr\" is no longer translated and would \
+             weaken review gating to 'off'; set review.timing = \"before_landing\" (recommended) \
+             or \"before_pr\" explicitly before removing operation.review_policy",
+        ));
+    }
+    if config_document::config_value_at_path(document, "review.before_pr")
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+        && !has_before_pr_or_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired review.before_pr = true is no longer translated and would weaken review \
+             gating to 'off'; set review.timing = \"before_landing\" (recommended) or \
+             \"before_pr\" explicitly before removing review.before_pr",
+        ));
+    }
+    if config_document::config_value_at_path(document, "review.before_landing")
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+        && !has_before_landing
+    {
+        return Err(config_document::invalid_runtime_config(
+            config_path,
+            "retired review.before_landing = true is no longer translated and would weaken \
+             review gating to 'off'; set review.timing = \"before_landing\" explicitly before \
+             removing review.before_landing",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn warn_compatibility_keys(document: &toml::Value, config_path: &Path) {
     crate::unknown::warn_unknown_keys(document, config_path);
     CompatibilityKeys {

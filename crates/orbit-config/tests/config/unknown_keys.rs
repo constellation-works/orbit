@@ -136,7 +136,7 @@ effrot = "high"
 anything = { nested = true }
 [runtime]
 [review]
-before_pr = true
+before_pr = false
 reviewers = 2
 [operation]
 future = true

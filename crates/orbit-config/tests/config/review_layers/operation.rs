@@ -91,15 +91,18 @@ fn review_table_sets_timing_and_minutes_with_their_layer() {
 #[test]
 fn retired_operation_and_review_boolean_keys_are_unknown_and_ignored() {
     for (body, expected_key) in [
-        ("[operation]\nreview_policy = \"before-pr\"\n", "operation"),
         (
             "[operation]\nreview_policy = \"after-landing\"\n",
             "operation",
         ),
+        ("[operation]\nreview_policy = \"none\"\n", "operation"),
         ("[operation]\nreview_minutes = 120\n", "operation"),
         ("[operation]\nreview_crew = \"grok\"\n", "operation"),
-        ("[review]\nbefore_pr = true\n", "review.before_pr"),
-        ("[review]\nbefore_landing = true\n", "review.before_landing"),
+        ("[review]\nbefore_pr = false\n", "review.before_pr"),
+        (
+            "[review]\nbefore_landing = false\n",
+            "review.before_landing",
+        ),
     ] {
         let (config, logs) = load_workspace(body);
         assert!(
@@ -111,6 +114,69 @@ fn retired_operation_and_review_boolean_keys_are_unknown_and_ignored() {
             logs.contains("unknown config key") && logs.contains(expected_key),
             "expected unknown warning for {expected_key}: {logs}"
         );
+    }
+}
+
+#[test]
+fn retired_enabled_review_gate_keys_fail_closed_unless_canonical_timing_is_set() {
+    let refused = [
+        (
+            "[operation]\nreview_policy = \"before-pr\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"off\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_pr = true\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_pr = true\ntiming = \"off\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_landing = true\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_landing = true\ntiming = \"before_pr\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+    ];
+    for (body, expected) in refused {
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        review_layers_write_config(global.path(), body);
+        let err = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .expect_err(&format!("must fail closed for {body:?}"))
+        .to_string();
+        assert!(err.contains(expected), "{body:?}: {err}");
+
+        // The other layer setting `review.timing = "before_landing"` must not
+        // mask an unmigrated retired gate in the global layer.
+        review_layers_write_config(workspace.path(), "[review]\ntiming = \"before_landing\"\n");
+        let masked_err = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .expect_err(&format!("other layer must not mask {body:?}"))
+        .to_string();
+        assert!(masked_err.contains(expected), "{body:?}: {masked_err}");
+    }
+
+    for allowed in [
+        "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"before_pr\"\n",
+        "[operation]\nreview_policy = \"before-pr\"\n[review]\ntiming = \"before_landing\"\n",
+        "[review]\nbefore_pr = true\ntiming = \"before_pr\"\n",
+        "[review]\nbefore_pr = true\ntiming = \"before_landing\"\n",
+        "[review]\nbefore_landing = true\ntiming = \"before_landing\"\n",
+    ] {
+        let (_config, _logs) = load_workspace(allowed);
     }
 }
 
@@ -198,7 +264,7 @@ fn host_evidence_rules_load_and_a_workspace_list_replaces_the_global_one() {
         Some("CodeQL / Analyze (rust)")
     );
 
-    let (unset, _) = load_workspace("[review]\nbefore_pr = true\n");
+    let (unset, _) = load_workspace("[review]\nbefore_pr = false\n");
     assert!(unset.operation.review_host_evidence.value.is_empty());
 }
 

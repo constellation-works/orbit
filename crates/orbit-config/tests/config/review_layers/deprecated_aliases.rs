@@ -72,18 +72,80 @@ fn purged_expired_keys_are_reported_as_unknown_and_ignored() {
 
 #[test]
 fn boolean_worker_containment_is_rejected() {
-    let global = tempdir().expect("global tempdir");
-    let workspace = tempdir().expect("workspace tempdir");
-    review_layers_write_config(global.path(), "[machine]\nworker_containment = false\n");
-    let err = ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::new(global.path(), workspace.path()),
-    )
-    .expect_err("boolean machine.worker_containment must be refused");
-    assert!(
-        err.to_string().contains("machine.worker_containment"),
-        "{err}"
-    );
+    for (body, expected_mode) in [
+        ("[machine]\nworker_containment = true\n", "\"strict\""),
+        ("[machine]\nworker_containment = false\n", "\"off\""),
+    ] {
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        review_layers_write_config(global.path(), body);
+        let err = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        )
+        .expect_err("boolean machine.worker_containment must be refused");
+        let message = err.to_string();
+        assert!(
+            message.contains("machine.worker_containment")
+                && message.contains(expected_mode)
+                && message.contains("\"off\"")
+                && message.contains("\"warn\"")
+                && message.contains("\"strict\""),
+            "{body}: {message}"
+        );
+    }
+}
+
+#[test]
+fn retired_strict_containment_fails_closed_unless_canonical_strict_is_set() {
+    let cases: &[(&str, &str, bool)] = &[
+        ("[machine]\nworker_containment_strict = true\n", "", false),
+        (
+            "[machine]\nworker_containment_strict = true\nworker_containment = \"warn\"\n",
+            "",
+            false,
+        ),
+        (
+            "[machine]\nworker_containment_strict = true\nworker_containment = \"off\"\n",
+            "",
+            false,
+        ),
+        (
+            "[machine]\nworker_containment_strict = true\nworker_containment = \"strict\"\n",
+            "",
+            true,
+        ),
+        ("[machine]\nworker_containment_strict = false\n", "", true),
+        (
+            "[machine]\nworker_containment_strict = true\n",
+            "[workflow]\nbase_branch = \"agent-main\"\n",
+            false,
+        ),
+    ];
+    for (global_body, workspace_body, should_load) in cases {
+        let global = tempdir().expect("global tempdir");
+        let workspace = tempdir().expect("workspace tempdir");
+        review_layers_write_config(global.path(), global_body);
+        if !workspace_body.is_empty() {
+            review_layers_write_config(workspace.path(), workspace_body);
+        }
+        let result = ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::new(global.path(), workspace.path()),
+        );
+        if *should_load {
+            result.unwrap_or_else(|err| panic!("expected load for {global_body:?}: {err}"));
+        } else {
+            let err = result
+                .expect_err(&format!("must fail closed for {global_body:?}"))
+                .to_string();
+            assert!(
+                err.contains("machine.worker_containment_strict")
+                    && err.contains("machine.worker_containment = \"strict\""),
+                "{global_body:?}: {err}"
+            );
+        }
+    }
 }
 
 /// Settings lists one spelling per `review.timing` value, while every older

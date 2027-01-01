@@ -325,12 +325,13 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired/deprecated/unknown keys removed, replacement keys written in the same layer, and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
 
-On `fix-retired-config-keys`, explicit modern values win, a deprecated boolean `machine.worker_containment` is rewritten in place and kept, and a clean config writes nothing.
+On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
 
-Two cases refuse before either config file is changed or backed up:
+Three cases refuse before either config file is changed or backed up:
 
+- Any layer sets boolean `machine.worker_containment`, `machine.worker_containment_strict = true` without `machine.worker_containment = "strict"`, or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
 

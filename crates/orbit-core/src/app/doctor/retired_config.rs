@@ -2,18 +2,18 @@
 //! script manifests left behind by a retired routine.
 //!
 //! Diagnosis lists each key with the file that still sets it. The repair
-//! writes each deprecated key's replacement into the file that set it, as
-//! load translates it (a workspace file against the global file beneath it),
-//! before removing the compatibility keys. Legacy after-landing policies
-//! require operator migration; both layers are preflighted under their write
-//! locks before any backup or save.
+//! removes retired, deprecated and unknown keys after preflighting both
+//! layers under their write locks before any backup or save. Legacy
+//! after-landing policies, retired strict-containment keys, and retired
+//! enabled review-gate keys require explicit operator migration and refuse
+//! blind deletion.
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
-    compatibility_config_keys_present, unknown_config_keys_at, unknown_config_keys_present,
-    workspace_config_sets_policy,
+    compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
+    unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -94,6 +94,17 @@ pub(super) fn doctor_check_retired_config_keys(runtime: &Base) -> Vec<WorkspaceD
         match unknown_config_keys_at(&layer.path) {
             Ok(keys) => {
                 let document = read_document(&layer.path).ok().flatten();
+                if let Some(doc) = document.as_ref()
+                    && let Err(error) = reject_retired_strict_or_review_gate_keys(doc, &layer.path)
+                {
+                    warnings.push(actionable_check(
+                        CHECK,
+                        WorkspaceDoctorStatus::Warning,
+                        error.to_string(),
+                        "Migrate the canonical setting explicitly in config.toml before removing the retired key."
+                            .to_string(),
+                    ));
+                }
                 for key in keys {
                     let message = retired_unknown_description(&key.key, document.as_ref())
                         .map(|label| {
@@ -305,6 +316,10 @@ fn prepare_layer<'a>(
     };
     let keys = compatibility_config_keys_present(&document);
     let unknown = unknown_config_keys_present(&document);
+    // Never blindly delete retired strict-containment or enabled review-gate
+    // keys (nor accept boolean worker_containment): require an explicit
+    // canonical replacement in the same file before any backup or write.
+    reject_retired_strict_or_review_gate_keys(&document, &layer.path)?;
     // Even a masked after-landing value requires an explicit operator choice:
     // deleting the masking layer could otherwise change the enabled consumer.
     if document

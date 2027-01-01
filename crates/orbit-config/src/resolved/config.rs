@@ -5,7 +5,10 @@ use orbit_types::identity::{Crew, HumanCrew};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::compatibility::{CompatibilityKeys, deprecated_keys_present, removed_keys_present};
+use super::compatibility::{
+    CompatibilityKeys, deprecated_keys_present, reject_retired_strict_or_review_gate_keys,
+    removed_keys_present,
+};
 use super::crew::{
     IgnoredCrewProperty, InvalidCrewModel, crews_from_raw, crews_from_raw_filtered,
     explain_human_crew_reference, human_crews_from_raw, reject_human_crew_name_collisions,
@@ -205,6 +208,7 @@ impl ResolvedConfig {
     ) -> Result<Self, OrbitError> {
         let document = toml::from_str::<toml::Value>(raw)
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
+        reject_retired_strict_or_review_gate_keys(&document, config_path)?;
         let resolved = Self::from_document_with_warnings(
             env,
             document,

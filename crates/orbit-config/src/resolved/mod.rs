@@ -21,7 +21,7 @@ mod execution_env;
 pub(crate) use compatibility::warn_compatibility_keys;
 pub use compatibility::{
     CompatibilityConfigKey, CompatibilityConfigKeyDisposition, compatibility_config_keys_at,
-    compatibility_config_keys_present,
+    compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
 };
 pub(crate) use config::LayeredInputs;
 pub use config::{PrSettings, ResolvedConfig};

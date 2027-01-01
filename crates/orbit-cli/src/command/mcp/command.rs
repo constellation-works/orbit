@@ -257,9 +257,10 @@ impl ServeArgs {
 /// the named toolsets (`--toolset`, else `machine.mcp.toolsets`). A managed
 /// run uses its dispatch stamp instead of host configuration.
 ///
-/// An unreadable host config or stamp falls back without it, with a warning,
-/// rather than refusing to serve: a role or toolset trims context, it grants
-/// nothing. A malformed flag or config value is refused.
+/// Host configuration load errors (including retired toolsets such as
+/// `agent-invoke`) fail closed instead of dropping `machine.mcp.role` and
+/// widening to the default toolset surface. An invalid managed-run stamp is
+/// ignored with a warning because it adds no role override.
 pub(super) fn resolve_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
@@ -304,22 +305,13 @@ fn configured_mcp_toolsets(
     let config = if ignore_config || (flagged_role.is_some() && flagged_toolsets.is_some()) {
         None
     } else {
-        match orbit_config::ResolvedConfig::load(
-            env,
-            &orbit_config::ConfigRoots::global_only(global_root),
-        ) {
-            Ok(config) => Some(config.snapshot),
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.mcp",
-                    %error,
-                    "could not read {} or {}; serving without them",
-                    orbit_mcp::MCP_ROLE_CONFIG_KEY,
-                    orbit_mcp::MCP_TOOLSETS_CONFIG_KEY
-                );
-                None
-            }
-        }
+        Some(
+            orbit_config::ResolvedConfig::load(
+                env,
+                &orbit_config::ConfigRoots::global_only(global_root),
+            )?
+            .snapshot,
+        )
     };
     let role = match flagged_role {
         Some(role) => Some(role),

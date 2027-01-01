@@ -1466,6 +1466,59 @@ fn doctor_retired_repair_strips_inert_crew_backend_and_empty_retired_tables() {
     let _ = cfg.assert_settled(&fx);
 }
 
+/// Unmigrated strict containment, boolean `machine.worker_containment`, and
+/// retired enabled review-gate keys refuse `--fix-retired-config-keys` before
+/// any config file is changed or backed up, naming the canonical replacement.
+#[test]
+fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates() {
+    child_guard!(doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates);
+    let cases = [
+        (
+            "[machine]\nworker_containment_strict = true\n",
+            "",
+            "machine.worker_containment = \"strict\"",
+        ),
+        (
+            "[machine]\nworker_containment = true\n",
+            "",
+            "machine.worker_containment = \"strict\"",
+        ),
+        (
+            "",
+            "[operation]\nreview_policy = \"before-pr\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "",
+            "[review]\nbefore_pr = true\n",
+            "review.timing = \"before_landing\"",
+        ),
+        (
+            "[review]\nbefore_landing = true\n",
+            "[review]\ntiming = \"before_landing\"\n",
+            "review.timing = \"before_landing\"",
+        ),
+    ];
+    for (global, ws, expected) in cases {
+        let fx = Fx::new();
+        let cfg = fx.cfg(global, ws);
+        let out = fx.doctor("--fix-retired-config-keys");
+        assert!(
+            !out.status.success(),
+            "repair must refuse global={global:?} ws={ws:?}: {out:?}"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let parsed: Value = serde_json::from_str(stderr.trim()).expect("json error on stderr");
+        has(parsed["error"].as_str().unwrap_or_default(), expected);
+        expect_file(&cfg.global, global);
+        expect_file(&cfg.ws, ws);
+        assert!(
+            backup_names(&fx.global()).is_empty() && backup_names(&fx.ws()).is_empty(),
+            "no backups allowed on refusal: global={global:?} ws={ws:?}"
+        );
+    }
+}
+
 /// Doctor reports mid-run steering's resolved settings from both config layers.
 #[test]
 fn doctor_reports_the_resolved_mid_run_steering_settings() {

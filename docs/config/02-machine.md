@@ -256,7 +256,7 @@ Memory limits accept bytes with an optional `K`, `M`, `G` or `T` suffix, a perce
 | `strict` | Refuses any launch without kernel containment (`worker_containment_unavailable`) | Refuses every launch (`worker_containment_unavailable`) |
 | `off` | Runs in caller's cgroup with one warning per Linux Orbit process | Disables the watchdog |
 
-Legacy booleans still load with a deprecation warning: `true` reads as `warn` (or `strict` beside `worker_containment_strict = true`), and `false` reads as `off`. Combining `worker_containment = false` with `worker_containment_strict = true` fails config load.
+Boolean `machine.worker_containment` values (`true`/`false`) are refused on load: set `machine.worker_containment` explicitly to `"off"`, `"warn"`, or `"strict"`. Retired `machine.worker_containment_strict = true` is also refused on load and by `orbit doctor --fix-retired-config-keys` unless `machine.worker_containment = "strict"` is explicitly set in the same file, so containment is never silently weakened to `warn`.
 
 Pass `--strict-worker-containment` on `orbit run ship` or `orbit run auto` to require strict mode for one invocation. It is refused when `machine.worker_containment = "off"`, and it cannot be combined with `--pull`. The auto coordinator forwards it to leaf workers via `ORBIT_WORKER_CONTAINMENT_STRICT`.
 

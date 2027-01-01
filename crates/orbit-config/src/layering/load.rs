@@ -21,7 +21,10 @@ use crate::plugin_enablement::{
 use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
-use crate::resolved::{LayeredInputs, ResolvedConfig, warn_compatibility_keys};
+use crate::resolved::{
+    LayeredInputs, ResolvedConfig, reject_retired_strict_or_review_gate_keys,
+    warn_compatibility_keys,
+};
 use crate::run_binding::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
 
 pub(super) struct ConfigDocument {
@@ -217,6 +220,7 @@ pub(crate) fn resolve_workspace_file_document(
     let global = parse_config_document(global_path, global_raw)?;
     reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
     for document in [&global, &workspace] {
+        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
 
@@ -303,10 +307,11 @@ fn load_layered_resolved_from_documents(
         None => 90,
     };
 
-    // Merging erases which file a crew came from, and a colon-named crew is
-    // only repairable by hand-editing that file, so each layer is checked
-    // while its own path is still known.
+    // Merging erases which file a crew or retired gate key came from, and a
+    // colon-named crew or unmigrated strict/review key is only repairable by
+    // editing that file, so each layer is checked while its path is known.
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
+        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
     if let Some(workspace_document) = &workspace {
