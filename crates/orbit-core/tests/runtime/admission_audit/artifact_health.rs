@@ -1158,4 +1158,91 @@ fn remove_stale_definition_artifacts_preserves_concurrent_primary_delete_opt_out
     );
 }
 
+#[test]
+fn retires_routine_when_auto_task_manifests_absent_and_cursor_unavailable() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "retires_routine_when_auto_task_manifests_absent_and_cursor_unavailable",
+    ) {
+        return;
+    }
+
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    let local_root = root.path().join("linked/.orbit");
+    for dir in [&global_root, &shared_root, &local_root] {
+        std::fs::create_dir_all(dir).expect("create runtime root");
+    }
+    let runtime = orbit_core::composition::from_resolved_roots(
+        &orbit_common::Env::default(),
+        &global_root,
+        &shared_root,
+        &local_root,
+    )
+    .expect("build split-root runtime");
+    assert_ne!(runtime.base().local_root(), runtime.base().shared_root());
+
+    // Neither the local nor the shared auto-task catalog has a managed
+    // manifest, so auto-task retirement has nothing to read or persist.
+    for orbit_root in [&shared_root, &local_root] {
+        let auto_tasks = orbit_root.join("auto_tasks");
+        std::fs::create_dir_all(&auto_tasks).expect("create auto_tasks");
+        assert!(
+            !auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE).exists(),
+            "fixture must start without an auto-task manifest in {}",
+            auto_tasks.display()
+        );
+    }
+
+    // The shared cursor sidecar cannot be acquired: its lock file path is a
+    // directory, so the lock helper fails immediately.
+    std::fs::create_dir_all(shared_root.join("state/.auto-tasks.json.lock"))
+        .expect("create unavailable cursor lock path");
+
+    // A deprecated managed routine in the shared catalog.
+    let routines = shared_root.join("routines");
+    std::fs::create_dir_all(&routines).expect("create routines");
+    let body = "name: retired_routine_fixture\ndescription: previous default\n";
+    let routine_path = routines.join("retired_routine_fixture.yaml");
+    std::fs::write(&routine_path, body).expect("write deprecated routine");
+    let routine_manifest_path = routines.join(MANAGED_ASSET_MANIFEST_FILE);
+    std::fs::write(
+        &routine_manifest_path,
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "assetKind": "routine",
+            "assets": BTreeMap::from([
+                ("retired_routine_fixture", sha256_hex(body.as_bytes())),
+            ]),
+        }))
+        .expect("encode routine manifest"),
+    )
+    .expect("write routine manifest");
+
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect(
+            "doctor retirement must not require the auto-task cursor when no \
+             auto-task manifest exists"
+        ),
+        1,
+        "the deprecated routine must be retired and reported"
+    );
+    assert!(
+        !routine_path.exists(),
+        "deprecated routine must leave the catalog"
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&routine_manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    assert!(
+        manifest["assets"].as_object().expect("assets").is_empty(),
+        "retired routine entry must be removed from the manifest: {manifest}"
+    );
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect("second doctor pass"),
+        0
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
