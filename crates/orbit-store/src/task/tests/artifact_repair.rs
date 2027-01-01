@@ -22,7 +22,7 @@ use crate::contract::{
     ArtifactBlobRepairRequest, TaskArtifactUpdateParams, TaskCreateParams, TaskHistoryUpdateParams,
 };
 use crate::driver::file::task_bundle::artifact_blob::{
-    BlobReadError, has_contained_bundle_artifact_file, journal_publish_hook,
+    BlobReadError, blob_read_fault_hook, has_contained_bundle_artifact_file, journal_publish_hook,
     read_contained_bundle_artifact_file, remove_contained_bundle_artifact_file,
     restored_blob_publish_hook, write_contained_bundle_artifact_file_no_replace,
     write_contained_restored_artifact_blob,
@@ -818,5 +818,259 @@ fn journal_descriptor_io_refuses_symlink_ancestors_leaves_and_races() {
     assert_eq!(
         fs::read(outside_dir.join(journal_name)).expect("outside file untouched"),
         b"outside-journal"
+    );
+}
+
+#[test]
+fn transient_recovery_read_error_preserves_journal_refuses_ordinary_write_and_settles_once() {
+    let temp = TempDir::new().expect("tempdir");
+    let store = test_store(&temp);
+
+    // Create a task with two artifacts so we verify BOTH single-entry audit
+    // preservation and that a multi-entry restore never silently omits one
+    // entry when a transient I/O or integrity error occurs during recovery.
+    let bytes_a = b"multi-restore-blob-alpha\n";
+    let bytes_b = b"multi-restore-blob-beta\n";
+    let params = TaskCreateParams {
+        actor: "human:tester".to_string(),
+        parent_id: None,
+        title: "Transient recovery read failure".to_string(),
+        description: "Fixture".to_string(),
+        acceptance_criteria: Vec::new(),
+        dependencies: Vec::new(),
+        relations: Vec::new(),
+        tags: vec!["no-diff-expected".to_string()],
+        hold: None,
+        required_tools: Vec::new(),
+        granted_tools: Vec::new(),
+        requires_labels: Vec::new(),
+        not_before: None,
+        plan: String::new(),
+        execution_summary: String::new(),
+        context_files: Vec::new(),
+        repo_root: None,
+        created_by: Some("human:tester".to_string()),
+        created_by_model: None,
+        planned_by: None,
+        implemented_by: None,
+        status: TaskStatus::Backlog,
+        priority: TaskPriority::Medium,
+        complexity: None,
+        task_type: TaskType::Chore,
+        external_refs: Vec::new(),
+        source_task_id: None,
+        crew: None,
+        crew_source: None,
+        orchestrator: None,
+        orchestrator_model: None,
+        orchestrator_model_source: None,
+        origin: None,
+        rule_fingerprint: None,
+        comments: Vec::new(),
+        context_creation: Vec::new(),
+        creation_decision: None,
+        write_provenance: None,
+        initial_artifacts: vec![
+            TaskArtifact {
+                path: "logs/alpha.log".into(),
+                media_type: "text/plain".into(),
+                content: bytes_a.to_vec(),
+                created_by: Some("human:tester".into()),
+            },
+            TaskArtifact {
+                path: "logs/beta.log".into(),
+                media_type: "text/plain".into(),
+                content: bytes_b.to_vec(),
+                created_by: Some("human:tester".into()),
+            },
+        ],
+    };
+    let created = store.create_task(params).expect("create task");
+    let task_id = created.id;
+    let bundle_dir = store.bundle_store.bundle_path(&task_id).expect("bundle");
+    let manifest = store
+        .get_task_artifact_manifest(&task_id)
+        .expect("manifest")
+        .expect("files");
+    let blob_a_rel = manifest
+        .iter()
+        .find(|f| f.path == "logs/alpha.log")
+        .expect("alpha")
+        .blob
+        .clone();
+    let blob_b_rel = manifest
+        .iter()
+        .find(|f| f.path == "logs/beta.log")
+        .expect("beta")
+        .blob
+        .clone();
+    let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+    fs::remove_file(artifacts_root.join(&blob_a_rel)).expect("remove alpha blob");
+    fs::remove_file(artifacts_root.join(&blob_b_rel)).expect("remove beta blob");
+
+    let source_dir = temp.path().join("sources");
+    fs::create_dir_all(&source_dir).expect("create sources");
+    fs::write(source_dir.join("alpha.log"), bytes_a).expect("write alpha source");
+    fs::write(source_dir.join("beta.log"), bytes_b).expect("write beta source");
+
+    let request = ArtifactBlobRepairRequest {
+        task_ids: vec![task_id.clone()],
+        source_paths: vec![source_dir],
+        acknowledge_loss: false,
+        reason: None,
+        actor: "human:tester".into(),
+        write_provenance: None,
+        confirm: true,
+    };
+
+    // Crash right after restoring both blobs and committing manifest, before
+    // `artifact_blobs_repaired` is appended to events.jsonl.
+    fault_hook::arm_after_manifest_fault(Some(task_id.clone()));
+    let _ = store
+        .repair_artifact_blobs(&request)
+        .expect_err("injected crash after manifest commit");
+    fault_hook::clear_after_manifest_fault();
+    assert!(has_pending_repair_journal(&bundle_dir).expect("journal exists"));
+    assert_eq!(
+        fs::read(artifacts_root.join(&blob_a_rel)).expect("alpha restored"),
+        bytes_a
+    );
+    assert_eq!(
+        fs::read(artifacts_root.join(&blob_b_rel)).expect("beta restored"),
+        bytes_b
+    );
+
+    // 1. A transient I/O read failure on `logs/beta.log` during ordinary-write
+    // recovery must refuse the ordinary write AND preserve the journal without
+    // emitting a partial or missing repair event.
+    let history_params = TaskHistoryUpdateParams {
+        actor: "human:tester".into(),
+        status: None,
+        status_event: None,
+        status_note: None,
+        status_decision: None,
+        append_history: vec![TaskHistoryEntry {
+            at: Utc::now(),
+            by: "human:tester".into(),
+            event: "updated".into(),
+            note: Some("must be refused while recovery read fails".into()),
+            from_status: None,
+            to_status: None,
+            operation_id: None,
+            decision: None,
+            surface: None,
+            caller: None,
+            actor: None,
+        }],
+        append_comments: Vec::new(),
+        expected_status: None,
+        operator_comment: false,
+        answers_reopening: false,
+        planned_by: None,
+        implemented_by: None,
+        write_provenance: None,
+    };
+    blob_read_fault_hook::arm_io_once(blob_b_rel.clone());
+    let err = store
+        .update_task_history(&task_id, &history_params)
+        .expect_err("transient recovery read error must refuse ordinary task mutation");
+    blob_read_fault_hook::clear();
+    assert!(
+        err.to_string().contains("injected transient read error"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        has_pending_repair_journal(&bundle_dir).expect("journal preserved after failed write"),
+        "pending repair journal must survive a transient recovery read failure"
+    );
+    let events_after_failed_write = read_events_at(&bundle_dir)
+        .expect("events")
+        .expect("settled");
+    assert!(
+        events_after_failed_write
+            .iter()
+            .all(|ev| ev.event_type != "artifact_blobs_repaired"),
+        "no partial repair event may be emitted when recovery read fails"
+    );
+    assert!(
+        events_after_failed_write
+            .iter()
+            .all(|ev| ev.note.as_deref() != Some("must be refused while recovery read fails")),
+        "ordinary task mutation must not commit when journal recovery fails"
+    );
+
+    // 2. A transient I/O read failure during a repair retry must likewise
+    // fail closed and preserve the journal.
+    blob_read_fault_hook::arm_io_once(blob_b_rel.clone());
+    let retry_err = store
+        .repair_artifact_blobs(&request)
+        .expect_err("transient recovery read error must fail repair retry");
+    blob_read_fault_hook::clear();
+    assert!(
+        retry_err
+            .to_string()
+            .contains("injected transient read error"),
+        "unexpected retry error: {retry_err}"
+    );
+    assert!(
+        has_pending_repair_journal(&bundle_dir).expect("journal preserved after failed retry"),
+        "journal must remain intact for clean retry"
+    );
+
+    // 3. A transient integrity mismatch during recovery must also preserve the
+    // journal and refuse settlement rather than silently omitting the entry.
+    let beta_disk_path = artifacts_root.join(&blob_b_rel);
+    fs::write(&beta_disk_path, b"corrupted-beta-bytes").expect("tamper beta");
+    let corrupt_err = store
+        .repair_artifact_blobs(&request)
+        .expect_err("integrity fault during recovery must fail closed");
+    assert!(
+        corrupt_err.to_string().contains("journal preserved"),
+        "unexpected integrity error: {corrupt_err}"
+    );
+    assert!(
+        has_pending_repair_journal(&bundle_dir).expect("journal preserved after integrity fault")
+    );
+    // Restore authentic beta bytes before clean retry.
+    fs::write(&beta_disk_path, bytes_b).expect("restore authentic beta");
+
+    // 4. Clean retry settles ONE complete event for the original operation_id
+    // covering BOTH restored artifacts, clears the journal, and subsequent
+    // retries produce zero duplicates.
+    store
+        .repair_artifact_blobs(&request)
+        .expect("clean retry settles journal cleanly");
+    assert!(!has_pending_repair_journal(&bundle_dir).expect("journal cleared"));
+    let events_settled = read_events_at(&bundle_dir)
+        .expect("events")
+        .expect("settled");
+    let repair_events: Vec<_> = events_settled
+        .iter()
+        .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+        .collect();
+    assert_eq!(repair_events.len(), 1, "exactly one complete repair event");
+    let note = repair_events[0].note.as_deref().unwrap_or_default();
+    assert!(
+        note.contains("logs/alpha.log") && note.contains("logs/beta.log"),
+        "settled repair event must list both restored blobs, got: {note}"
+    );
+    assert!(repair_events[0].operation_id.is_some());
+
+    // Subsequent retry is idempotent (no duplicate) and ordinary write succeeds.
+    store
+        .repair_artifact_blobs(&request)
+        .expect("idempotent second retry");
+    store
+        .update_task_history(&task_id, &history_params)
+        .expect("ordinary task mutation now succeeds");
+    let events_final = read_events_at(&bundle_dir)
+        .expect("events")
+        .expect("settled");
+    assert_eq!(
+        events_final
+            .iter()
+            .filter(|ev| ev.event_type == "artifact_blobs_repaired")
+            .count(),
+        1
     );
 }

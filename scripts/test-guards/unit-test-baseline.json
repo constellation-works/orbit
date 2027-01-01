@@ -869,6 +869,7 @@
         "task/tests/artifact_repair.rs::interrupted_repair_with_intervening_ordinary_event_preserves_audit_and_monotonic_updated_at",
         "task/tests/artifact_repair.rs::journal_descriptor_io_refuses_symlink_ancestors_leaves_and_races",
         "task/tests/artifact_repair.rs::racy_leaf_overwrite_and_ancestor_substitution_cannot_clobber_or_escape",
+        "task/tests/artifact_repair.rs::transient_recovery_read_error_preserves_journal_refuses_ordinary_write_and_settles_once",
         "task/tests/bundle_receipt.rs::a_bundle_put_back_from_an_older_copy_never_reuses_a_generation",
         "task/tests/bundle_receipt.rs::a_call_with_a_step_awaiting_its_receipt_is_not_pruned",
         "task/tests/bundle_receipt.rs::a_deletion_settles_a_leftover_write_before_its_journal_goes",

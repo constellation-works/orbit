@@ -695,6 +695,11 @@ pub(crate) fn read_contained_artifact_blob(
     artifacts_root: &Path,
     blob: &str,
 ) -> Result<Option<Vec<u8>>, BlobReadError> {
+    #[cfg(test)]
+    if let Some(error) = blob_read_fault_hook::take_for(blob) {
+        return Err(error);
+    }
+
     #[cfg(unix)]
     {
         unix_fd::read_contained_artifact_blob_fd(artifacts_root, blob)
@@ -1040,5 +1045,37 @@ pub(crate) mod journal_publish_hook {
         if let Some(hook) = hook {
             hook();
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod blob_read_fault_hook {
+    use orbit_common::OrbitError;
+    use std::cell::RefCell;
+
+    use super::BlobReadError;
+
+    thread_local! {
+        static TARGET_BLOB: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn arm_io_once(blob: impl Into<String>) {
+        TARGET_BLOB.with(|slot| *slot.borrow_mut() = Some(blob.into()));
+    }
+
+    pub(crate) fn clear() {
+        TARGET_BLOB.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    pub(super) fn take_for(blob: &str) -> Option<BlobReadError> {
+        TARGET_BLOB.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.as_deref() == Some(blob) {
+                *guard = None;
+                Some(OrbitError::Io(format!("injected transient read error for '{blob}'")).into())
+            } else {
+                None
+            }
+        })
     }
 }

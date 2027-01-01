@@ -1077,14 +1077,29 @@ impl TaskV2Store {
                 }) else {
                     continue;
                 };
-                if read_verified_manifest_blob(&artifacts_root, file).is_ok() {
-                    if file.payload_loss.is_some()
-                        && file.payload_loss == planned.expected_payload_loss
-                    {
-                        file.payload_loss = None;
-                        manifest_needs_fix = true;
+                match read_verified_manifest_blob(&artifacts_root, file) {
+                    Ok(_) => {
+                        if file.payload_loss.is_some()
+                            && file.payload_loss == planned.expected_payload_loss
+                        {
+                            file.payload_loss = None;
+                            manifest_needs_fix = true;
+                        }
+                        actually_restored.push(file.path.clone());
                     }
-                    actually_restored.push(file.path.clone());
+                    Err(ManifestBlobReadFailure::Payload(ArtifactPayloadFault::Missing)) => {
+                        // Definite absence: the crash occurred before this blob was published.
+                    }
+                    Err(ManifestBlobReadFailure::Payload(fault)) => {
+                        return Err(OrbitError::Store(format!(
+                            "pending repair journal recovery failed verifying restored blob \
+                             '{task_id}:{}' ({fault:?}); journal preserved for retry",
+                            file.path
+                        )));
+                    }
+                    Err(ManifestBlobReadFailure::Error(error)) => {
+                        return Err(error.into());
+                    }
                 }
             }
             for planned in &journal.acknowledged_entries {
