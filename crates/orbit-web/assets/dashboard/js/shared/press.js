@@ -1,3 +1,5 @@
+import { READ_TIMEOUT_MS, boundedFetch } from "./fetch.js";
+
 // Press binding: an operator dashboard takes a write only from a browser the
 // operator enrolled. A ticket arrives once in the URL fragment and is traded
 // for a token. The token lives in localStorage, which is separated by port
@@ -20,14 +22,23 @@ function takePressTicket() {
 async function enrolPress(ticket) {
   if (!ticket) return;
   try {
-    const res = await fetch("/api/session", {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/json" },
-      body: JSON.stringify({ ticket }),
-    });
-    if (!res.ok) return;
-    const { token } = await res.json();
-    if (typeof token === "string" && token) window.localStorage.setItem(PRESS_TOKEN_KEY, token);
+    const token = await boundedFetch(
+      "/api/session",
+      {
+        method: "POST",
+        headers: { accept: "application/json", "content-type": "application/json" },
+        body: JSON.stringify({ ticket }),
+      },
+      {
+        timeoutMs: READ_TIMEOUT_MS,
+        readBody: async (res) => {
+          if (!res.ok) return null;
+          const body = await res.json();
+          return typeof body?.token === "string" && body.token ? body.token : null;
+        },
+      },
+    );
+    if (token) window.localStorage.setItem(PRESS_TOKEN_KEY, token);
   } catch {
     /* A refused or failed trade leaves this browser as it was. */
   }
@@ -51,7 +62,7 @@ let hostClockOffsetMs = null;
 let hostClockRead = null;
 
 function readHostClock() {
-  hostClockRead ??= fetch("/healthz", { cache: "no-store" })
+  hostClockRead ??= boundedFetch("/healthz", { cache: "no-store" }, { timeoutMs: READ_TIMEOUT_MS })
     .then((res) => {
       const host = Date.parse(res.headers.get("date") ?? "");
       if (Number.isFinite(host)) hostClockOffsetMs = host - Date.now();

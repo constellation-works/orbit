@@ -1,3 +1,9 @@
+import {
+  READ_TIMEOUT_MS,
+  WRITE_TIMEOUT_MS,
+  boundedFetch,
+  isRequestTimeout,
+} from "./fetch.js";
 import { withWorkspace } from "./links.js";
 import { noteLostWrite, revealFailure } from "./panel-state.js";
 import { pressHeaders, pressRefused } from "./press.js";
@@ -17,6 +23,41 @@ function staleWorkspaceVisitError() {
   return error;
 }
 
+function requestNotSentTimeoutError(timeoutMs) {
+  const error = new Error(`Request timed out after ${timeoutMs / 1000} seconds before it was sent`);
+  error.code = "request_not_sent";
+  error.timedOut = true;
+  return error;
+}
+
+function isNotSentError(error) {
+  return error?.code === "stale_workspace_visit" || error?.code === "request_not_sent";
+}
+
+function awaitPressHeaders(timeoutMs) {
+  let timeout;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(requestNotSentTimeoutError(timeoutMs));
+    }, timeoutMs);
+    pressHeaders().then(
+      (sentPress) => {
+        if (settled) return;
+        settled = true;
+        resolve(sentPress);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      },
+    );
+  }).finally(() => clearTimeout(timeout));
+}
+
 // Like fetchJson, for an endpoint that also answers in response headers (a
 // paging cursor). `header(name)` reads one; most callers never need it.
 // An optional `{ visit }` pins the host and workspace to that captured visit
@@ -25,20 +66,24 @@ export async function fetchJsonPage(path, { visit } = {}) {
   if (visit && !visit.isCurrent()) {
     throw staleWorkspaceVisitError();
   }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
     const target = visit ? visit.path(path) : withWorkspace(path);
-    const res = await fetch(target, { headers: { accept: "application/json" }, signal: controller.signal });
-    return await dashboardJsonResponse(res, path);
+    return await boundedFetch(
+      target,
+      { headers: { accept: "application/json" } },
+      {
+        timeoutMs: READ_TIMEOUT_MS,
+        readBody: (res) => dashboardJsonResponse(res, path),
+      },
+    );
   } catch (error) {
-    if (controller.signal.aborted) throw new Error("Request timed out after 30 seconds");
+    if (isRequestTimeout(error)) {
+      throw new Error(`Request timed out after ${READ_TIMEOUT_MS / 1000} seconds`);
+    }
     // Fetch and response-body transport failures are TypeErrors; HTTP and JSON
     // errors describe an available server and must stay local to the panel.
     error.networkFailure = error instanceof TypeError;
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -78,29 +123,44 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     error.code = "authorization_denied";
     return Promise.reject(error);
   }
-  let press = {};
-  const sent = method === "GET"
-    ? fetch(target, opts)
-    : pressHeaders().then((sentPress) => {
-      if (visit && !visit.isCurrent()) throw staleWorkspaceVisitError();
-      press = sentPress;
-      return fetch(target, { ...opts, headers: { ...headers, ...press } });
-    });
-  return sent.then(async (res) => {
+  const readRequestBody = async (res) => {
     // Some writes need only the status: once accepted, a broken response body
     // must not turn a committed mutation into an apparent failure.
-    if (res.ok && ignoreSuccessBody) return {};
-    let text;
+    if (res.ok && ignoreSuccessBody) return { res, text: null };
     try {
-      text = await res.text();
+      return { res, text: await res.text() };
     } catch (bodyError) {
-      // The status arrived but the body stream failed. A 2xx means the server
-      // already committed the mutation (a notice post commits before it
-      // constructs HTTP 200), so the write stands even though the reply is
-      // unreadable. Mark the rejection so a caller that can proceed
-      // conservatively (a host-wide fence) tells it apart from a failure
-      // before the status, which must still report and keep the draft.
+      // The status arrived but the body stream failed or timed out. A 2xx means
+      // the server already committed the mutation (a notice post commits before
+      // it constructs HTTP 200), so return the failure for the handler below to
+      // mark accepted without `boundedFetch` tagging it as a lost write.
       if (!res.ok) throw bodyError;
+      return { res, bodyError };
+    }
+  };
+  let press = {};
+  let fetchStarted = false;
+  const sent = method === "GET"
+    ? ((fetchStarted = true), boundedFetch(target, opts, {
+      timeoutMs: READ_TIMEOUT_MS,
+      readBody: readRequestBody,
+    }))
+    : awaitPressHeaders(WRITE_TIMEOUT_MS).then((sentPress) => {
+      if (visit && !visit.isCurrent()) throw staleWorkspaceVisitError();
+      press = sentPress;
+      fetchStarted = true;
+      return boundedFetch(
+        target,
+        { ...opts, headers: { ...headers, ...press } },
+        {
+          timeoutMs: WRITE_TIMEOUT_MS,
+          readBody: readRequestBody,
+        },
+      );
+    });
+  return sent.then(({ res, text, bodyError }) => {
+    if (res.ok && ignoreSuccessBody) return {};
+    if (bodyError) {
       const error = new Error(`${path}: HTTP ${res.status} (response body unreadable; the write was accepted)`);
       error.status = res.status;
       error.code = "success_body_unreadable";
@@ -132,10 +192,13 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     }
     return body;
   }, (error) => {
-    if (method !== "GET" && error?.code !== "stale_workspace_visit") noteLostWrite(error);
+    if (method === "GET" && isRequestTimeout(error)) {
+      throw new Error(`Request timed out after ${READ_TIMEOUT_MS / 1000} seconds`);
+    }
+    if (method !== "GET" && fetchStarted && !isNotSentError(error)) noteLostWrite(error);
     throw error;
   }).catch((error) => {
-    if (method !== "GET" && error?.code !== "stale_workspace_visit") revealFailure(error);
+    if (method !== "GET" && !isNotSentError(error)) revealFailure(error);
     throw error;
   });
 }
