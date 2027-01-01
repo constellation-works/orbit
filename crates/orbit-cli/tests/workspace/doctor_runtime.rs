@@ -855,12 +855,20 @@ fn standing_drain_warns_when_the_drain_intent_row_is_unreadable() {
 }
 
 #[cfg(target_os = "macos")]
-fn claude_worker_token_checks_effort_qualified_routed_crews() {
+fn claude_worker_token_checks_routed_crews_at_any_effort() {
     for (case, workflow_config) in [
         ("default_crew", "default_crew = \"claude@high\"\n"),
         (
             "complexity_pool",
             "default_crew = \"other\"\nlow_complexity_crews = [\"claude@high\"]\n",
+        ),
+        (
+            "auto_effort_complexity_pool",
+            "default_crew = \"other\"\nlow_complexity_crews = [\"claude@auto\"]\n\n\
+             [[workflow.auto_effort.bands.claude]]\neffort = \"low\"\n\
+             complexity = [\"low\"]\n\n\
+             [[workflow.auto_effort.bands.claude]]\neffort = \"high\"\n\
+             complexity = [\"hard\", \"xhard\"]\n",
         ),
     ] {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -942,8 +950,8 @@ fn doctor_runtime_contracts() {
         ),
         #[cfg(target_os = "macos")]
         (
-            "claude_worker_token_checks_effort_qualified_routed_crews",
-            claude_worker_token_checks_effort_qualified_routed_crews as fn(),
+            "claude_worker_token_checks_routed_crews_at_any_effort",
+            claude_worker_token_checks_routed_crews_at_any_effort as fn(),
         ),
         #[cfg(unix)]
         (
