@@ -119,6 +119,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/common.js"),
     ),
     (
+        "/static/js/shared/fetch.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/fetch.js"),
+    ),
+    (
         "/static/js/shared/press.js",
         JS,
         include_bytes!("../assets/dashboard/js/shared/press.js"),

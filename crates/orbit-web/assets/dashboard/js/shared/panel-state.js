@@ -1,5 +1,6 @@
 import { syncNodes } from "./dialogs-sync.js";
 import { el } from "./dom.js";
+import { READ_TIMEOUT_MS, boundedFetch, isRequestTimeout } from "./fetch.js";
 import { getWorkspaceRevision, onWorkspaceChange } from "./scope.js";
 import { formatDateTime } from "./time.js";
 
@@ -124,7 +125,7 @@ export function onReconnect(listener) {
 function awaitReconnect() {
   if (awaitingReconnect) return;
   awaitingReconnect = true;
-  const probe = () => fetch("/healthz", { cache: "no-store" }).then((response) => {
+  const probe = () => boundedFetch("/healthz", { cache: "no-store" }, { timeoutMs: READ_TIMEOUT_MS }).then((response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     awaitingReconnect = false;
     for (const listener of reconnectListeners) listener();
@@ -132,10 +133,11 @@ function awaitReconnect() {
   setTimeout(probe, 1000);
 }
 
-/// Mark a write whose `fetch` got no answer (a `TypeError`): it takes the common
-/// words, and the views read again once Orbit is back.
+/// Mark a write whose request got no answer (a `TypeError` or a request
+/// deadline abort): it takes the common words, and the views read again once
+/// Orbit is back.
 export function noteLostWrite(error) {
-  if (!(error instanceof TypeError)) return;
+  if (!(error instanceof TypeError) && !isRequestTimeout(error)) return;
   error.networkFailure = true;
   error.unconfirmed = true;
   error.message = writeUnknownWords();
