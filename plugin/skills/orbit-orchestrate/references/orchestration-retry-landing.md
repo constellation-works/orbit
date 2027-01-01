@@ -26,6 +26,14 @@ orbit task retry-handoff <handoff-id> --owner-workspace <owner-workspace-id> \
   --reason '<why the same candidate can land now>' --request <saved-request-key>
 ```
 
+To target an owner on another registered host, add `--host <host>` (using the
+workspace name or `ws_*` ID as that host lists it in `--owner-workspace`) or
+pass a host-qualified `--owner-workspace <machine_id>/<ws_id>` selector (and
+matching `--workspace`, if set) from `orbit host show` or federated
+`orbit_workspace_list`. The command delivers through that host's registered
+`orbit.task.retry_handoff` tool under your operator authority and includes the
+answering `host` metadata in JSON output.
+
 The MCP equivalent is `orbit.task.recover` action `retry_handoff` with `workspace`, `handoff_id`,
 `expected_candidate_commit`, `expected_base_commit`, `expected_latest_attempt`,
 `expected_latest_state`, `reason`, and `request_key`; the workspace is the

@@ -131,6 +131,11 @@ not here has nothing to add to `orbit <command> --help`, which also lists the ac
 - `reindex --task-workspace <TASK_WORKSPACE>`: Task-registry workspace id to reindex (default: current workspace).
 - `requeue --discard-candidate`: Operator only: discard a stopped candidate and rerun from scratch. Applies to any
   open task (or a blocked task) and closes undelivered PRs.
+- `retry-handoff --host <HOST>`: Host that `--owner-workspace` names (`orbit host list` name or `machine_id`); routes
+  to that owner host through the federated registry without a task-id prefix.
+- `retry-handoff --owner-workspace <WORKSPACE>`: Explicit owner workspace (`ws_*` ID, registered name, or absolute
+  checkout path locally; host-listed name or `ws_*` ID with `--host`; or a host-qualified `<machine_id>/<ws_id>`
+  selector). Must match global `--workspace` when both are supplied.
 - `retry-handoff --state <STATE>`: Expected latest state: stopped or dispatched with uncertain intent.
 - `settle-merged [TASK_ID]`: Settle only this task, reading each pull request Orbit recorded for it. Without it, every
   candidate task is matched against the recently merged pull requests.

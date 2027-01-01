@@ -172,6 +172,7 @@ fn prepare(
         // The review verbs act on this checkout's workspace unless `--host`
         // routed them, which the preflight did before dispatch.
         TaskVerb::RetryHandoff => {
+            input.shift_remove("host");
             if let Some(Value::String(selector)) = input.shift_remove("owner_workspace") {
                 let binding = orbit_core::app::tool::exec(
                     context.core()?,

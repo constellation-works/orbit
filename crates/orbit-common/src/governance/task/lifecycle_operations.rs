@@ -724,6 +724,7 @@ pub(super) const RETRY_HANDOFF: TaskOperation = TaskOperation {
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
     params: &[&[
+        HOST_PARAM,
         required(cli_only(
             "owner_workspace",
             ParamType::String,
