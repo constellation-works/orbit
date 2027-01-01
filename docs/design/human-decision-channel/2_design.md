@@ -407,7 +407,9 @@ is the same history they read today.
 Workspace listings read each unproven task once through the lightweight
 bundle snapshot (task, comments and history together). Artifact payloads are
 verified against that manifest without reopening the bundle, preserving corruption
-warnings. The registry keeps derived, whole-bundle-stamp-bound projections,
+warnings. An operator-acknowledged missing payload can pass bundle verification.
+A backlog pilot receipt that needs those bytes still has unreadable evidence.
+The registry keeps derived, whole-bundle-stamp-bound projections,
 including summaries for tasks whose requests
 are all closed. Fresh processes reuse those projections; tasks with an open
 request are read live, regardless of task status. Changed stamps, a different
@@ -493,8 +495,9 @@ so "unknown" never reads as "no open decisions":
   open_decisions`) isolate a task with a corrupt bundle (`TaskBundleCorrupt`,
   including dangling or tampered artifact blobs) or with unreadable pilot
   evidence on a `backlog` task (undecodable receipt body, missing assessment
-  artifact, digest mismatch, or an invalid artifact path or size), whether or
-  not it carries a decision request. Listings and digests read none of that
+  artifact, acknowledged loss of the required assessment payload, digest
+  mismatch, or an invalid artifact path or size), whether or not it carries
+  a decision request. Listings and digests read none of that
   task's requests and add one warning per task naming it and the cause (CLI
   displays them; `GET /api/decisions` includes them beside `items` and `total`;
   `orbit.search` repeats them in its partial-result note; the observation logs

@@ -3,10 +3,12 @@
 //! raises beside them.
 
 use orbit_types::task::{
-    DecisionAction, DecisionAnswer, DecisionOption, Task, TaskHistoryEntry, TaskStatus,
+    DecisionAction, DecisionAnswer, DecisionOption, RecordedEscalation, Task, TaskHistoryEntry,
+    TaskStatus,
 };
 use orbit_types::workflow::{FinalRecoveryAct, FinalRecoveryDecision, TransientInfraBlock};
 
+use super::planning::first_sentences;
 use super::request::{FinalRecoveryOutcome, FinalRecoveryRequest};
 use crate::app::task::decision::{RESUME_PR_LABEL, option_returns_blocked_task_to_backlog};
 use crate::app::task::requeue::job_resume_command;
@@ -48,11 +50,13 @@ pub(super) struct Plan {
     pub(super) readmitted: bool,
     /// History the write appends beside the decision's own.
     pub(super) history: Vec<TaskHistoryEntry>,
-    /// The decision request a blocked task carries for its human.
-    pub(super) raise: Option<RaisedDecision>,
+    /// What an escalation records and asks its human.
+    pub(super) raise: Option<Escalation>,
 }
 
 impl Plan {
+    /// An escalation that opens no decision request. `detail` is empty or
+    /// the `human_action: ` to take.
     pub(super) fn escalated(
         request: &FinalRecoveryRequest,
         header: &str,
@@ -60,14 +64,22 @@ impl Plan {
         detail: &str,
         override_reason: Option<String>,
     ) -> Self {
+        let summary = one_line(
+            override_reason
+                .as_deref()
+                .unwrap_or_else(|| first_sentences(diagnosis)),
+        );
+        let record = RecordedEscalation {
+            summary,
+            diagnosis: diagnosis.to_string(),
+            facts: None,
+            next_action: detail.strip_prefix("human_action: ").map(str::to_string),
+        };
         Self {
             status: TaskStatus::Blocked,
             event: ESCALATED_EVENT,
-            note: format!(
-                "final recovery (run_id={}) escalated: {diagnosis}",
-                request.run_id
-            ),
-            comment: format!("{header} outcome=escalated\ndiagnosis: {diagnosis}\n{detail}"),
+            note: record.line(&request.run_id),
+            comment: format!("{header} outcome=escalated"),
             execution_summary: None,
             outcome: FinalRecoveryOutcome::Escalated {
                 reason: override_reason,
@@ -75,13 +87,16 @@ impl Plan {
             infra: None,
             readmitted: false,
             history: Vec::new(),
-            raise: None,
+            raise: Some(Escalation {
+                record,
+                request: None,
+            }),
         }
     }
 
     /// An escalation that opens `raise`, the request that carries what the
-    /// human is asked. The comment starts with the header and diagnosis and
-    /// any `facts` the request does not carry. The applier adds the request ID.
+    /// human is asked, and says the request's summary. `facts` are any the
+    /// request does not carry.
     pub(super) fn escalated_with_decision(
         request: &FinalRecoveryRequest,
         header: &str,
@@ -90,16 +105,17 @@ impl Plan {
         override_reason: Option<String>,
         raise: RaisedDecision,
     ) -> Self {
-        let mut comment = format!("{header} outcome=escalated\ndiagnosis: {diagnosis}");
-        if !facts.is_empty() {
-            comment.push('\n');
-            comment.push_str(facts);
+        let mut plan = Self::escalated(request, header, diagnosis, "", override_reason);
+        if let Some(escalation) = plan.raise.as_mut() {
+            let summary = one_line(&raise.summary);
+            if !summary.is_empty() {
+                escalation.record.summary = summary;
+            }
+            escalation.record.facts = (!facts.is_empty()).then(|| facts.to_string());
+            plan.note = escalation.record.line(&request.run_id);
+            escalation.request = Some(raise);
         }
-        Self {
-            comment,
-            raise: Some(raise),
-            ..Self::escalated(request, header, diagnosis, "", override_reason)
-        }
+        plan
     }
 
     pub(super) fn refused(
@@ -137,7 +153,7 @@ impl Plan {
     /// readmits the task. Requests with options of their own are left as
     /// they are.
     pub(super) fn held_on_completion_observation(&mut self, request: &FinalRecoveryRequest) {
-        let Some(raise) = self.raise.as_mut() else {
+        let Some(raise) = self.decision_request_mut() else {
             return;
         };
         let requeue_only = !raise.answers.is_empty()
@@ -203,14 +219,19 @@ impl Plan {
     pub(super) fn unrequeueable_publication(&mut self, task: &Task, act: &PublicationAct) {
         self.strip_unrequeueable_backlog_options(task, act.act, &act.route);
         if act.clear_recommendation
-            && let Some(raise) = self.raise.as_mut()
+            && let Some(raise) = self.decision_request_mut()
         {
             raise.recommended = None;
         }
     }
 
+    /// The decision request this plan raises, if it raises one.
+    pub(super) fn decision_request_mut(&mut self) -> Option<&mut RaisedDecision> {
+        self.raise.as_mut()?.request.as_mut()
+    }
+
     fn strip_unrequeueable_backlog_options(&mut self, task: &Task, act: &str, route: &str) {
-        let Some(raise) = self.raise.as_mut() else {
+        let Some(raise) = self.decision_request_mut() else {
             return;
         };
         raise.answers.retain(|answer| {
@@ -245,6 +266,38 @@ impl Plan {
             raise.recommended = None;
         }
         raise.lead_with(act, route);
+    }
+}
+
+/// What an escalation records on its block, and the decision request it
+/// raises there, if any.
+pub(super) struct Escalation {
+    pub(super) record: RecordedEscalation,
+    pub(super) request: Option<RaisedDecision>,
+}
+
+impl Escalation {
+    /// The comment's one line under its header: the summary, then the next
+    /// step or, when none is asked, the decision request to answer.
+    pub(super) fn comment_line(&self, decision_id: Option<&str>) -> String {
+        let summary = &self.record.summary;
+        let action = self
+            .request
+            .as_ref()
+            .and_then(|request| request.human_action.as_deref())
+            .or(self.record.next_action.as_deref())
+            .map(one_line)
+            .filter(|action| !action.is_empty());
+        let stop = if summary.ends_with(['.', '!', '?']) {
+            ""
+        } else {
+            "."
+        };
+        match (action, decision_id) {
+            (Some(action), _) => format!("{summary}{stop} Next step: {action}"),
+            (None, Some(id)) => format!("{summary}{stop} decision: {id}"),
+            (None, None) => summary.clone(),
+        }
     }
 }
 
@@ -564,6 +617,11 @@ impl RaisedDecision {
         self.human_action = Some(before(act, self.human_action.take()));
         self.route = Some(before(route, self.route.take()));
     }
+}
+
+/// `text` with every run of whitespace, line breaks included, as one space.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn comment_header(

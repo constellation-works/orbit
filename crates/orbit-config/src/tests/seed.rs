@@ -107,14 +107,55 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
             assert_eq!(
                 pools(&config),
                 [
-                    Vec::<String>::new(),
+                    vec!["hydrogen".to_string()],
                     vec!["helium".to_string()],
                     vec!["neon".to_string()],
                     vec!["carbon".to_string()],
                 ],
-                "Antigravity alone seeds helium (medium), neon (hard), carbon (xhard), and nothing in low"
+                "Antigravity alone seeds hydrogen (low), helium (medium), neon (hard), carbon (xhard)"
+            );
+            let purposes = config["workflow"]["purpose_crews"]
+                .as_table()
+                .expect("antigravity seed writes purpose pools");
+            assert_eq!(
+                purposes["review"].as_array().unwrap(),
+                &[
+                    toml::Value::String("helium".into()),
+                    toml::Value::String("neon".into()),
+                ]
+            );
+            assert_eq!(
+                purposes["task_pilot"].as_array().unwrap(),
+                &[toml::Value::String("hydrogen@high".into())]
+            );
+            assert_eq!(
+                purposes["failure_recovery"].as_array().unwrap(),
+                &[toml::Value::String("hydrogen".into())]
+            );
+            assert_eq!(
+                purposes["auto_fix"].as_array().unwrap(),
+                &[toml::Value::String("hydrogen".into())]
+            );
+            assert_eq!(
+                purposes["baseline_red_repair"].as_array().unwrap(),
+                &[
+                    toml::Value::String("helium".into()),
+                    toml::Value::String("neon".into()),
+                ]
+            );
+            assert_eq!(
+                purposes["pre_landing_review"].as_array().unwrap(),
+                &[toml::Value::String("hydrogen".into())]
+            );
+            assert!(
+                !purposes.contains_key("pilot_warning_triage"),
+                "Antigravity must stay out of pilot_warning_triage while antigravity.yaml lacks inspection_args"
             );
         }
+        assert!(
+            !workflow.contains("@xhigh"),
+            "families {detected:?}: rendered workflow must not use @xhigh:\n{workflow}"
+        );
         let muse_crews: Vec<(&str, &str)> = crews
             .iter()
             .filter(|(_, crew)| crew.assignment.provider == "muse")
@@ -166,6 +207,20 @@ fn every_family_combination_seeds_valid_defaults_pools_and_enabled_flags() {
         let purposes = config["workflow"]["purpose_crews"]
             .as_table()
             .expect("every seed writes the purpose pools");
+        let recovery = [
+            ("codex", "sol:100"),
+            ("claude", "opus:100"),
+            ("antigravity", "neon:100"),
+        ]
+        .into_iter()
+        .filter(|(family, _)| detected.contains(family))
+        .map(|(_, entry)| toml::Value::String(entry.into()))
+        .collect::<Vec<_>>();
+        assert_eq!(
+            purposes["final_recovery"].as_array().unwrap(),
+            &recovery,
+            "ORB-44894: seed only enabled final recovery crews with equal explicit weights for {detected:?}"
+        );
         let purpose_pools = purposes.keys().map(|purpose| {
             let pool = purposes[purpose]
                 .as_array()

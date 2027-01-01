@@ -19,7 +19,8 @@ pub use crate::context::pr_observation::{
     StatusQuery, Transport,
 };
 pub use answer::{
-    CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
+    CheckState, PullRequestStatus, ReviewedMergeOutcome, ReviewedMergeRefusal,
+    classify_owed_rollup_context, classify_rollup_context,
 };
 pub(in crate::executor::automation::vcs) use answer::{
     RequiredChecks, ReviewDecision, read_pr_status, read_pr_status_before,

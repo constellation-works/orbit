@@ -25,7 +25,7 @@ use crate::output::common::sink::OutputMode;
         "it does not change `orbit routine pause <name>` state."
     )
 )]
-pub struct ClockCommand {
+pub(crate) struct ClockCommand {
     #[command(subcommand)]
     pub command: ClockSubcommand,
 }
@@ -121,7 +121,7 @@ impl ClockCommand {
 }
 
 #[derive(Subcommand)]
-pub enum ClockSubcommand {
+pub(crate) enum ClockSubcommand {
     /// Show configured cadence and native manager state
     Status,
     /// Disable scheduled ticks; manual `orbit clock tick` remains available

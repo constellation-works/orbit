@@ -74,20 +74,20 @@ still in that review; otherwise `null`. Approve the task to finish it.
 Show without a projection returns the full task. Over MCP and `orbit tool run`,
 that default bounds two sidecars:
 
-- `history` holds the newest 20 rows, and `history_omitted` counts the rows left
-  out. Read all of them with `fields: ["history"]`.
+- `history` and `comments` each hold the newest 20 entries, in stored order;
+  `history_omitted` and `comments_omitted` count the rest.
+- A JSON history note (object, array or `[marker] {json}`) over 1,000
+  characters becomes a one-line summary, its row marked `note_summarized: true`.
 - A task-pilot receipt comment whose `pilot` object names an
-  `assessment_artifact` carries the pilot summary as its `message`. Read the
-  stored receipt text with `fields: ["comments"]`.
+  `assessment_artifact` carries the pilot summary as its `message`.
 
-Put `fields` in the tool input when you need the unbounded sidecars: the
-runner's `--fields` flag filters the bounded answer the tool already returned
-(for a bare answer it first constructs the one key described below) rather
-than asking the tool for more. `orbit task show` prints the whole record.
+Read stored values with `fields: ["history"]` or `fields: ["comments"]` in the
+tool input: the runner's `--fields` flag filters the bounded answer the tool
+returned (for a bare answer it first constructs the one key described below)
+rather than asking for more. `orbit task show` prints the whole record.
 
-A projection returns only
-the requested fields, and its shape depends on the surface and on whether
-the names came from `fields` or from the `field` alias:
+A projection returns only the requested fields, and its shape depends on the
+surface and on whether the names came from `fields` or from the `field` alias:
 
 - Over MCP (and `orbit tool run`), a `fields` array of any length returns an
   object keyed by field name: `fields: ["status"]` returns

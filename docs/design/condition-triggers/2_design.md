@@ -2,8 +2,8 @@
 title: Condition Triggers — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-12-28
-last_validated: 2026-12-28
+updated_date: 2027-01-01
+last_validated: 2027-01-01
 status: Draft
 feature: condition-triggers
 doc_role: design
@@ -203,7 +203,20 @@ armed --(when true, held for `for_minutes`)--> fired --(rearm true)--> armed
   `rearm` is `!(when)`. An explicit `rearm` gives hysteresis, for example: fire at
   90%, re-arm below 85%. An unknown result changes nothing.
 - **Unseen subjects.** A subject that is no longer seen (a task archived, a file
-  removed) drops its state, except for the tombstones below. When it reappears it
+  removed, or a task omitted from a pass by its prefilter or by lap continuation)
+  drops its state, with two distinct exceptions. A subject still in the fired
+  arm keeps its tombstone for the retention window below. An armed task subject
+  that has fired and re-armed instead keeps its `last_fired_at` while its
+  cooldown is active (`cooldown_minutes` above zero and still within that many
+  minutes of the last fire), so a prefilter or lap omission does not clear the
+  cooldown: if it reappears and is true, with its hold satisfied, inside the
+  cooldown it is deferred rather than fired again. That armed retention lasts
+  only as long as the cooldown — once the cooldown expires, or when
+  `cooldown_minutes` is zero, the unseen subject carries nothing and is evicted,
+  so omitted subjects do not accumulate. This cooldown retention is separate
+  from the fired-subject tombstones: the tombstone holds a fired record for
+  `fired_retention_days`, while the cooldown exception holds a re-armed record
+  only until its cooldown ends. Otherwise, an unseen subject that reappears
   starts armed.
 - **Enable and epoch change.** These baseline by default. Subjects true at that
   moment are recorded as fired without an action. `on_enable: fire_existing` opts

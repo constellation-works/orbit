@@ -1609,7 +1609,11 @@ projections_test!(
             "blocked next_step"
         );
         assert_fields!(raw["final_recovery"], "run_id": json!(run_id), "decision": json!("escalate"), "outcome": json!("escalated"));
-        assert_fields!(raw["block"], "reason": json!("the failure needs an operator"), "run_id": json!(run_id), "next_action": json!("move the task back to backlog after fixing the cause"));
+        let reason =
+            format!("final recovery (run_id={run_id}) escalated: the failure needs an operator");
+        let next_action = "move the task back to backlog after fixing the cause";
+        assert_fields!(raw["block"], "reason": json!(reason), "run_id": json!(run_id),
+            "next_action": json!(next_action));
         check_eq!(raw["block"]["at"] => raw["final_recovery"]["at"]; "block at matches recovery at");
         check!(raw["final_recovery"]["at"].as_str().unwrap().contains('T'); "recovery timestamp: {raw}");
         check!(raw["escalation_triage"].is_null(); "a blocked task is decided by final recovery, so it has no triage readout: {raw}");

@@ -304,7 +304,7 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
         mcp_only(
             "view",
             ParamType::String,
-            "Bounded metadata view; requires `workspace` (only value: `bounded`).",
+            "Bounded metadata view; requires `workspace` and operator capability (only value: `bounded`); omit `view` to list without it.",
             Redaction::None,
         ),
         mcp_only(

@@ -108,7 +108,7 @@ pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenance
     refusal::refuse_pending_switch(root)?;
     let generation = open(root, GENERATION_LOCK)?;
     if !lock_generation_exclusive(&generation) {
-        let live = live_participants(root, None, false);
+        let live = live_participants(root, false);
         let detail = if live.is_empty() {
             "another live Orbit process holds the generation lock".to_string()
         } else {
@@ -190,12 +190,8 @@ pub(in crate::fs::generation) fn admission(
                 let now = Instant::now();
                 if now >= deadline {
                     // Even the switch this joiner waits behind is the cause.
-                    return Err(upgrade_holding(root, None).unwrap_or_else(|| {
-                        refusal::upgrade_admission_contended(
-                            UpgradeAdmissionRefusalKind::Other,
-                            wait,
-                        )
-                    }));
+                    return Err(upgrade_holding(root, None)
+                        .unwrap_or_else(|| refusal::upgrade_admission_contended(wait)));
                 }
                 if now >= probe_at {
                     if let Some(upgrade) = upgrade_holding(root, joining) {

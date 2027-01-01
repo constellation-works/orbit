@@ -119,7 +119,7 @@ pub(super) fn stalled_review(
             None,
             None,
         )
-    } else if head.conflicting || !head.failed_required_checks.is_empty() {
+    } else if head.mergeable == Some(false) || !head.failed_required_checks.is_empty() {
         let since = head.activity_at.ok_or_else(|| {
             OrbitError::Execution(format!(
                 "GitHub did not establish when PR #{number}'s current head was pushed and checked"
@@ -128,7 +128,7 @@ pub(super) fn stalled_review(
         if now - since < STALLED_REVIEW_AFTER {
             return Ok(None);
         }
-        if head.conflicting {
+        if head.mergeable == Some(false) {
             (
                 "conflict",
                 "Pull request conflicts with its base".into(),
@@ -173,7 +173,7 @@ fn cancelled_before_review(
     head: &ReviewDeliveryHead,
     now: DateTime<Utc>,
 ) -> Result<Option<StalledOutcome>, OrbitError> {
-    if head.is_draft
+    if head.is_draft == Some(true)
         || row.task.hold.is_some()
         || current_completion_hold(row.task.status, &row.history).is_some()
         || !matches!(UnmetCriteriaReport::current_unmet(&row.history), Ok(None))

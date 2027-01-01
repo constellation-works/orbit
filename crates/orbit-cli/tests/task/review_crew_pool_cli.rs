@@ -33,10 +33,23 @@ fn minted_review(
     implementer: &str,
     limited_provider: Option<&str>,
 ) -> (Fixture, Value) {
+    minted_review_with_bands(pool, None, pre_landing, implementer, limited_provider)
+}
+
+fn minted_review_with_bands(
+    pool: &str,
+    auto_effort_bands: Option<&str>,
+    pre_landing: Option<&str>,
+    implementer: &str,
+    limited_provider: Option<&str>,
+) -> (Fixture, Value) {
     let fixture = Fixture::new();
     enable_review_crew(&fixture);
     set_policy(&fixture, "crews.sol.enabled", "true");
     set_policy(&fixture, "crews.grok.enabled", "true");
+    if let Some(bands) = auto_effort_bands {
+        set_policy(&fixture, "workflow.auto_effort.bands", bands);
+    }
     set_policy(&fixture, "workflow.purpose_crews.review", pool);
     if let Some(pre_landing) = pre_landing {
         set_policy(&fixture, "crews.haiku.enabled", "true");
@@ -169,6 +182,41 @@ fn a_single_weighted_pool_member_is_the_review_crew_by_name() {
     let config = fixture.json(&["config", "show", "--json"]);
     let health = &config["review"]["after_landing"]["health"];
     assert_eq!(health["crew"], "sol", "{config}");
+    assert!(health["crew_error"].is_null(), "{config}");
+    let (row, _) = doctor_row(&fixture);
+    assert_eq!(row["status"], "ok", "{row}");
+}
+
+#[test]
+fn a_single_auto_effort_pool_member_mints_and_reports_healthy() {
+    const TEST: &str =
+        "review_crew_pool_cli::a_single_auto_effort_pool_member_mints_and_reports_healthy";
+    if !in_isolated_child(TEST) {
+        return;
+    }
+
+    let (fixture, task) = minted_review_with_bands(
+        r#"["sol@auto"]"#,
+        Some(
+            r#"{ sol = [{ effort = "low", complexity = ["low"] }, { effort = "high", complexity = ["hard"] }] }"#,
+        ),
+        None,
+        "grok",
+        None,
+    );
+    let crew = task["crew"].as_str().expect("resolved crew string");
+    assert!(
+        crew == "sol" || (crew.starts_with("sol@") && crew != "sol@auto"),
+        "single-entry @auto pool must resolve concrete effort before mint: {task}"
+    );
+    assert_eq!(
+        task["crew_source"], "workflow.purpose_crews.review",
+        "{task}"
+    );
+
+    let config = fixture.json(&["config", "show", "--json"]);
+    let health = &config["review"]["after_landing"]["health"];
+    assert_eq!(health["crew"], "sol@auto", "{config}");
     assert!(health["crew_error"].is_null(), "{config}");
     let (row, _) = doctor_row(&fixture);
     assert_eq!(row["status"], "ok", "{row}");

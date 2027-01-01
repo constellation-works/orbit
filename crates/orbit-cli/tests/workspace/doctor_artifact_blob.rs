@@ -667,70 +667,93 @@ fn hash_and_size_mismatches_and_corrupt_on_disk_blobs_are_refused() {
         .into_owned();
     fs::remove_file(&blob_path).expect("remove target blob");
 
-    // 1. Explicit source file with same byte size but different SHA-256 -> refused.
-    let same_size_wrong_hash = fixture.temp.path().join("same-size-wrong-hash.log");
-    fs::write(&same_size_wrong_hash, b"WRONG-twenty-bytes!!").expect("write wrong hash");
-    let out = fixture
-        .orbit_operator()
-        .args([
-            "doctor",
-            "artifact-blobs",
-            "--source",
-            &same_size_wrong_hash.display().to_string(),
-            "--confirm",
-            "--json",
-        ])
-        .output()
-        .expect("run confirm with wrong hash");
-    assert!(!out.status.success(), "hash mismatch must be refused");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("verified source mismatch"),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(!blob_path.exists(), "refused restore must not write blob");
-
-    // 2. Explicit source file with different byte size -> refused.
+    let wrong_hash = fixture.temp.path().join("same-size-wrong-hash.log");
+    fs::write(&wrong_hash, b"WRONG-twenty-bytes!!").expect("write wrong hash");
     let wrong_size = fixture.temp.path().join("wrong-size.log");
     fs::write(&wrong_size, b"short").expect("write wrong size");
-    let out = fixture
-        .orbit_operator()
-        .args([
-            "doctor",
-            "artifact-blobs",
-            "--source",
-            &wrong_size.display().to_string(),
-            "--confirm",
-            "--json",
-        ])
-        .output()
-        .expect("run confirm with wrong size");
-    assert!(!out.status.success(), "size mismatch must be refused");
-    assert!(!blob_path.exists());
-
-    // 3. Source directory containing a tampered file named after the blob -> refused.
     let tampered_dir = fixture.temp.path().join("tampered-dir");
-    fs::create_dir_all(&tampered_dir).expect("create tampered dir");
-    fs::write(tampered_dir.join(&blob_name), b"tampered content").expect("write tampered blob");
-    let out = fixture
-        .orbit_operator()
-        .args([
-            "doctor",
-            "artifact-blobs",
-            "--source",
-            &tampered_dir.display().to_string(),
-            "--confirm",
-            "--json",
-        ])
-        .output()
-        .expect("run confirm with tampered dir");
-    assert!(
-        !out.status.success(),
-        "tampered blob-named source must be refused"
-    );
-    assert!(!blob_path.exists());
+    fs::create_dir(&tampered_dir).expect("create tampered directory");
+    let wrong_named_blob = tampered_dir.join(blob_name);
+    fs::write(&wrong_named_blob, b"tampered content").expect("write tampered blob");
 
-    // 4. Corrupt blob already on disk in the bundle is reported as refused and never marked lost.
+    let global_root = fixture.home.join(".orbit");
+    let work_root = fixture.work.join(".orbit");
+    let global_before = snapshot_tree(&global_root);
+    let work_before = snapshot_tree(&work_root);
+    let repair = |format| {
+        let mut command = fixture.orbit_operator();
+        command
+            .args(["doctor", "artifact-blobs", "--format", format, "--source"])
+            .arg(&wrong_hash)
+            .arg("--source")
+            .arg(&wrong_size)
+            .arg("--source")
+            .arg(&tampered_dir)
+            .args([
+                "--acknowledge-loss",
+                "--reason",
+                "fixture prefers loss without a match",
+            ]);
+        command
+    };
+    let preview = repair("json").output().expect("preview mismatched sources");
+    assert!(preview.status.success(), "{preview:?}");
+    let doc = parse_json_stdout(&preview);
+    let mismatches = doc["source_mismatches"]
+        .as_array()
+        .expect("source diagnostics");
+    assert_eq!(mismatches.len(), 3);
+    for (detail, path) in mismatches
+        .iter()
+        .zip([&wrong_hash, &wrong_size, &wrong_named_blob])
+    {
+        assert!(
+            detail
+                .as_str()
+                .expect("source diagnostic")
+                .contains(path.to_str().unwrap()),
+            "{detail}"
+        );
+    }
+    assert_eq!(doc["entries"][0]["condition"], "missing");
+    assert_eq!(doc["entries"][0]["action"], "refused");
+
+    let text = repair("plain")
+        .output()
+        .expect("preview mismatches in plain text");
+    assert!(text.status.success(), "{text:?}");
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.contains("Confirmation would refuse these recovery sources"),
+        "{stdout}"
+    );
+    for detail in mismatches {
+        assert!(stdout.contains(detail.as_str().unwrap()), "{stdout}");
+    }
+    assert_eq!(snapshot_tree(&global_root), global_before);
+    assert_eq!(snapshot_tree(&work_root), work_before);
+
+    let confirmed = repair("json")
+        .arg("--confirm")
+        .output()
+        .expect("confirm mismatches");
+    assert!(!confirmed.status.success(), "{confirmed:?}");
+    let stderr = String::from_utf8_lossy(&confirmed.stderr);
+    assert!(stderr.contains("verified source mismatch"), "{stderr}");
+    for detail in mismatches {
+        assert!(stderr.contains(detail.as_str().unwrap()), "{stderr}");
+    }
+    assert!(
+        !blob_path.exists(),
+        "refused confirmation must leave the blob missing"
+    );
+    assert!(
+        fixture.read_manifest(&task_id).files[0]
+            .payload_loss
+            .is_none()
+    );
+
+    // A corrupt blob on disk is reported as refused and can never be marked lost.
     fs::write(&blob_path, b"corrupted on disk!!!").expect("write corrupt on-disk blob");
     let preview = fixture
         .orbit_operator()

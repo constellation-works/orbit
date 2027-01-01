@@ -132,13 +132,28 @@ impl Tool for GithubRunLogsTool {
             github::bounded_limit(&input, "max_bytes", DEFAULT_MAX_BYTES, MAX_MAX_BYTES)? as usize;
         let scope = requests.scope;
         let admission = github::quota_admission(ctx);
-        let read = read_run_log_guarded(
+        let read = match read_run_log_guarded(
             &ctx.env,
             &requests,
             LogReadBounds::new(max_bytes),
             None,
             &admission,
-        )?;
+        ) {
+            Ok(read) => read,
+            Err(error) => {
+                // Only an untyped execution failure can be the missing-remote
+                // refusal. A typed throttle (`PrivateVcs`), timeout or invalid
+                // input already names its own cause; rewriting it from text
+                // that happens to mention the refusal would drop that class.
+                if let OrbitError::Execution(diagnostic) = &error
+                    && let Some(repo_error) =
+                        github::base_repo_refusal_error(ctx, &input, diagnostic)
+                {
+                    return Err(repo_error);
+                }
+                return Err(error);
+            }
+        };
         if let Some(refusal) = read.throttle_refusal() {
             return Err(refusal);
         }

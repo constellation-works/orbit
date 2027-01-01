@@ -25,6 +25,7 @@ impl<'a> Host<'a> {
         routine: &'a str,
         trigger: &'a StateTrigger,
         dry_run: bool,
+        now: DateTime<Utc>,
     ) -> Self {
         let task_pilot_routine = trigger.kind == StateTriggerKind::PreparationEligible
             && preparation::is_task_pilot_routine(runtime.base(), routine);
@@ -34,6 +35,7 @@ impl<'a> Host<'a> {
             task_pilot_routine,
             trigger,
             dry_run,
+            now,
             policy: preparation::resolve_policy(runtime.base(), Some(trigger)),
             incidents: RefCell::new(IncidentSession::new()),
             instructions: RefCell::new(BTreeMap::new()),
@@ -153,7 +155,8 @@ fn evaluate_with_caches(
     let mut effective = trigger.clone();
     effective.retries = effective.retries.min(definition.policy.retries.max);
 
-    let mut host = Host::new(runtime, &definition.name, &effective, dry_run);
+    let mut host = Host::new(runtime, &definition.name, &effective, dry_run, now);
+    host.resident_now.set(Some(now));
     host.notice_now.set(Some(now));
     host.inspection_cache = inspection_cache;
     host.pass_cache = pass_cache;

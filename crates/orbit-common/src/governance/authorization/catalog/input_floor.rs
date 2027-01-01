@@ -4,6 +4,11 @@ use super::{TASK_GRANT_TOOLS_OPERATION_ID, TASK_LINK_DELIVERY_OPERATION_ID};
 pub const TASK_REPILOT_REMEDY: &str = "An operator can also run \
      `orbit task repilot <task-id>` on the owning workspace outside a managed activity.";
 
+/// How a session without operator capability lists auto-tasks when the
+/// bounded view was refused.
+const AUTO_TASK_LIST_BOUNDED_VIEW_REMEDY: &str = "Omit `view` to list without \
+     the bounded view; the bounded view needs operator capability.";
+
 /// Who links a manually opened pull request when the caller was refused.
 pub const TASK_LINK_DELIVERY_REMEDY: &str = "A manual delivery link is written from a session \
      the operator served with operator authority, by the operator's own `orbit task update \
@@ -76,12 +81,15 @@ pub const INPUT_DEPENDENT_OPERATION_FLOORS: &[InputOperationFloor] = &[
     link_delivery_floor("delivery_pr"),
     link_delivery_floor("delivery_head"),
     link_delivery_floor("delivery_reading"),
-    floor(
-        "orbit.auto_task.list",
-        "view",
-        "orbit.workflow.run.show",
-        InputFloorTrigger::Equals("bounded"),
-    ),
+    InputOperationFloor {
+        remedy: Some(AUTO_TASK_LIST_BOUNDED_VIEW_REMEDY),
+        ..floor(
+            "orbit.auto_task.list",
+            "view",
+            "orbit.workflow.run.show",
+            InputFloorTrigger::Equals("bounded"),
+        )
+    },
 ];
 
 /// When an input field triggers an [`InputOperationFloor`] at the tool

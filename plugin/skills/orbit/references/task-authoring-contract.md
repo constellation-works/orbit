@@ -11,7 +11,7 @@ Contents:
 
 Give the implementer a coherent outcome, enough evidence to start, and a way to
 prove completion. A small fix may need a paragraph and two criteria; a larger
-change needs explicit boundaries. The implementer authors the detailed plan at
+one needs explicit boundaries. The implementer authors the detailed plan at
 pickup. Do not confuse a task description with a design document or a transcript.
 
 ## Establish the contract
@@ -84,8 +84,11 @@ pickup. Do not confuse a task description with a design document or a transcript
   repair omits "green after it lands"), an operator act or forbidden UI QA: move
   those to the reviewer or pipeline.
   - Synthetic load is unmeetable: a criterion asking for stress, or for repeats
-    beside a load generator. Rewrite it as a deterministic timing check or an
+    beside a load generator. Rewrite as a deterministic timing check or
     operator step.
+  - Ask for a new test only when the workspace's test rules admit it (for
+    example, a regression test for a reproduced defect); otherwise name
+    existing affected tests or another way to check the result.
 - **Timing and performance criteria:** a timing criterion must be stable under
   re-measurement of an unchanged binary: repeated measurement of the same binary
   on the same fixture must not be able to flip it across its bound.
@@ -112,12 +115,11 @@ pickup. Do not confuse a task description with a design document or a transcript
     `agent-main` branch):
     - paste its "Measurement protocol" paragraph and fill its slots (surface,
       command or path, parity mask, bound, artifact slug).
-  - It supplies everything listed
-    below, including the `implement_bundle` build: pass
-    `--candidate-worktree <checkout>` to `build-pair.sh`, because HEAD is still
-    the pinned base and the candidate is uncommitted. The script snapshots that
-    working tree without moving HEAD, the index or files. A rerun after the
-    delivery commit passes `--candidate <reviewed final head>`.
+  - It supplies all below, including the `implement_bundle` build: pass
+    `--candidate-worktree <checkout>` to `build-pair.sh` (HEAD is still the
+    pinned base, candidate uncommitted; snapshots the tree without moving
+    HEAD, the index or files). After the delivery commit, pass `--candidate
+    <reviewed final head>`.
   - For any other measurement, name the fixture artifact or exact seed and reset commands
     for a disposable workspace and data set, the exact build and measurement
     commands, and how to select the baseline revision and reviewed final candidate revision
@@ -135,9 +137,9 @@ pickup. Do not confuse a task description with a design document or a transcript
     post-deploy route only for a criterion that needs the deployed build, and
     record that measurement as owed until it is run.
 
-Split work when independently deliverable outcomes or real dependency boundaries
-justify it. A coherent cross-layer change can remain one task; file count and
-breadth alone are not blockers. Each slice must be verifiable at its own boundary.
+Split work when independently deliverable outcomes or dependency boundaries
+justify it. A coherent cross-layer change can stay one task; file count and
+breadth alone are not blockers. Each slice must be verifiable at its boundary.
 Keep incomplete entry points unavailable when later slices are needed for safety.
 
 ## Tasks that fix frictions
@@ -160,10 +162,9 @@ sha" as a landing obligation. The implementer proves the repair and hands it
 off; the owner supplies the merge evidence after delivery. Do not ask a worker
 to obtain a future merge SHA or write the owner's friction corpus.
 
-Local and
-already-landed handoffs use the candidate or covering commit; a verified
-no-diff handoff uses its synchronized base, and a final recovery's completion
-uses the covering commit it verified. These paths record PR `none`.
+Local and already-landed handoffs use the candidate or covering commit; a
+verified no-diff handoff uses its synchronized base; a final recovery's
+completion uses its verified covering commit. These paths record PR `none`.
 See [friction](friction.md) for workspace ownership and retry rules.
 
 ## Revise without accumulating contradictions
@@ -215,13 +216,13 @@ filing a move:
    not limit test edits to "imports or call syntax" when a guard fixture, path
    filter or tracing filter literal must also change. Say instead: "Test edits
    are limited to the listed literals in `<file>`; no assertion, expected value,
-   fixture body or other test changes." Workspace test rules, such as the UI test
-   prohibition in the workspace guide, still apply to every companion edit.
+   fixture body or other test changes." Workspace test rules still apply to
+   every companion edit.
 3. Require an independent check that the guard still detects violations: keep or
    add a negative case that plants a violation at the moved location and expects
    the guard's existing failure. Do not regenerate the guard's fixture from the
-   moved source, because that removes the check. A passing run on the clean tree
-   is not evidence of this.
+   moved source, because that removes the check. A passing clean-tree run is
+   not evidence.
 4. Require a tracing filter to keep its behavior: the same events and fields
    still appear under the new target, shown by a captured log or an assertion,
    and the filter directive names the new target.

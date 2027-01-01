@@ -500,6 +500,9 @@ fn a_discarded_candidate_reaches_the_final_recovery_agent() {
                 "decide",
                 Ok(json!({
                     "decision": "escalate",
+                    "fault": "implementer",
+                    "fault_evidence": "fixture: the resolution discarded the candidate",
+                    "act": "reversible",
                     "diagnosis": "the resolution discarded the candidate",
                     "human_action": "restore the candidate's change",
                 })),
@@ -855,6 +858,9 @@ fn absorbed_neighbours_fail_closed_with_a_typed_reason() {
                     "decide",
                     Ok(json!({
                         "decision": "escalate",
+                        "fault": "implementer",
+                        "fault_evidence": "fixture: the absorbed candidate was refused",
+                        "act": "reversible",
                         "diagnosis": "the absorbed candidate was refused",
                         "human_action": "inspect the checkout",
                     })),
@@ -1097,7 +1103,17 @@ fn a_quoted_absorption_marker_never_settles_a_certified_candidate() {
                 "sync_base_absorbed",
                 Err("tool quoted [candidate_absorbed]".into()),
             );
-            host.stub("decide", Ok(json!({"decision":"escalate", "diagnosis":"ordinary tool failure", "human_action":"inspect tool"})));
+            host.stub(
+                "decide",
+                Ok(json!({
+                    "decision": "escalate",
+                    "fault": "unknown",
+                    "fault_evidence": "fixture: ordinary tool failure",
+                    "act": "reversible",
+                    "diagnosis": "ordinary tool failure",
+                    "human_action": "inspect tool",
+                })),
+            );
             let mut job = pipeline(absorbed_step());
             job.steps[2].recovery_activity = None;
             job.steps[2].resolved_recovery_activity = None;

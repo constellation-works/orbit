@@ -13,7 +13,7 @@ use crate::app::run::stalled_review_deliveries;
 use crate::app::task;
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::task_pr_forge::{
-    ReviewDelivery, fresh_review_delivery, store_review_delivery_answer,
+    ReviewDelivery, ReviewDeliveryHead, fresh_review_delivery, store_review_delivery_answer,
 };
 
 /// The host-credentialed read a caller behind a plugin broker reaches the
@@ -140,17 +140,50 @@ fn read_through_broker(
     store_review_delivery_answer(repo, number, read_started, &answer).map(Some)
 }
 
+/// What GitHub has not yet confirmed about a head a hand merge would take.
+/// Merging by hand is advised only when this is empty.
+fn merge_blockers(head: &ReviewDeliveryHead) -> Vec<&'static str> {
+    [
+        (
+            head.pending_required_checks || !head.failed_required_checks.is_empty(),
+            "required checks are not green",
+        ),
+        (
+            head.mergeable != Some(true),
+            "GitHub has not reported it mergeable",
+        ),
+        (
+            head.is_draft != Some(false),
+            "GitHub has not confirmed it is not a draft",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(blocked, reason)| blocked.then_some(reason))
+    .collect()
+}
+
 fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> AttentionItem {
+    let merge_blockers = if stalled.kind == "delivery_cancelled" {
+        merge_blockers(&stalled.head)
+    } else {
+        Vec::new()
+    };
     let next = if stalled.retry_landing() {
         retry_landing(subject, stalled)
     } else if stalled.kind == "delivery_cancelled" {
-        let summary = if stalled.run_state == Some("interrupted") {
-            format!("Review and merge PR #{} by hand", stalled.number)
+        let number = stalled.number;
+        let action = if merge_blockers.is_empty() {
+            format!("Review and merge PR #{number} by hand")
         } else {
             format!(
-                "No Orbit step fits a cancelled delivery before review; review and merge PR #{} by hand",
-                stalled.number
+                "Review PR #{number} by hand, but do not merge it yet: {}",
+                merge_blockers.join(", ")
             )
+        };
+        let summary = if stalled.run_state == Some("interrupted") {
+            action
+        } else {
+            format!("No Orbit step fits a cancelled delivery before review. {action}")
         };
         AttentionNext {
             summary,
@@ -181,6 +214,10 @@ fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atten
     }
     if let Some(run_state) = stalled.run_state {
         detail["run_state"] = json!(run_state);
+    }
+    // In the detail so the item re-surfaces when the advice changes.
+    if !merge_blockers.is_empty() {
+        detail["merge_blockers"] = json!(merge_blockers);
     }
     let mut attention = subject.item(KIND, stalled.since, &stalled.reason, detail.clone(), next);
     attention.refs["pr_number"] = json!(stalled.number.to_string());

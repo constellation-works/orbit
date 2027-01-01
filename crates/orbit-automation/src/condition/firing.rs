@@ -281,6 +281,10 @@ fn baseline(
         next.enabled = true;
         next.epoch = epoch.to_string();
         next.lap_after = observation.lap_after.clone();
+        // Evict quiescent armed subjects and expired tombstones omitted from
+        // the full observation before enforcing the retention cap, so
+        // re-enable can recover from a previously saturated state.
+        compact(&mut next, observation, now, trigger.cooldown_minutes);
         let fire_existing = trigger.on_enable == ConditionOnEnable::FireExisting;
         for subject in &observation.subjects {
             if !next.subjects.contains_key(&subject.key)
@@ -324,7 +328,7 @@ fn baseline(
             }
         }
         if !fire_existing {
-            compact(&mut next, observation, now);
+            compact(&mut next, observation, now, trigger.cooldown_minutes);
             return Baseline::Complete(PassOutcome {
                 next,
                 fired: Vec::new(),
@@ -492,7 +496,7 @@ fn admit_edges(
             now,
         }
         .record("match_storm", None, None);
-        compact(&mut next, observation, now);
+        compact(&mut next, observation, now, trigger.cooldown_minutes);
         return Ok(PassOutcome {
             next,
             fired: Vec::new(),
@@ -664,7 +668,7 @@ fn admit_edges(
         reason = "fired";
     }
     next.last_pass.fired = fired.len();
-    compact(&mut next, observation, now);
+    compact(&mut next, observation, now, trigger.cooldown_minutes);
     Ok(PassOutcome {
         next,
         fired,
@@ -735,10 +739,17 @@ fn prune(state: &mut ConditionState, now: DateTime<Utc>) {
 }
 
 /// Forget subjects that carry nothing: armed, not holding, not waiting and
-/// never re-armed. A subject no longer seen keeps its fired tombstone for
-/// the retention window, so an archived-and-restored task does not fire again
+/// never re-armed, unless it still carries an active cooldown. A subject no
+/// longer seen keeps its fired tombstone for the retention window, so an
+/// archived-and-restored task does not fire again
 /// inside it (§3).
-fn compact(state: &mut ConditionState, observation: &ConditionObservation, now: DateTime<Utc>) {
+fn compact(
+    state: &mut ConditionState,
+    observation: &ConditionObservation,
+    now: DateTime<Utc>,
+    cooldown_minutes: u64,
+) {
+    let cooldown = Duration::minutes(i64::try_from(cooldown_minutes).unwrap_or(i64::MAX / 60_000));
     let seen = observation
         .subjects
         .iter()
@@ -759,7 +770,9 @@ fn compact(state: &mut ConditionState, observation: &ConditionObservation, now: 
                         .is_some_and(|at| at >= horizon)
             }
             ConditionArm::Armed => {
-                present
+                record.last_fired_at.is_some_and(|last| {
+                    cooldown_minutes > 0 && now.signed_duration_since(last) < cooldown
+                }) || present
                     && (record.true_since.is_some()
                         || record.deferred.is_some()
                         || record.arm_sequence > 0)

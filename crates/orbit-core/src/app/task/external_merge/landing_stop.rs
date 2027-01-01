@@ -853,16 +853,12 @@ fn ended(
             Err(error) => Err(error),
         },
         _ => {
-            let open = forge
-                .open_pull_requests(repo_root)?
-                .into_iter()
-                .map(|pull| pull.number)
-                .collect::<BTreeSet<_>>();
-            Ok(identity
-                .pulls
-                .iter()
-                .find(|number| !open.contains(number))
-                .map(|number| format!("pull request #{number} is no longer open")))
+            for number in &identity.pulls {
+                if forge.open_pull_request(repo_root, *number)?.is_none() {
+                    return Ok(Some(format!("pull request #{number} is no longer open")));
+                }
+            }
+            Ok(None)
         }
     }
 }

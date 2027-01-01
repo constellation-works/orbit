@@ -484,18 +484,15 @@ impl<'a> Source<'a> {
                     &failure,
                     admission.deadline,
                 );
-                if !retry {
-                    orbit_tools::github_auth::invalidate_diagnostic_by_deadline(
+                if !retry
+                    && let Err(error) = orbit_tools::github_auth::invalidate_diagnostic_by_deadline(
                         &self.env,
                         request,
                         &failure,
                         admission.deadline,
                     )
-                    .map_err(|e| {
-                        AutomationError::Deferred(DeferredReason::EvidenceUnavailable(
-                            e.to_string(),
-                        ))
-                    })?;
+                {
+                    return Err(self.map_diagnostic_error(error, admission, budget));
                 }
                 if retry {
                     match orbit_tools::github_auth::retry_diagnostic_by_deadline(
@@ -520,22 +517,8 @@ impl<'a> Source<'a> {
                             return Ok(Some(left));
                         }
                         Ok(None) => {}
-                        Err(OrbitError::ProcessTimeout { .. }) => {
-                            return Err(AutomationError::Deferred(
-                                if self.elapsed() >= SOURCE_DEADLINE
-                                    || (!admission.frozen_clock
-                                        && admission.remaining_source_before <= budget)
-                                {
-                                    DeferredReason::SourceDeadline
-                                } else {
-                                    DeferredReason::SourceBudget
-                                },
-                            ));
-                        }
-                        Err(e) => {
-                            return Err(AutomationError::Deferred(
-                                DeferredReason::EvidenceUnavailable(e.to_string()),
-                            ));
+                        Err(error) => {
+                            return Err(self.map_diagnostic_error(error, admission, budget));
                         }
                     }
                 }
@@ -549,6 +532,27 @@ impl<'a> Source<'a> {
         }
 
         Ok(None)
+    }
+
+    fn map_diagnostic_error(
+        &self,
+        error: OrbitError,
+        admission: &Admission,
+        budget: Duration,
+    ) -> AutomationError {
+        let reason = match error {
+            OrbitError::ProcessTimeout { .. } => {
+                if self.elapsed() >= SOURCE_DEADLINE
+                    || (!admission.frozen_clock && admission.remaining_source_before <= budget)
+                {
+                    DeferredReason::SourceDeadline
+                } else {
+                    DeferredReason::SourceBudget
+                }
+            }
+            other => DeferredReason::EvidenceUnavailable(other.to_string()),
+        };
+        AutomationError::Deferred(reason)
     }
 
     /// Deadline passed to the supervisor for one command.

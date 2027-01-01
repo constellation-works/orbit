@@ -40,8 +40,7 @@ pub(crate) fn mint(
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
 ) -> Result<String, OrbitError> {
-    let mut params =
-        AutomationAutoTask(runtime.host()).auto_task_template_task_params(definition)?;
+    let mut params = AutomationAutoTask(runtime.host()).auto_task_mint_task_params(definition)?;
     // [ORB-13896] After-landing review is reviewed by `workflow.purpose_crews.review`,
     // one crew drawn per batch when it is a pool [ORB-15195], from the members
     // whose executor can run under the task's `os:` tags.
@@ -348,7 +347,19 @@ pub(crate) fn job_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let run = show_job_run(runtime, id)?;
+    let run = match show_job_run(runtime, id) {
+        Ok(run) => run,
+        Err(OrbitError::NotFound {
+            kind: NotFoundKind::JobRun,
+            ..
+        }) => {
+            return Ok(ActionOutcome::Failed {
+                retryable: true,
+                reason: "job_run_deleted_without_accepted_evidence".into(),
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
     let stopped = run.state.is_terminal() && run_owner_liveness(&run) == RunOwnerLiveness::Stopped;
 
     // Only a canonical persisted step result can attest job-only examination.
@@ -468,7 +479,14 @@ fn evidence_owner(
     if !runtime.stored().task_run_is_local(task) {
         return Ok(None);
     }
-    let run = show_job_run(runtime, &submission.run_id)?;
+    let run = match show_job_run(runtime, &submission.run_id) {
+        Ok(run) => run,
+        Err(OrbitError::NotFound {
+            kind: NotFoundKind::JobRun,
+            ..
+        }) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     // Exact, untrimmed membership. A padded stored id must not match the
     // canonical task: that would flip `assigned` and the `run:<id>` owner.
     // The singular key still counts; the array half is the shared raw reader.
@@ -516,14 +534,16 @@ fn claimed_owner(
     Ok((bound && admitted).then(|| format!("run:{}/{run_id}", claimed.machine_id)))
 }
 
-/// Whether `task_id` currently owns an open (`Claimed` or `Admitted`) delivery
-/// batch attempt in this workspace's automation consumers.
-pub(crate) fn has_open_delivery_batch_attempt(
+/// The open (`Claimed` or `Admitted`) delivery batch attempt `task_id` owes
+/// in this workspace's automation consumers, if any. When a `Claimed` attempt
+/// has not yet checkpointed its `action_id`, the returned copy carries
+/// `task_id` once resolved through its durable action key.
+pub(crate) fn open_delivery_batch_attempt(
     runtime: &Stored,
     task_id: &str,
-) -> Result<bool, OrbitError> {
+) -> Result<Option<BatchAttempt>, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
-        return Ok(false);
+        return Ok(None);
     };
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
@@ -544,14 +564,18 @@ pub(crate) fn has_open_delivery_batch_attempt(
             let matches = attempt.action_id.as_deref() == Some(task_id)
                 || (attempt.action_id.is_none()
                     && action_id(runtime, attempt)?.as_deref() == Some(task_id));
-            Ok(if matches {
-                ControlFlow::Break(())
+            if matches {
+                let mut resolved = attempt.clone();
+                if resolved.action_id.is_none() {
+                    resolved.action_id = Some(task_id.to_string());
+                }
+                Ok(ControlFlow::Break(resolved))
             } else {
-                ControlFlow::Continue(())
-            })
+                Ok(ControlFlow::Continue(()))
+            }
         },
     )?;
-    Ok(found.is_break())
+    Ok(found.break_value())
 }
 
 /// Find an earlier attempt replaced by the active retry or an accepted receipt.
@@ -615,25 +639,23 @@ pub(crate) fn superseded_delivery_attempt(
     Ok(result.break_value())
 }
 
-/// Whether no attempt of `batch` before `prev` is the task `action_id`: an
-/// attempt made after the one a receipt settled for was not replaced by it.
+/// Whether `action_id` is a later attempt of `batch` than `prev`: an attempt
+/// made after the one a receipt settled for was not replaced by it.
 fn precedes_action(
     runtime: &Stored,
     batch: &str,
     prev: u32,
     action_id: &str,
 ) -> Result<bool, OrbitError> {
-    for attempt in 1..prev {
-        match runtime
-            .stores()
-            .tasks()
-            .automation_task_for_key(&attempt_action_key(batch, attempt))?
-        {
-            Some(task) if task.id != action_id => {}
-            _ => return Ok(false),
-        }
-    }
-    Ok(true)
+    Ok(runtime
+        .stores()
+        .tasks()
+        .task_action_key(action_id)?
+        .as_deref()
+        .and_then(parse_attempt_action_key)
+        .is_some_and(|(receipt_batch, receipt_attempt)| {
+            receipt_batch == batch && prev < receipt_attempt
+        }))
 }
 
 /// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`

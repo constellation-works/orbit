@@ -22,8 +22,8 @@
 //!
 //! A native completion worker can offer its pinned PR for manual landing
 //! during a check wait, while keeping completion authority. An interrupted
-//! worker goes through normal orphan cleanup. Its merge must also prove the
-//! required review and checks on the authenticated merged head.
+//! worker goes through normal orphan cleanup. Its merge must match its
+//! authenticated head (or a verified clean base refresh) and target branch.
 //!
 //! One unsettled claim does not stand in the way: a `handed_off` claim whose
 //! completion authority an operator revoked. Nothing will land that handoff,
@@ -37,8 +37,9 @@
 //!
 //! A stopped native completion run's authenticated publication pins the PR
 //! number and URL, head branch and commit, and target branch. It can settle
-//! without a separate forge login lookup. A successor publication or accepted review
-//! replacement also requires fresh passing checks on the merged head.
+//! without a separate forge login lookup; a successor publication or accepted
+//! review replacement settles on the verified merged head and target branch,
+//! moving any still-owed criteria to a follow-up task.
 //! The PR may have merged at the review's authenticated final candidate or at a base refresh of
 //! either that candidate or the published head (such as a branch update):
 //! a first-parent chain of clean two-parent merges whose other sides were
@@ -67,12 +68,12 @@
 //! delivery Orbit recorded, and only for a pull request into the task's own
 //! delivery branch. The sweep and the
 //! targeted settlement then require the linked pull request merged at
-//! exactly that head into that base, a link that still stands (same
+//! exactly that head into that base and a link that still stands (same
 //! repository, run, delivery branch and task contract, never shelved
-//! since), passing required checks on the merged head, and any review the
-//! workspace or the task requires covering that head: a link is no review.
-//! The link is read for settlement only: landing, refresh and closure never
-//! act on the linked pull request.
+//! since); a session's link must also have been written while the pull
+//! request was open, and any still-owed criteria move to a follow-up task.
+//! A link is no review. The link is read for settlement only: landing,
+//! refresh and closure never act on the linked pull request.
 //!
 //! The write is Orbit's own: `done` with a landing note naming the PR, its
 //! merge time and commit, recorded in history as

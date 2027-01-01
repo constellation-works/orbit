@@ -14,7 +14,7 @@ use serde_json::json;
 use std::process::Command;
 use tempfile::TempDir;
 
-use super::recovery_fixture::{RerunForge, fixture, fixture_with_forge};
+use super::recovery_fixture::{RerunForge, escalation_diagnoses, fixture, fixture_with_forge};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -62,12 +62,10 @@ fn rerun_ci_reruns_the_failed_checks_once_per_head_and_requeues() {
     fx.final_recovery(&task, rerun_ci_decision(HEAD));
     assert_eq!(forge.reruns().len(), 1, "a head is re-run once");
     assert_eq!(fx.status(&task), "blocked");
-    let comments = task::get_task_comments(fx.runtime.stored(), &task).unwrap();
+    let diagnoses = escalation_diagnoses(&fx.runtime, &task);
     assert!(
-        comments
-            .iter()
-            .any(|comment| comment.message.contains("already re-run once")),
-        "the escalation says why the step did not run"
+        diagnoses.contains("already re-run once"),
+        "the escalation says why the step did not run: {diagnoses}"
     );
 }
 
@@ -246,12 +244,10 @@ fn resume_run_resumes_the_failed_run_once_within_the_shared_bound() {
         "a run resumes once"
     );
     assert_eq!(fx.status(&task), "blocked");
+    let diagnoses = escalation_diagnoses(&fx.runtime, &task);
     assert!(
-        task::get_task_comments(fx.runtime.stored(), &task)
-            .unwrap()
-            .iter()
-            .any(|comment| comment.message.contains("resume_run refused")),
-        "the escalation says why the step did not run"
+        diagnoses.contains("resume_run refused"),
+        "the escalation says why the step did not run: {diagnoses}"
     );
 }
 

@@ -13,6 +13,7 @@ use orbit_core::app::task::{
     LANDING_STOP_DECISION_TAG, LandingFollowUp, LandingStopAsked, TaskAddParams,
 };
 use orbit_core::runtime::context::ActorIdentity;
+use orbit_core::runtime::task_pr_forge::{LeasePullRequest, PullRequestBlockers};
 use orbit_types::task::{
     AgentDecisionOptionInput, DecisionActState, DecisionBinding, DecisionGate,
     DecisionRecommendationSource, DecisionRequest, DecisionRequestState, DecisionUndoState, Task,
@@ -36,7 +37,8 @@ crate::scenario_table!(
     pressing_an_act_calls_the_guarded_entry_point_which_still_refuses,
     pressing_the_repair_on_a_succeeded_publication_starts_the_source_repair,
     a_claimed_followers_stop_withholds_the_repair_and_recommends_finishing_by_hand,
-    a_stop_without_a_plan_withholds_the_repair_and_says_why
+    a_stop_without_a_plan_withholds_the_repair_and_says_why,
+    an_ambiguous_stop_checks_each_pull_request_individually
 );
 
 const CONFIG: &str = "[workflow]\ndefault_crew = \"sol\"\n\n\
@@ -53,6 +55,71 @@ const DISCARD: &str = "Discard the candidate and run the task again";
 const BY_HAND: &str = "Finish it by hand";
 
 const LEAVE: &str = "Leave it";
+
+/// A forge whose capped `open_pull_requests` listing omits open PRs while
+/// per-PR `open_pull_request` still answers truthfully.
+#[derive(Clone)]
+struct CappedListForge {
+    inner: FakeForge,
+    list_reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    single_reads: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+impl TaskPrForge for CappedListForge {
+    fn open_pull_requests(&self, _: &std::path::Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        self.list_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Vec::new())
+    }
+
+    fn open_pull_request(
+        &self,
+        _: &std::path::Path,
+        number: u64,
+    ) -> Result<Option<ForgePullRequest>, OrbitError> {
+        self.single_reads.lock().unwrap().push(number);
+        let state = self.inner.0.lock().unwrap();
+        if let Some(pull) = state.open.get(&number) {
+            return Ok(Some(pull.clone()));
+        }
+        Ok(state
+            .landed
+            .is_none()
+            .then_some(state.land_pull.as_ref())
+            .flatten()
+            .filter(|pull| pull.number == number)
+            .cloned())
+    }
+
+    fn lease_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        binding: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        self.inner.lease_pull_request(repo_root, binding)
+    }
+
+    fn pull_request_blockers(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        self.inner.pull_request_blockers(repo_root, number)
+    }
+
+    fn authenticated_login(&self, repo_root: &std::path::Path) -> Result<String, OrbitError> {
+        self.inner.authenticated_login(repo_root)
+    }
+
+    fn close_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+        comment: &str,
+    ) -> Result<(), OrbitError> {
+        self.inner.close_pull_request(repo_root, number, comment)
+    }
+}
 
 /// A review task with one open delivery pull request, its run authorised to
 /// complete and finished.
@@ -976,4 +1043,71 @@ fn a_stop_without_a_plan_withholds_the_repair_and_says_why() {
     let question = open[0].summary.as_deref().unwrap_or_default();
     assert!(!question.contains(WHY), "{question}");
     assert_eq!(acts_by_label(&open[0]).len(), 2);
+}
+
+fn an_ambiguous_stop_checks_each_pull_request_individually() {
+    const SECOND_PR: u64 = LAND_PR + 1;
+    let mut fx = Fixture::with_config(CONFIG);
+    let task = fx.add_task(
+        "Ambiguous capped",
+        TaskStatus::Review,
+        &[LAND_PR, SECOND_PR],
+    );
+    fx.forge
+        .script_land(&task, &fx.base.clone(), &[], MergeabilityAnswer::Mergeable);
+    fx.forge.0.lock().unwrap().open.insert(
+        SECOND_PR,
+        ForgePullRequest {
+            number: SECOND_PR,
+            head_branch: format!("orbit/{task}-5a5a5a5a"),
+            body: format!("Delivers {task}.\n\nOrbit run jrun-2"),
+            author: BOT.into(),
+        },
+    );
+    let list_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let single_reads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let wrapper = CappedListForge {
+        inner: fx.forge.clone(),
+        list_reads: list_reads.clone(),
+        single_reads: single_reads.clone(),
+    };
+    fx.runtime =
+        orbit_core::runtime::with_task_pr_forge(fx.runtime.clone(), std::sync::Arc::new(wrapper));
+    delivery_run(&fx, &task, "done", JobRunState::Success, None);
+    recorded_follow_up(
+        &fx,
+        &task,
+        LandingFollowUp {
+            code: "ambiguous_delivery_pull_requests".into(),
+            owner: "operator".into(),
+            pull_request: LAND_PR,
+            head_sha: None,
+            detail: format!(
+                "several open pull requests deliver this task: {:?}; close all but the one \
+                 to land",
+                [LAND_PR, SECOND_PR]
+            ),
+        },
+        STOOD,
+    );
+
+    owner_pass(&fx);
+    let holder = the_holder(&fx);
+    assert_eq!(holder.status, TaskStatus::Backlog);
+    assert_eq!(open_requests(&fx, &holder.id).len(), 1);
+    assert_eq!(
+        list_reads.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "ended must not scan the capped open_pull_requests listing"
+    );
+    let reads = single_reads.lock().unwrap().clone();
+    assert!(
+        reads.contains(&LAND_PR) && reads.contains(&SECOND_PR),
+        "each tracked PR is checked individually: {reads:?}"
+    );
+
+    // Closing one of the tracked PRs archives the holder via per-PR lookup.
+    fx.forge.0.lock().unwrap().open.remove(&SECOND_PR);
+    owner_pass(&fx);
+    assert_archived(&fx, &holder, "one of the pull requests closed");
 }

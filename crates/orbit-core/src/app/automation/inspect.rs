@@ -145,7 +145,7 @@ struct Inspection<'a> {
     trigger: &'a DeliveryTrigger,
     ownership: DeliveryOwnership,
     enabled: bool,
-    admission_deferred: bool,
+    admission_deferral: Option<String>,
     /// The evaluator adopts a compatible edit of this kind on its own.
     adopts_settings: bool,
     definition: Option<&'a AutoTaskDefinition>,
@@ -296,7 +296,9 @@ pub(crate) fn inspect_auto_task(
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     inspect_auto_task_inner(runtime, definition, now, || {
-        super::auto_task_admission_deferral(runtime.host(), definition).map(|value| value.is_some())
+        AutomationAutoTask(runtime.host())
+            .open_auto_task_instance_id(definition)
+            .map(|id| id.is_some())
     })
 }
 
@@ -320,7 +322,17 @@ fn inspect_auto_task_inner(
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let (ownership, trigger, epoch) =
         ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
-    let admission_deferred = definition.dedupe == DedupePolicy::SkipIfOpen && has_open_instance()?;
+    // Match `auto_task_admission_deferral`: stale bundled contracts hold
+    // admission regardless of `dedupe` and ahead of `skip_if_open`.
+    let admission_deferral = if let Err(error) =
+        AutomationAutoTask(runtime.host()).auto_task_stale_contract_hold(definition)
+    {
+        Some(error.to_string())
+    } else if definition.dedupe == DedupePolicy::SkipIfOpen && has_open_instance()? {
+        Some("open_instance".into())
+    } else {
+        None
+    };
 
     inspect(
         runtime,
@@ -331,7 +343,7 @@ fn inspect_auto_task_inner(
             trigger: &trigger,
             ownership,
             enabled: super::auto_task_enabled(runtime.base(), definition),
-            admission_deferred,
+            admission_deferral,
             adopts_settings: true,
             definition: Some(definition),
         },
@@ -384,7 +396,7 @@ fn inspect_routine_status(
             trigger: &effective_trigger,
             ownership,
             enabled: definition.enabled,
-            admission_deferred: false,
+            admission_deferral: None,
             adopts_settings: false,
             definition: None,
         },
@@ -406,7 +418,7 @@ fn inspect(
         trigger,
         ownership,
         enabled,
-        admission_deferred,
+        admission_deferral,
         adopts_settings,
         definition,
     } = request;
@@ -477,7 +489,9 @@ fn inspect(
             // and the evaluator reports it so.
             Some(state) => match &state.stall {
                 Some(stall) => delivery::stall::stalled_reason(&stall.reason),
-                None => scheduling_reason(state, trigger, admission_deferred, now).into(),
+                None => {
+                    scheduling_reason(state, trigger, admission_deferral.as_deref(), now).into()
+                }
             },
         }
     };
@@ -529,12 +543,12 @@ fn adoption_refusals(
 
 /// Why a baselined consumer owned here is or is not due, read from persisted
 /// state alone.
-fn scheduling_reason(
+fn scheduling_reason<'a>(
     state: &AutomationState,
     trigger: &DeliveryTrigger,
-    admission_deferred: bool,
+    admission_deferral: Option<&'a str>,
     now: DateTime<Utc>,
-) -> &'static str {
+) -> &'a str {
     let active_is_settled = state
         .active
         .as_ref()
@@ -554,6 +568,12 @@ fn scheduling_reason(
                     .map_or(SecurityRiskLevel::Unmapped, |entry| entry.risk)
             })
             .max()
+            .max(
+                state
+                    .security_lookahead
+                    .as_ref()
+                    .and_then(|probe| (!state.pending.is_empty()).then_some(probe.risk).flatten()),
+            )
     } else {
         None
     };
@@ -579,8 +599,10 @@ fn scheduling_reason(
         "retry_backoff"
     } else if state.active.is_some() {
         "batch_pending"
-    } else if (due_security || threshold_reached || oldest_waited_out) && admission_deferred {
-        "open_instance"
+    } else if (due_security || threshold_reached || oldest_waited_out)
+        && let Some(reason) = admission_deferral
+    {
+        reason
     } else if security_trigger_risk == Some(SecurityRiskLevel::TrustBoundary) {
         "security_boundary_triggered"
     } else if security_trigger_risk == Some(SecurityRiskLevel::Unmapped) {

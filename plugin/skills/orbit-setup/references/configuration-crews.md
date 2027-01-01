@@ -132,28 +132,25 @@ families:
 - Codex only: `luna` / `terra` / `sol` / `astra`;
 - both: `haiku, luna` / `terra, sonnet` / `sol, opus` / `fable, astra`;
 - grok joins `medium`;
-- a detected `agy` appends `helium` to `medium`, `neon` to `hard`, and
-  `carbon` to `xhard` (nothing to `low`);
-- a detected `muse` appends `muse-ember`, `muse-wonder`, and `muse-wonder-full`
-  to `low`, `medium`, and `hard`;
+- `agy`: `hydrogen` (`low`), `helium` (`medium`), `neon` (`hard`), `carbon` (`xhard`);
+- `muse`: `muse-ember` (`low`), `muse-wonder` (`medium`), `muse-wonder-full` (`hard`);
 - Copilot and other families leave them `[]`.
 
-A user-authored legacy `qa` crew still loads, but init never creates it.
+A user-authored legacy `qa` crew still loads; init never creates it.
 
-Init also writes the `workflow.purpose_crews` pools as fixed lists filtered to
-the enabled crews: `review` from `sol, sonnet, muse-wonder, grok, opus@medium`;
-`task_pilot` from `luna@high, haiku@high, muse-ember@high`; `failure_recovery`
-from `luna, haiku, muse-ember, grok`; `auto_fix` and `pre_landing_review` from
-`luna, haiku, muse-ember`; `final_recovery` from `sol, muse-wonder,
-opus@medium`; `baseline_red_repair` from `terra, sonnet, muse-wonder, grok`.
+Init writes `workflow.purpose_crews` filtered to enabled crews:
+- `review`: `sol, sonnet, muse-wonder, grok, opus@medium, helium, neon`
+- `task_pilot`: `luna@high, haiku@high, muse-ember@high, hydrogen@high`
+- `failure_recovery`: `luna, haiku, muse-ember, grok, hydrogen`
+- `auto_fix`, `pre_landing_review`: `luna, haiku, muse-ember, hydrogen`
+- `final_recovery`: `sol:100, opus:100, neon:100`
+- `baseline_red_repair`: `terra, sonnet, muse-wonder, grok, helium, neon`
 
-An empty pool is omitted, except `final_recovery`, written as `[]` (off).
-Editing `workflow.*_complexity_crews` later does not move purpose pools; edit
-`workflow.purpose_crews.<purpose>` directly.
+Empty pools are omitted, except `final_recovery` (`[]`, off). Editing
+`workflow.*_complexity_crews` does not move purpose pools.
 
-`sweep_tasks` and `pilot_warning_triage` are not written: until an operator sets
-`workflow.purpose_crews.pilot_warning_triage`, pilot-warning triage stays on the
-hard-tier route and draws from `workflow.hard_complexity_crews`.
+`sweep_tasks` and `pilot_warning_triage` are omitted; unset
+`pilot_warning_triage` uses `workflow.hard_complexity_crews`.
 
 Creating this machine's identity also sets
 `machine.auto_concurrency.mode = "enforce"` (an existing machine keeps its

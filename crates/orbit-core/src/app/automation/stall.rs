@@ -34,7 +34,7 @@ use std::ops::ControlFlow;
 use super::consumer_states;
 use crate::runtime::Host;
 use crate::runtime::Stored;
-use crate::runtime::stored::friction::store_for;
+use crate::runtime::stored::friction::{WorkspaceFrictions, store_for};
 
 /// Tag every automation stall record carries.
 const AUTOMATION_TAG: &str = "automation";
@@ -59,30 +59,62 @@ impl StalledConsumer {
     }
 }
 
+struct FrictionEntry<'a> {
+    title: String,
+    body: String,
+    wanted: &'a [&'a str],
+    at: DateTime<Utc>,
+    status: FrictionStatus,
+}
+
 /// File one friction for `report`, or reuse the record an earlier evaluation
-/// already filed for the same divergence. Answers with the record's id so the
-/// eventual recovery or reset can link it.
+/// already filed for the same divergence or active non-divergence stall
+/// episode. Answers with the record's id so the eventual recovery or reset can
+/// link it.
 pub(super) fn report(
     runtime: &Host,
     report: &StallReport<'_>,
 ) -> Result<Option<String>, OrbitError> {
-    let key = dedupe_key(report)?;
+    let base_key = dedupe_key(report)?;
     let mut wanted = vec![AUTOMATION_TAG];
     if report.divergence.is_some() {
         wanted.push(DIVERGENCE_TAG);
     }
+    let status = if report.repaired {
+        FrictionStatus::Resolved
+    } else {
+        FrictionStatus::Open
+    };
+
+    if report.divergence.is_none() && status == FrictionStatus::Open {
+        let frictions = store_for(runtime.stored())?;
+        let (key, existing) = resolve_open_episode_key(&frictions, &base_key, report.at)?;
+        if let Some(id) = existing {
+            return Ok(Some(id));
+        }
+        return insert_with_key(
+            runtime,
+            &frictions,
+            &key,
+            FrictionEntry {
+                title: title(report),
+                body: body(report, &key),
+                wanted: &wanted,
+                at: report.at,
+                status,
+            },
+        );
+    }
 
     file(
         runtime,
-        &key,
-        title(report),
-        body(report, &key),
-        &wanted,
-        report.at,
-        if report.repaired {
-            FrictionStatus::Resolved
-        } else {
-            FrictionStatus::Open
+        &base_key,
+        FrictionEntry {
+            title: title(report),
+            body: body(report, &base_key),
+            wanted: &wanted,
+            at: report.at,
+            status,
         },
     )
 }
@@ -133,11 +165,15 @@ pub(super) fn report_adoption(
     file(
         runtime,
         &key,
-        format!("Delivery automation adopted changed settings for {definition}: {changes}"),
-        body,
-        &[AUTOMATION_TAG],
-        report.at,
-        FrictionStatus::Resolved,
+        FrictionEntry {
+            title: format!(
+                "Delivery automation adopted changed settings for {definition}: {changes}"
+            ),
+            body,
+            wanted: &[AUTOMATION_TAG],
+            at: report.at,
+            status: FrictionStatus::Resolved,
+        },
     )
 }
 
@@ -145,11 +181,7 @@ pub(super) fn report_adoption(
 fn file(
     runtime: &Host,
     key: &FrictionDedupeKey,
-    title: String,
-    body: String,
-    wanted: &[&str],
-    at: DateTime<Utc>,
-    status: FrictionStatus,
+    entry: FrictionEntry<'_>,
 ) -> Result<Option<String>, OrbitError> {
     let frictions = store_for(runtime.stored())?;
 
@@ -157,6 +189,15 @@ fn file(
         return Ok(Some(found.record.id));
     }
 
+    insert_with_key(runtime, &frictions, key, entry)
+}
+
+fn insert_with_key(
+    runtime: &Host,
+    frictions: &WorkspaceFrictions,
+    key: &FrictionDedupeKey,
+    entry: FrictionEntry<'_>,
+) -> Result<Option<String>, OrbitError> {
     // Two reporters can both miss the read above. `add_or_reuse_with_key`
     // looks again under the write lock before inserting.
     #[cfg(test)]
@@ -167,17 +208,47 @@ fn file(
         FrictionAddParams {
             actor: Some(Box::new(runtime.automated_record_actor(None))),
             model: "system".to_string(),
-            title: Some(title),
-            body,
-            tags: tags(wanted, &frictions.tags()?),
-            status,
+            title: Some(entry.title),
+            body: entry.body,
+            tags: tags(entry.wanted, &frictions.tags()?),
+            status: entry.status,
             during_task: None,
             applicable_workspace_ids: Vec::new(),
-            created_at: at,
+            created_at: entry.at,
         },
     )?;
 
     Ok(Some(stored.record.id))
+}
+
+/// For non-divergence stalls, reuse an unresolved (open/triaged) record for
+/// the current episode, but advance past already-resolved records so a
+/// recurring stall files a fresh operator-visible friction.
+fn resolve_open_episode_key(
+    frictions: &WorkspaceFrictions,
+    base: &FrictionDedupeKey,
+    at: DateTime<Utc>,
+) -> Result<(FrictionDedupeKey, Option<String>), OrbitError> {
+    const MAX_STALL_EPISODES: usize = 10_000;
+    for episode in 1..=MAX_STALL_EPISODES {
+        let candidate = if episode == 1 {
+            base.clone()
+        } else {
+            FrictionDedupeKey::new(format!("{base}:{episode}"))?
+        };
+        match frictions.find_by_dedupe_key(&candidate)? {
+            None => return Ok((candidate, None)),
+            Some(found) if found.record.status != FrictionStatus::Resolved => {
+                return Ok((candidate, Some(found.record.id)));
+            }
+            Some(_) => continue,
+        }
+    }
+    let fallback = FrictionDedupeKey::new(format!(
+        "{base}:{}",
+        at.timestamp_nanos_opt().unwrap_or_else(|| at.timestamp())
+    ))?;
+    Ok((fallback, None))
 }
 
 /// Every consumer in this workspace on this host whose evaluation is suspended
@@ -213,20 +284,29 @@ pub fn stalled_consumers(runtime: &Stored) -> Result<Vec<StalledConsumer>, Orbit
     Ok(stalled)
 }
 
-/// The stable key that identifies this divergence across consumers, ticks and
-/// hosts. Persisted in `automatic_dedupe_key` and echoed in the body's
-/// `dedupe-key` line for older consumers.
+/// The stable key that identifies this stall across ticks and hosts.
+///
+/// Divergence stalls deduplicate across consumers observing the same branch
+/// rewrite, keyed on the orphaned commit. Non-divergence stalls (such as
+/// `crew_os_ineligible`) are scoped per consumer so distinct consumers on the
+/// same `(repository, branch)` do not conflate their holds. Persisted in
+/// `automatic_dedupe_key` and echoed in the body's `dedupe-key` line for older
+/// consumers.
 fn dedupe_key(report: &StallReport<'_>) -> Result<FrictionDedupeKey, OrbitError> {
-    let mut key = format!(
-        "automation-stall:{}:{}:{}",
-        report.repository, report.branch, report.reason
-    );
-    // The orphaned revision alone identifies the divergence. Keying on the new
-    // head as well would file a fresh record every time the branch grew, which
-    // is the spam this record exists to replace.
-    if let Some(divergence) = report.divergence {
-        let _ = write!(key, ":{}", divergence.observed.commit);
-    }
+    let key = if let Some(divergence) = report.divergence {
+        // The orphaned revision alone identifies the divergence. Keying on the
+        // new head as well would file a fresh record every time the branch
+        // grew, which is the spam this record exists to replace.
+        format!(
+            "automation-stall:{}:{}:{}:{}",
+            report.repository, report.branch, report.reason, divergence.observed.commit
+        )
+    } else {
+        format!(
+            "automation-stall:{}:{}:{}:{}",
+            report.consumer, report.repository, report.branch, report.reason
+        )
+    };
 
     Ok(FrictionDedupeKey::new(key)?)
 }

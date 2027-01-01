@@ -151,8 +151,8 @@ It then reports the `plugin-enablement` check, plus a `runtime` row saying no ot
 
 | Ship mode | `review.timing` | `workflow.purpose_crews.pre_landing_review` |
 |---|---|---|
-| `pr` | `before_landing`, when at least one of `luna`, `haiku` and `muse-ember` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku` and `muse-ember` |
-| `pr`, with none of the three enabled | `off`, set explicitly | Empty. Init never substitutes a costlier reviewer |
+| `pr` | `before_landing`, when at least one of `luna`, `haiku`, `muse-ember` and `hydrogen` is enabled in the effective host and workspace config | The enabled members of `luna`, `haiku`, `muse-ember` and `hydrogen` |
+| `pr`, with none of the four enabled | `off`, set explicitly | Empty. Init never substitutes a costlier reviewer |
 | `local` | `off`, because before-landing review needs the PR route | Not seeded |
 
 Both ship modes also get `review.minutes = 30`, an explicit 30-minute budget. Each seeded key has a short comment explaining the choice.

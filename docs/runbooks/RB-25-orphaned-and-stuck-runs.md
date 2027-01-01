@@ -474,11 +474,13 @@ The same show prints `Final Recovery:` when a final-recovery decision is recorde
 
 For a blocked task, those same JSON surfaces also carry `block`: the latest block or escalation's `reason`, `at`, classified `cause`, `run_id`, `comment_index` (zero-based into `comments`) and recorded `next_action`. Missing evidence is `null`. Other statuses omit `block`.
 
+For a final-recovery escalation, `reason` is one line, `final recovery (run_id=<id>) escalated: <summary>`, and the escalation comment and history note are as short. The full diagnosis is on the `final_recovery_decided` history entry, at `decision.outcome.escalation.diagnosis`. Escalations recorded before that field keep their diagnosis as the reason.
+
 A final-recovery escalation can update the explanation while the task remains blocked. It supersedes the earlier run failure, but a later new block never reuses that old escalation. Escalations offer requeue guidance rather than automatic resume.
 
 ### See the explanation in the dashboard
 
-The dashboard shows this explanation near the status in both the dock and full page. It includes the recorded time, next step and a link to the escalation comment or run. When no reason or time was recorded, it says so explicitly. Long reasons are summarized in the callout. Open the evidence for the full text.
+The dashboard shows this explanation near the status in both the dock and full page. It includes the recorded time, next step and a link to the escalation comment or run. When no reason or time was recorded, it says so explicitly. Long reasons are summarized in the callout. Open the evidence for the full text; for a final-recovery escalation, Details shows the full diagnosis.
 
 The same task page shows a Why stuck card for a blocked task and for a task whose latest delivery run is held. The card lists:
 

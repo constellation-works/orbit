@@ -782,6 +782,147 @@ fn task_show_serves_backlog_task_with_decision_and_unreadable_pilot_evidence() {
     assert!(!clean_text.contains("Open Decisions:"), "{clean_text}");
 }
 
+/// STD-11 §R29: the default `orbit.task.show` answer keeps the newest comments
+/// and summarizes long JSON history notes, while projections and
+/// `orbit task show --json` still read the stored record. Each shortening is
+/// checked on a task of its own, so either one alone triggers the whole read.
+fn task_show_tool_default_bounds_comments_and_long_json_notes() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{TaskComment, TaskHistoryEntry, history_note_summary};
+
+    let fixture = Fixture::new();
+    let workspace = fixture.json(&["workspace", "show", "--format", "json"]);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.root,
+        Path::new(workspace["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    let add = |title: &str| {
+        let task = fixture.json(&[
+            "task",
+            "add",
+            "--title",
+            title,
+            "--complexity",
+            "low",
+            "--json",
+        ]);
+        task["id"].as_str().unwrap().to_owned()
+    };
+    let append = |id: &str, update: TaskAutomationUpdate| {
+        orbit_core::test_support::EngineHost::new(&runtime)
+            .apply_task_automation_update(id, update)
+            .unwrap();
+    };
+    let tool_show = |id: &str, fields: Option<&str>| {
+        let mut input = json!({ "id": id });
+        if let Some(field) = fields {
+            input["fields"] = json!([field]);
+        }
+        let input = input.to_string();
+        fixture.json(&["tool", "run", "orbit.task.show", "--input", &input])
+    };
+    let comments = |count: usize| {
+        (0..count)
+            .map(|index| TaskComment {
+                actor: None,
+                at: chrono::Utc::now(),
+                by: "operator".into(),
+                message: format!("comment {index}"),
+                operation_id: None,
+            })
+            .collect()
+    };
+    let noted = |event: &str, note: &str| {
+        let mut entry = TaskHistoryEntry::new(chrono::Utc::now(), "system", event);
+        entry.note = Some(note.to_owned());
+        entry
+    };
+
+    // At the comment bound, with only short or non-JSON notes, nothing changes.
+    let whole = add("Within the bounds");
+    append(
+        &whole,
+        TaskAutomationUpdate {
+            append_comments: comments(20),
+            append_history: vec![
+                noted("short_json", r#"{"summary":"short"}"#),
+                noted("long_text", &"plain words ".repeat(200)),
+            ],
+            ..Default::default()
+        },
+    );
+    let shown = tool_show(&whole, None);
+    for field in ["comments", "history"] {
+        assert_eq!(shown[field], tool_show(&whole, Some(field))[field]);
+    }
+    assert!(shown.get("comments_omitted").is_none(), "{shown}");
+
+    let chatty = add("Many comments");
+    append(
+        &chatty,
+        TaskAutomationUpdate {
+            append_comments: comments(30),
+            ..Default::default()
+        },
+    );
+    let stored = tool_show(&chatty, Some("comments"))["comments"].clone();
+    let entries = stored.as_array().unwrap();
+    assert_eq!(entries.len(), 30);
+    for (index, comment) in entries.iter().enumerate() {
+        assert_eq!(comment["message"], format!("comment {index}"));
+    }
+    let bounded = tool_show(&chatty, None);
+    assert_eq!(bounded["comments"], json!(entries[10..]));
+    assert_eq!(bounded["comments_omitted"], 10);
+    let cli = fixture.json(&["task", "show", &chatty, "--json"]);
+    assert_eq!(cli["comments"], stored);
+    assert!(cli.get("comments_omitted").is_none(), "{cli}");
+
+    let padding = "x".repeat(2_000);
+    let intent = json!([{"summary": "merge intent", "record": padding}]).to_string();
+    let landing = json!({"summary": "landed on the base", "record": padding}).to_string();
+    let noisy = add("Long JSON notes");
+    append(
+        &noisy,
+        TaskAutomationUpdate {
+            append_history: vec![
+                noted("claim_merge_intent", &intent),
+                noted("landing_completed", &landing),
+            ],
+            ..Default::default()
+        },
+    );
+    let history = tool_show(&noisy, Some("history"))["history"].clone();
+    let bounded = tool_show(&noisy, None);
+    for (event, note) in [
+        ("claim_merge_intent", &intent),
+        ("landing_completed", &landing),
+    ] {
+        let find = |rows: &serde_json::Value| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["event"] == event)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(find(&history)["note"], **note);
+        let row = find(&bounded["history"]);
+        assert_eq!(row["note"], history_note_summary(note));
+        assert_eq!(row["note_summarized"], true);
+    }
+    assert!(bounded.get("history_omitted").is_none(), "{bounded}");
+    assert!(bounded.get("comments_omitted").is_none(), "{bounded}");
+    let cli = fixture.json(&["task", "show", &noisy, "--json"]);
+    assert_eq!(cli["history"], history);
+}
+
 /// STD-11 §R29: the default `orbit.task.show` answer does not grow with a
 /// task's history or repeat a pilot receipt, while every projection and
 /// `orbit task show --json` still read the stored record.
@@ -908,6 +1049,10 @@ fn task_show_tool_default_is_bounded_and_the_stored_record_stays_whole() {
 #[test]
 fn pilot_comment_rendering() {
     for (name, check) in [
+        (
+            "task_show_tool_default_bounds_comments_and_long_json_notes",
+            task_show_tool_default_bounds_comments_and_long_json_notes as fn(),
+        ),
         (
             "task_show_tool_default_is_bounded_and_the_stored_record_stays_whole",
             task_show_tool_default_is_bounded_and_the_stored_record_stays_whole as fn(),

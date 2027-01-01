@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use orbit_automation::members::incidents::{IncidentFacts, incident_key};
 use orbit_automation::{AutomationError, DeferredReason};
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::TaskCandidates;
 use orbit_types::task::{Task, TaskEnvelopeV2, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
@@ -82,7 +83,14 @@ impl IncidentSession {
     fn rebuild(&mut self, runtime: &Run) -> Result<IncidentMembers, AutomationError> {
         self.recording = true;
         self.building = FreshnessSnapshot::default();
+        let built = self.rebuild_inner(runtime);
+        self.recording = false;
+        let members = built?;
+        self.freshness = Some(std::mem::take(&mut self.building));
+        Ok(members)
+    }
 
+    fn rebuild_inner(&mut self, runtime: &Run) -> Result<IncidentMembers, AutomationError> {
         let listed = blocked_candidates(runtime.stored())?;
         self.building.tasks = listed.items.iter().map(envelope_identity).collect();
 
@@ -90,19 +98,29 @@ impl IncidentSession {
         let mut unsettled = BTreeSet::new();
 
         for candidate in &listed.items {
-            let task = task::get_task(runtime.stored(), &candidate.id)?;
-            if let Ok(diagnosis) = diagnose(runtime, &task, self) {
-                let facts = diagnosis.facts();
-                if let Ok(key) = incident_key(&facts) {
-                    members.entry(key).or_default().push(task.id);
-                } else if let Ok(key) = incident_key(&IncidentFacts {
-                    recovery_settled: true,
-                    ..facts
-                }) {
-                    // An unsettled member is keyed as if settled, so its whole
-                    // incident is withheld below.
-                    unsettled.insert(key);
-                }
+            let task = match task::get_task(runtime.stored(), &candidate.id) {
+                Ok(task) => task,
+                Err(OrbitError::NotFound {
+                    kind: NotFoundKind::Task,
+                    ..
+                }) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let diagnosis = match diagnose(runtime, &task, self) {
+                Ok(diagnosis) => diagnosis,
+                Err(error) if is_skippable_diagnosis_error(&error) => continue,
+                Err(error) => return Err(error),
+            };
+            let facts = diagnosis.facts();
+            if let Ok(key) = incident_key(&facts) {
+                members.entry(key).or_default().push(task.id);
+            } else if let Ok(key) = incident_key(&IncidentFacts {
+                recovery_settled: true,
+                ..facts
+            }) {
+                // An unsettled member is keyed as if settled, so its whole
+                // incident is withheld below.
+                unsettled.insert(key);
             }
         }
 
@@ -113,8 +131,6 @@ impl IncidentSession {
             ids.sort();
         }
 
-        self.recording = false;
-        self.freshness = Some(std::mem::take(&mut self.building));
         Ok(members)
     }
 
@@ -385,7 +401,11 @@ fn diagnose(
         let liveness = run_owner_liveness(related_run);
         let state = read_run_state(runtime.stored(), &related_run.run_id)?;
         session.note_run(related_run, liveness, &state);
-        settled &= related_run.state.is_terminal() && liveness == RunOwnerLiveness::Stopped;
+        settled &= related_run.state.is_terminal()
+            && liveness == RunOwnerLiveness::Stopped
+            && state
+                .as_ref()
+                .is_none_or(|state| !state.child_dispatches.iter().any(|d| d.phase.is_open()));
     }
 
     let cause_liveness = run_owner_liveness(&run);
@@ -414,6 +434,28 @@ fn diagnose(
         evidence: json!({"episode":episode,"cause_run_id":run.run_id,"coupled_run_id":run_id,
         "task_revision":task.updated_at, "task_id":task.id}),
     })
+}
+
+fn is_skippable_diagnosis_error(error: &AutomationError) -> bool {
+    match error {
+        AutomationError::Deferred(
+            DeferredReason::ForeignRun
+            | DeferredReason::HumanBlock
+            | DeferredReason::IncidentUnresolved
+            | DeferredReason::IncidentLineageCycle
+            | DeferredReason::IncidentLineageMissing,
+        ) => true,
+        AutomationError::Boundary(inner) => {
+            matches!(
+                inner,
+                OrbitError::NotFound {
+                    kind: NotFoundKind::JobRun,
+                    ..
+                }
+            )
+        }
+        _ => false,
+    }
 }
 
 fn envelope_identity(task: &TaskEnvelopeV2) -> TaskIdentity {

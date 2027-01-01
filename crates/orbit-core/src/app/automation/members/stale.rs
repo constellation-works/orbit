@@ -56,24 +56,31 @@ pub(crate) fn stale_tasks(
         .local_head(&branch)
         .map_err(automation_error_to_orbit)?;
     let prepared_source = &claim.member.source;
-    if head == *prepared_source {
-        return Ok(BTreeMap::new());
-    }
-
-    // A pilot can now pin origin while the primary branch still lags it.
+    // A pilot can pin origin while the primary branch is at or behind it.
     // That older local head does not invalidate material already inspected
-    // at the fetched pin. Read existing refs only: local advances beyond the
-    // pin and rewritten histories still take the original stale-claim path.
-    if matches!(
+    // at the fetched pin, unless the remote-tracking ref itself has moved
+    // past the pin. Read existing refs only: local advances beyond the pin,
+    // remote advances beyond the pin, and rewritten histories still take the
+    // stale-claim check.
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    let head = if matches!(
         source.is_ancestor(&head.commit, &prepared_source.commit),
         Ok(true)
     ) && matches!(
-        source.is_ancestor(
-            &prepared_source.commit,
-            &format!("refs/remotes/origin/{branch}"),
-        ),
+        source.is_ancestor(&prepared_source.commit, &remote_ref),
         Ok(true)
     ) {
+        let remote_head = source
+            .revision(&remote_ref)
+            .map_err(automation_error_to_orbit)?;
+        if remote_head == *prepared_source {
+            return Ok(BTreeMap::new());
+        }
+        remote_head
+    } else {
+        head
+    };
+    if head == *prepared_source {
         return Ok(BTreeMap::new());
     }
 
