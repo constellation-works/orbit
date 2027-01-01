@@ -165,3 +165,49 @@ fn scoped_binding_requires_exact_verbs_and_rechecks_each_effect() {
         definition(json!({})).revision()
     );
 }
+
+#[test]
+fn audit_json_includes_plugin_binding_only_when_present() {
+    use orbit_types::telemetry::{AuditEvent, audit_event_base_json};
+
+    let event: AuditEvent = serde_json::from_value(json!({
+        "id": 1,
+        "execution_id": "execution-1",
+        "timestamp": "2026-08-15T06:34:00Z",
+        "command": "tool",
+        "subcommand": "run",
+        "tool_name": "policy.memory-show",
+        "target_type": null,
+        "target_id": null,
+        "role": "governor",
+        "status": "success",
+        "exit_code": 0,
+        "duration_ms": 1,
+        "working_directory": ".",
+        "arguments_json": null,
+        "stdout_truncated": null,
+        "stderr_truncated": null,
+        "error_message": null,
+        "host": null,
+        "pid": 1,
+        "session_id": null
+    }))
+    .unwrap();
+    let absent = audit_event_base_json(&event);
+    assert!(absent.get("plugin_binding").is_none());
+    assert!(absent.get("decision").is_none());
+    assert!(absent.get("owner_resolution").is_none());
+
+    let mut present = event;
+    present.plugin_binding = Some(PluginCallBinding {
+        id: "governor".into(),
+        revision: "sha256:abc".into(),
+    });
+    let value = audit_event_base_json(&present);
+    assert_eq!(
+        value["plugin_binding"],
+        json!({"id": "governor", "revision": "sha256:abc"})
+    );
+    assert!(value.get("decision").is_none());
+    assert!(value.get("owner_resolution").is_none());
+}

@@ -81,21 +81,51 @@ fn looks_like_uuid(token: &str) -> bool {
             .all(|(len, group)| group.len() == *len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// `ABC-1234`, `T20260428-7`, `jrun-20260816-0634-8`: an alphanumeric stem
-/// joined to a digit run. Covers generated record ids of any project without
-/// naming one.
+/// `ABC-1234`, `T20260428-7`, `jrun-20260816-0634-8`, and a minted role-letter
+/// run id such as `jrun-20261129-2341-c1`: an alphanumeric stem joined to
+/// hyphen-separated digit segments. One segment may be a single letter plus
+/// digits, and only after a digit segment, so `well-known` and `pre-commit`
+/// stay words. Covers generated record ids of any project without naming one.
 fn looks_like_prefixed_id(token: &str) -> bool {
     let Some((head, tail)) = token.split_once('-') else {
         return false;
     };
-    if head.is_empty() || !head.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return false;
-    }
-    if !head.chars().any(|c| c.is_ascii_alphabetic()) {
+    if head.is_empty()
+        || !head.chars().all(|c| c.is_ascii_alphanumeric())
+        || !head.chars().any(|c| c.is_ascii_alphabetic())
+    {
         return false;
     }
     let rest: String = tail.chars().filter(|c| *c != '-').collect();
-    !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit())
+    if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    let mut saw_digit_segment = false;
+    for segment in tail.split('-') {
+        if segment.is_empty() {
+            return false;
+        }
+        if segment.chars().all(|c| c.is_ascii_digit()) {
+            saw_digit_segment = true;
+            continue;
+        }
+        if !saw_digit_segment || !is_single_letter_digits(segment) {
+            return false;
+        }
+    }
+    saw_digit_segment
+}
+
+/// A role marker and its sequence, such as `c1` or `t12`, and nothing else.
+fn is_single_letter_digits(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    let Some(letter) = chars.next() else {
+        return false;
+    };
+    let Some(digit) = chars.next() else {
+        return false;
+    };
+    letter.is_ascii_alphabetic() && digit.is_ascii_digit() && chars.all(|c| c.is_ascii_digit())
 }
 
 fn looks_like_path(token: &str) -> bool {

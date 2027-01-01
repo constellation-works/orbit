@@ -2095,3 +2095,68 @@ fn section_gap_draft_handoff_landings_are_expected_but_quotes_stay_unexpected() 
         );
     }
 }
+
+#[test]
+fn quoted_pr_complete_refusals_stay_unexpected_and_wrapped_holds_stay_expected() {
+    let draft = "pr_complete: pull request #42 cannot be merged (the pull request is still a \
+                 draft); the task stays in review";
+    let check_repair = "admitted check repair ran step_failure_recovery and it did not repair \
+                        the head; the run holds";
+    let deadline = "workflow prerequisite evidence is unavailable (completion deadline expired)";
+    let footprint = "footprint_unavailable: `task_pr_pipeline` may edit the resumed published \
+                     delivery only once its context locks are free";
+
+    for quoted in [
+        format!(
+            "execution failed: plugin tool 'guard.run' exited with 1: deterministic action \
+             `pr_complete` refused: {draft}"
+        ),
+        format!(
+            "execution failed: plugin tool 'guard.run' exited with 1: deterministic action \
+             `pr_complete` refused: {check_repair}"
+        ),
+        format!(
+            "execution failed: v2 job dispatch: plugin tool 'guard.run' exited with 1: \
+             deterministic action `pr_complete` refused: {draft}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&quoted),
+            ),
+            FailureClass::Unexpected,
+            "a pr_complete refusal quoted inside another failure stays unexpected: {quoted}"
+        );
+    }
+
+    for held in [
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `pr_complete` refused: {draft}"
+        ),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action pr_complete refused: {check_repair}"
+        ),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `pr_complete` refused: {deadline}"
+        ),
+        format!(
+            "v2 job dispatch: execution failed: deterministic action `pr_complete` refused: {deadline}"
+        ),
+        format!("execution failed: v2 job dispatch: {footprint}"),
+        format!(
+            "execution failed: v2 job dispatch: deterministic action `task_pr_pipeline` failed: {footprint}"
+        ),
+    ] {
+        assert_eq!(
+            classify_failure(
+                "job run-pipeline-worker",
+                AuditEventStatus::Failure,
+                Some(&held),
+            ),
+            FailureClass::Expected,
+            "a dispatch-wrapped delivery hold stays expected: {held}"
+        );
+    }
+}

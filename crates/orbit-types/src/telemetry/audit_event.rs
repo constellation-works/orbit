@@ -325,6 +325,9 @@ pub fn audit_event_base_json(event: &AuditEvent) -> Value {
     if let Some(decision) = &event.decision {
         value["decision"] = json!(decision);
     }
+    if let Some(binding) = &event.plugin_binding {
+        value["plugin_binding"] = json!(binding);
+    }
     if let Some(resolution) = &event.owner_resolution {
         value["owner_resolution"] = json!(resolution);
     }

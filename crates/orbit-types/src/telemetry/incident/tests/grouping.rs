@@ -222,6 +222,8 @@ fn merge_incident_into(root: &mut FailureIncident, child: FailureIncident) {
     for task_id in &child.task_ids {
         probe_push_unique(&mut root.task_ids, Some(task_id));
     }
+    root.run_ids.sort();
+    root.task_ids.sort();
     root.events.extend(child.events.iter().cloned());
     probe_sort_samples(&mut root.events);
     let child_root_last = child
@@ -246,4 +248,66 @@ fn merge_incident_into(root: &mut FailureIncident, child: FailureIncident) {
             .cmp(&b.first_ts)
             .then_with(|| a.signature.cmp(&b.signature))
     });
+}
+
+fn stamped(id: i64, run: &str, task: &str, second: i64, message: &str) -> AuditEvent {
+    let mut row = event(id, run, second, message, "codex", false);
+    row.task_id = Some(task.to_string());
+    row
+}
+
+#[test]
+fn oversized_clusters_keep_the_newest_samples_in_either_input_order() {
+    let rows: Vec<_> = (1..=25)
+        .map(|id| {
+            let task = if id <= 12 { "task-b" } else { "task-a" };
+            stamped(id, "run-burst", task, id, "runner crashed")
+        })
+        .collect();
+    let forward = group_failure_incidents(&rows);
+    let reversed = group_failure_incidents(&rows.into_iter().rev().collect::<Vec<_>>());
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.len(), 1);
+    let incident = &forward[0];
+    assert_eq!(incident.event_count, 25);
+    assert_eq!(incident.run_ids, ["run-burst"]);
+    assert_eq!(incident.task_ids, ["task-a", "task-b"]);
+    let sample_ids: Vec<_> = incident
+        .sample_events
+        .iter()
+        .map(|event| event.id)
+        .collect();
+    assert_eq!(sample_ids, (6..=25).rev().collect::<Vec<_>>());
+    assert!(incident.sample_events.windows(2).all(|pair| {
+        pair[0].ts > pair[1].ts || (pair[0].ts == pair[1].ts && pair[0].id > pair[1].id)
+    }));
+}
+
+#[test]
+fn cited_run_fold_of_an_oversized_child_keeps_the_childs_latest_link_time() {
+    let mut rows = vec![stamped(1, "run-parent", "task-z", 0, "runner crashed")];
+    rows.extend((2..=26).map(|id| {
+        let task = if id <= 13 { "task-b" } else { "task-a" };
+        stamped(
+            id,
+            "run-child",
+            task,
+            id - 1,
+            "runner crashed citing run-parent",
+        )
+    }));
+    let forward = group_failure_incidents(&rows);
+    let reversed = group_failure_incidents(&rows.into_iter().rev().collect::<Vec<_>>());
+    assert_eq!(forward, reversed);
+    assert_eq!(forward.len(), 1);
+    let incident = &forward[0];
+    assert_eq!(incident.run_ids, ["run-child", "run-parent"]);
+    assert_eq!(incident.task_ids, ["task-a", "task-b", "task-z"]);
+    assert_eq!(incident.propagation.len(), 1);
+    let link = &incident.propagation[0];
+    let newest = DateTime::from_timestamp(1_780_000_000 + 25, 0).unwrap();
+    assert_eq!(link.last_ts, newest);
+    assert_eq!(link.event_count, 25);
+    let sample_ids: Vec<_> = link.sample_events.iter().map(|event| event.id).collect();
+    assert_eq!(sample_ids, (7..=26).rev().collect::<Vec<_>>());
 }
