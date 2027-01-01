@@ -27,10 +27,10 @@ orbit task retry-handoff <handoff-id> --owner-workspace <owner-workspace-id> \
 ```
 
 To target an owner on another registered host, add `--host <host>` (using the
-workspace name or `ws_*` ID as that host lists it in `--owner-workspace`) or
+workspace name or `ws_*` ID from `orbit host show` in `--owner-workspace`) or
 pass a host-qualified `--owner-workspace <machine_id>/<ws_id>` selector (and
-matching `--workspace`, if set) from `orbit host show` or federated
-`orbit_workspace_list`. The command delivers through that host's registered
+matching `--workspace`, if set) copied from federated `orbit_workspace_list`.
+The command delivers through that host's registered
 `orbit.task.retry_handoff` tool under your operator authority and includes the
 answering `host` metadata in JSON output.
 
