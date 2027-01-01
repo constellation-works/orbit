@@ -146,7 +146,10 @@ impl Store {
                     "task commit journal '{journal_id}' changed state during its own commit"
                 )));
             }
-            Ok(JournalCommitOutcome::Committed(reserved))
+            Ok(JournalCommitOutcome::Committed {
+                reservation: reserved,
+                rows,
+            })
         })?;
         // A later SQL error or failed COMMIT must not announce a submission.
         if let Some((workspace_id, record)) = reported_friction {
