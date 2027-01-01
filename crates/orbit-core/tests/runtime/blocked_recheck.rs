@@ -317,7 +317,14 @@ fn superseded_delivery_attempts_are_archived_before_recovery() {
         SourceRevision, attempt_action_key,
     };
 
-    for case in ["backoff", "minted", "receipt", "current", "exhausted"] {
+    for case in [
+        "backoff",
+        "minted",
+        "receipt",
+        "receipt_with_gap",
+        "current",
+        "exhausted",
+    ] {
         let mut fx = fixture_with_config(
             r#"
 [workflow]
@@ -335,7 +342,8 @@ backend = "cli"
             Some("fixture-machine".into()),
         );
         let batch_id = format!("batch-{case}");
-        let key = attempt_action_key(&batch_id, 1);
+        let old_attempt = if case == "receipt_with_gap" { 2 } else { 1 };
+        let key = attempt_action_key(&batch_id, old_attempt);
         let (old, _) = task::add_task_with_options(
             &fx.runtime,
             TaskAddParams {
@@ -422,15 +430,16 @@ backend = "cli"
             lookup_retries: Default::default(),
             risk_classifications: Default::default(),
             security_lookahead: None,
-            active: if case == "receipt" {
+            active: if matches!(case, "receipt" | "receipt_with_gap") {
                 None
             } else {
                 Some(attempt)
             },
             stall: None,
         };
-        let retry_id = if case == "receipt" {
-            let key2 = attempt_action_key(&batch_id, 2);
+        let retry_id = if matches!(case, "receipt" | "receipt_with_gap") {
+            let key2 =
+                attempt_action_key(&batch_id, if case == "receipt_with_gap" { 3 } else { 2 });
             let (retry, _) = task::add_task_with_options(
                 &fx.runtime,
                 TaskAddParams {

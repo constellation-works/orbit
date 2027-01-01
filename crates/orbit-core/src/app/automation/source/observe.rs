@@ -171,7 +171,9 @@ impl<'a> Source<'a> {
                 .filter(|pr| {
                     pr["merged_at"].is_string()
                         && pr["base"]["ref"].as_str() == Some(branch)
-                        && pr["base"]["repo"]["full_name"].as_str() == Some(&repository)
+                        && pr["base"]["repo"]["full_name"]
+                            .as_str()
+                            .is_some_and(|name| name.eq_ignore_ascii_case(&repository))
                 })
                 .collect::<Vec<_>>();
 

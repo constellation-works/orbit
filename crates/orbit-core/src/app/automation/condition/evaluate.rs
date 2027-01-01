@@ -91,6 +91,29 @@ pub(crate) fn condition_refusal(runtime: &Stored) -> Option<&'static str> {
     resolve_delivery_ownership(runtime, None).refusal()
 }
 
+/// The consumer key of a condition definition, or `None` when this host has
+/// no registered machine identity.
+pub(crate) fn optional_condition_consumer(
+    runtime: &Stored,
+    carrier: ConditionCarrier,
+    name: &str,
+) -> Result<Option<String>, OrbitError> {
+    let Some(machine) = runtime.automation_machine_identity() else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "{machine}/{}/{}/{name}",
+        runtime.base().workspace_id()?,
+        carrier.kind(),
+    )))
+}
+
+/// Placeholder consumer key for read-only views on a host with no registered
+/// machine identity.
+pub(crate) fn unregistered_condition_consumer(carrier: ConditionCarrier, name: &str) -> String {
+    format!("unregistered/{}/{name}", carrier.kind())
+}
+
 /// The consumer key of a condition definition.
 pub(crate) fn condition_consumer(
     runtime: &Stored,
@@ -108,7 +131,17 @@ pub(crate) fn evaluate_condition_definition(
     now: DateTime<Utc>,
 ) -> Result<ConditionDiagnostic, OrbitError> {
     let checked = definition.checked()?;
-    let consumer = condition_consumer(runtime.stored(), definition.carrier, definition.name)?;
+    let refusal = condition_refusal(runtime.stored());
+    let Some(consumer) =
+        optional_condition_consumer(runtime.stored(), definition.carrier, definition.name)?
+    else {
+        return Ok(ConditionDiagnostic {
+            reason: refusal.unwrap_or("ownership_unresolved").to_string(),
+            state: None,
+            actions: Vec::new(),
+            would_fire: Vec::new(),
+        });
+    };
     let epoch = definition.epoch()?;
     let host = host::Host {
         runtime,
@@ -125,7 +158,7 @@ pub(crate) fn evaluate_condition_definition(
             epoch: &epoch,
             trigger: definition.condition,
             enabled: definition.enabled,
-            refusal: condition_refusal(runtime.stored()),
+            refusal,
             dry_run,
             now,
             cadence_seconds: cadence_seconds(runtime.base()),

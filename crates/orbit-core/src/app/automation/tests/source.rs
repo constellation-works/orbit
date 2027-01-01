@@ -1240,6 +1240,11 @@ fn held_graphql_quota_defers_a_provider_read_without_running_gh() {
 /// hold defers as a counted refusal.
 #[test]
 fn held_quota_refusal_meeting_a_spent_command_budget_defers_as_source_budget_uncounted() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &held_quota_refusal_meeting_a_spent_command_budget_defers_as_source_budget_uncounted,
+    )) {
+        return;
+    }
     use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore, RateLimitAnswer};
 
     let policy = GithubQuotaPolicy::default();
@@ -1397,6 +1402,11 @@ fn slow_quota_probe_consuming_source_deadline_prevents_spawning_gh() {
             github_quota::with_simulated_clipped_probe(
                 move |probe| {
                     assert_eq!(probe.args, ["api", "rate_limit"]);
+                    assert!(
+                        matches!(probe.timeout_ms, Some(ms) if (1..=80).contains(&ms)),
+                        "probe timeout must be clipped to the remaining source budget: {:?}",
+                        probe.timeout_ms
+                    );
                     observed.set(true);
                     probe_spent.set(SOURCE_DEADLINE);
                 },
@@ -1671,4 +1681,242 @@ fn source_command_retry_evicts_rejected_replacement_without_removing_other_crede
             ),
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn observe_matches_github_full_name_case_insensitively() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let run_git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Orbit Test"]);
+    run_git(&["config", "user.email", "orbit@example.test"]);
+    run_git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/OwnerOrg/OrbitRepo.git",
+    ]);
+    std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-m", "base"]);
+    let base_sha = run_git(&["rev-parse", "HEAD"]);
+    let base_tree = run_git(&["rev-parse", "HEAD^{tree}"]);
+    std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+    run_git(&["add", "a.txt"]);
+    run_git(&["commit", "-m", "merged pr"]);
+    let head_sha = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["update-ref", "refs/remotes/origin/main", &head_sha]);
+
+    // Fake `gh` returning lowercase `ownerorg/orbitrepo` (different case from remote URL).
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    let pr_json = serde_json::json!([{
+        "number": 42,
+        "html_url": "https://github.com/ownerorg/orbitrepo/pull/42",
+        "merged_at": "2026-10-04T12:00:00Z",
+        "merge_commit_sha": head_sha,
+        "base": {
+            "ref": "main",
+            "repo": { "full_name": "ownerorg/orbitrepo" }
+        },
+        "head": { "ref": "orbit/ORB-1" },
+        "title": "Fix bug",
+        "body": "Delivers ORB-1."
+    }]);
+    std::fs::write(&gh, format!("#!/bin/sh\necho '{}'\n", pr_json)).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+    ]);
+
+    let rev = orbit_types::workflow::automation::SourceRevision {
+        commit: base_sha,
+        tree: base_tree,
+    };
+    let state = AutomationState {
+        members: None,
+        consumer: "m/ws/auto-task/review".into(),
+        epoch: "e".into(),
+        trigger: None,
+        repository: "OwnerOrg/OrbitRepo".into(),
+        branch: "main".into(),
+        generation: 0,
+        baseline: rev.clone(),
+        observed: rev.clone(),
+        covered: rev,
+        pending_commits: vec![],
+        pending: vec![],
+        waived: vec![],
+        excluded: vec![],
+        unresolved: Default::default(),
+        associations: Default::default(),
+        lookup_retries: Default::default(),
+        risk_classifications: Default::default(),
+        security_lookahead: None,
+        active: None,
+        stall: None,
+    };
+    let source = Source::read_only(&repo, &env);
+    let page = source.observe("main", &state).expect("observe");
+    assert_eq!(
+        page.deliveries.len(),
+        1,
+        "case-insensitive GitHub full_name must match merged PR: {page:?}"
+    );
+    assert_eq!(page.deliveries[0].commits, vec![head_sha]);
+}
+
+#[test]
+fn release_survey_peels_annotated_tags_to_commits() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let run_git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    run_git(&["init", "-b", "main"]);
+    run_git(&["config", "user.name", "Orbit Test"]);
+    run_git(&["config", "user.email", "orbit@example.test"]);
+    std::fs::write(root.path().join("f.txt"), "1\n").unwrap();
+    run_git(&["add", "f.txt"]);
+    run_git(&["commit", "-m", "v1 commit"]);
+    let tag_commit = run_git(&["rev-parse", "HEAD"]);
+    run_git(&["tag", "-a", "v1.0.0", "-m", "release v1"]);
+    std::fs::write(root.path().join("f.txt"), "2\n").unwrap();
+    run_git(&["add", "f.txt"]);
+    run_git(&["commit", "-m", "post-release change"]);
+    let head = run_git(&["rev-parse", "HEAD"]);
+
+    let source = Source::read_only(root.path(), &orbit_common::Env::capture());
+    let survey = source.release_survey("HEAD").expect("release survey");
+    assert_eq!(survey.latest_tag.as_deref(), Some("v1.0.0"));
+    assert_eq!(
+        survey.latest_tag_revision.as_deref(),
+        Some(tag_commit.as_str())
+    );
+    assert_eq!(survey.commits.len(), 1);
+    assert_eq!(survey.commits[0].sha, head);
+    assert_eq!(survey.commits[0].subject, "post-release change");
+}
+
+#[cfg(unix)]
+#[test]
+fn non_retry_invalidate_timeout_maps_to_source_deadline_not_evidence_unavailable() {
+    use orbit_common::env::GithubApp;
+    use orbit_tools::github_auth::app::seed_installation_cache;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("tempdir");
+    let global_dir = root.path().join("global");
+    let app_dir = global_dir.join("state/github-app");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = GithubApp {
+        client_id: "Iv1.test".into(),
+        installation_id: 77,
+        private_key: root.path().join("unused.pem"),
+        global_dir,
+    };
+    seed_installation_cache(&app, "token-a").unwrap();
+
+    // Fake `gh` fails with 401 on the first call, and fails again with 401 on
+    // the second (non-retry) call while spending the source deadline so
+    // `invalidate_diagnostic_by_deadline` sees an expired deadline.
+    let gh = root.path().join("gh");
+    let cache_path = app_dir.join("installation-77.json");
+    let record_b = root.path().join("record-b");
+    seed_installation_cache(&app, "token-b").unwrap();
+    std::fs::copy(&cache_path, &record_b).unwrap();
+    seed_installation_cache(&app, "token-a").unwrap();
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$GH_TOKEN\" = token-a ]; then\n\
+               cp '{}' '{}'\n\
+               echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+               exit 1\n\
+             fi\n\
+             echo 'gh: Bad credentials (HTTP 401)' >&2\n\
+             exit 1\n",
+            record_b.display(),
+            cache_path.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Hold the github-app installation cache lock? Simpler: spend the clock
+    // right before the second call finishes or lock the cache file. Actually
+    // `invalidate_diagnostic_by_deadline` checks `deadline.is_some_and(expired)`
+    // before touching the lock, so advancing the clock past the deadline is
+    // deterministic via `with_delivery_source_clock`.
+    let env = orbit_common::Env::from_vars([
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", root.path().display()),
+        ),
+        ("HOME".to_string(), root.path().display().to_string()),
+    ])
+    .with_github(Some(app), Some("test"));
+
+    let origin = Instant::now();
+    let calls = std::cell::Cell::new(0usize);
+    let error = with_delivery_source_clock(
+        move || {
+            let n = calls.get();
+            calls.set(n + 1);
+            // Keep the first call and retry admission within SOURCE_DEADLINE,
+            // then advance past SOURCE_DEADLINE for the second (non-retry)
+            // call's budget check.
+            if n < 8 {
+                origin
+            } else {
+                origin + SOURCE_DEADLINE
+            }
+        },
+        || Source::new(root.path(), &env).ci_cover_pull_request("#1"),
+    )
+    .expect_err("expired non-retry invalidate diagnostic must defer");
+
+    assert!(
+        matches!(
+            error,
+            AutomationError::Deferred(
+                DeferredReason::SourceDeadline | DeferredReason::SourceBudget
+            )
+        ),
+        "expected SourceDeadline or SourceBudget, got {error:?}"
+    );
 }

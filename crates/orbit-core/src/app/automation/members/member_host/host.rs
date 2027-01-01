@@ -71,7 +71,7 @@ impl MemberHost for Host<'_> {
                         when,
                         "trigger.when",
                         orbit_automation::condition::ConditionCarrier::Routine,
-                        chrono::Utc::now(),
+                        self.now,
                     )
                 })
                 .clone();
@@ -86,7 +86,7 @@ impl MemberHost for Host<'_> {
         // A notice key stays while that notice is still standing. Task
         // status says nothing about a notice id.
         if self.trigger.kind == StateTriggerKind::NoticeStanding {
-            let now = self.notice_now.get().unwrap_or_else(Utc::now);
+            let now = self.notice_now.get().unwrap_or(self.now);
             let standing = self.standing_notice_ids(now)?;
             return Ok(keys.intersection(&standing).cloned().collect());
         }
@@ -324,12 +324,12 @@ impl Host<'_> {
     }
 
     /// Admission reads the observation cache. A reconcile that admits before
-    /// observation computes the hold at the current time.
+    /// observation computes the hold at this evaluation's clock.
     pub(super) fn cached_pilot_provider_withhold(&self) -> Option<String> {
         if let Some(cached) = self.pilot_hold.borrow().as_ref() {
             return cached.withhold.clone();
         }
-        self.pilot_provider_withhold(Utc::now())
+        self.pilot_provider_withhold(self.now)
     }
 
     /// The task statuses this consumer's members are observed in.

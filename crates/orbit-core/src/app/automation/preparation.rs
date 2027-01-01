@@ -648,9 +648,12 @@ fn selector_objects(
             paths.insert(path);
         }
     }
-    // As for instructions, a repository libgit2 cannot open uses Git.
+    // As for instructions, a partial clone or a repository libgit2 cannot open
+    // uses Git.
     let root = &runtime.paths().repo_root;
-    let repo = git2::Repository::open(root).ok();
+    let repo = git2::Repository::open(root)
+        .ok()
+        .filter(|repo| !is_partial_clone(repo));
     if root_selected {
         // The root tree covers every narrower selector, including paths added
         // after the assessment. Git does not list `.` as an ls-tree path.

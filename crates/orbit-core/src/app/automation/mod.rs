@@ -57,7 +57,7 @@ use super::exec::{self, App, Operation};
 use super::tool_call;
 use crate::Core;
 use crate::runtime::Stored;
-use evaluation::{auto_task_action_liveness, auto_task_admission_deferral};
+use evaluation::auto_task_action_liveness;
 
 pub use super::tool_call::Input;
 pub(crate) use after_landing::{

@@ -31,6 +31,8 @@ pub(crate) struct Host<'a> {
     /// Status inspection and sweep previews resolve cached refs without
     /// fetching; only a real evaluation refreshes origin.
     dry_run: bool,
+    /// Evaluation clock shared by guards, provider withhold and admission.
+    now: DateTime<Utc>,
     /// The one policy this consumer observes, admits and fingerprints with
     /// [ORB-12745, ORB-13638].
     policy: PreparationPolicy,
