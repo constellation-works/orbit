@@ -228,7 +228,10 @@ mod unix_source {
             )));
         }
         if file_type == libc::S_IFREG {
-            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+            #[cfg(test)]
+            fault_hook::run_before_source_file_open(raw);
+
+            let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
             // SAFETY: `dir_fd` is open and `leaf_c` is NUL-terminated.
             let fd = unsafe { libc::openat(dir_fd.as_raw_fd(), leaf_c.as_ptr(), flags) };
             if fd < 0 {
@@ -366,7 +369,10 @@ mod unix_source {
                 if !needed_sizes.contains(&file_size) && named_targets.is_none() {
                     continue;
                 }
-                let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+                #[cfg(test)]
+                fault_hook::run_before_source_file_open(&child_display);
+
+                let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
                 // SAFETY: `dir_fd` is open and `name` is a valid NUL-terminated CString.
                 let fd = unsafe { libc::openat(dir_fd.as_raw_fd(), name.as_ptr(), flags) };
                 if fd < 0 {
@@ -383,7 +389,7 @@ mod unix_source {
                         child_display.display()
                     )));
                 }
-                // SAFETY: `fd` is a newly opened regular file descriptor.
+                // SAFETY: `fd` is a newly opened descriptor; verify regular file before reading.
                 let mut file = unsafe { File::from_raw_fd(fd) };
                 let meta = file.metadata().map_err(|err| {
                     OrbitError::Io(format!(
@@ -392,7 +398,10 @@ mod unix_source {
                     ))
                 })?;
                 if !meta.is_file() {
-                    continue;
+                    return Err(OrbitError::InvalidInput(format!(
+                        "source entry '{}' is not a regular file",
+                        child_display.display()
+                    )));
                 }
                 let mut bytes = Vec::new();
                 file.read_to_end(&mut bytes).map_err(|err| {
@@ -449,9 +458,32 @@ mod unix_source {
         let stream = DirStream(raw_dir);
         let mut names = Vec::new();
         loop {
-            // SAFETY: reading directory entries from an open `DIR*`.
-            let entry = unsafe { libc::readdir(stream.0) };
+            // SAFETY: errno is thread-local and `stream.0` is an open `DIR*`.
+            // Clear errno before every `readdir` call so an I/O or enumeration
+            // error is never mistaken for normal end-of-directory.
+            let entry = unsafe {
+                *errno_ptr() = 0;
+                #[cfg(test)]
+                let injected = fault_hook::take_readdir_errno(names.len());
+                #[cfg(not(test))]
+                let injected: Option<libc::c_int> = None;
+                if let Some(code) = injected {
+                    *errno_ptr() = code;
+                    std::ptr::null_mut()
+                } else {
+                    libc::readdir(stream.0)
+                }
+            };
             if entry.is_null() {
+                // SAFETY: `errno_ptr()` points to this thread's errno slot.
+                let err_code = unsafe { *errno_ptr() };
+                if err_code != 0 {
+                    let err = std::io::Error::from_raw_os_error(err_code);
+                    return Err(OrbitError::Io(format!(
+                        "read source directory '{}': {err}",
+                        display_dir.display()
+                    )));
+                }
                 break;
             }
             // SAFETY: `entry` is non-null and `d_name` is NUL-terminated.
@@ -463,6 +495,25 @@ mod unix_source {
         }
         names.sort();
         Ok(names)
+    }
+
+    fn errno_ptr() -> *mut libc::c_int {
+        #[cfg(target_os = "linux")]
+        // SAFETY: libc returns this thread's errno storage.
+        unsafe {
+            libc::__errno_location()
+        }
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd"
+        ))]
+        // SAFETY: libc returns this thread's errno storage.
+        unsafe {
+            libc::__error()
+        }
     }
 }
 
@@ -1906,12 +1957,21 @@ fn record_dir_file_scan(
 pub(crate) mod fault_hook {
     use orbit_common::OrbitError;
     use std::cell::RefCell;
+    #[cfg(unix)]
+    use std::path::Path;
 
     type HookFn = Box<dyn FnOnce(&str)>;
+
+    #[cfg(unix)]
+    type PathHookFn = Box<dyn FnOnce(&Path)>;
 
     thread_local! {
         static AFTER_MANIFEST_FAULT: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
         static BEFORE_TASK_LOCK: RefCell<Option<HookFn>> = const { RefCell::new(None) };
+        #[cfg(unix)]
+        static READDIR_ERRNO: RefCell<Option<(usize, libc::c_int)>> = const { RefCell::new(None) };
+        #[cfg(unix)]
+        static BEFORE_SOURCE_FILE_OPEN: RefCell<Option<PathHookFn>> = const { RefCell::new(None) };
     }
 
     pub(crate) fn arm_after_manifest_fault(task_id: Option<String>) {
@@ -1949,6 +2009,46 @@ pub(crate) mod fault_hook {
         let hook = BEFORE_TASK_LOCK.with(|slot| slot.borrow_mut().take());
         if let Some(hook) = hook {
             hook(task_id);
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn arm_readdir_errno_after(entries_seen: usize, err_code: libc::c_int) {
+        READDIR_ERRNO.with(|slot| *slot.borrow_mut() = Some((entries_seen, err_code)));
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn clear_readdir_errno() {
+        READDIR_ERRNO.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[cfg(unix)]
+    pub(super) fn take_readdir_errno(entries_seen: usize) -> Option<libc::c_int> {
+        READDIR_ERRNO.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if guard.is_some_and(|(after, _)| entries_seen >= after) {
+                guard.take().map(|(_, code)| code)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn set_before_source_file_open(hook: impl FnOnce(&Path) + 'static) {
+        BEFORE_SOURCE_FILE_OPEN.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn clear_before_source_file_open() {
+        BEFORE_SOURCE_FILE_OPEN.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    #[cfg(unix)]
+    pub(super) fn run_before_source_file_open(path: &Path) {
+        let hook = BEFORE_SOURCE_FILE_OPEN.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook(path);
         }
     }
 }

@@ -146,7 +146,7 @@ mod unix_fd {
         }
 
         let leaf_c = os_str_to_cstring(leaf_name, blob)?;
-        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
         // SAFETY: `dir_fd` is an open directory fd and `leaf_c` is a valid CString.
         let leaf_fd = unsafe { libc::openat(dir_fd.as_raw_fd(), leaf_c.as_ptr(), flags) };
         if leaf_fd < 0 {
@@ -391,7 +391,7 @@ mod unix_fd {
         let Some(artifacts_fd) = open_bundle_artifacts_dir_fd(bundle_dir, name)? else {
             return Ok(None);
         };
-        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
         // SAFETY: `artifacts_fd` is an open directory fd and `leaf_c` is NUL-terminated.
         let fd = unsafe { libc::openat(artifacts_fd.as_raw_fd(), leaf_c.as_ptr(), flags) };
         if fd < 0 {

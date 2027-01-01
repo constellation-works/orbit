@@ -23,9 +23,9 @@ use crate::contract::{
 };
 use crate::driver::file::task_bundle::artifact_blob::{
     BlobReadError, blob_read_fault_hook, has_contained_bundle_artifact_file, journal_publish_hook,
-    read_contained_bundle_artifact_file, remove_contained_bundle_artifact_file,
-    restored_blob_publish_hook, write_contained_bundle_artifact_file_no_replace,
-    write_contained_restored_artifact_blob,
+    read_contained_artifact_blob, read_contained_bundle_artifact_file,
+    remove_contained_bundle_artifact_file, restored_blob_publish_hook,
+    write_contained_bundle_artifact_file_no_replace, write_contained_restored_artifact_blob,
 };
 use crate::driver::file::task_bundle::read_events_at;
 use crate::repository::task_bundle::next_event_id;
@@ -1072,5 +1072,326 @@ fn transient_recovery_read_error_preserves_journal_refuses_ordinary_write_and_se
             .filter(|ev| ev.event_type == "artifact_blobs_repaired")
             .count(),
         1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn incomplete_source_readdir_error_fails_closed_and_refuses_loss_stamps() {
+    let temp = TempDir::new().expect("tempdir");
+    let store = test_store(&temp);
+
+    let bytes_a = b"recoverable-source-alpha\n";
+    let bytes_b = b"recoverable-source-beta\n";
+    let params = TaskCreateParams {
+        actor: "human:tester".to_string(),
+        parent_id: None,
+        title: "Incomplete readdir refusal".to_string(),
+        description: "Fixture".to_string(),
+        acceptance_criteria: Vec::new(),
+        dependencies: Vec::new(),
+        relations: Vec::new(),
+        tags: vec!["no-diff-expected".to_string()],
+        hold: None,
+        required_tools: Vec::new(),
+        granted_tools: Vec::new(),
+        requires_labels: Vec::new(),
+        not_before: None,
+        plan: String::new(),
+        execution_summary: String::new(),
+        context_files: Vec::new(),
+        repo_root: None,
+        created_by: Some("human:tester".to_string()),
+        created_by_model: None,
+        planned_by: None,
+        implemented_by: None,
+        status: TaskStatus::Backlog,
+        priority: TaskPriority::Medium,
+        complexity: None,
+        task_type: TaskType::Chore,
+        external_refs: Vec::new(),
+        source_task_id: None,
+        crew: None,
+        crew_source: None,
+        orchestrator: None,
+        orchestrator_model: None,
+        orchestrator_model_source: None,
+        origin: None,
+        rule_fingerprint: None,
+        comments: Vec::new(),
+        context_creation: Vec::new(),
+        creation_decision: None,
+        write_provenance: None,
+        initial_artifacts: vec![
+            TaskArtifact {
+                path: "logs/alpha.log".into(),
+                media_type: "text/plain".into(),
+                content: bytes_a.to_vec(),
+                created_by: Some("human:tester".into()),
+            },
+            TaskArtifact {
+                path: "logs/beta.log".into(),
+                media_type: "text/plain".into(),
+                content: bytes_b.to_vec(),
+                created_by: Some("human:tester".into()),
+            },
+        ],
+    };
+    let created = store.create_task(params).expect("create task");
+    let task_id = created.id;
+    let bundle_dir = store.bundle_store.bundle_path(&task_id).expect("bundle");
+    let manifest = store
+        .get_task_artifact_manifest(&task_id)
+        .expect("manifest")
+        .expect("files");
+    let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+    for file in &manifest {
+        fs::remove_file(artifacts_root.join(&file.blob)).expect("remove blob");
+    }
+
+    let source_dir = temp.path().join("recovery-sources");
+    fs::create_dir_all(&source_dir).expect("create source dir");
+    fs::write(source_dir.join("alpha.log"), bytes_a).expect("write alpha");
+    fs::write(source_dir.join("beta.log"), bytes_b).expect("write beta");
+
+    let request = ArtifactBlobRepairRequest {
+        task_ids: vec![task_id.clone()],
+        source_paths: vec![source_dir],
+        acknowledge_loss: true,
+        reason: Some("must never stamp when readdir fails mid-scan".into()),
+        actor: "human:tester".into(),
+        write_provenance: None,
+        confirm: true,
+    };
+
+    // Inject EIO on `readdir` AFTER 1 entry has been enumerated (partial inventory).
+    fault_hook::arm_readdir_errno_after(1, libc::EIO);
+    let err = store
+        .repair_artifact_blobs(&request)
+        .expect_err("partial source directory readdir failure must fail closed");
+    fault_hook::clear_readdir_errno();
+    assert!(
+        err.to_string().contains("read source directory"),
+        "expected source directory enumeration error, got: {err}"
+    );
+
+    // Task state must be completely untouched: zero payload_loss stamps, zero
+    // restored blobs, zero repair events, zero leftover journals.
+    let manifest_after = store
+        .get_task_artifact_manifest(&task_id)
+        .expect("manifest after failed scan")
+        .expect("files");
+    for file in &manifest_after {
+        assert!(
+            file.payload_loss.is_none(),
+            "incomplete source scan must never stamp payload_loss on {}",
+            file.path
+        );
+        assert!(
+            !artifacts_root.join(&file.blob).exists(),
+            "blob {} must not be mutated on failed scan",
+            file.path
+        );
+    }
+    assert!(!has_pending_repair_journal(&bundle_dir).expect("no journal"));
+    let events_after = read_events_at(&bundle_dir)
+        .expect("events")
+        .expect("settled");
+    assert!(
+        events_after
+            .iter()
+            .all(|ev| ev.event_type != "artifact_blobs_repaired"),
+        "no repair event may be recorded when source scan fails"
+    );
+
+    // Clean retry without injected readdir failure restores both blobs with
+    // zero loss acknowledgments.
+    let report = store
+        .repair_artifact_blobs(&request)
+        .expect("clean retry restores both blobs");
+    assert_eq!(report.restored_entries, 2);
+    assert_eq!(report.newly_acknowledged_entries, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_fifo_special_files_are_refused_without_blocking_on_journal_blob_and_source_reads() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    fn make_fifo(path: &Path) {
+        let c_path = CString::new(path.as_os_str().as_bytes()).expect("cstr fifo path");
+        // SAFETY: `c_path` is a valid NUL-terminated path with mode 0o600.
+        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+        assert_eq!(
+            rc,
+            0,
+            "mkfifo({}) failed: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        );
+    }
+
+    let temp = TempDir::new().expect("tempdir");
+    let store = test_store(&temp);
+    let bytes = b"fifo-test-artifact-bytes\n";
+    let (task_id, bundle_dir, blob_path) =
+        create_task_with_artifact(&store, "logs/fifo.log", bytes);
+    let artifacts_root = bundle_dir.join(TASK_ARTIFACTS_DIR_NAME);
+    let manifest = store
+        .get_task_artifact_manifest(&task_id)
+        .expect("manifest")
+        .expect("files");
+    let blob_rel = manifest[0].blob.clone();
+
+    // 1. Journal path replaced with a FIFO: direct descriptor read AND an
+    // ordinary task mutation (which runs journal recovery under `with_task_lock`)
+    // must fail immediately without blocking on a FIFO writer.
+    let journal_path = artifacts_root.join(".repair-pending.yaml");
+    make_fifo(&journal_path);
+    let journal_err = read_contained_bundle_artifact_file(&bundle_dir, ".repair-pending.yaml")
+        .expect_err("FIFO journal read must fail immediately");
+    assert!(
+        OrbitError::from(journal_err)
+            .to_string()
+            .contains("is not regular")
+    );
+    let history_params = TaskHistoryUpdateParams {
+        actor: "human:tester".into(),
+        status: None,
+        status_event: None,
+        status_note: None,
+        status_decision: None,
+        append_history: vec![TaskHistoryEntry {
+            at: Utc::now(),
+            by: "human:tester".into(),
+            event: "updated".into(),
+            note: Some("ordinary write under FIFO journal".into()),
+            from_status: None,
+            to_status: None,
+            operation_id: None,
+            decision: None,
+            surface: None,
+            caller: None,
+            actor: None,
+        }],
+        append_comments: Vec::new(),
+        expected_status: None,
+        operator_comment: false,
+        answers_reopening: false,
+        planned_by: None,
+        implemented_by: None,
+        write_provenance: None,
+    };
+    let locked_err = store
+        .update_task_history(&task_id, &history_params)
+        .expect_err("with_task_lock recovery must refuse FIFO journal without stalling");
+    assert!(
+        locked_err.to_string().contains("is not regular"),
+        "unexpected FIFO journal error: {locked_err}"
+    );
+    fs::remove_file(&journal_path).expect("remove FIFO journal");
+
+    // 2. Blob path replaced with a FIFO: descriptor blob read AND dry-run/confirm
+    // inspection must refuse immediately without blocking.
+    fs::remove_file(&blob_path).expect("remove regular blob");
+    make_fifo(&blob_path);
+    let blob_err = read_contained_artifact_blob(&artifacts_root, &blob_rel)
+        .expect_err("FIFO blob read must fail immediately");
+    assert!(
+        OrbitError::from(blob_err)
+            .to_string()
+            .contains("is not a regular file")
+    );
+    let preview_err = store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_id.clone()],
+            source_paths: vec![],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: false,
+        })
+        .expect_err("dry-run inspection must refuse FIFO blob without blocking");
+    assert!(
+        preview_err.to_string().contains("is not a regular file"),
+        "unexpected FIFO blob preview error: {preview_err}"
+    );
+    fs::remove_file(&blob_path).expect("remove FIFO blob");
+
+    // 3. Direct `--source <fifo>` is refused immediately without blocking.
+    let direct_fifo = temp.path().join("direct.fifo");
+    make_fifo(&direct_fifo);
+    let direct_err = store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_id.clone()],
+            source_paths: vec![direct_fifo],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: false,
+        })
+        .expect_err("direct FIFO source must be refused without blocking");
+    assert!(
+        direct_err
+            .to_string()
+            .contains("must be a regular file or directory"),
+        "unexpected direct FIFO source error: {direct_err}"
+    );
+
+    // 4. Raced regular source file swapped to a FIFO right before `openat` in
+    // `open_source_no_follow` must be refused immediately (O_NONBLOCK + fstat).
+    let raced_file = temp.path().join("raced-source.log");
+    fs::write(&raced_file, bytes).expect("write initial regular source");
+    fault_hook::set_before_source_file_open(|path| {
+        fs::remove_file(path).expect("remove regular before openat");
+        make_fifo(path);
+    });
+    let raced_file_err = store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_id.clone()],
+            source_paths: vec![raced_file],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: false,
+        })
+        .expect_err("raced FIFO source file must be refused without blocking");
+    fault_hook::clear_before_source_file_open();
+    assert!(
+        raced_file_err
+            .to_string()
+            .contains("must be a regular file or directory"),
+        "unexpected raced FIFO file error: {raced_file_err}"
+    );
+
+    // 5. Raced regular file inside a `--source` directory swapped to a FIFO
+    // right before `openat` in `scan_source_dir_fd` must be refused immediately.
+    let raced_dir = temp.path().join("raced-source-dir");
+    fs::create_dir_all(&raced_dir).expect("create raced dir");
+    fs::write(raced_dir.join("candidate.log"), bytes).expect("write candidate");
+    fault_hook::set_before_source_file_open(|path| {
+        fs::remove_file(path).expect("remove dir candidate before openat");
+        make_fifo(path);
+    });
+    let raced_dir_err = store
+        .repair_artifact_blobs(&ArtifactBlobRepairRequest {
+            task_ids: vec![task_id],
+            source_paths: vec![raced_dir],
+            acknowledge_loss: false,
+            reason: None,
+            actor: "human:tester".into(),
+            write_provenance: None,
+            confirm: false,
+        })
+        .expect_err("raced FIFO inside source dir must be refused without blocking");
+    fault_hook::clear_before_source_file_open();
+    assert!(
+        raced_dir_err.to_string().contains("is not a regular file"),
+        "unexpected raced FIFO dir error: {raced_dir_err}"
     );
 }
