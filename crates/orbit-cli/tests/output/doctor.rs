@@ -1338,7 +1338,13 @@ fn doctor_retired_review_repair_preserves_or_refuses_policy() {
         let fx = Fx::new();
         let cfg = fx.cfg(global, &ws);
         let before = review(&fx);
-        let out = fx.doctor("--fix-retired-config-keys");
+        fx.settle();
+        let out = fx
+            .cmd()
+            .env_remove("RUST_LOG")
+            .args(["doctor", "--json", "--fix-retired-config-keys"])
+            .output()
+            .expect("orbit doctor");
         assert!(!out.status.success(), "repair must refuse: {out:?}");
         let se = String::from_utf8_lossy(&out.stderr);
         has(&se, "orbit auto-task enable delivery-code-review");
@@ -1507,7 +1513,13 @@ fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates(
     for (global, ws, expected) in cases {
         let fx = Fx::new();
         let cfg = fx.cfg(global, ws);
-        let out = fx.doctor("--fix-retired-config-keys");
+        fx.settle();
+        let out = fx
+            .cmd()
+            .env_remove("RUST_LOG")
+            .args(["doctor", "--json", "--fix-retired-config-keys"])
+            .output()
+            .expect("orbit doctor");
         assert!(
             !out.status.success(),
             "repair must refuse global={global:?} ws={ws:?}: {out:?}"

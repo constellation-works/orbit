@@ -209,9 +209,10 @@ pub fn reject_retired_strict_or_review_gate_keys(
         if canonical != Some("strict") {
             return Err(config_document::invalid_runtime_config(
                 config_path,
-                "retired machine.worker_containment_strict = true is no longer translated and \
-                 would weaken containment to 'warn'; set machine.worker_containment = \"strict\" \
-                 explicitly before removing machine.worker_containment_strict",
+                "removing deprecated machine.worker_containment_strict = true without explicit \
+                 machine.worker_containment = \"strict\" would weaken containment to 'warn'; set \
+                 machine.worker_containment = \"strict\" explicitly in this file before removing \
+                 machine.worker_containment_strict",
             ));
         }
     }
