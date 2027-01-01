@@ -1,6 +1,6 @@
 //! Regression for diagnostic prose overflowing a real terminal.
 
-use super::table_rendering::run_cli_on_terminal_at_width;
+use super::table_rendering::{normalize_pty_newlines, run_cli_on_terminal_at_width};
 use crate::task_workspace::{PAST_TIMESTAMP, TaskSeed, TestWorkspace};
 
 /// `orbit.common.fs.file_lock` warns only when a file lock wait or hold crosses
@@ -136,9 +136,7 @@ fn task_description_keeps_fitting_tokens_and_wide_graphemes() {
         );
         let json = workspace.run(&["task", "show", id, "--json"], "JSON task");
         let terminal = run_cli_on_terminal_at_width(&workspace, &show, width);
-        let text = String::from_utf8(terminal.stdout)
-            .unwrap()
-            .replace("\r\n", "\n");
+        let text = normalize_pty_newlines(&String::from_utf8(terminal.stdout).unwrap());
         let text = ansi.replace_all(&text, "");
         let lines: Vec<_> = text.lines().collect();
         let start = lines
@@ -157,10 +155,7 @@ fn task_description_keeps_fitting_tokens_and_wide_graphemes() {
             width,
         );
         assert_eq!(
-            String::from_utf8(plain.stdout)
-                .unwrap()
-                .replace("\r\n", "\n")
-                .as_bytes(),
+            normalize_pty_newlines(&String::from_utf8(plain.stdout).unwrap()).as_bytes(),
             piped.stdout
         );
         let terminal_json =
@@ -312,7 +307,7 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
 
         for (width, terminal, terminal_plain, terminal_json) in terminals {
             let raw = String::from_utf8(terminal.stdout).expect("terminal output is UTF-8");
-            let output = ansi.replace_all(&raw, "").replace("\r\n", "\n");
+            let output = normalize_pty_newlines(&ansi.replace_all(&raw, ""));
             let limit = width.parse::<usize>().expect("terminal width");
             let lines: Vec<_> = output.lines().collect();
             for line in &lines {
@@ -366,9 +361,9 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
                 }
             }
 
-            let tp_text = String::from_utf8(terminal_plain.stdout)
-                .expect("plain terminal output is UTF-8")
-                .replace("\r\n", "\n");
+            let tp_text = normalize_pty_newlines(
+                &String::from_utf8(terminal_plain.stdout).expect("plain terminal output is UTF-8"),
+            );
             let tp_checked = check_and_mark_routine_next_due(
                 &tp_text,
                 &dues,
@@ -379,9 +374,9 @@ fn routine_and_auto_task_show_prose_wrap_on_terminals_and_preserve_other_modes()
             assert_eq!(tp_checked, piped_checked);
             assert_eq!(terminal_plain.stderr, piped.stderr);
 
-            let terminal_json_text = String::from_utf8(terminal_json.stdout)
-                .expect("JSON terminal output is UTF-8")
-                .replace("\r\n", "\n");
+            let terminal_json_text = normalize_pty_newlines(
+                &String::from_utf8(terminal_json.stdout).expect("JSON terminal output is UTF-8"),
+            );
             let terminal_json_checked = normalize_json_next_due(
                 &terminal_json_text,
                 &dues,
@@ -664,7 +659,7 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
         let limit = width.parse::<usize>().unwrap();
         let terminal = run_cli_on_terminal_at_width(&workspace, &show, width);
         let raw = String::from_utf8(terminal.stdout).unwrap();
-        let stdout = ansi.replace_all(&raw, "").replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&ansi.replace_all(&raw, ""));
         for line in stdout.lines() {
             assert!(
                 line.chars().count() <= limit,
@@ -738,10 +733,7 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
             width,
         );
         assert_eq!(
-            String::from_utf8(ready_plain.stdout)
-                .unwrap()
-                .replace("\r\n", "\n")
-                .as_bytes(),
+            normalize_pty_newlines(&String::from_utf8(ready_plain.stdout).unwrap()).as_bytes(),
             readiness_pipe.stdout
         );
         let ready_json =
@@ -753,9 +745,7 @@ fn task_show_prose_wraps_on_terminals_and_preserves_pipe_and_json() {
 
         let plain_terminal = run_cli_on_terminal_at_width(&workspace, &plain, width);
         assert_eq!(
-            String::from_utf8(plain_terminal.stdout)
-                .unwrap()
-                .replace("\r\n", "\n"),
+            normalize_pty_newlines(&String::from_utf8(plain_terminal.stdout).unwrap()),
             piped_stdout,
             "--format plain at {width} columns must match the pipe"
         );
@@ -809,7 +799,7 @@ fn task_show_history_rows_hang_under_their_text_on_terminals() {
         );
         let terminal = run_cli_on_terminal_at_width(&workspace, &show, width);
         let raw = String::from_utf8(terminal.stdout).unwrap();
-        let stdout = ansi.replace_all(&raw, "").replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&ansi.replace_all(&raw, ""));
         assert_eq!(
             stdout.split_whitespace().collect::<Vec<_>>(),
             piped.split_whitespace().collect::<Vec<_>>(),
@@ -888,7 +878,7 @@ fn admission_receipt_summary_wraps_and_plain_bytes_stay_unchanged() {
             &width.to_string(),
         );
         let terminal_plain_stdout =
-            String::from_utf8_lossy(&terminal_plain.stdout).replace("\r\n", "\n");
+            normalize_pty_newlines(&String::from_utf8_lossy(&terminal_plain.stdout));
         assert_eq!(terminal_plain_stdout.as_bytes(), piped.stdout);
         assert_eq!(terminal_plain.stderr, piped.stderr);
 
@@ -1030,7 +1020,7 @@ fn failed_run_header_wraps_without_changing_plain_or_json_output() {
             &width.to_string(),
         );
         let terminal_plain_stdout =
-            String::from_utf8_lossy(&terminal_plain.stdout).replace("\r\n", "\n");
+            normalize_pty_newlines(&String::from_utf8_lossy(&terminal_plain.stdout));
         assert_eq!(terminal_plain_stdout.as_bytes(), piped.stdout);
         assert_eq!(terminal_plain.stderr, piped.stderr);
         let terminal_json = run_cli_on_terminal_at_width(
