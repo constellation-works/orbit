@@ -268,7 +268,7 @@ config:
 | `timeout_ms` | `600000` | 1 through 3600000 (1 hour). The executor definition's `timeout_seconds`, when set, replaces the default. |
 | `allow_nonzero_exit` | `false` | `false` fails the step on nonzero exit or timeout. `true` returns the exit code as output. |
 
-Step input can choose the checkout with `workspace_path`, but it never reaches the argument list.
+Orbit refuses a `config` that is not a mapping and any key not listed above, naming the key, so a misspelled key fails the step instead of running with its default. Step input can choose the checkout with `workspace_path`, but it never reaches the argument list.
 
 ### Command output and diagnostics
 

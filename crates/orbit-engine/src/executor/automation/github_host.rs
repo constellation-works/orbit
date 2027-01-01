@@ -149,9 +149,12 @@ pub(super) fn auth_status(
                 github_cli::AuthProbeFault::QuotaHold => format!(
                     "GitHub CLI is present but the local quota guard held the credential check: {message}"
                 ),
-                _ => format!(
-                    "GitHub CLI is present but could not be checked on this host: {message}"
-                ),
+                github_cli::AuthProbeFault::NoCredentials
+                | github_cli::AuthProbeFault::Unusable => {
+                    format!(
+                        "GitHub CLI is present but could not be checked on this host: {message}"
+                    )
+                }
             };
             AuthStatus {
                 available: fault.available(),
