@@ -60,6 +60,31 @@ impl CompiledSchema {
             .collect::<Vec<_>>();
         (!details.is_empty()).then(|| details.join("; "))
     }
+
+    /// Input diagnostics never include caller-provided values, keys or paths.
+    /// Required property names come from the schema, not the instance.
+    pub(crate) fn input_violations(&self, instance: &Value) -> Option<String> {
+        use jsonschema::error::ValidationErrorKind;
+        let details = self
+            .validator
+            .iter_errors(instance)
+            .take(8)
+            .map(|error| match error.kind() {
+                ValidationErrorKind::Required { property } => {
+                    let name = property.as_str().unwrap_or("property");
+                    let name: String = name.chars().take(80).collect();
+                    format!("required property '{name}' is missing")
+                }
+                ValidationErrorKind::AdditionalProperties { .. }
+                | ValidationErrorKind::UnevaluatedProperties { .. } => {
+                    "unexpected argument".to_string()
+                }
+                ValidationErrorKind::Type { .. } => "incorrect value type".to_string(),
+                _ => "value does not satisfy the schema".to_string(),
+            })
+            .collect::<Vec<_>>();
+        (!details.is_empty()).then(|| details.join("; "))
+    }
 }
 
 impl std::fmt::Debug for CompiledSchema {

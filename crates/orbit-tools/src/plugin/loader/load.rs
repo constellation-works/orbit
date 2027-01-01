@@ -87,13 +87,11 @@ fn load_plugin_dir_impl(root: &Path, include_tests: bool) -> Result<LoadedPlugin
                 &format!("spec.tools[{index}].cli.positional"),
             )?;
         }
-        // The input schema is compiled for its diagnostic only: nothing
-        // validates a call's input against it, but a schema that cannot
-        // compile is one the plugin's own backend is promised and no call
-        // could ever satisfy, so it refuses the plugin here.
-        if tool.input_schema.is_some() {
-            compile_tool_schema(&tool.name, input_schema.clone(), &input_schema_field)?;
-        }
+        let compiled_input_schema = tool
+            .input_schema
+            .as_ref()
+            .map(|_| compile_tool_schema(&tool.name, input_schema.clone(), &input_schema_field))
+            .transpose()?;
         let output_schema = tool
             .output_schema
             .as_ref()
@@ -112,6 +110,7 @@ fn load_plugin_dir_impl(root: &Path, include_tests: bool) -> Result<LoadedPlugin
             mcp_scope: tool.mcp_scope,
             input_schema,
             input_schema_declared: tool.input_schema.is_some(),
+            compiled_input_schema,
             output_schema,
             parameters,
         });

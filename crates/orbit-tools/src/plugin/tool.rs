@@ -66,6 +66,8 @@ pub struct PluginTool {
     /// The manifest's resolved `input_schema`, when it declared one; MCP
     /// advertises it as written.
     pub input_schema: Option<Value>,
+    /// Validator for the declared input schema, compiled at load.
+    pub compiled_input_schema: Option<CompiledSchema>,
     pub execution_kind: PluginExecutionKind,
     /// The tool's `output_schema`, compiled once when the plugin loaded.
     pub output_schema: Option<CompiledSchema>,
@@ -74,6 +76,41 @@ pub struct PluginTool {
 }
 
 impl PluginTool {
+    fn validate_input(&self, input: &Value) -> Result<(), OrbitError> {
+        let Some(schema) = &self.compiled_input_schema else {
+            return Ok(());
+        };
+        let Some(details) = schema.input_violations(input) else {
+            return Ok(());
+        };
+        let properties = schema.schema().get("properties").and_then(Value::as_object);
+        let guidance = match properties {
+            Some(properties) if properties.is_empty() => {
+                " No named arguments are declared.".to_string()
+            }
+            Some(properties) => {
+                let names = properties
+                    .keys()
+                    .take(16)
+                    .map(|name| bounded(name, 80))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(" Declared arguments: {names}.")
+            }
+            None if schema.schema().get("additionalProperties") == Some(&Value::Bool(false)) => {
+                " No named arguments are declared.".to_string()
+            }
+            None => String::new(),
+        };
+        Err(OrbitError::InvalidInput(bounded(
+            &format!(
+                "plugin tool '{}' input violates its input_schema: {details}.{guidance}",
+                bounded(&self.name, 160)
+            ),
+            2048,
+        )))
+    }
+
     // Validate the original answer, then mask it at the common return boundary.
     // A mask must neither make an invalid answer valid nor reject a valid one.
     fn execute_with_secrets(
@@ -254,9 +291,22 @@ impl Tool for PluginTool {
         // deterministic step with no agent in the loop, by the operator's
         // grant re-read for this call (`ToolCaller`).
         self.backend.spec().enforce_programs(ctx, &self.name)?;
+        self.validate_input(&input)?;
         let secrets = CallSecrets::resolve(self.backend.spec())?;
         self.execute_with_secrets(ctx, input, &secrets)
             .map(|output| secrets.mask_json(output))
             .map_err(|error| secrets.mask_error(error))
     }
+}
+
+// Bound bytes without splitting UTF-8. This also bounds schema-provided names.
+fn bounded(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let mut end = limit.saturating_sub(3);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &text[..end])
 }

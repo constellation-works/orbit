@@ -470,6 +470,7 @@ fn run_case(
             .input_schema_declared
             .then(|| resolved.input_schema.clone()),
         execution_kind: resolved.execution_kind,
+        compiled_input_schema: resolved.compiled_input_schema.clone(),
         output_schema: resolved.output_schema.clone(),
         binding,
         backend: backend.clone(),

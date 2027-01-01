@@ -100,6 +100,7 @@ fn design_example_loads_and_validates_with_unused_sections_tolerated() {
         recommend.parameters
     );
     assert!(recommend.output_schema.is_some());
+    assert!(recommend.compiled_input_schema.is_some());
     assert_eq!(plugin.manifest_digest.len(), 64);
     // Not first-party: no `origin`, so tools are `graph.<verb>`.
     assert_eq!(plugin.tool_name("recommend", false), "graph.recommend");
