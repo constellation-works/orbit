@@ -23,7 +23,7 @@ use crate::driver::file::yaml::parse_yaml_with;
 
 /// Canonical full-bundle read: parse every sidecar and hash every artifact blob.
 pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
-    read_bundle_at_with(bundle_dir, ArtifactPayloadCheck::Verify)
+    read_bundle_at_with(bundle_dir, true)
 }
 
 /// Assemble a task bundle without opening artifact payload bytes.
@@ -40,7 +40,7 @@ pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitErr
 /// Local single-artifact reads instead parse the manifest and verify only the
 /// requested blob.
 pub(crate) fn read_bundle_lightweight_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
-    read_bundle_at_with(bundle_dir, ArtifactPayloadCheck::Defer)
+    read_bundle_at_with(bundle_dir, false)
 }
 
 /// Read only a bundle's artifact manifest: the envelope's presence (the
@@ -92,9 +92,16 @@ pub(crate) fn read_search_docs_at(bundle_dir: &Path) -> Result<Option<TaskSearch
 
 fn read_bundle_at_with(
     bundle_dir: &Path,
-    payloads: ArtifactPayloadCheck,
+    verify_payloads: bool,
 ) -> Result<TaskBundleV2, OrbitError> {
     let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
+    let payloads = if verify_payloads {
+        ArtifactPayloadCheck::Verify {
+            task_id: &expected_task_id,
+        }
+    } else {
+        ArtifactPayloadCheck::Defer
+    };
     read_bundle_for_id(bundle_dir, &expected_task_id, payloads).map_err(|error| match error {
         BlobReadError::OutsideRoot(_) => error.into(),
         BlobReadError::Payload { fault, message } => OrbitError::TaskBundleCorrupt {
@@ -255,7 +262,7 @@ fn read_envelope_for_id(
 pub(super) fn read_bundle_for_id(
     bundle_dir: &Path,
     expected_task_id: &str,
-    payloads: ArtifactPayloadCheck,
+    payloads: ArtifactPayloadCheck<'_>,
 ) -> Result<TaskBundleV2, BlobReadError> {
     let mut bundle = read_task_fields_for_id(bundle_dir, expected_task_id)?;
     bundle.comments = read_task_comments(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?;

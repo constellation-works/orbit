@@ -145,6 +145,7 @@ impl TaskBundleStoreV2 {
                         reason: OrbitError::Store(manifest_payload_fault_message(
                             fault,
                             &artifact_dir.join(&file.blob),
+                            task_id,
                         ))
                         .to_string(),
                         payload_fault: Some(fault),
@@ -182,6 +183,7 @@ impl TaskBundleStoreV2 {
                         reason: OrbitError::Store(manifest_payload_fault_message(
                             fault,
                             &artifact_dir.join(&file.blob),
+                            task_id,
                         ))
                         .to_string(),
                         payload_fault: Some(fault),
