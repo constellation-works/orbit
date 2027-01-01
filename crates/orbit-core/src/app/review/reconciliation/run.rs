@@ -166,7 +166,10 @@ pub(crate) fn validate(
         return Err(refused("this reconciliation already settled"));
     }
     if let Some(validation) = &admitted.record.validation {
-        return Ok(json!({"recorded": true, "complete": validation.complete}));
+        return Ok(json!({
+            "recorded": true,
+            "complete": validation.is_conclusively_complete(),
+        }));
     }
     let binding = admitted.record.binding.clone();
     // The commands frozen at submission: a configuration edited since then
@@ -188,7 +191,7 @@ pub(crate) fn validate(
         .iter()
         .zip(&head_runs)
         .filter(|(_, run)| {
-            !run.passed
+            !(run.passed && run.exit_code == 0 && run.failure_kind.is_none())
                 && matches!(
                     run.failure_kind,
                     Some(RequiredValidationFailureKind::Candidate)
@@ -226,7 +229,9 @@ pub(crate) fn validate(
             baseline,
         });
     }
-    let complete = recorded.iter().all(|command| command.head.passed);
+    let complete = recorded
+        .iter()
+        .all(|command| command.head.conclusively_passed());
     let validation = ReconciledValidation {
         run_id: admitted.run_id.clone(),
         commands: recorded,
@@ -239,7 +244,7 @@ pub(crate) fn validate(
         "failed": validation
             .commands
             .iter()
-            .filter(|command| !command.head.passed)
+            .filter(|command| !command.head.conclusively_passed())
             .map(|command| command.command.clone())
             .collect::<Vec<_>>(),
     });
@@ -302,13 +307,14 @@ fn persist_run(
     commit: &str,
     run: &RequiredValidationRun,
 ) -> Result<ReconciledCommandRun, OrbitError> {
+    let passed = run.passed && run.exit_code == 0 && run.failure_kind.is_none();
     let mut log = json!({
         "schema_version": 1,
         "reconciliation_id": admitted.record.reconciliation_id,
         "run_id": admitted.run_id,
         "tested_commit": commit,
         "command": run.command,
-        "passed": run.passed,
+        "passed": passed,
         "exit_code": run.exit_code,
         "timed_out": run.timed_out,
         "failure_kind": run.failure_kind,
@@ -319,7 +325,7 @@ fn persist_run(
     let log = write_artifact(runtime, admitted, path, &log)?;
     Ok(ReconciledCommandRun {
         commit: commit.to_string(),
-        passed: run.passed,
+        passed,
         exit_code: Some(run.exit_code),
         failure_kind: run.failure_kind.clone(),
         log,
@@ -364,6 +370,7 @@ pub(crate) fn settle(
 ) -> Result<Value, OrbitError> {
     let admitted = authenticate(runtime.stored(), input, run_id)?;
     if admitted.record.runs_settled() {
+        conclude(runtime, &admitted.record, &admitted.run_id)?;
         return Ok(outcome_view(&admitted.record));
     }
     let validation = admitted
@@ -510,15 +517,11 @@ fn decide(validation: &ReconciledValidation, review: &ReconciledReview) -> Decis
         .commands
         .iter()
         .filter(|command| {
-            !command.head.passed
-                && matches!(
-                    command.head.failure_kind,
-                    Some(RequiredValidationFailureKind::Candidate)
-                )
+            command.head.candidate_failed()
                 && command
                     .baseline
                     .as_ref()
-                    .is_some_and(|baseline| baseline.passed)
+                    .is_some_and(ReconciledCommandRun::conclusively_passed)
         })
         .collect();
     follow_up.extend(broken.iter().map(|command| {
@@ -554,16 +557,15 @@ fn decide(validation: &ReconciledValidation, review: &ReconciledReview) -> Decis
         )),
     };
     let outcome = outcome.unwrap_or_else(|| {
-        if validation.complete {
+        if validation.is_conclusively_complete() {
             return ReconciliationOutcome::Accepted;
         }
         if let Some(command) = validation.commands.iter().find(|command| {
-            !command.head.passed
-                && matches!(command.head.failure_kind, Some(RequiredValidationFailureKind::Candidate))
+            command.head.candidate_failed()
                 && command
                     .baseline
                     .as_ref()
-                    .is_none_or(|baseline| !baseline.passed && !matches!(baseline.failure_kind, Some(RequiredValidationFailureKind::Candidate)))
+                    .is_none_or(ReconciledCommandRun::inconclusive)
         }) {
             let baseline_log = command
                 .baseline
@@ -587,17 +589,19 @@ fn decide(validation: &ReconciledValidation, review: &ReconciledReview) -> Decis
                 "repair it through the follow-up task; the merged pull request is not rewritten",
             );
         }
-        if let Some(command) = validation.commands.iter().find(|command| {
-            !command.head.passed && !matches!(command.head.failure_kind, Some(RequiredValidationFailureKind::Candidate))
-        }) {
+        if let Some(command) = validation
+            .commands
+            .iter()
+            .find(|command| command.head.inconclusive())
+        {
             return refused(
                 format!(
-                    "required validation `{}` could not judge the merged head (a tool is \
-                     missing from the validation environment; log {})",
+                    "required validation `{}` could not judge the merged head (an environment \
+                     issue or deferred required coverage prevented a conclusive run; log {})",
                     command.command, command.head.log.path
                 ),
-                "make the tool available to the owner's validation environment and submit a \
-                 new request key",
+                "make the required check run conclusively in the owner's validation environment \
+                 and submit a new request key",
             );
         }
         ReconciliationOutcome::AwaitingDisposition {
@@ -698,8 +702,14 @@ fn refuse(
     Ok(record)
 }
 
-/// Comment the settled outcome on the task and audit it.
-fn conclude(runtime: &Run, record: &ReviewReconciliation, run_id: &str) -> Result<(), OrbitError> {
+/// Comment the settled outcome on the task and audit it, idempotently so an
+/// interrupted settlement finished on replay writes at most one comment and
+/// one settled audit row.
+pub(super) fn conclude(
+    runtime: &Run,
+    record: &ReviewReconciliation,
+    run_id: &str,
+) -> Result<(), OrbitError> {
     let pull_request = &record.binding.pull_request;
     let outcome = record
         .outcome
@@ -708,7 +718,11 @@ fn conclude(runtime: &Run, record: &ReviewReconciliation, run_id: &str) -> Resul
     let validation = record.validation.as_ref().map_or_else(
         || "not recorded".to_string(),
         |validation| {
-            let passed = validation.commands.iter().filter(|c| c.head.passed).count();
+            let passed = validation
+                .commands
+                .iter()
+                .filter(|c| c.head.conclusively_passed())
+                .count();
             format!(
                 "{passed}/{} required commands passed",
                 validation.commands.len()
@@ -720,50 +734,91 @@ fn conclude(runtime: &Run, record: &ReviewReconciliation, run_id: &str) -> Resul
         |review| format!("{} by crew {}", review.verdict.as_str(), review.crew),
     );
     let next = super::next_step(record, &record.binding.task_id);
-    task::update_task_as_system(
-        runtime,
-        &record.binding.task_id,
-        TaskUpdateParams {
-            comment: Some(format!(
-                "Review reconciliation {} of merged head {} (pull request {}) settled \
-                 {outcome} in run {run_id}. Validation: {validation}. Review: {review}.{} \
-                 Next: {next}.",
-                record.reconciliation_id,
-                pull_request.merged_head.commit,
-                pull_request.url,
-                record
-                    .follow_up_task_id
-                    .as_ref()
-                    .map(|id| format!(" Follow-up: {id}."))
-                    .unwrap_or_default(),
-            )),
-            ..TaskUpdateParams::default()
-        },
-        None,
-    )?;
-    record_pipeline_audit(
-        runtime.stored(),
-        RECONCILIATION_AUDIT,
-        Some(run_id),
-        None,
-        AuditEventStatus::Success,
-        json!({
-            "event": "settled",
-            "task_id": record.binding.task_id,
-            "reconciliation_id": record.reconciliation_id,
-            "binding_digest": record.binding_digest,
-            "outcome": outcome,
-            "follow_up_task_id": record.follow_up_task_id,
-        }),
-        None,
-    )
+    let comment_prefix = format!(
+        "Review reconciliation {} of merged head {} (pull request {}) settled ",
+        record.reconciliation_id, pull_request.merged_head.commit, pull_request.url,
+    );
+    let has_comment = task::get_task_comments(runtime.stored(), &record.binding.task_id)?
+        .iter()
+        .any(|comment| comment.message.starts_with(&comment_prefix));
+    if !has_comment {
+        task::update_task_as_system(
+            runtime,
+            &record.binding.task_id,
+            TaskUpdateParams {
+                comment: Some(format!(
+                    "{comment_prefix}{outcome} in run {run_id}. Validation: {validation}. \
+                     Review: {review}.{} Next: {next}.",
+                    record
+                        .follow_up_task_id
+                        .as_ref()
+                        .map(|id| format!(" Follow-up: {id}."))
+                        .unwrap_or_default(),
+                )),
+                ..TaskUpdateParams::default()
+            },
+            None,
+        )?;
+    }
+    if !has_settled_audit(runtime.stored(), &record.reconciliation_id)? {
+        record_pipeline_audit(
+            runtime.stored(),
+            RECONCILIATION_AUDIT,
+            Some(run_id),
+            None,
+            AuditEventStatus::Success,
+            json!({
+                "event": "settled",
+                "task_id": record.binding.task_id,
+                "reconciliation_id": record.reconciliation_id,
+                "binding_digest": record.binding_digest,
+                "outcome": outcome,
+                "follow_up_task_id": record.follow_up_task_id,
+            }),
+            None,
+        )?;
+    }
+    Ok(())
+}
+
+fn has_settled_audit(runtime: &Stored, reconciliation_id: &str) -> Result<bool, OrbitError> {
+    const PAGE: usize = 500;
+    let mut filter = orbit_store::AuditEventFilter {
+        tool_name: Some(RECONCILIATION_AUDIT.to_string()),
+        limit: PAGE,
+        ..orbit_store::AuditEventFilter::default()
+    };
+    let reader = runtime.stores().host_store().read()?;
+    loop {
+        let page = reader.audit_event().list(&filter)?;
+        let fetched = page.len();
+        if page.iter().any(|row| {
+            row.arguments_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .is_some_and(|args| {
+                    args.get("event").and_then(Value::as_str) == Some("settled")
+                        && args.get("reconciliation_id").and_then(Value::as_str)
+                            == Some(reconciliation_id)
+                })
+        }) {
+            return Ok(true);
+        }
+        if fetched < PAGE {
+            return Ok(false);
+        }
+        filter.offset += fetched;
+    }
 }
 
 fn outcome_view(record: &ReviewReconciliation) -> Value {
     json!({
         "reconciliation_id": record.reconciliation_id,
         "outcome": record.outcome,
-        "validation_complete": record.validation.as_ref().is_some_and(|v| v.complete),
+        "validation_complete": record
+            .validation
+            .as_ref()
+            .is_some_and(ReconciledValidation::is_conclusively_complete),
         "follow_up_task_id": record.follow_up_task_id,
     })
 }

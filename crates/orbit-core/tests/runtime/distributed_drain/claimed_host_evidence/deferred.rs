@@ -1044,6 +1044,118 @@ fn a_reviewer_named_zero_test_scenario_filter_is_rejected() {
     );
 }
 
+/// A `scenario_table!` with per-row `#[cfg(...)]` attributes (matching
+/// `final_recovery::repair_commit::scratch_fallback_scenarios`) resolves both
+/// its unconditional and attributed rows to their enclosing libtest through
+/// review settlement and deferral.
+fn a_mixed_attribute_scenario_table_resolves_its_unconditional_and_attributed_rows() {
+    let workspace = [
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/orbit-core\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "crates/orbit-core/Cargo.toml",
+            "[package]\nname = \"orbit-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        (
+            "crates/orbit-core/tests/runtime/main.rs",
+            "mod final_recovery;\n",
+        ),
+        (
+            "crates/orbit-core/tests/runtime/final_recovery/mod.rs",
+            "mod repair_commit;\n",
+        ),
+        (
+            "crates/orbit-core/tests/runtime/final_recovery/repair_commit.rs",
+            "#[cfg(unix)]\ncrate::scenario_table!(\n\
+             \x20   scratch_fallback_scenarios,\n\
+             \x20   final_recovery_scratch_fallback_refuses_redirects,\n\
+             \x20   final_recovery_evidence_refuses_unisolatable_object_store,\n\
+             \x20   #[cfg(not(target_os = \"macos\"))]\n\
+             \x20   final_recovery_refused_patch_preserves_non_utf8_paths,\n\
+             \x20   #[cfg(not(target_os = \"macos\"))]\n\
+             \x20   final_recovery_refused_patch_reproduces_worktree_rename\n\
+             );\n",
+        ),
+    ];
+    let expected_native = concat!(
+        "cargo test -p orbit-core --test runtime ",
+        "final_recovery::repair_commit::scratch_fallback_scenarios",
+    );
+    for row in [
+        "final_recovery_scratch_fallback_refuses_redirects",
+        "final_recovery_refused_patch_preserves_non_utf8_paths",
+    ] {
+        let (leaf, attempt_id) = leaf_with_candidate_files(&probe(&[]), false, "probe", &workspace);
+        let notice = orbit_exec::bwrap_deferral_notice(row, "the host cannot apply the sandbox");
+        leaf.put_report(&ReviewReport {
+            schema_version: REVIEW_CONTRACT_VERSION,
+            attempt_id,
+            verdict: ReviewVerdict::Accept,
+            summary: "Checked the change; a scratch_fallback_scenarios row deferred.".into(),
+            findings: Vec::new(),
+            validation: vec![
+                scenario_record("V1", "make ci-fast", ValidationOutcome::Passed, Vec::new()),
+                scenario_record(
+                    "V2",
+                    SCENARIO_NEXTEST,
+                    ValidationOutcome::Passed,
+                    vec![notice],
+                ),
+            ],
+            external_evidence: Vec::new(),
+            retired_validation: Vec::new(),
+            escalation: None,
+        });
+        let _ = leaf.settle();
+        let cert = certificate(&leaf);
+        let escalation = cert.escalation.as_deref().unwrap_or_default();
+        assert!(
+            escalation.contains("unreconciled_scenario_deferral")
+                && escalation.contains(expected_native)
+                && escalation.contains(&format!("qa-scenario-pass: {row}")),
+            "row `{row}` should resolve to scratch_fallback_scenarios: {escalation}"
+        );
+        assert!(
+            !escalation.contains(&format!("--test runtime {row}")),
+            "row `{row}` must never be offered as a zero-test Cargo filter: {escalation}"
+        );
+    }
+
+    // Identifiers inside `#[cfg(not(target_os = "macos"))]` are not table
+    // entries and must not resolve as scenario rows.
+    let (attr_leaf, attr_attempt) =
+        leaf_with_candidate_files(&probe(&[]), false, "probe", &workspace);
+    let attr_notice =
+        orbit_exec::bwrap_deferral_notice("target_os", "the host cannot apply the sandbox");
+    attr_leaf.put_report(&ReviewReport {
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id: attr_attempt,
+        verdict: ReviewVerdict::Accept,
+        summary: "Deferral names an attribute identifier, not a scenario row.".into(),
+        findings: Vec::new(),
+        validation: vec![
+            scenario_record("V1", "make ci-fast", ValidationOutcome::Passed, Vec::new()),
+            scenario_record(
+                "V2",
+                SCENARIO_NEXTEST,
+                ValidationOutcome::Passed,
+                vec![attr_notice],
+            ),
+        ],
+        external_evidence: Vec::new(),
+        retired_validation: Vec::new(),
+        escalation: None,
+    });
+    let _ = attr_leaf.settle();
+    let attr_escalation = certificate(&attr_leaf).escalation.unwrap_or_default();
+    assert!(
+        !attr_escalation.contains("unreconciled_scenario_deferral"),
+        "attribute identifier must not be indexed as a scenario row: {attr_escalation}"
+    );
+}
+
 crate::scenario_table!(
     a_broader_run_deferring_only_host_tests_scenarios,
     a_broader_run_deferring_only_host_tests_settles_on_their_replays,
@@ -1056,5 +1168,6 @@ crate::scenario_table!(
     a_scenario_row_with_two_homes_names_only_the_uncovered_command,
     a_target_with_path_support_and_fixture_strings_resolves_its_plain_home,
     a_scenario_row_shared_with_a_path_module_has_no_unique_home,
-    a_reviewer_named_zero_test_scenario_filter_is_rejected
+    a_reviewer_named_zero_test_scenario_filter_is_rejected,
+    a_mixed_attribute_scenario_table_resolves_its_unconditional_and_attributed_rows
 );

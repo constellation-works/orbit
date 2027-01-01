@@ -375,6 +375,7 @@ spec:
       recovery_activity: step_failure_recovery
       target: activity:agent_review_repair
       default_input:
+        job_run_id: "{{ steps.worktree.output.job_run_id }}"
         task_id: "{{ steps.review_gate_admit.output.first_task_id }}"
         task_ids: "{{ input.task_ids }}"
         workspace_path: "{{ steps.worktree.output.workspace_path }}"
@@ -535,6 +536,7 @@ spec:
       recovery_activity: step_failure_recovery
       target: activity:agent_review_repair
       default_input:
+        job_run_id: "{{ steps.worktree.output.job_run_id }}"
         task_id: "{{ steps.landing_review_gate_admit.output.first_task_id }}"
         task_ids: "{{ input.task_ids }}"
         workspace_path: "{{ steps.worktree.output.workspace_path }}"
@@ -663,6 +665,7 @@ spec:
       recovery_activity: step_failure_recovery
       target: activity:agent_review_repair
       default_input:
+        job_run_id: "{{ steps.worktree.output.job_run_id }}"
         task_id: "{{ steps.re_review_gate_admit.output.first_task_id }}"
         task_ids: "{{ input.task_ids }}"
         workspace_path: "{{ steps.worktree.output.workspace_path }}"
@@ -778,6 +781,7 @@ spec:
       recovery_activity: step_failure_recovery
       target: activity:agent_review_repair
       default_input:
+        job_run_id: "{{ steps.worktree.output.job_run_id }}"
         task_id: "{{ steps.re_review_gate_admit_2.output.first_task_id }}"
         task_ids: "{{ input.task_ids }}"
         workspace_path: "{{ steps.worktree.output.workspace_path }}"

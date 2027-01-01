@@ -732,6 +732,7 @@ fn write_external_merge_settlement_checked(
             };
             if current.claim.claim_id != claim.claim.claim_id
                 || current.updated_at != claim.updated_at
+                || current.leaf_observation != claim.leaf_observation
             {
                 return Err(refusal::refused(id, "its execution claim changed"));
             }
@@ -768,6 +769,7 @@ fn write_external_merge_settlement_checked(
                 reason: note.clone(),
                 expected_phase: claim.claim.phase,
                 observed_updated_at: Some(claim.updated_at.clone()),
+                observed_leaf_observation: Some(claim.leaf_observation.clone()),
             },
             check,
         )

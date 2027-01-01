@@ -2126,6 +2126,293 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(kind, Some(ClaimSettlementKind::Release), "release");
 }
 
+/// Deferred required coverage (exit 0 with a `DEFERRED:` notice) is
+/// inconclusive at head, base, and remediation — including when reading a
+/// legacy persisted contradictory row (`outcome: accepted`, `passed: true`,
+/// `failure_kind: environment`). Fixing a transient environment failure lets
+/// an operator retry the same remediation commit while preserving the earlier
+/// inconclusive attempt.
+fn deferred_coverage_is_inconclusive_and_environment_remediation_retries() {
+    // 1. Deferred required coverage at the merged head refuses reconciliation.
+    let defer_head = bin_script(
+        "reconcile-defer-head",
+        "#!/bin/sh\necho 'DEFERRED: bwrap unavailable: head_check'\nexit 0\n",
+    );
+    let del = Delivery::handed_off(&[&defer_head]);
+    del.recover();
+    del.merged();
+    del.reviewer_reports("accept", json!([]));
+    let (_sub, settled) = del.settle("defer-head", "refused", "defer-head");
+    let head_run = &settled["record"]["validation"]["commands"][0]["head"];
+    assert_eq!(head_run["passed"], false, "defer-head: {head_run}");
+    assert_eq!(head_run["exit_code"], 0, "defer-head: {head_run}");
+    assert_eq!(
+        head_run["failure_kind"], "environment",
+        "defer-head: {head_run}"
+    );
+    assert_eq!(settled["record"]["validation"]["complete"], false);
+    assert!(!del.completes(), "defer-head");
+
+    // A legacy contradictory row (`outcome: accepted`, `passed: true`,
+    // `failure_kind: environment`) must not authorize completion.
+    let rec_id = settled["reconciliation_id"].as_str().unwrap().to_string();
+    let mut legacy: Value = serde_json::from_str(&del.reconciliation_row(&rec_id)).unwrap();
+    legacy["outcome"] = json!({"kind": "accepted"});
+    legacy["validation"]["complete"] = json!(true);
+    legacy["validation"]["commands"][0]["head"]["passed"] = json!(true);
+    legacy["validation"]["commands"][0]["head"]["exit_code"] = json!(0);
+    legacy["validation"]["commands"][0]["head"]["failure_kind"] = json!("environment");
+    del.set_reconciliation_row(&rec_id, &legacy.to_string());
+    assert!(
+        !del.stored(&rec_id).accepts_completion(),
+        "legacy contradictory accepted row must not satisfy completion"
+    );
+    assert!(!del.completes(), "legacy contradictory accepted row");
+
+    // 2. Candidate failure at head + deferred exit-0 at base is inconclusive
+    //    at base (never misreported as passing on base).
+    let defer_base = bin_script(
+        "reconcile-defer-base",
+        "#!/bin/sh\nif grep -q fixed_by_hand src/f0.rs; then exit 1; fi\n\
+         echo 'DEFERRED: bwrap unavailable: base_check'\nexit 0\n",
+    );
+    let del_base = Delivery::handed_off(&[&defer_base]);
+    del_base.recover();
+    del_base.merged();
+    del_base.reviewer_reports("accept", json!([]));
+    let (_sub, settled_base) = del_base.settle("defer-base", "refused", "defer-base");
+    let base_reason = settled_base["record"]["outcome"]["reason"]
+        .as_str()
+        .unwrap_or_default();
+    assert_contains(base_reason, "base run did not establish", "defer-base");
+    assert!(
+        settled_base["record"]["follow_up_task_id"].is_null(),
+        "inconclusive base must not file a head-only regression follow-up"
+    );
+    let base_run = &settled_base["record"]["validation"]["commands"][0]["baseline"];
+    assert_eq!(base_run["passed"], false, "defer-base: {base_run}");
+    assert_eq!(
+        base_run["failure_kind"], "environment",
+        "defer-base: {base_run}"
+    );
+
+    // 3. Deferred remediation is refused and retained; fixing the environment
+    //    permits retrying the same remediation commit and preserves both rows.
+    let defer_flag = home().join("remediation-defer-flag");
+    std::fs::write(&defer_flag, "defer\n").unwrap();
+    let rem_cmd = bin_script(
+        "reconcile-rem-retry",
+        &format!(
+            "#!/bin/sh\nif [ ! -f NOTICE ]; then exit 1; fi\n\
+             if [ -f '{}' ]; then echo 'DEFERRED: bwrap unavailable: rem_check'; exit 0; fi\n\
+             exit 0\n",
+            defer_flag.display()
+        ),
+    );
+    let del_rem = Delivery::handed_off(&[&rem_cmd]);
+    del_rem.recover();
+    del_rem.merged();
+    del_rem.reviewer_reports("accept", json!([]));
+    let (sub_rem, waiting) = del_rem.settle("rem-retry", "awaiting_disposition", "rem-retry");
+    let rem_rec_id = sub_rem["reconciliation_id"].as_str().unwrap().to_string();
+    let orig_validation = waiting["record"]["validation"].clone();
+    let rem_commit = del_rem.land("NOTICE", "notice\n", "Fix baseline check");
+
+    del_rem.dispose_err(
+        &rem_rec_id,
+        &rem_cmd,
+        &rem_commit,
+        "did not pass at remediation",
+        "deferred remediation refused",
+    );
+    let after_first = del_rem.status(&rem_rec_id);
+    assert_outcome(&after_first, "awaiting_disposition", "deferred remediation");
+    assert_eq!(
+        after_first["record"]["remediation_checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        after_first["record"]["remediation_checks"][0]["run"]["passed"],
+        false
+    );
+    assert_eq!(
+        after_first["record"]["remediation_checks"][0]["run"]["failure_kind"],
+        "environment"
+    );
+    assert!(!del_rem.completes(), "deferred remediation cannot complete");
+
+    // Clear the transient environment deferral and retry the exact same commit.
+    std::fs::remove_file(&defer_flag).unwrap();
+    let disposed = del_rem
+        .dispose(&rem_rec_id, &rem_cmd, &rem_commit)
+        .expect("retrying same remediation commit after environment fix succeeds");
+    assert_eq!(
+        disposed["record"]["remediation_checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "earlier inconclusive attempt is retained beside the passing retry"
+    );
+    assert_eq!(
+        disposed["record"]["remediation_checks"][0]["run"]["passed"],
+        false
+    );
+    assert_eq!(
+        disposed["record"]["remediation_checks"][0]["run"]["failure_kind"],
+        "environment"
+    );
+    del_rem.assert_disposed(&disposed, &orig_validation, &rem_commit, 1, "rem-retry");
+}
+
+/// Replaying after an interrupted reconciliation settlement (outcome stored
+/// before task comment and/or settled audit finished) writes exactly one
+/// settlement comment and one settled audit event without duplicating the
+/// decision or follow-up task.
+fn replaying_after_interrupted_settlement_records_one_comment_and_audit() {
+    let pass_cmd = bin_script("reconcile-interrupted-pass", "#!/bin/sh\nexit 0\n");
+    let del = Delivery::handed_off(&[&pass_cmd]);
+    del.recover();
+    del.merged();
+    del.reviewer_reports("accept", json!([]));
+    let (sub, settled) = del.settle("interrupted-settle", "accepted", "interrupted-settle");
+    let rec_id = sub["reconciliation_id"].as_str().unwrap().to_string();
+    let run_id = sub["run_id"].as_str().unwrap().to_string();
+
+    let count_comments = || {
+        let prefix = format!("Review reconciliation {rec_id} of merged head ");
+        task::get_task_comments(del.owner.stored(), &del.task)
+            .unwrap()
+            .into_iter()
+            .filter(|comment| comment.message.starts_with(&prefix))
+            .count()
+    };
+    let count_settled_audits = || {
+        audit::list_audit_events(
+            del.owner.stored(),
+            None,
+            Some("review.reconciliation".into()),
+            None,
+            None,
+            200,
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|row| {
+            row.arguments_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .is_some_and(|args| {
+                    args["event"] == "settled" && args["reconciliation_id"] == rec_id
+                })
+        })
+        .count()
+    };
+    assert_eq!(count_comments(), 1, "initial settlement writes one comment");
+    assert_eq!(
+        count_settled_audits(),
+        1,
+        "initial settlement writes one settled audit"
+    );
+
+    // Simulate interruption before audit was written (comment already exists):
+    // delete the settled audit row from the test DB and replay same-key submit.
+    {
+        let conn = del.db();
+        conn.execute(
+            "DELETE FROM audit_events WHERE tool_name = 'review.reconciliation' \
+             AND arguments_json LIKE '%\"event\":\"settled\"%'",
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(count_comments(), 1);
+    assert_eq!(count_settled_audits(), 0);
+
+    let replayed = del.submit("interrupted-settle");
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(
+        count_comments(),
+        1,
+        "replay finishes missing audit without duplicating comment"
+    );
+    assert_eq!(
+        count_settled_audits(),
+        1,
+        "replay writes the missing settled audit"
+    );
+
+    // Simulate interruption before BOTH comment and audit were written:
+    // remove both from the isolated fixture, then replay `review_reconciliation_settle`.
+    {
+        let conn = del.db();
+        conn.execute(
+            "DELETE FROM audit_events WHERE tool_name = 'review.reconciliation' \
+             AND arguments_json LIKE '%\"event\":\"settled\"%'",
+            [],
+        )
+        .unwrap();
+    }
+    let reg =
+        TaskRegistryStore::open(&task_registry_path(&del.owner.base().global_root())).unwrap();
+    let comments_path = reg
+        .canonical_task_bundle_path(&del.ws(), &del.task)
+        .unwrap()
+        .join("comments.jsonl");
+    let kept: Vec<String> = std::fs::read_to_string(&comments_path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.contains(&format!("Review reconciliation {rec_id} of merged head ")))
+        .map(str::to_string)
+        .collect();
+    let rewritten = if kept.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", kept.join("\n"))
+    };
+    std::fs::write(&comments_path, rewritten).unwrap();
+    assert_eq!(count_comments(), 0);
+    assert_eq!(count_settled_audits(), 0);
+
+    let step_replay = orbit_engine::Dispatch::run_deterministic(
+        &EngineHost::new(&del.owner),
+        "review_reconciliation_settle",
+        &json!({}),
+        &json!({
+            "reconciliation_id": rec_id,
+            "task_id": del.task,
+        }),
+        ToolContext {
+            reservation_owner: Some(orbit_tools::ReservationOwnerContext {
+                owner_run_id: run_id.clone(),
+                owner_metadata: None,
+            }),
+            ..ToolContext::default()
+        },
+    )
+    .expect("replaying settle finishes missing comment and audit");
+    assert_eq!(step_replay["outcome"], settled["record"]["outcome"]);
+    assert_eq!(count_comments(), 1, "settle replay writes one comment");
+    assert_eq!(
+        count_settled_audits(),
+        1,
+        "settle replay writes one settled audit"
+    );
+
+    // A second replay produces no duplicates.
+    let again = del.submit("interrupted-settle");
+    assert_eq!(again["replayed"], true);
+    assert_eq!(count_comments(), 1, "second replay adds no comment");
+    assert_eq!(
+        count_settled_audits(),
+        1,
+        "second replay adds no settled audit"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_follower_handoff_records_its_pull_request_once_scenarios,
@@ -2145,7 +2432,9 @@ crate::scenario_table!(
     a_baseline_remediation_must_contain_the_landed_delivery_scenarios,
     a_baseline_remediation_must_contain_the_landed_delivery,
     a_squash_landing_disposes_on_a_remediation_containing_the_squash_commit,
-    a_baseline_environment_failure_is_not_misreported_as_head_only
+    a_baseline_environment_failure_is_not_misreported_as_head_only,
+    deferred_coverage_is_inconclusive_and_environment_remediation_retries,
+    replaying_after_interrupted_settlement_records_one_comment_and_audit
 );
 
 crate::scenario_table!(
