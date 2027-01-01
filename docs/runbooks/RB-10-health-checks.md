@@ -340,7 +340,7 @@ On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`
 
 Three cases refuse before either config file is changed or backed up:
 
-- Any layer sets boolean `machine.worker_containment`, `machine.worker_containment_strict = true` without `machine.worker_containment = "strict"`, or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load).
+- Any layer sets boolean `machine.worker_containment` or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load), or sets deprecated `machine.worker_containment_strict = true` without explicit `machine.worker_containment = "strict"` in the same file (load still warns deprecated and translates `machine.worker_containment_strict` for compatibility, while the repair refuses blind removal until `machine.worker_containment = "strict"` is set).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
 

@@ -22,7 +22,7 @@ use crate::registry::{
     CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
 use crate::resolved::{
-    LayeredInputs, ResolvedConfig, reject_retired_strict_or_review_gate_keys,
+    LayeredInputs, ResolvedConfig, reject_boolean_containment_and_review_gates,
     warn_compatibility_keys,
 };
 use crate::run_binding::{RUN_BINDINGS_KEY, RunBindings, reject_workspace_run_bindings};
@@ -217,12 +217,13 @@ pub(crate) fn resolve_workspace_file_document(
     reject_workspace_machine_table(&workspace.value, workspace_path)?;
     reject_workspace_acts_table(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
-    let global = parse_config_document(global_path, global_raw)?;
+    let mut global = parse_config_document(global_path, global_raw)?;
     reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
     for document in [&global, &workspace] {
-        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
+        reject_boolean_containment_and_review_gates(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
+    crate::alias::translate_worker_containment_strict(&mut global.value, &global.path)?;
 
     let mut table = toml::map::Map::new();
     if let Some(crews) = global.value.get("crews") {
@@ -275,7 +276,7 @@ fn load_layered_resolved_with_staged(
 fn load_layered_resolved_from_documents(
     env: &orbit_common::Env,
     roots: &ConfigRoots,
-    global: Option<ConfigDocument>,
+    mut global: Option<ConfigDocument>,
     mut workspace: Option<ConfigDocument>,
 ) -> Result<LoadedResolvedConfig, OrbitError> {
     if let Some(global_document) = &global {
@@ -308,11 +309,17 @@ fn load_layered_resolved_from_documents(
     };
 
     // Merging erases which file a crew or retired gate key came from, and a
-    // colon-named crew or unmigrated strict/review key is only repairable by
+    // colon-named crew or unmigrated review key is only repairable by
     // editing that file, so each layer is checked while its path is known.
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
-        reject_retired_strict_or_review_gate_keys(&document.value, &document.path)?;
+        reject_boolean_containment_and_review_gates(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
+    }
+    if let Some(global_document) = &mut global {
+        crate::alias::translate_worker_containment_strict(
+            &mut global_document.value,
+            &global_document.path,
+        )?;
     }
     if let Some(workspace_document) = &workspace {
         reject_workspace_machine_table(&workspace_document.value, &workspace_document.path)?;

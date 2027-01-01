@@ -8,15 +8,21 @@
 
 ## Retired compatibility keys
 
-All earlier read-time compatibility shims have been purged. These former keys
-are now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
+`machine.worker_containment_strict` remains deprecated and translated on load
+with a deprecation warning (`true` → `"strict"`, `false` → `"warn"` when
+`machine.worker_containment` is unset; explicit string modes win; non-booleans
+fail closed). `orbit config get`/`set` refuse it, and
+`orbit doctor --fix-retired-config-keys` refuses blind deletion of `true` unless
+`machine.worker_containment = "strict"` is set in the same file.
+
+All other earlier compatibility shims have been purged. These former keys are
+now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
 removes (backing up edited files first):
 
 - `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`
 - `workflow.system_crew`, `workflow.final_recovery_crews`,
   `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`
 - `review.before_pr`, `review.before_landing`
-- `machine.worker_containment_strict`
 - `[consensus]`, `[runtime]` (incl. `runtime.backend`), empty `[operation]`,
   and inert `crews.*.backend = "cli"`
 
