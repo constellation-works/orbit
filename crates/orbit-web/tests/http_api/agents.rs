@@ -2178,7 +2178,10 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskDecision::FinalRecovery {
                     run_id: "jrun-prose".into(),
                     decision: "escalate".into(),
-                    outcome: RecordedFinalRecovery::Escalated { reason: None },
+                    outcome: RecordedFinalRecovery::Escalated {
+                        reason: None,
+                        escalation: None,
+                    },
                     fault: RecoveryFault::Infrastructure,
                     fault_evidence: "network timed out".into(),
                     fault_judged_by: None,
@@ -2221,7 +2224,10 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 Some(TaskDecision::FinalRecovery {
                     run_id: "jrun-spec".into(),
                     decision: "escalate".into(),
-                    outcome: RecordedFinalRecovery::Escalated { reason: None },
+                    outcome: RecordedFinalRecovery::Escalated {
+                        reason: None,
+                        escalation: None,
+                    },
                     fault: RecoveryFault::Specification,
                     fault_evidence: "contradictory requirement".into(),
                     fault_judged_by: None,

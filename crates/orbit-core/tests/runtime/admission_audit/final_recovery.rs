@@ -25,6 +25,7 @@ use self::wait::{
 };
 use super::task_support::test_runtime;
 use crate::git_test_support::run as run_git;
+use crate::recovery_fixture::escalation_diagnoses;
 
 const RUN_ID: &str = "jrun-20261004-1200-t1";
 
@@ -543,7 +544,7 @@ fn malformed_output_escalates_and_resume_writes_nothing() {
         );
         assert_eq!(status(&runtime, &task.id), TaskStatus::Blocked, "{label}");
         assert!(
-            decision_comment(&runtime, &task.id).contains("malformed decision"),
+            escalation_diagnoses(&runtime, &task.id).contains("malformed decision"),
             "{label}"
         );
     }
