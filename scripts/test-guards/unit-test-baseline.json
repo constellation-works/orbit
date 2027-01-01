@@ -17,6 +17,8 @@
         "command/clock/tests/command.rs::clock_status_state_token_for_each_status_combination",
         "command/clock/tests/tick.rs::deadline_failure_returns_nonzero_with_deferred_workspaces_in_both_views",
         "command/clock/tests/tick.rs::settled_tasks_list_with_pr_number_in_both_views",
+        "command/init/tests/agent_prompt.rs::detected_agents_block_omits_ollama_cli",
+        "command/init/tests/command.rs::host_prerequisites_noop_notice_names_the_host_os",
         "command/log/tests/tail.rs::append_during_initial_history_read_is_emitted_once_at_handoff",
         "command/log/tests/tail.rs::rotation_during_initial_read_keeps_the_old_reader_and_restarts_the_new_file",
         "command/mcp/server/tests/runtime_cache.rs::an_open_that_fails_beside_a_broker_fails_its_own_call_only",
