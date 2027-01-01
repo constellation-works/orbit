@@ -426,26 +426,29 @@ pub(super) fn run_scoped_log(
     Ok(store(&key, cache, (log, downloaded)))
 }
 
-/// One lightweight metadata read. `Ok(None)` when it cannot be made, fails for
-/// a reason no caller acts on, or does not parse; `Err` carries the quota
-/// refusal or provider throttle a caller reports. The child is killed at its
-/// budget, even one that ignores SIGTERM.
+/// One lightweight metadata read. The outer `Err` carries the quota refusal or
+/// provider throttle a caller reports. The inner `Err` says why the read could
+/// not be made, failed otherwise or did not parse: a cache probe drops it and
+/// reads the log plainly, a required check reports it. The child is killed at
+/// its budget, even one that ignores SIGTERM.
 pub(super) fn read_api_json<T: DeserializeOwned>(
     env: &orbit_common::Env,
     request: ExecRequest,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
-) -> Result<Option<T>, OrbitError> {
+) -> Result<Result<T, OrbitError>, OrbitError> {
     let result = match guarded_log_read(env, &request, guard, |request| {
         run_process_kill_at_once(env, request, &NoSandbox).map(|result| (result, ()))
     }) {
         Ok((result, _)) => result,
         Err(JobLogFailure::Admission(error)) => return Err(error),
-        Err(JobLogFailure::Read(_)) => return Ok(None),
+        Err(JobLogFailure::Read(error)) => return Ok(Err(error)),
     };
     match check_read_result(&result, "gh api metadata") {
-        Ok(()) => Ok(serde_json::from_str(&result.stdout).ok()),
+        Ok(()) => Ok(serde_json::from_str(&result.stdout).map_err(|error| {
+            OrbitError::Execution(format!("failed to parse gh api metadata output: {error}"))
+        })),
         Err(error) if throttle_of(&error).is_some() => Err(error),
-        Err(_) => Ok(None),
+        Err(error) => Ok(Err(error)),
     }
 }
 
@@ -460,7 +463,7 @@ pub(super) fn completed_job_source(
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
 ) -> Option<String> {
     let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
-    let view: GitHubCompletedJobMetadata = read_api_json(env, request, guard).ok().flatten()?;
+    let view: GitHubCompletedJobMetadata = read_api_json(env, request, guard).ok()?.ok()?;
     let CompletedStatus::Completed = view.status;
     if view.id.to_string() != job || view.run_id.to_string() != requests.run_id {
         return None;
@@ -472,7 +475,8 @@ pub(super) fn completed_job_source(
 ///
 /// A job id belongs to one attempt, while `gh run view --job --attempt` picks
 /// that attempt's log archive by job name, so a mismatched pair would return
-/// another job's log. An unreadable job status is refused too.
+/// another job's log. An unreadable job status is refused too, with the read's
+/// own cause, so the caller can recognize `gh` refusing an omitted `repo`.
 pub(super) fn require_job_in_attempt(
     env: &orbit_common::Env,
     requests: &RunLogRequests,
@@ -483,9 +487,13 @@ pub(super) fn require_job_in_attempt(
     let run = &requests.run_id;
     let request = requests.api_request(format!("repos/{}/actions/jobs/{job}", requests.repository));
     let view: GitHubJobAttemptMetadata =
-        read_api_json(env, request, guard)?.ok_or_else(|| {
+        read_api_json(env, request, guard)?.map_err(|error| {
+            let cause = match error {
+                OrbitError::Execution(diagnostic) => diagnostic,
+                other => other.to_string(),
+            };
             OrbitError::Execution(format!(
-                "could not verify that job {job} belongs to attempt {attempt} of run {run}: reading the job's metadata failed; no log bytes returned"
+                "could not verify that job {job} belongs to attempt {attempt} of run {run}: reading the job's metadata failed; no log bytes returned: {cause}"
             ))
         })?;
     if view.id.to_string() != job || view.run_id.to_string() != *run || view.run_attempt != attempt
@@ -512,7 +520,7 @@ fn completed_run_attempt(
         endpoint.push_str(&format!("/attempts/{attempt}"));
     }
     let request = requests.api_request(endpoint);
-    let view: GitHubCompletedRunMetadata = read_api_json(env, request, guard).ok().flatten()?;
+    let view: GitHubCompletedRunMetadata = read_api_json(env, request, guard).ok()?.ok()?;
     let CompletedStatus::Completed = view.status;
     if view.id.to_string() != requests.run_id
         || requests
