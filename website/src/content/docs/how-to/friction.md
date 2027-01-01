@@ -46,8 +46,9 @@ The record lands in the active workspace. Select another with the global
 Naming this record's ID in a task does not close it. A task in the same
 workspace closes the record when that task reaches `done`, if it carries a
 `resolves` relation whose target is the record's bare workspace ID, such as
-`F2026-12-001` — not its canonical `FR-0001` ID, which task relations refuse.
-See
+`F2026-12-001`. Its canonical `FR-0001` ID does not close it through a
+`resolves` relation, so use the bare monthly ID for that relation; canonical
+IDs work with the direct `orbit friction` commands. See
 [Closing frictions](/concepts/tasks/#closing-frictions). Until then, or when
 no such task exists, resolve the record yourself once the fix lands.
 
