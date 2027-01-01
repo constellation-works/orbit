@@ -650,6 +650,18 @@ fn operator_can_run_the_claim_inspection_command_from_attention() {
     std::fs::create_dir_all(&home).expect("create home");
     git_repo::init(&work);
     orbit_at_home(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "stale-claim-host",
+            "--task-prefix",
+            "SCL",
+        ])
+        .assert()
+        .success();
+    orbit_at_home(&work, &home)
         .args(["workspace", "init", "--name", "stale-claim-test"])
         .assert()
         .success();

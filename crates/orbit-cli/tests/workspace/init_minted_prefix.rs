@@ -246,6 +246,53 @@ fn init_refuses_a_prefix_that_contradicts_minted_ids_and_writes_no_identity() {
     );
 }
 
+/// A store that minted under `ORB` before machine identities existed can never
+/// be given one, so refusing its task adds would leave it unusable.
+#[test]
+fn a_store_with_existing_ids_and_no_identity_still_adds_tasks() {
+    let temp = tempdir().expect("fixture tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    crate::git_repo::init(&work);
+
+    let init = run(&work, &home, &["workspace", "init", "--name", "legacy"]);
+    assert!(init.status.success(), "workspace init: {init:?}");
+    let registry_path = home.join(".orbit").join("tasks").join("index.sqlite");
+    let conn = rusqlite::Connection::open(&registry_path).expect("open task registry");
+    conn.execute(
+        "UPDATE allocator_state SET next_number = 7 WHERE authority = 'local'",
+        [],
+    )
+    .expect("seed minted allocator state");
+    drop(conn);
+
+    let add = run(
+        &work,
+        &home,
+        &["task", "add", "--title", "next", "--complexity", "low"],
+    );
+    assert!(add.status.success(), "task add on existing ids: {add:?}");
+    assert!(
+        String::from_utf8_lossy(&add.stdout).contains("ORB-00007"),
+        "the next id continues the existing sequence: {add:?}"
+    );
+
+    let again = run(
+        &work,
+        &home,
+        &["workspace", "init", "--name", "legacy", "--force", "--json"],
+    );
+    assert!(again.status.success(), "workspace init --force: {again:?}");
+    let report: serde_json::Value =
+        serde_json::from_slice(&again.stdout).expect("workspace init json");
+    let warning = report["warnings"][0].as_str().expect("identity warning");
+    assert!(
+        warning.contains("cannot give it an identity") && !warning.contains("run `orbit init`"),
+        "the warning must not send a fixed-prefix store to orbit init: {warning}"
+    );
+}
+
 #[test]
 fn init_on_a_machine_with_no_minted_ids_still_creates_the_identity() {
     let temp = tempdir().expect("fixture tempdir");

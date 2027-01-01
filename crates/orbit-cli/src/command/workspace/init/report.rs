@@ -3,6 +3,7 @@ use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::app::workspace;
+use orbit_types::identity::LEGACY_TASK_PREFIX;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -20,6 +21,13 @@ const MISSING_MACHINE_IDENTITY_WARNING: &str = "\
 no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
 skipped and `orbit task add` requires `orbit init` first (run `orbit init` to initialize \
 machine identity and seed routines)";
+
+/// The same warning for a store whose task IDs already use the historical
+/// prefix: `orbit init` refuses it, so the warning must not send anyone there.
+const LEGACY_IDS_WITHOUT_IDENTITY_WARNING: &str = "\
+no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
+skipped. This machine's task IDs already use the historical 'ORB' prefix, so `orbit init` \
+cannot give it an identity; `orbit task add` keeps working";
 
 pub(super) struct WorkspaceInitReport {
     id: String,
@@ -161,7 +169,13 @@ pub(super) fn collect_init_report(
 
     let mut warnings = Vec::new();
     if init_result.task_prefix.is_none() {
-        warnings.push(MISSING_MACHINE_IDENTITY_WARNING.to_string());
+        let warning = match workspace::allocated_task_prefix(global_root)? {
+            Some((prefix, _)) if prefix == LEGACY_TASK_PREFIX => {
+                LEGACY_IDS_WITHOUT_IDENTITY_WARNING
+            }
+            _ => MISSING_MACHINE_IDENTITY_WARNING,
+        };
+        warnings.push(warning.to_string());
     }
     let owner_host = match (init_result.role, init_result.owner_machine_id.as_deref()) {
         (Some(WorkspaceCheckoutRole::Replica), Some(owner)) => registered_owner(global_root, owner),
