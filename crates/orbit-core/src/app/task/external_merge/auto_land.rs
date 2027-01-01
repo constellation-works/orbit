@@ -13,8 +13,9 @@
 //!   request is open;
 //! - its newest delivery run carried `completion: done` and ended `success`
 //!   or `held` on a delivery hold a fresh forge read can clear;
-//! - the task carries no hold, no `completion.hold` rule holds it, and the
-//!   pre-landing review covers the pull request's head;
+//! - the task carries no hold, no `completion.hold` rule holds it (unless an
+//!   operator approved that exact hold from the dashboard and no other rule
+//!   matches), and the pre-landing review covers the pull request's head;
 //! - its one open delivery pull request (several record
 //!   `ambiguous_delivery_pull_requests` and merge nothing) is mergeable with
 //!   every required check passed (after a held run, at least one required

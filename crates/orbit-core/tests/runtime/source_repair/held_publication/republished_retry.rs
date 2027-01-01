@@ -14,7 +14,9 @@ use orbit_types::workflow::{
 use std::sync::Arc;
 
 use super::*;
-use crate::task_delivery::source_repair::handoff_landing::Forge;
+use crate::task_delivery::source_repair::handoff_landing::{
+    Forge, record_review_certificate, squash_on_merge,
+};
 
 /// The fixture, the held retry, and the head the retry republished.
 struct Republished {
@@ -372,10 +374,185 @@ fn a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route() {
     f.wait(admitted["run_id"].as_str().unwrap());
 }
 
+/// A held owner delivery whose hold was recorded by a completion retry shows a
+/// version to approve and lands the republished head; a hold of a run outside
+/// the task's delivery lineage is refused without an `invalid input:` prefix.
+fn owner_approval_offers_and_lands_a_held_completion_retry_and_refuses_foreign_run() {
+    use orbit_core::app::review::{
+        self, Command, DashboardAction, DashboardWrite, DashboardWritten, DistributedClaimState,
+        Outcome,
+    };
+    use orbit_core::app::{DashboardOrigin, Session};
+    use orbit_core::composition::core_for_session;
+    use orbit_types::task::TaskDecision;
+    use orbit_types::workflow::COMPLETION_HELD_EVENT;
+
+    let Republished {
+        mut f,
+        retry,
+        republished,
+        ..
+    } = republished_retry_lineage();
+    // Mark the retry run held on CompletionHeld rather than CompletionBudgetExpired.
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .complete_job_run_step(
+            &retry.run_id,
+            &JobRunStepParams {
+                step_index: 6,
+                target_type: JobTargetType::Job,
+                target_id: retry.job_id.clone(),
+                state: JobRunState::Held,
+                started_at: retry.created_at,
+                finished_at: Utc::now(),
+                duration_ms: None,
+                exit_code: None,
+                lock_wait_ms: None,
+                agent_response_json: None,
+                error_code: Some(DeliveryRefusal::CompletionHeld.error_code().into()),
+                error_message: Some(format!(
+                    "auto_fix_stopped: {}",
+                    DeliveryRefusal::CompletionHeld.error_code()
+                )),
+            },
+        )
+        .unwrap();
+    let cfg_path = f.repo.join(".orbit/config.toml");
+    let cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    std::fs::write(
+        &cfg_path,
+        format!("{cfg}\n[[completion.hold]]\nname='protected'\npaths=['source.txt']\n"),
+    )
+    .unwrap();
+    let forge = Forge::for_fixture(&f);
+    forge.set_head(&republished);
+    let new_base = git(&f.repo, &["rev-parse", "main"]);
+    forge.set_base_sha(new_base.clone());
+    let global = f._root.path().join("global");
+    let rt = orbit_core::composition::from_roots(&global, &f.repo.join(".orbit")).unwrap();
+    let rt = orbit_core::runtime::with_automation_machine_identity(rt, Some("hm_fixture".into()));
+    f.runtime = orbit_core::runtime::with_task_pr_forge(rt, Arc::new(forge.clone()));
+    record_review_certificate(&f, &f.repo, &republished, |_, _| {});
+    let task_record = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    let base_info = f.runtime.base();
+    let hold = orbit_engine::candidate_commit_completion_hold(
+        base_info.env(),
+        base_info.completion_hold_rules(),
+        &task_record,
+        &f.repo,
+        &new_base,
+        &republished,
+        &retry.run_id,
+    )
+    .unwrap()
+    .expect("protected retry source");
+    let card_for = |f: &Fixture| -> Value {
+        let cmd = Command::ClaimConsole {
+            task_id: Some(f.task.clone()),
+            state: DistributedClaimState::All,
+            detail: true,
+        };
+        let Outcome::ClaimConsole(d) = review::exec(
+            &core_for_session(f.runtime.clone(), Session::new(true)),
+            cmd,
+        )
+        .unwrap() else {
+            panic!("no console")
+        };
+        d["owner_delivery"].clone()
+    };
+    let press_approve = |f: &Fixture, version: &Value, key: &str| -> Result<Value, String> {
+        let act = Box::new(DashboardAction {
+            write_caller: None,
+            write: DashboardWrite::OwnerDelivery {
+                task_id: f.task.clone(),
+                version: version.clone(),
+                request_id: key.into(),
+                withdraw: false,
+                reason: None,
+            },
+        });
+        match review::exec(
+            &core_for_session(f.runtime.clone(), Session::new(true)),
+            Command::Dashboard(DashboardOrigin::default(), act),
+        )
+        .unwrap()
+        {
+            Outcome::Dashboard(DashboardWritten::Applied(v)) => Ok(v),
+            Outcome::Dashboard(DashboardWritten::Failed(e)) => Err(e.to_string()),
+            Outcome::Dashboard(DashboardWritten::Refused { message, .. }) => Err(message),
+            _ => panic!("missing owner result"),
+        }
+    };
+    // First, a hold naming a run outside the task's delivery lineage is refused,
+    // and the card reason omits the `invalid input:` prefix.
+    let mut foreign_hold = hold.clone();
+    foreign_hold.run_id = "jrun-outside-lineage".into();
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_decision(Some(TaskDecision::CompletionHeld(foreign_hold))),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let refused_card = card_for(&f);
+    assert!(
+        refused_card["version"].is_null(),
+        "foreign hold must not show a version: {refused_card}"
+    );
+    let refused_reason = refused_card["reason"].as_str().unwrap_or_default();
+    assert!(
+        !refused_reason.is_empty() && !refused_reason.starts_with("invalid input:"),
+        "card reason must not carry invalid input prefix: {refused_reason}"
+    );
+    // Now record the hold for the completion retry itself.
+    orbit_core::test_support::EngineHost::new(&f.runtime)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                        .with_decision(Some(TaskDecision::CompletionHeld(hold))),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let offered = card_for(&f);
+    assert!(
+        offered["version"].is_object(),
+        "held completion retry must offer a version: {offered}"
+    );
+    assert_eq!(offered["version"]["head"], json!(republished));
+    assert_eq!(offered["version"]["hold"]["run_id"], json!(retry.run_id));
+    let mut forged = offered["version"].clone();
+    forged["hold"]["run_id"] = json!("jrun-outside-lineage");
+    assert!(
+        press_approve(&f, &forged, "approve-foreign").is_err(),
+        "forged foreign run id must be refused"
+    );
+    press_approve(&f, &offered["version"], "approve-retry").unwrap();
+    squash_on_merge(&f, &forge, &republished);
+    task::land_completion_authorized_tasks(&f.runtime).unwrap();
+    assert_eq!(forge.merges(), 1, "republished head must land");
+    let settled = task::get_task(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(settled.status, TaskStatus::Done);
+    let hist = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    assert!(
+        hist.iter().all(|e| e.event != "merged_past_hold"),
+        "approved retry landing must not record merged_past_hold"
+    );
+}
+
 crate::scenario_table!(
     republished_retry_source_repair,
     owner_landing_accepts_a_held_retry_republication,
     owner_landing_still_refuses_a_foreign_head_after_a_republication,
     source_repair_admits_a_held_retry_that_republished_its_pull_request,
     a_review_task_whose_runs_are_all_held_names_and_takes_the_keeping_route,
+    owner_approval_offers_and_lands_a_held_completion_retry_and_refuses_foreign_run,
 );

@@ -170,23 +170,22 @@ fn pull_request_awaiting_a_person(
         .into_iter()
         .find(|claim| claim.claim.phase == ExecutionClaimPhase::HandedOff);
     let Some(claim) = handed_off else {
-        let way = if held {
-            Some(ApprovalWay::Hold)
+        // A pull request opened by hand is known only by its link.
+        let number = match task.github_pr_number() {
+            Some(number) => number.parse().ok(),
+            None => task::linked_delivery_head(history).map(|link| link.pull_request),
+        };
+        let way = if let Some(hold) = hold {
+            let answered = number
+                .is_some_and(|number| super::owner_approval::approved_hold(history, hold, number));
+            (!answered).then_some(ApprovalWay::Hold)
         } else if asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized)
         {
             Some(ApprovalWay::Review)
         } else {
             None
         };
-        let Some(way) = way else {
-            return Ok(None);
-        };
-        // A pull request opened by hand is known only by its link.
-        let number = match task.github_pr_number() {
-            Some(number) => number.parse().ok(),
-            None => task::linked_delivery_head(history).map(|link| link.pull_request),
-        };
-        return Ok(number.map(|number| (number, way)));
+        return Ok(way.zip(number).map(|(way, number)| (number, way)));
     };
     // Revocation before the first start request leaves the row absent and
     // marks the claim invalidated; approval and landing both refuse it.
