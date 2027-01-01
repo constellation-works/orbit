@@ -52,6 +52,12 @@ pub(crate) struct PullRequestMerge<'a> {
     pub(crate) message: &'a MergeMessage,
 }
 
+#[derive(Clone, Copy)]
+enum PrivateMergeAuditMode {
+    Synchronous,
+    Auto,
+}
+
 /// Clear the merge of the delivery that `id` belongs to: neither `id` nor
 /// another task bound to the same run may carry a hold.
 pub(crate) fn clear_delivery_merge(
@@ -196,41 +202,12 @@ pub(crate) fn audited_private_vcs_merge(
     );
     let (phase, status, detail, error_message) = match &outcome {
         Ok(response) => {
-            let (phase, status) = if response.get("merge_not_sent").is_some() {
-                // Connection establishment failed before the merge was sent.
-                ("failed", AuditEventStatus::Failure)
-            } else if response.get("ambiguous_merge").is_some() {
-                // The forge's reply was lost: the merge may or may not exist.
-                ("ambiguous", AuditEventStatus::Failure)
-            } else if response.get("merged").and_then(Value::as_bool) == Some(false) {
-                // A synchronous refusal is an answer, not a merge.
-                ("refused", AuditEventStatus::Denied)
-            } else if input.get("auto").and_then(Value::as_bool) == Some(true) {
-                // The forge merges later, once its own checks pass.
-                ("auto_merge_enabled", AuditEventStatus::Success)
+            let mode = if input.get("auto").and_then(Value::as_bool) == Some(true) {
+                PrivateMergeAuditMode::Auto
             } else {
-                ("merged", AuditEventStatus::Success)
+                PrivateMergeAuditMode::Synchronous
             };
-            (
-                phase,
-                status,
-                json!({
-                    "merge_commit": response.get("landed_commit"),
-                    "refusal": response.get("refusal"),
-                    "ambiguous_merge": response.get("ambiguous_merge"),
-                    "merge_not_sent": response.get("merge_not_sent"),
-                }),
-                response
-                    .get("merge_not_sent")
-                    .or_else(|| response.get("ambiguous_merge"))
-                    .or_else(|| {
-                        (phase == "refused")
-                            .then(|| response.get("refusal"))
-                            .flatten()
-                    })
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned),
-            )
+            classify_private_vcs_merge_response(response, mode)
         }
         Err(error) => (
             "failed",
@@ -249,6 +226,76 @@ pub(crate) fn audited_private_vcs_merge(
         merged_fields(request, detail),
     );
     outcome
+}
+
+fn classify_private_vcs_merge_response(
+    response: &Value,
+    mode: PrivateMergeAuditMode,
+) -> (&'static str, AuditEventStatus, Value, Option<String>) {
+    let refused = |refusal: orbit_engine::ReviewedMergeRefusal| {
+        // A synchronous refusal is an answer, not a merge.
+        (
+            "refused",
+            AuditEventStatus::Denied,
+            private_merge_audit_detail(None, Some(refusal), None, None),
+            Some(refusal.as_str().to_owned()),
+        )
+    };
+    match orbit_engine::ReviewedMergeOutcome::from_response(response) {
+        orbit_engine::ReviewedMergeOutcome::NotSent { diagnostic } => (
+            // Connection establishment failed before the merge was sent.
+            "failed",
+            AuditEventStatus::Failure,
+            private_merge_audit_detail(None, None, None, Some(&diagnostic)),
+            Some(diagnostic),
+        ),
+        orbit_engine::ReviewedMergeOutcome::Ambiguous { diagnostic } => (
+            // The forge's reply was lost: the merge may or may not exist.
+            "ambiguous",
+            AuditEventStatus::Failure,
+            private_merge_audit_detail(None, None, Some(&diagnostic), None),
+            Some(diagnostic),
+        ),
+        orbit_engine::ReviewedMergeOutcome::BaseModified { .. } => {
+            refused(orbit_engine::ReviewedMergeRefusal::BaseModified)
+        }
+        orbit_engine::ReviewedMergeOutcome::Throttled { .. } => {
+            refused(orbit_engine::ReviewedMergeRefusal::Throttled)
+        }
+        orbit_engine::ReviewedMergeOutcome::InProgress { .. } => {
+            refused(orbit_engine::ReviewedMergeRefusal::InProgress)
+        }
+        orbit_engine::ReviewedMergeOutcome::Conflict { .. } => {
+            refused(orbit_engine::ReviewedMergeRefusal::Conflict)
+        }
+        orbit_engine::ReviewedMergeOutcome::Accepted { landed_commit } => {
+            let phase = match mode {
+                // The forge merges later, once its own checks pass.
+                PrivateMergeAuditMode::Auto => "auto_merge_enabled",
+                PrivateMergeAuditMode::Synchronous => "merged",
+            };
+            (
+                phase,
+                AuditEventStatus::Success,
+                private_merge_audit_detail(landed_commit.as_deref(), None, None, None),
+                None,
+            )
+        }
+    }
+}
+
+fn private_merge_audit_detail(
+    merge_commit: Option<&str>,
+    refusal: Option<orbit_engine::ReviewedMergeRefusal>,
+    ambiguous_merge: Option<&str>,
+    merge_not_sent: Option<&str>,
+) -> Value {
+    json!({
+        "merge_commit": merge_commit,
+        "refusal": refusal,
+        "ambiguous_merge": ambiguous_merge,
+        "merge_not_sent": merge_not_sent,
+    })
 }
 
 fn merged_fields(mut request: Value, detail: Value) -> Value {

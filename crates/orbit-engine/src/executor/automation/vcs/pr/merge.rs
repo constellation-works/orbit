@@ -191,7 +191,8 @@ impl BatchMerge<'_> {
                     ),
                 })
             }
-            ReviewedMergeOutcome::BaseModified { diagnostic }
+            ReviewedMergeOutcome::NotSent { diagnostic }
+            | ReviewedMergeOutcome::BaseModified { diagnostic }
             | ReviewedMergeOutcome::Conflict { diagnostic }
             | ReviewedMergeOutcome::Throttled { diagnostic }
             | ReviewedMergeOutcome::Ambiguous { diagnostic } => {
