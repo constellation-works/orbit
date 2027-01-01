@@ -1,5 +1,6 @@
 use clap::Args;
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::{GenerationGuard, ParticipantRole};
 use orbit_common::{Env, env_vars};
 use orbit_core::app::workspace::{
     InitOptions, allocated_task_prefix, ensure_exclusive_maintenance_root, init_global_tx,
@@ -118,11 +119,18 @@ impl InitCommand {
         root_override: Option<&Path>,
         env: &Env,
         resolved: &Resolved,
+        generation: &mut Option<GenerationGuard>,
     ) -> CommandOut {
-        self.run(root_override, env, resolved)
+        self.run(root_override, env, resolved, generation)
     }
 
-    fn run(self, root_override: Option<&Path>, env: &Env, resolved: &Resolved) -> CommandOut {
+    fn run(
+        mut self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+        generation: &mut Option<GenerationGuard>,
+    ) -> CommandOut {
         if self.host_prerequisites_only {
             if root_override.is_some()
                 || self.force
@@ -164,6 +172,7 @@ impl InitCommand {
         let global_root_for_preflight = if self.force || self.wipe_all {
             prepare_destructive_init_root(&global_root_for_preflight)?
         } else {
+            crate::entry::validate_explicit_root_for_command(env, resolved, root_override)?;
             global_root_for_preflight
         };
         let effective_root_override = if self.force || self.wipe_all {
@@ -176,13 +185,15 @@ impl InitCommand {
         // stdin after the swap and never triggers interactive host auth.
         let wipe_non_interactive = self.non_interactive || self.wipe_all;
         let no_post_swap_stdin = self.non_interactive || self.force || self.wipe_all;
+        let requested_machine_name = self.machine_name.clone();
+        let requested_task_prefix = self.task_prefix.clone();
         // Reject a malformed or (non-interactively / under --wipe-all / when
         // --force would need a fresh identity) missing --machine-name/
         // --task-prefix before anything is written: skills, activities, jobs,
         // executors, and config.toml all seed ahead of the machine identity
         // [ORB-12112]. Only `--wipe-all` discards an existing identity;
         // `--force` resets shipped defaults while preserving `[machine]`.
-        reject_invalid_fresh_identity_inputs(
+        let needs_fresh_identity = reject_invalid_fresh_identity_inputs(
             effective_root_override,
             resolved,
             self.wipe_all,
@@ -204,15 +215,44 @@ impl InitCommand {
             wipe_non_interactive,
             env,
         )?;
+        // Collect any missing interactive identity answers before pinning the
+        // generation or seeding the root, so a closed, stalled, or invalid
+        // stdin leaves an empty root untouched.
+        let (machine_name, task_prefix) = if needs_fresh_identity && !no_post_swap_stdin {
+            let machine_name = match self.machine_name.take() {
+                Some(name) => Some(name),
+                None => Some(prompt_machine_name()?),
+            };
+            let task_prefix = match self.task_prefix.take() {
+                Some(prefix) => Some(prefix),
+                None => Some(prompt_task_prefix()?),
+            };
+            reject_prefix_contradicting_minted_ids(
+                &resolve_global_root(effective_root_override, resolved)?,
+                task_prefix.as_deref(),
+            )?;
+            (machine_name, task_prefix)
+        } else {
+            (self.machine_name.take(), self.task_prefix.take())
+        };
         // Hold exclusive maintenance locks over `.generation-admission.lock`
         // and `.generation.lock` across host prerequisite preparation and the
         // entire `--force` / `--wipe-all` transaction — including when the
         // root is initially absent — so concurrent participants cannot observe
-        // mixed state or split lock inodes.
+        // mixed state or split lock inodes. Ordinary init joins the shared
+        // generation only after every pre-write check and prompt succeeds.
         let maintenance_guard = if self.force || self.wipe_all {
             let (guard, _) = ensure_exclusive_maintenance_root(&global_root_for_preflight)?;
             Some(guard)
         } else {
+            *generation = Some(crate::entry::pin_command_generation(
+                env,
+                resolved,
+                root_override,
+                false,
+                ParticipantRole::Command,
+                None,
+            )?);
             None
         };
         // A custom root is used for isolated fixtures and does not authorize
@@ -253,8 +293,12 @@ impl InitCommand {
                 effective_root_override,
                 resolved,
                 no_post_swap_stdin,
-                self.machine_name,
-                self.task_prefix,
+                IdentityInputs {
+                    machine_name,
+                    task_prefix,
+                    requested_name: requested_machine_name,
+                    requested_prefix: requested_task_prefix,
+                },
             )?;
             let human_crew = human_crew::ensure_human_crew_for_init(
                 &resolve_global_root(effective_root_override, resolved)?.join("config.toml"),
@@ -396,6 +440,15 @@ struct ReportedInitPaths {
     config_path: &'static str,
 }
 
+/// Resolved identity values (from flags or pre-write prompts) alongside the
+/// original CLI flag values used for unchanged-identity warnings.
+struct IdentityInputs {
+    machine_name: Option<String>,
+    task_prefix: Option<String>,
+    requested_name: Option<String>,
+    requested_prefix: Option<String>,
+}
+
 fn resolve_global_root(
     root_override: Option<&Path>,
     resolved: &Resolved,
@@ -473,20 +526,21 @@ fn reject_invalid_fresh_identity_inputs(
     non_interactive: bool,
     machine_name: Option<&str>,
     task_prefix: Option<&str>,
-) -> Result<(), OrbitError> {
+) -> Result<bool, OrbitError> {
     let global_root = resolve_global_root(root_override, resolved)?;
     let identity = inspect_machine_identity(&global_root)?;
     if !force && !matches!(identity, MachineIdentityState::Absent) {
-        return Ok(());
+        return Ok(false);
     }
     validate_fresh_identity_flags(non_interactive, machine_name, task_prefix)?;
     if force {
         // The reset deletes the task registry that holds the minted ids, so
         // they cannot contradict the replacement prefix; the identity-creation
         // closure re-checks against the reseeded root.
-        return Ok(());
+        return Ok(true);
     }
-    reject_prefix_contradicting_minted_ids(&global_root, task_prefix)
+    reject_prefix_contradicting_minted_ids(&global_root, task_prefix)?;
+    Ok(true)
 }
 
 /// Refuse to create an identity whose task prefix contradicts ids this machine
@@ -542,12 +596,15 @@ fn ensure_machine_identity_for_init(
     root_override: Option<&Path>,
     resolved: &Resolved,
     non_interactive: bool,
-    machine_name: Option<String>,
-    task_prefix: Option<String>,
+    inputs: IdentityInputs,
 ) -> Result<IdentityReport, OrbitError> {
+    let IdentityInputs {
+        machine_name,
+        task_prefix,
+        requested_name,
+        requested_prefix,
+    } = inputs;
     let global_root = resolve_global_root(root_override, resolved)?;
-    let requested_name = machine_name.clone();
-    let requested_prefix = task_prefix.clone();
     let closure_root = global_root.clone();
     let outcome = ensure_machine_identity(env, &global_root, move || {
         validate_fresh_identity_flags(

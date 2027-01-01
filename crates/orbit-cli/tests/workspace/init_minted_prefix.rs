@@ -151,11 +151,7 @@ fn init_refuses_a_path_like_machine_name_before_seeding_the_root() {
     assert!(stderr.contains("machine_name"), "{stderr}");
     let orbit_root = home.join(".orbit");
     assert!(
-        !orbit_root.join("config.toml").exists(),
-        "a refused init must not write config.toml"
-    );
-    assert!(
-        !orbit_root.join("skills").exists(),
-        "a refused init must not seed shipped skills"
+        !orbit_root.exists(),
+        "a refused init must leave the target root untouched (no .generation* or seeded state)"
     );
 }
