@@ -209,7 +209,7 @@ impl_test_host! {
             _run_id: &str,
         ) -> Result<Option<orbit_types::workflow::JobRunState>, OrbitError> {
             if let Some((after, state)) = self.terminal_after_decide
-                && self.count("decide") >= after
+                && (self.count("decide") >= after || self.traces.lock().unwrap().len() >= after)
             {
                 return Ok(Some(state));
             }

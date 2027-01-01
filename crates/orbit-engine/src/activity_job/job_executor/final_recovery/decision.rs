@@ -8,6 +8,38 @@ use crate::activity_job::job_executor::*;
 use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
 use crate::executor::automation::vcs::git::git_output;
 
+const FINAL_RECOVERY_CORRECTION_INSTRUCTION: &str = "\
+Contract correction
+
+An earlier invocation of this same final recovery already inspected the failure \
+and finished any repair work, then returned a reply the engine's strict parser \
+refused. `input.contract_correction` gives `field` (the offending field or \
+`decision`), `refusal` (what is wrong), and `refused_value` (the bounded reply \
+that was refused).
+
+Your worktree edits, friction records and any `repair_evidence` from a `resume` \
+reply stand: do not inspect, edit, validate or file anything again. Return \
+exactly one Orbit response envelope whose `result` is the complete corrected \
+decision, limited to `input.decisions` when listed, with `\"fault\"` and \
+`\"fault_evidence\"` beside its fields and no unknown fields:
+- {\"decision\": \"resume\", \"step_id\": \"<a step id from allowed_resume_step_ids>\", \"rationale\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"complete_no_diff\", \"evidence_commit\": \"<sha on base_ref>\", \"rationale\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"reject\", \"reason\": \"...\", \"evidence\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"archive\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"requeue\", \"reason\": \"...\", \"after\": \"<optional: base_green, task: <id>, or provider: <name>>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"escalate\", \"diagnosis\": \"...\", \"human_action\": \"<the one next step>\", \"act\": \"<reversible or authority>\", \"summary\": \"<optional>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"decide\", \"summary\": \"...\", \"options\": [{\"summary\": \"...\", \"consequence\": \"...\", \"rewrite\": {\"description\": \"...\", \"acceptance_criteria\": [\"...\"]}, \"action\": {\"kind\": \"requeue\"}}], \"recommended\": 1, \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"resume_run\", \"run_id\": \"<the blocking run>\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"rerun_ci\", \"head_sha\": \"<the head the failed checks ran on>\", \"reason\": \"...\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+- {\"decision\": \"friction_reported\", \"friction_id\": \"<existing id>\" or \"friction_title\" and \"friction_body\", \"human_action\": \"...\", \"act\": \"<reversible or authority>\", \"summary\": \"<optional>\", \"fault\": \"...\", \"fault_evidence\": \"...\"}
+
+Valid `fault` values: `implementer`, `specification`, `review`, `infrastructure`, `orbit`, `external`, `unknown`.
+
+If your previous `resume` reply carried `repair_evidence` and you still return \
+`resume`, you do not need to repeat it unless you are replacing it; never attach \
+`repair_evidence` to any other decision. You are asked once; a reply still \
+malformed afterwards escalates with both errors.";
+
 /// What a dispatched final recovery answered.
 pub(super) struct RecoveryDispatch {
     /// The agent's own answer ([`decision_payload`]).
@@ -96,7 +128,8 @@ pub(super) fn dispatch_final_recovery(
         }
         Err(error) => error,
     };
-    if input.get(CONTRACT_CORRECTION_KEY).is_some() {
+    if !matches!(spec, ActivityV2Spec::AgentLoop(_)) || input.get(CONTRACT_CORRECTION_KEY).is_some()
+    {
         return if repair_evidence.is_some() {
             Err(format!("invalid final recovery decision: {first_error}"))
         } else {
@@ -174,9 +207,10 @@ fn request_contract_correction(
             }),
         );
     }
+    let correction_spec = final_recovery_correction_spec(spec, input);
     let corrected_dispatch = match dispatch_v2_activity_without_run_id_injection(V2DispatchInput {
         activity_name: &activity.name,
-        spec,
+        spec: &correction_spec,
         fs_profile: step_fs_profile(step),
         input: corrected_input.clone(),
         audit: ctx.audit.clone(),
@@ -262,6 +296,23 @@ fn request_contract_correction(
             })
         }
     }
+}
+
+fn final_recovery_correction_spec(spec: &ActivityV2Spec, input: &Value) -> ActivityV2Spec {
+    let mut correction_spec = spec.clone();
+    if let ActivityV2Spec::AgentLoop(agent) = &mut correction_spec {
+        agent.instruction = format!(
+            "{FINAL_RECOVERY_CORRECTION_INSTRUCTION}\n\nAllowed resume step ids: {}",
+            input["allowed_resume_step_ids"]
+        );
+        agent.steering_instruction = None;
+        agent.steering_guidance = false;
+        agent.fleet_notices = orbit_types::workflow::activity_job::FleetNoticeGuidance::None;
+        agent.notice_instruction = None;
+        agent.notice_posting_instruction = None;
+        agent.provider_denial_guidance = false;
+    }
+    correction_spec
 }
 
 fn split_repair_evidence(output: &Value) -> (Value, Option<Value>) {
