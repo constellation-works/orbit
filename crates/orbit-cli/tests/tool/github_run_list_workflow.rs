@@ -13,18 +13,34 @@
 //!
 //! The same holds for the `created`, `commit` and `attempt` narrowing inputs of
 //! the run tools. A `gh` base-repository refusal without `repo` is likewise
-//! invalid input, naming the directory `gh` ran in (ORB-45097).
+//! invalid input, naming the directory `gh` ran in (ORB-45097). Each
+//! repo-optional command prints that refusal in its own shape. A `gh run`
+//! prefix around a network, credential or quota failure is not that refusal
+//! and keeps the original execution or throttle error.
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// The refusal `gh` prints when no git remote in its directory points to a
-/// known GitHub host (ORB-45097).
-const BASE_REPO_REFUSAL: &str = "failed to determine base repo: none of the git remotes \
-configured for this repository point to a known GitHub host. To tell gh about a new \
-GitHub host, please use 'gh auth login'";
+/// The sentence every `gh` command prints when no git remote points at a known
+/// GitHub host. Real `gh` wraps the login advice in backticks.
+const NO_GITHUB_REMOTE: &str = concat!(
+    "none of the git remotes configured for this repository point to a known GitHub host. ",
+    "To tell gh about a new GitHub host, please use `gh auth login`"
+);
+
+/// Repo-optional tools and the input that reaches `gh` with `repo` omitted.
+const REPO_OPTIONAL_TOOLS: &[(&str, &str)] = &[
+    ("github.run.list", "{}"),
+    ("github.run.view", r#"{"run":"7"}"#),
+    ("github.run.logs", r#"{"run":"7"}"#),
+    ("github.pr.list", "{}"),
+    ("github.pr.state", r#"{"number":"3"}"#),
+    ("github.pr.delivery", r#"{"number":"3"}"#),
+    ("github.ref.checks", r#"{"branch":"main"}"#),
+    ("github.tag.list", "{}"),
+];
 
 struct Lane {
     _temp: tempfile::TempDir,
@@ -107,12 +123,38 @@ printf '{"resources":{"core":{"limit":5000,"remaining":4999,"reset":4102444800},
 exit 0
 ;;
 *)
-printf '%s\n' "__REFUSAL__" >&2
+printf '%s\n' __QUOTED_REFUSAL__ >&2
 exit 1
 ;;
 esac
 "##
-        .replace("__REFUSAL__", refusal);
+        .replace("__QUOTED_REFUSAL__", &shell_single_quoted(refusal));
+        self.write_gh(&script);
+    }
+
+    /// Like [`Self::install_refusing_gh`], but only `gh run list` and `gh run view`
+    /// print `refusal`. Other commands, including the log tool's metadata read,
+    /// fail with a non-throttle 404 so a rate-limit answer on the run command is
+    /// the error the tool returns instead of a later local-quota refusal.
+    fn install_run_command_refusal(&self, refusal: &str) {
+        let script = r##"#!/bin/sh
+args="$*"
+case "$args" in
+*rate_limit*)
+printf '{"resources":{"core":{"limit":5000,"remaining":4999,"reset":4102444800},"graphql":{"limit":5000,"remaining":4999,"reset":4102444800},"search":{"limit":30,"remaining":30,"reset":4102444800},"integration_manifest":{"limit":5000,"remaining":5000,"reset":4102444800},"code_scanning_upload":{"limit":500,"remaining":500,"reset":4102444800}}}\n'
+exit 0
+;;
+*"run list"*|*"run view"*)
+printf '%s\n' __QUOTED_REFUSAL__ >&2
+exit 1
+;;
+*)
+printf 'HTTP 404: Not Found (https://api.github.com/repos/o/r)\n' >&2
+exit 1
+;;
+esac
+"##
+        .replace("__QUOTED_REFUSAL__", &shell_single_quoted(refusal));
         self.write_gh(&script);
     }
 
@@ -182,6 +224,37 @@ esac
         );
         serde_json::from_slice(&output.stdout).expect("tool list JSON")
     }
+}
+
+/// The stderr `gh` 2.108 prints for `tool` when the checkout has no GitHub remote.
+fn non_github_remote_stderr(tool: &str) -> String {
+    match tool {
+        "github.pr.list" | "github.pr.state" => NO_GITHUB_REMOTE.to_string(),
+        "github.tag.list" => format!("unable to expand placeholder in path: {NO_GITHUB_REMOTE}"),
+        "github.ref.checks" | "github.pr.delivery" => {
+            format!("error parsing \"owner\" value: {NO_GITHUB_REMOTE}")
+        }
+        "github.run.list" | "github.run.view" | "github.run.logs" => {
+            format!("failed to determine base repo: {NO_GITHUB_REMOTE}")
+        }
+        other => panic!("no non-GitHub-remote stderr shape for {other}"),
+    }
+}
+
+/// A POSIX single-quoted word. Backticks, double quotes and `$` stay literal,
+/// which the refusal text needs.
+fn shell_single_quoted(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn tool_error(output: &std::process::Output) -> Value {
@@ -460,27 +533,10 @@ fn assert_base_repo_invalid_input(lane: &Lane, output: &std::process::Output) ->
 }
 
 #[test]
-fn base_repo_refusal_without_repo_names_the_directory_for_run_list() {
+fn base_repo_refusal_uses_each_commands_real_non_github_remote_stderr() {
     let lane = Lane::new();
-    lane.install_refusing_gh(BASE_REPO_REFUSAL);
-
-    assert_base_repo_invalid_input(&lane, &lane.run_tool("github.run.list", "{}"));
-}
-
-#[test]
-fn base_repo_refusal_applies_to_the_other_repo_optional_tools() {
-    let lane = Lane::new();
-    lane.install_refusing_gh(BASE_REPO_REFUSAL);
-
-    for (tool, input) in [
-        ("github.run.view", r#"{"run":"7"}"#),
-        ("github.pr.list", "{}"),
-        ("github.pr.state", r#"{"number":"3"}"#),
-        ("github.pr.delivery", r#"{"number":"3"}"#),
-        ("github.ref.checks", r#"{"branch":"main"}"#),
-        ("github.tag.list", "{}"),
-        ("github.run.logs", r#"{"run":"7"}"#),
-    ] {
+    for (tool, input) in REPO_OPTIONAL_TOOLS {
+        lane.install_refusing_gh(&non_github_remote_stderr(tool));
         assert_base_repo_invalid_input(&lane, &lane.run_tool(tool, input));
     }
 }
@@ -488,7 +544,8 @@ fn base_repo_refusal_applies_to_the_other_repo_optional_tools() {
 #[test]
 fn base_repo_refusal_with_explicit_repo_stays_an_execution_failure() {
     let lane = Lane::new();
-    lane.install_refusing_gh(BASE_REPO_REFUSAL);
+    let refusal = non_github_remote_stderr("github.run.list");
+    lane.install_refusing_gh(&refusal);
 
     let error = tool_error(&lane.run_tool("github.run.list", r#"{"repo":"owner/name"}"#));
     assert_eq!(error["code"], "execution_failed", "{error}");
@@ -496,6 +553,93 @@ fn base_repo_refusal_with_explicit_repo_stays_an_execution_failure() {
     assert!(
         message.contains("failed to determine base repo"),
         "an explicit repo keeps gh's own failure text: {message}"
+    );
+    assert!(!message.contains("invalid input:"), "{message}");
+}
+
+#[test]
+fn wrapped_base_repo_prefix_keeps_non_remote_failures() {
+    let cases = [
+        (
+            "network",
+            concat!(
+                "failed to determine base repo: Post \"https://api.github.com/graphql\": ",
+                "proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused"
+            ),
+            "proxyconnect tcp",
+        ),
+        (
+            "unauthorized",
+            "failed to determine base repo: HTTP 401: Bad credentials (https://api.github.com/graphql)",
+            "Bad credentials",
+        ),
+        (
+            "rate limit",
+            "failed to determine base repo: GraphQL: API rate limit already exceeded for user ID 270255973.",
+            "API rate limit already exceeded",
+        ),
+    ];
+    for (tool, input) in [
+        ("github.run.list", "{}"),
+        ("github.run.view", r#"{"run":"7"}"#),
+        ("github.run.logs", r#"{"run":"7"}"#),
+    ] {
+        for (label, stderr, needle) in cases {
+            let lane = Lane::new();
+            // `github.run.logs` reads run metadata before the log. A rate-limit
+            // answer on that read is discarded, then the host quota guard
+            // refuses the log read. The run command itself must carry the
+            // wrapped failure so the tool reports gh's text.
+            if tool == "github.run.logs" {
+                lane.install_run_command_refusal(stderr);
+            } else {
+                lane.install_refusing_gh(stderr);
+            }
+            let error = tool_error(&lane.run_tool(tool, input));
+            assert_eq!(
+                error["code"], "execution_failed",
+                "{tool} {label} must keep the original failure: {error}"
+            );
+            let message = error["error"].as_str().expect("error string");
+            assert!(
+                message.contains(needle),
+                "{tool} {label} must keep gh's diagnostic: {message}"
+            );
+            assert!(
+                message.contains("failed to determine base repo"),
+                "{tool} {label}: {message}"
+            );
+            assert!(
+                !message.contains("invalid input:"),
+                "{tool} {label}: {message}"
+            );
+            assert!(
+                !message.contains("none of its git remotes point to a known GitHub host"),
+                "{tool} {label} must not be remapped to the missing-remote error: {message}"
+            );
+        }
+    }
+}
+
+#[test]
+fn run_logs_keeps_a_typed_throttle_that_also_names_the_remote_refusal() {
+    let lane = Lane::new();
+    let stderr = format!(
+        "{}\nGraphQL: API rate limit already exceeded for user ID 270255973.",
+        non_github_remote_stderr("github.run.logs")
+    );
+    lane.install_run_command_refusal(&stderr);
+
+    let error = tool_error(&lane.run_tool("github.run.logs", r#"{"run":"7"}"#));
+    assert_eq!(error["code"], "execution_failed", "{error}");
+    let message = error["error"].as_str().expect("error string");
+    assert!(
+        message.contains("API rate limit already exceeded"),
+        "a typed throttle must keep its diagnostic: {message}"
+    );
+    assert!(
+        !message.contains("invalid input:"),
+        "a typed throttle must not be rewritten as invalid input: {message}"
     );
 }
 
