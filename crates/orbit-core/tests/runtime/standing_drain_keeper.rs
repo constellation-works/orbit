@@ -390,6 +390,54 @@ fn record_drain_intent_honors_explicit_last_started_at_on_insert_and_update() {
     assert_eq!(fresh.jobs.drain_intent().unwrap(), Some(inserted_on));
 }
 
+fn unreadable_keeper_state_warns_with_remediation() {
+    let fixture = Fixture::new();
+    let store = rusqlite::Connection::open(fixture.runtime.base().global_root().join("orbit.db"))
+        .expect("open host store");
+    // Drop `audit_events` so `standing_drain_keeper_last_decision` fails while
+    // `drain_intents`, `job_runs`, and idle-with-work measurement keep reading.
+    store
+        .execute_batch("DROP TABLE audit_events;")
+        .expect("break keeper last-decision query");
+    drop(store);
+
+    assert!(
+        orbit_core::app::run::workspace_drain_intent(fixture.runtime.stored()).is_ok(),
+        "intent read should still succeed"
+    );
+    assert!(
+        orbit_core::app::run::standing_drain_keeper_view(fixture.runtime.host()).is_err(),
+        "keeper view should fail"
+    );
+
+    let probe = orbit_core::app::doctor::doctor_report_probes()
+        .find(|probe| probe.name == "standing-drain")
+        .unwrap();
+    let rows = probe.run(
+        &fixture.runtime,
+        &orbit_common::Env::capture(),
+        false,
+        &super::attention_host_health::NoHost,
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = &rows[0];
+    assert_eq!(
+        row.status,
+        orbit_core::app::doctor::WorkspaceDoctorStatus::Warning,
+        "{row:?}"
+    );
+    assert!(
+        row.message.contains("Standing-drain keeper: unreadable"),
+        "{row:?}"
+    );
+    assert!(
+        row.remediation
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty()),
+        "{row:?}"
+    );
+}
+
 crate::scenario_table!(
     standing_drain_keeper,
     three_failures_in_an_hour_stay_open_after_the_hour_passes,
@@ -399,4 +447,5 @@ crate::scenario_table!(
     failures_spread_over_more_than_an_hour_do_not_trip_the_breaker,
     stop_returns_persisted_last_started_at_cutoff,
     record_drain_intent_honors_explicit_last_started_at_on_insert_and_update,
+    unreadable_keeper_state_warns_with_remediation,
 );

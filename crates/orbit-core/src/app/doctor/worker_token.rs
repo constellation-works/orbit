@@ -257,7 +257,10 @@ fn routed_claude_crews(config: &ResolvedConfig) -> (bool, bool, Vec<(String, Str
     let mut shared = false;
     let mut any_own = false;
     let mut own = Vec::new();
-    for crew in names.iter().filter_map(|name| config.crews.get(name)) {
+    for crew in names
+        .iter()
+        .filter_map(|name| orbit_types::identity::find_crew(name, &config.crews))
+    {
         if crew.assignment.provider != "claude" {
             continue;
         }

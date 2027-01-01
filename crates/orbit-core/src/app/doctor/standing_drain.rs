@@ -23,6 +23,7 @@ pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
             format!(
                 "this checkout is a replica of {owner}; the owner host reports drain idle time"
             ),
+            None,
         );
     }
     let mut intent_unreadable = false;
@@ -49,35 +50,52 @@ pub(super) fn standing_drain_row(runtime: &Host) -> WorkspaceDoctorResult {
             format!("unreadable ({error})")
         }
     };
-    let keeper = keeper_sentence(runtime);
+    let (keeper, keeper_unreadable) = keeper_sentence(runtime);
     match drain_idle_with_work(runtime.stored(), IDLE_WITH_WORK_DAYS) {
-        // An intent this binary cannot read is never a healthy row, even when
-        // the idle measure reads (ORB-26041).
-        Ok(idle) => row(
-            if intent_unreadable {
+        // An intent or keeper state this binary cannot read is never a healthy
+        // row, even when the idle measure reads (ORB-26041).
+        Ok(idle) => {
+            let status = if intent_unreadable || keeper_unreadable {
                 WorkspaceDoctorStatus::Warning
             } else {
                 WorkspaceDoctorStatus::Ok
-            },
-            format!("Drain intent: {intent}.{keeper} {}", idle_sentence(&idle)),
-        ),
+            };
+            let remediation = (status == WorkspaceDoctorStatus::Warning)
+                .then(|| standing_drain_remediation(intent_unreadable, keeper_unreadable, false));
+            row(
+                status,
+                format!("Drain intent: {intent}.{keeper} {}", idle_sentence(&idle)),
+                remediation,
+            )
+        }
         Err(error) => row(
             WorkspaceDoctorStatus::Warning,
             format!("Drain intent: {intent}.{keeper} Cannot measure idle-with-work time: {error}"),
+            Some(standing_drain_remediation(
+                intent_unreadable,
+                keeper_unreadable,
+                true,
+            )),
         ),
     }
 }
 
-/// The keeper's state and effective flags, with a leading space; empty while
-/// the keeper is off, so the off row reads as before.
-fn keeper_sentence(runtime: &Host) -> String {
+/// The keeper's state and effective flags, with a leading space, plus whether
+/// the keeper state could not be read; empty while the keeper is off, so the
+/// off row reads as before.
+fn keeper_sentence(runtime: &Host) -> (String, bool) {
     let view = match standing_drain_keeper_view(runtime) {
         Ok(view) => view,
-        Err(error) => return format!(" Standing-drain keeper: unreadable ({error})."),
+        Err(error) => {
+            return (
+                format!(" Standing-drain keeper: unreadable ({error})."),
+                true,
+            );
+        }
     };
     let settings = view.settings;
     if !settings.enabled {
-        return String::new();
+        return (String::new(), false);
     }
     let concurrency = settings
         .concurrency
@@ -112,7 +130,7 @@ fn keeper_sentence(runtime: &Host) -> String {
             last.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         ));
     }
-    sentence
+    (sentence, false)
 }
 
 /// The measured figure, then one `day hours` pair per UTC day, oldest first,
@@ -143,12 +161,41 @@ fn idle_sentence(idle: &IdleWithWork) -> String {
     sentence
 }
 
-fn row(status: WorkspaceDoctorStatus, message: String) -> WorkspaceDoctorResult {
+fn standing_drain_remediation(
+    intent_unreadable: bool,
+    keeper_unreadable: bool,
+    idle_unreadable: bool,
+) -> String {
+    let mut steps = Vec::new();
+    if intent_unreadable {
+        steps.push("repair or migrate the workspace's drain intent record in the host store");
+    }
+    if keeper_unreadable {
+        steps.push(
+            "repair or inspect the host store's audit_events and job_runs tables so the \
+             standing-drain keeper state can be read",
+        );
+    }
+    if idle_unreadable {
+        steps.push("repair unreadable task history or job run records");
+    }
+    let mut joined = steps.join("; ");
+    if let Some(first) = joined.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    format!("{joined}, then rerun `orbit doctor --check standing-drain`.")
+}
+
+fn row(
+    status: WorkspaceDoctorStatus,
+    message: String,
+    remediation: Option<String>,
+) -> WorkspaceDoctorResult {
     WorkspaceDoctorResult {
         check_name: CHECK.into(),
         status,
         message,
-        remediation: None,
+        remediation,
         call: None,
         duration_ms: 0,
     }
