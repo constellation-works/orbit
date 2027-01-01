@@ -110,17 +110,19 @@ pub struct InitOptions {
 }
 
 /// Live backup handle returned by [`init_global_tx`] for `--force` and
-/// `--wipe-all` so callers can keep the previous state until every post-swap
-/// step succeeds. Dropping without [`commit`](Self::commit) or
-/// [`rollback`](Self::rollback) preserves the backup on disk.
+/// `--wipe-all` so callers can keep the previous state (and the root-bound
+/// [`ExclusiveMaintenanceGuard`]) live until every post-swap step succeeds.
+/// Dropping without [`commit`](Self::commit) or [`rollback`](Self::rollback)
+/// preserves the backup on disk before releasing the maintenance locks.
 pub struct GlobalResetTx {
     kind: GlobalResetTxKind,
+    maintenance_guard: Option<ExclusiveMaintenanceGuard>,
     finished: bool,
 }
 
 impl GlobalResetTx {
-    /// Discard the backup after every post-swap step succeeded. Returns any
-    /// non-fatal backup cleanup warning.
+    /// Discard the backup after every post-swap step succeeded, then release
+    /// the maintenance locks. Returns any non-fatal backup cleanup warning.
     pub fn commit(mut self) -> Vec<String> {
         self.finished = true;
         let mut warnings = Vec::new();
@@ -134,12 +136,14 @@ impl GlobalResetTx {
                 ));
             }
         }
+        drop(self.maintenance_guard.take());
         warnings
     }
 
-    /// Roll back every swapped item using the live backup. On any restoration
-    /// failure, preserves the backup on disk and names its path in the returned
-    /// error without claiming previous state was restored.
+    /// Roll back every swapped item using the live backup while holding the
+    /// maintenance locks, then release them. On any restoration failure,
+    /// preserves the backup on disk and names its path in the returned error
+    /// without claiming previous state was restored.
     pub fn rollback(mut self, context: String) -> OrbitError {
         self.finished = true;
         let GlobalResetTxKind::Swapped {
@@ -147,15 +151,18 @@ impl GlobalResetTx {
             swapped,
         } = &mut self.kind;
         let Some(dir) = backup_dir.take() else {
+            drop(self.maintenance_guard.take());
             return OrbitError::Io(format!("{context}; backup was already released"));
         };
-        rollback_with_preserved_backup(
+        let error = rollback_with_preserved_backup(
             swapped,
             dir,
             context,
             |src, dst| fs::rename(src, dst),
             remove_path_if_exists,
-        )
+        );
+        drop(self.maintenance_guard.take());
+        error
     }
 }
 
@@ -168,6 +175,7 @@ impl Drop for GlobalResetTx {
         if let Some(dir) = backup_dir.take() {
             let _ = dir.keep();
         }
+        drop(self.maintenance_guard.take());
     }
 }
 
@@ -337,7 +345,7 @@ pub fn init_global_tx(
     };
     if options.force || options.wipe_all {
         let (guard, normalized) = ensure_exclusive_maintenance_root(&global_root)?;
-        return init_global_tx_inner(env, &normalized, options, &guard);
+        return init_global_tx_inner(env, &normalized, options, guard);
     }
     let options = InitOptions {
         global_only: true,
@@ -350,20 +358,39 @@ pub fn init_global_tx(
     init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
 }
 
-/// Variant of [`init_global_tx`] for callers that already hold the root's
-/// [`ExclusiveMaintenanceGuard`] (such as the CLI across host prerequisite
-/// preparation and post-init steps).
+/// Variant of [`init_global_tx`] for callers that already hold the target
+/// root's [`ExclusiveMaintenanceGuard`] (such as the CLI across host
+/// prerequisite preparation). Verifies the guard is bound to the exact
+/// canonical target root and moves it into the returned [`GlobalResetTx`] so
+/// locks remain held until [`GlobalResetTx::commit`],
+/// [`GlobalResetTx::rollback`], or [`Drop`] completes.
 pub fn init_global_tx_locked(
     env: &orbit_common::Env,
     root_override: Option<&Path>,
     options: InitOptions,
-    guard: &ExclusiveMaintenanceGuard,
+    guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
     };
     let normalized = prepare_destructive_init_root(&global_root)?;
+    let canonical = fs::canonicalize(&normalized).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot reset defaults: canonicalize global Orbit root '{}': {error}",
+                normalized.display()
+            ),
+        )
+    })?;
+    if canonical != guard.root() {
+        return Err(OrbitError::InvalidInput(format!(
+            "cannot reset defaults: maintenance guard is bound to '{}' but target root is '{}'",
+            guard.root().display(),
+            canonical.display()
+        )));
+    }
     init_global_tx_inner(env, &normalized, options, guard)
 }
 
@@ -371,7 +398,7 @@ fn init_global_tx_inner(
     env: &orbit_common::Env,
     orbit_root: &Path,
     options: InitOptions,
-    _guard: &ExclusiveMaintenanceGuard,
+    guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let options = InitOptions {
         global_only: true,
@@ -382,10 +409,10 @@ fn init_global_tx_inner(
     let orbit_root = init_target.orbit_root.clone();
     validate_roots(&[&orbit_root])?;
     if options.wipe_all {
-        return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options);
+        return wipe_and_seed_global_root(env, &orbit_root, &init_target, &options, guard);
     }
     if options.force && fs::symlink_metadata(&orbit_root).is_ok() {
-        return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options);
+        return reset_global_defaults_atomically(env, &orbit_root, &init_target, &options, guard);
     }
     init_workspace_at_root(env, &orbit_root, options).map(|result| (result, None))
 }
@@ -478,16 +505,20 @@ pub fn init_workspace_at_root(
         validate_roots(&[global_root])?;
     }
     if options.global_only && options.wipe_all {
+        let (guard, normalized) = ensure_exclusive_maintenance_root(&orbit_root)?;
+        let init_target = resolve_init_target_from_root(&normalized);
         let (mut result, reset_tx) =
-            wipe_and_seed_global_root(env, &orbit_root, &init_target, &options)?;
+            wipe_and_seed_global_root(env, &normalized, &init_target, &options, guard)?;
         if let Some(tx) = reset_tx {
             result.managed_asset_warnings.extend(tx.commit());
         }
         return Ok(result);
     }
     if options.global_only && options.force && fs::symlink_metadata(&orbit_root).is_ok() {
+        let (guard, normalized) = ensure_exclusive_maintenance_root(&orbit_root)?;
+        let init_target = resolve_init_target_from_root(&normalized);
         let (mut result, reset_tx) =
-            reset_global_defaults_atomically(env, &orbit_root, &init_target, &options)?;
+            reset_global_defaults_atomically(env, &normalized, &init_target, &options, guard)?;
         if let Some(tx) = reset_tx {
             result.managed_asset_warnings.extend(tx.commit());
         }
@@ -882,6 +913,7 @@ fn reset_global_defaults_atomically(
     orbit_root: &Path,
     init_target: &InitTarget,
     options: &InitOptions,
+    maintenance_guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let _ = env;
     reject_symlink_path(orbit_root, "global Orbit root")?;
@@ -930,6 +962,7 @@ fn reset_global_defaults_atomically(
             backup_dir: Some(backup_dir),
             swapped,
         },
+        maintenance_guard: Some(maintenance_guard),
         finished: false,
     };
     let post_swap: Result<bool, OrbitError> = (|| {
@@ -982,6 +1015,7 @@ fn wipe_and_seed_global_root(
     orbit_root: &Path,
     init_target: &InitTarget,
     options: &InitOptions,
+    maintenance_guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
     let _ = env;
     let parent = orbit_root.parent().ok_or_else(|| {
@@ -1158,6 +1192,7 @@ fn wipe_and_seed_global_root(
             backup_dir: Some(backup_dir),
             swapped,
         },
+        maintenance_guard: Some(maintenance_guard),
         finished: false,
     };
     let links_result: Result<bool, OrbitError> = (|| {

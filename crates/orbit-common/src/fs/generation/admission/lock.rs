@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use fs2::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::guard::Participant;
@@ -50,8 +50,16 @@ pub(in crate::fs::generation) enum Admission {
 /// Held across destructive `--force` / `--wipe-all` operations so no live
 /// participant or concurrent joiner can observe mixed state or split inodes.
 pub struct ExclusiveMaintenanceGuard {
+    root: PathBuf,
     _admission: Record,
     _generation: Record,
+}
+
+impl ExclusiveMaintenanceGuard {
+    /// Canonical root path this guard holds exclusively.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
 }
 
 /// The configured wait for a breaking upgrade, and for an updater waiting
@@ -104,7 +112,17 @@ pub fn acquire_exclusive_maintenance(root: &Path) -> Result<ExclusiveMaintenance
             root.display()
         )));
     }
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "cannot run destructive init on '{}': canonicalize root: {error}",
+                root.display()
+            ),
+        )
+    })?;
     Ok(ExclusiveMaintenanceGuard {
+        root: canonical_root,
         _admission: admission,
         _generation: generation,
     })

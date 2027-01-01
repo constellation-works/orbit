@@ -1685,11 +1685,10 @@ fn absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap(
                 config_seed: Some(ConfigSeed::default()),
                 ..Default::default()
             },
-            &guard,
+            guard,
         )
         .unwrap_or_else(|error| panic!("{label} init_global_tx_locked failed: {error}"));
         let tx = reset_tx.unwrap_or_else(|| panic!("{label} must return GlobalResetTx"));
-        assert!(tx.commit().is_empty(), "{label}: commit warnings");
 
         #[cfg(unix)]
         {
@@ -1700,15 +1699,16 @@ fn absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap(
                 "{label}: .generation.lock inode must stay identical across swap"
             );
         }
-        // Still exclusively locked after swap until the guard drops.
+        // Still exclusively locked while `tx` is live, even though `guard` was
+        // moved into `tx`.
         assert!(
             acquire_exclusive_maintenance(&absent_root).is_err(),
-            "{label}: lock remains held until guard drops"
+            "{label}: lock remains held while GlobalResetTx is live"
         );
-        drop(guard);
+        assert!(tx.commit().is_empty(), "{label}: commit warnings");
         assert!(
             acquire_exclusive_maintenance(&absent_root).is_ok(),
-            "{label}: lock releases cleanly when guard drops"
+            "{label}: lock releases cleanly when GlobalResetTx commits"
         );
     }
 }
@@ -1758,6 +1758,120 @@ fn prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch
         assert!(
             !outside.join(".generation.lock").exists(),
             "symlink refusal must not create locks in target"
+        );
+    }
+}
+
+#[test]
+fn init_global_tx_holds_lock_until_finish_and_rejects_wrong_root_guard() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "init_global_tx_holds_lock_until_finish_and_rejects_wrong_root_guard",
+    ) {
+        return;
+    }
+
+    use orbit_common::fs::generation::acquire_exclusive_maintenance;
+    use orbit_core::bootstrap::init::{
+        ensure_exclusive_maintenance_root, init_global_tx, init_global_tx_locked,
+    };
+
+    let env = orbit_common::Env::capture();
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+
+    // (a) Guard bound to root A must be refused when passed for root B.
+    let root_a = temp.path().join("root-a/.orbit");
+    let root_b = temp.path().join("root-b/.orbit");
+    fs::create_dir_all(&root_b).expect("root B dir");
+    let (guard_a, _) = ensure_exclusive_maintenance_root(&root_a).expect("lock root A");
+    let err = init_global_tx_locked(
+        &env,
+        Some(&root_b),
+        InitOptions {
+            wipe_all: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+        guard_a,
+    )
+    .err()
+    .expect("wrong-root guard must be rejected");
+    assert!(
+        err.to_string().contains("maintenance guard is bound to"),
+        "expected root-binding error: {err}"
+    );
+    assert!(
+        !root_b.join("config.toml").exists() && !root_b.join("resources").exists(),
+        "rejected wrong-root call must not modify target root"
+    );
+
+    // (b) Returned `GlobalResetTx` from `init_global_tx` keeps exclusive lock
+    // held against a competing shared join (`flock(LOCK_SH|LOCK_NB)`) until
+    // commit, rollback, or Drop finishes.
+    #[cfg(unix)]
+    fn assert_shared_join_blocked(root: &Path, expected_blocked: bool, label: &str) {
+        use std::os::unix::io::AsRawFd;
+        let lock_file = fs::OpenOptions::new()
+            .read(true)
+            .open(root.join(".generation.lock"))
+            .expect("open generation lock");
+        // SAFETY: `lock_file` is an open file descriptor owned by this scope.
+        let rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+        if expected_blocked {
+            assert_ne!(
+                rc, 0,
+                "{label}: competing shared join must be blocked while GlobalResetTx is live"
+            );
+        } else {
+            assert_eq!(
+                rc, 0,
+                "{label}: competing shared join must succeed after GlobalResetTx finishes"
+            );
+        }
+    }
+
+    for (mode, action) in [("commit", 0u8), ("rollback", 1u8), ("drop", 2u8)] {
+        let root = temp.path().join(format!("tx-{mode}/.orbit"));
+        let (_, reset_tx) = init_global_tx(
+            &env,
+            Some(&root),
+            InitOptions {
+                wipe_all: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{mode} init_global_tx failed: {error}"));
+        let tx = reset_tx.unwrap_or_else(|| panic!("{mode} must return live GlobalResetTx"));
+
+        assert!(
+            acquire_exclusive_maintenance(&root).is_err(),
+            "{mode}: lock must stay held while GlobalResetTx is live"
+        );
+        #[cfg(unix)]
+        assert_shared_join_blocked(&root, true, mode);
+
+        match action {
+            0 => {
+                assert!(tx.commit().is_empty(), "{mode}: commit warnings");
+            }
+            1 => {
+                let err = tx.rollback("simulated failure".to_string());
+                assert!(
+                    err.to_string().contains("previous state restored"),
+                    "{mode}: clean rollback expected: {err}"
+                );
+            }
+            _ => drop(tx),
+        }
+
+        #[cfg(unix)]
+        assert_shared_join_blocked(&root, false, mode);
+        assert!(
+            acquire_exclusive_maintenance(&root).is_ok(),
+            "{mode}: lock must release cleanly after GlobalResetTx finishes"
         );
     }
 }

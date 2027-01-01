@@ -237,7 +237,7 @@ impl InitCommand {
             config_seed: Some(config_seed),
             ..Default::default()
         };
-        let (result, reset_tx) = match maintenance_guard.as_ref() {
+        let (result, reset_tx) = match maintenance_guard {
             Some(guard) => {
                 init_global_tx_locked(env, effective_root_override, init_options, guard)?
             }
