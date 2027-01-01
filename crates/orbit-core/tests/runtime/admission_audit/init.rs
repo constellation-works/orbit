@@ -400,6 +400,71 @@ fn init_and_workspace_init_merge_customized_default_policy_unless_forced() {
         );
     }
 
+    // The operator writes a workspace-root deny ahead of `.orbit/**` and drops
+    // every shipped `!.orbit/` exception. The merge must not re-add any of them:
+    // each one overlaps the root deny.
+    fn lock_workspace_root_before_orbit(policy: &mut PolicyResource, root_rule: &str) {
+        policy
+            .spec
+            .deny_modify
+            .retain(|rule| !rule.starts_with("!.orbit/"));
+        let pos = policy
+            .spec
+            .deny_modify
+            .iter()
+            .position(|rule| rule == ".orbit/**")
+            .expect("shipped .orbit/** deny");
+        policy.spec.deny_modify.insert(pos, root_rule.to_string());
+    }
+
+    fn assert_orbit_exceptions_skipped(
+        after: &PolicyResource,
+        result: &orbit_core::bootstrap::init::InitResult,
+        root_rule: &str,
+    ) {
+        // Every exception is skipped, so the merge inserts nothing and does not
+        // rewrite the operator's policy.
+        assert_eq!(
+            result.refreshed_default_policies, 0,
+            "workspace-root deny `{root_rule}` must leave the policy unrewritten"
+        );
+        assert!(
+            !after
+                .spec
+                .deny_modify
+                .iter()
+                .any(|rule| rule.starts_with("!.orbit/")),
+            "workspace-root deny `{root_rule}` must block every shipped .orbit exception: {:?}",
+            after.spec.deny_modify
+        );
+        for exception in [
+            "!.orbit/auto_tasks/**",
+            "!.orbit/routines/**",
+            "!.orbit/config.toml",
+            "!.orbit/resources/**",
+            "!.orbit/tmp/**",
+        ] {
+            let expected = format!(
+                "skipped shipped denyModify exception `{exception}` while merging default policy: operator deny rule `{root_rule}` covers or overlaps it"
+            );
+            assert!(
+                result
+                    .managed_asset_warnings
+                    .iter()
+                    .any(|warning| warning.contains(&expected)),
+                "expected overlap warning for `{exception}`: {:?}",
+                result.managed_asset_warnings
+            );
+        }
+        assert_modify_denied(after, ".orbit/config.toml", "workspace-root deny");
+        assert_modify_denied(
+            after,
+            ".orbit/resources/policies/default.yaml",
+            "workspace-root deny",
+        );
+        assert_modify_denied(after, ".orbit/tmp/scratch", "workspace-root deny");
+    }
+
     let cases: &[MergeCase] = &[
         MergeCase {
             name: "older stock policy receives missing shipped rule",
@@ -658,6 +723,16 @@ fn init_and_workspace_init_merge_customized_default_policy_unless_forced() {
                     result.managed_asset_warnings
                 );
             },
+        },
+        MergeCase {
+            name: "operator workspace-root deny `.` blocks every shipped .orbit exception",
+            mutate: |policy| lock_workspace_root_before_orbit(policy, "."),
+            verify: |after, result, _, _| assert_orbit_exceptions_skipped(after, result, "."),
+        },
+        MergeCase {
+            name: "operator workspace-root deny `./` blocks every shipped .orbit exception",
+            mutate: |policy| lock_workspace_root_before_orbit(policy, "./"),
+            verify: |after, result, _, _| assert_orbit_exceptions_skipped(after, result, "./"),
         },
         MergeCase {
             name: "own deny at end of denyModify stays effective",
