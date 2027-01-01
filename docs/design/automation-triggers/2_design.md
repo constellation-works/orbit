@@ -551,7 +551,11 @@ its deadline. Fetching never moves primary HEAD, the local branch, index or
 working files. Other local-head callers, including delivery intents and
 inspection, remain network-free. A local branch still behind the fetched pin
 does not supersede the pilot; local advances beyond it and rewritten histories
-retain the stale-claim checks above. Preparation records `source_age`
+retain the stale-claim checks above. When local is at or behind the pin,
+prepare and apply also check an existing tracking ref that descends from the
+pin, without fetching. An overlapping cached change supersedes the task even
+after a fetch failure selected the local fallback; disjoint tasks can apply.
+Preparation records `source_age`
 (`committed_at`, `age_seconds`) of the pinned revision and apply carries it,
 including for a local fallback.
 

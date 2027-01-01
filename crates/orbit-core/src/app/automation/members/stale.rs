@@ -56,11 +56,7 @@ pub(crate) fn stale_tasks(
         .local_head(&branch)
         .map_err(automation_error_to_orbit)?;
     let prepared_source = &claim.member.source;
-    if head == *prepared_source {
-        return Ok(BTreeMap::new());
-    }
-
-    // A pilot can now pin origin while the primary branch still lags it.
+    // A pilot can pin origin while the primary branch is at or behind it.
     // That older local head does not invalidate material already inspected
     // at the fetched pin, unless the remote-tracking ref itself has moved
     // past the pin. Read existing refs only: local advances beyond the pin,
@@ -84,6 +80,9 @@ pub(crate) fn stale_tasks(
     } else {
         head
     };
+    if head == *prepared_source {
+        return Ok(BTreeMap::new());
+    }
 
     let stale = |detail: &str| {
         format!(
