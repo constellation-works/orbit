@@ -1,7 +1,8 @@
 //! Forced init must validate its replacement identity before deleting the root.
 
 use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
+use orbit_common::{Env, OrbitError, test_env};
+use orbit_core::app::workspace::{InitOptions, init_global_tx, init_workspace_at_root};
 use orbit_registry::load_machine_identity;
 use std::fs;
 use std::path::PathBuf;
@@ -191,6 +192,65 @@ fn force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root() {
             "a rejected wipe-all init must not delete existing state"
         );
     }
+}
+
+fn force_with_wipe_all_is_refused_before_touching_the_root() {
+    let identity_flags = ["--machine-name", "replacement", "--task-prefix", "ZZ"];
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let config_path = root.join("config.toml");
+    let before_config = fs::read(&config_path).expect("original config");
+    let sentinel = root.join("operator-data");
+    fs::write(&sentinel, b"keep").expect("operator state");
+    let absent = Fixture::empty();
+
+    for resets in [
+        &["--force", "--wipe-all"][..],
+        &["--force", "--wipe-all", "--confirm"][..],
+    ] {
+        let flags = [resets, &identity_flags[..]].concat();
+        for target in [&fixture, &absent] {
+            let output = target.run(&flags);
+            assert!(!output.status.success(), "{flags:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                stderr.contains("invalid input: `--force` cannot be combined with `--wipe-all`"),
+                "refusal must name both flags: {stderr}"
+            );
+        }
+    }
+
+    // The library entry points refuse the same pair for callers that skip the
+    // CLI, on a live root and without creating an absent one.
+    let env = Env::capture();
+    let options = |global_only| InitOptions {
+        force: true,
+        wipe_all: true,
+        global_only,
+        global_root_override: Some(absent.root()),
+        ..Default::default()
+    };
+    for target in [&root, &absent.root()] {
+        let refusals = [
+            init_global_tx(&env, Some(target), options(true)).err(),
+            init_workspace_at_root(&env, target, options(true)).err(),
+            init_workspace_at_root(&env, target, options(false)).err(),
+        ];
+        for refusal in refusals {
+            assert!(
+                matches!(&refusal, Some(OrbitError::InvalidInput(message))
+                    if message.contains("`force` and `wipe_all`")),
+                "expected InvalidInput naming both options: {refusal:?}"
+            );
+        }
+    }
+
+    assert_eq!(fs::read(&config_path).expect("config kept"), before_config);
+    assert_eq!(fs::read(&sentinel).expect("operator state kept"), b"keep");
+    assert!(
+        !absent.root().exists(),
+        "a refusal must not create the root"
+    );
 }
 
 fn force_resets_defaults_while_preserving_bin_tasks_hosts_workspaces_and_identity() {
@@ -612,6 +672,10 @@ fn init_identity_contracts() {
         (
             "force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root",
             force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root as fn(),
+        ),
+        (
+            "force_with_wipe_all_is_refused_before_touching_the_root",
+            force_with_wipe_all_is_refused_before_touching_the_root as fn(),
         ),
         (
             "force_resets_defaults_while_preserving_bin_tasks_hosts_workspaces_and_identity",
