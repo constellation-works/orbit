@@ -46,7 +46,8 @@ orbit doctor
 
 `orbit init` creates the machine database, `orbit workspace init` registers the
 repository, and `orbit task list` confirms the workspace opens — a new one has
-no tasks yet. `orbit doctor` then checks the setup and reports `search-index`
+no tasks yet. `orbit doctor` then checks the setup; run
+`orbit doctor --check search-index` (or `--all`) to see `search-index` reported
 as `ok` with zero chunks even when the index file does not exist yet; that file
 is created on first use, such as `orbit search` or `orbit task add`.
 

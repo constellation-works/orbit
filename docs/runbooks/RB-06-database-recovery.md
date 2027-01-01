@@ -27,10 +27,12 @@ orbit doctor --deep --check database
 Page-level corruption, where the store still opens:
 
 ```text
-│ database         ERROR     integrity check failed: store error: quick_check: database disk image is malformed │
+Check: database
+Status: ERROR
+Details: integrity check failed: store error: quick_check: database disk image is malformed
 ```
 
-Severe corruption, where the store cannot open and doctor aborts before it prints the table:
+Severe corruption, where the store cannot open and doctor aborts before it prints the check result:
 
 ```text
 error: store error: database disk image is malformed
