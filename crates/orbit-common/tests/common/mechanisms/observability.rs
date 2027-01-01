@@ -46,6 +46,11 @@ const REDACTION_TABLE: &[(&str, &str)] = &[
         "debug_json_set_cookie",
         "opaque_debug_json_setcookie_556677",
     ),
+    (
+        "debug_multiline_press_token",
+        "opaque_debug_press_hdr_889900",
+    ),
+    ("debug_json_press_token", "opaque_debug_press_json_112244"),
 ];
 
 const ORDINARY_COOKIE_PROSE: &str = "ordinary cookie in a sentence stays readable";
@@ -362,12 +367,12 @@ fn log_redaction_table_child() {
         REDACTION_TABLE[6].1
     );
     let debug_multiline_headers = format!(
-        "Host: example.com\nCookie: sid={}; theme=dark\nSet-Cookie: sid2={}; HttpOnly\r\nCookie: sid3={}\nAccept: */*",
-        REDACTION_TABLE[7].1, REDACTION_TABLE[8].1, REDACTION_TABLE[9].1
+        "Host: example.com\nCookie: sid={}; theme=dark\nSet-Cookie: sid2={}; HttpOnly\r\nCookie: sid3={}\nX-Orbit-Press-Token: tok {}\nAccept: */*",
+        REDACTION_TABLE[7].1, REDACTION_TABLE[8].1, REDACTION_TABLE[9].1, REDACTION_TABLE[12].1
     );
     let debug_cookie_json = format!(
-        r#"{{"cookie":"sid={}","set-cookie":"sid2={}; HttpOnly","ok":true}}"#,
-        REDACTION_TABLE[10].1, REDACTION_TABLE[11].1
+        r#"{{"cookie":"sid={}","set-cookie":"sid2={}; HttpOnly","x-orbit-press-token":"{}","ok":true}}"#,
+        REDACTION_TABLE[10].1, REDACTION_TABLE[11].1, REDACTION_TABLE[13].1
     );
 
     tracing::info!(

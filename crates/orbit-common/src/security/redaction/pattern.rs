@@ -151,7 +151,7 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?i)(\\"(?:set-)?cookie\\"(?:[ \t]|\\[rn])*:(?:[ \t]|\\[rn])*\\")((?:\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])+)(\\")"#,
+                    r#"(?i)(\\"(?:authorization|x-api-key|x-orbit-press-token|(?:set-)?cookie)\\"(?:[ \t]|\\[rn])*:(?:[ \t]|\\[rn])*\\")((?:\\\\\\"|\\\\|\\[^"\\\r\n]|[^"\\\r\n])+)(\\")"#,
                 )
                 .expect("valid regex"),
                 "${1}[REDACTED_AUTH]${3}",
@@ -316,7 +316,7 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?i)((?:(?:^|[^\\])"|\\r\\n|\\n)[ \t]*(?:authorization|x-api-key|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\[^rn\\\r\n]|\\\\|[^"\\\r\n])+"#,
+                    r#"(?i)((?:(?:^|[^\\])"|\\r\\n|\\n)[ \t]*(?:authorization|x-api-key|x-orbit-press-token|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\[^rn\\\r\n]|\\\\|[^"\\\r\n])+"#,
                 )
                 .expect("valid regex"),
                 "${1}[REDACTED_AUTH]",
@@ -324,7 +324,7 @@ impl PatternRedactor {
             ),
             PatternRule::new(
                 Regex::new(
-                    r#"(?i)(\\"[ \t]*(?:authorization|x-api-key|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\\\|\\[^rn"\\\r\n]|[^"\\\r\n])+"#,
+                    r#"(?i)(\\"[ \t]*(?:authorization|x-api-key|x-orbit-press-token|(?:set-)?cookie)[ \t]*:[ \t]*)(?:\\\\|\\[^rn"\\\r\n]|[^"\\\r\n])+"#,
                 )
                 .expect("valid regex"),
                 "${1}[REDACTED_AUTH]",

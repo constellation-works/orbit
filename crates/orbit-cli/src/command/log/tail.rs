@@ -358,6 +358,7 @@ fn read_initial_window(
         if args.lines > 0
             && !pending.discarding
             && let Ok(value) = serde_json::from_str::<Value>(&line)
+            && !log_format::is_agent_output_event(&value)
             && filters.matches(&value)
         {
             matching_lines.push(line.into_owned());
@@ -453,6 +454,7 @@ fn follow_file<W: Write + ?Sized>(
             let full_line = String::from_utf8_lossy(&pending.bytes).into_owned();
             pending.clear();
             if let Ok(value) = serde_json::from_str::<Value>(&full_line)
+                && !log_format::is_agent_output_event(&value)
                 && filters.matches(&value)
             {
                 emit_line(&full_line, json, use_color, writer)?;
@@ -486,10 +488,6 @@ fn emit_line<W: Write + ?Sized>(
     use_color: bool,
     writer: &mut W,
 ) -> io::Result<()> {
-    if json {
-        writeln!(writer, "{raw}")?;
-        return Ok(());
-    }
     let value = match serde_json::from_str::<Value>(raw) {
         Ok(v) => v,
         Err(_) => {
@@ -498,6 +496,13 @@ fn emit_line<W: Write + ?Sized>(
             return Ok(());
         }
     };
+    if log_format::is_agent_output_event(&value) {
+        return Ok(());
+    }
+    if json {
+        writeln!(writer, "{raw}")?;
+        return Ok(());
+    }
     let formatted = format::format_event_line(&value, use_color);
     writeln!(writer, "{formatted}")
 }
