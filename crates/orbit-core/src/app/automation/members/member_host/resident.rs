@@ -101,7 +101,7 @@ impl Host<'_> {
             }) => return Ok(MemberAdmission::Retire("task_deleted".into())),
             Err(error) => return Err(error.into()),
         };
-        let now = self.resident_now.get().unwrap_or_else(Utc::now);
+        let now = self.resident_now.get().unwrap_or(self.now);
         let due = match self.mandate_due(task, now)? {
             MandateDue::NotMember(reason) => return Ok(MemberAdmission::Retire(reason)),
             MandateDue::Due(due) => due,

@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::crew_defaults::builtin_default_crews;
+use crate::crew_pools::{DEFAULT_FINAL_RECOVERY_CREWS, parse_entry};
 use crate::layering::WORKSPACE_REPLACE_ONLY_KEYS;
 use crate::plugin_enablement::workspace_config_sets_policy;
 use crate::{ConfigRoots, ConfigScope, ConfigStore, ResolvedConfig};
@@ -96,20 +97,39 @@ const NEW_MACHINE_DEFAULTS: &[(&str, &str, &str)] = &[(
 const PURPOSE_POOLS: &[(&str, &[&str])] = &[
     (
         "review",
-        &["sol", "sonnet", "muse-wonder", "grok", "opus@medium"],
+        &[
+            "sol",
+            "sonnet",
+            "muse-wonder",
+            "grok",
+            "opus@medium",
+            "helium",
+            "neon",
+        ],
     ),
     (
         "task_pilot",
-        &["luna@high", "haiku@high", "muse-ember@high"],
+        &[
+            "luna@high",
+            "haiku@high",
+            "muse-ember@high",
+            "hydrogen@high",
+        ],
     ),
-    ("failure_recovery", &["luna", "haiku", "muse-ember", "grok"]),
-    ("auto_fix", &["luna", "haiku", "muse-ember"]),
-    ("final_recovery", &["sol", "muse-wonder", "opus@medium"]),
+    (
+        "failure_recovery",
+        &["luna", "haiku", "muse-ember", "grok", "hydrogen"],
+    ),
+    ("auto_fix", &["luna", "haiku", "muse-ember", "hydrogen"]),
+    ("final_recovery", DEFAULT_FINAL_RECOVERY_CREWS),
     (
         "baseline_red_repair",
-        &["terra", "sonnet", "muse-wonder", "grok"],
+        &["terra", "sonnet", "muse-wonder", "grok", "helium", "neon"],
     ),
-    ("pre_landing_review", &["luna", "haiku", "muse-ember"]),
+    (
+        "pre_landing_review",
+        &["luna", "haiku", "muse-ember", "hydrogen"],
+    ),
 ];
 
 /// Explicit, host-independent inputs for rendering a fresh `config.toml`.
@@ -190,10 +210,11 @@ impl ConfigSeed {
 
     /// The seeded complexity pools `[low, medium, hard, xhard]`, derived from
     /// the detected families. Codex and claude pick a base row; grok is
-    /// appended to medium; `agy` appends `helium` to medium, `neon` to hard
-    /// and `carbon` to xhard (nothing to low); `muse` appends `muse-ember`,
-    /// `muse-wonder` and `muse-wonder-full` to low, medium and hard. Copilot
-    /// has no pool rule, and an empty pool routes to `default_crew`.
+    /// appended to medium; `agy` appends `hydrogen` to low, `helium` to
+    /// medium, `neon` to hard and `carbon` to xhard; `muse` appends
+    /// `muse-ember`, `muse-wonder` and `muse-wonder-full` to low, medium and
+    /// hard. Copilot has no pool rule, and an empty pool routes to
+    /// `default_crew`.
     pub fn complexity_pools(&self) -> [Vec<&'static str>; 4] {
         let (codex, claude) = (self.has_family("codex"), self.has_family("claude"));
         let mut pools: [Vec<&'static str>; 4] = BASE_POOLS
@@ -205,6 +226,7 @@ impl ConfigSeed {
             pools[1].push("grok");
         }
         if self.has_family("antigravity") {
+            pools[0].push("hydrogen");
             pools[1].push("helium");
             pools[2].push("neon");
             pools[3].push("carbon");
@@ -292,7 +314,7 @@ pub fn seed_workspace_review(
     ConfigStore::with_write_lock(&path, || {
         let mut store = ConfigStore::open(env, ConfigScope::Workspace, &path)?;
         let resolved = ResolvedConfig::load(env, roots)?;
-        let cheap: Vec<&str> = ["luna", "haiku", "muse-ember"]
+        let cheap: Vec<&str> = ["luna", "haiku", "muse-ember", "hydrogen"]
             .into_iter()
             .filter(|name| resolved.crews.get(*name).is_some_and(|crew| crew.enabled))
             .collect();
@@ -300,7 +322,7 @@ pub fn seed_workspace_review(
             ShipMode::Local => ("off", "Before-landing review needs the PR route."),
             ShipMode::Pr if cheap.is_empty() => (
                 "off",
-                "No cheap reviewer enabled (luna, haiku or muse-ember).",
+                "No cheap reviewer enabled (luna, haiku, muse-ember or hydrogen).",
             ),
             ShipMode::Pr => (
                 "before_landing",
@@ -353,7 +375,7 @@ pub fn seed_workspace_review(
             changed |= store.seed_missing_value(
                 "workflow.purpose_crews.pre_landing_review",
                 &toml_array(&cheap).to_string(),
-                "Only enabled luna, haiku and muse-ember crews; no costlier fallback is seeded.",
+                "Only enabled luna, haiku, muse-ember and hydrogen crews; no costlier fallback is seeded.",
             )?;
         }
         if changed {
@@ -437,11 +459,12 @@ fn render_purpose_crews(crews: &BTreeMap<String, Crew>) -> Result<String, OrbitE
         for member in *members {
             // A member this host's crews cannot run (an effort its model
             // refuses) is a template defect, not a host to seed around.
-            resolve_crew(member, crews).map_err(|error| {
+            let (name, _) = parse_entry(member, key)?;
+            resolve_crew(name, crews).map_err(|error| {
                 OrbitError::InvalidInput(format!("workflow.purpose_crews.{key}: {error}"))
             })?;
             if crews
-                .get(crew_reference_base(member))
+                .get(crew_reference_base(name))
                 .is_some_and(|base| base.enabled)
             {
                 pool.push(*member);

@@ -297,11 +297,12 @@ In `store-retention`, candidate bytes are payload estimates, not allocated pages
 
 ### `artifact-blobs` preview, restore, and acknowledged loss
 
-`orbit doctor artifact-blobs` is an operator-scoped, audited subcommand for inspecting and repairing missing task artifact payload blobs:
+`orbit doctor artifact-blobs` lets the local operator inspect and repair missing task artifact payload blobs.
 
-- Without `--confirm`, it opens read-only and previews missing, acknowledged-lost, or damaged artifact blob entries across registered task bundles (`--task <ID>` narrows to specific tasks, `--source <PATH>` checks local files or directories for byte-identical SHA-256 and byte-size matches without modifying disk).
-- With `--confirm` and `--source <PATH>`, it restores verified byte-identical missing blobs under each task's native exclusive bundle lock, rejecting any SHA-256/size mismatch or symbolic-link/path escape on either source reads or bundle writes.
-- With `--confirm`, `--acknowledge-loss`, and `--reason <TEXT>`, it marks unrecoverable missing payloads as operator-acknowledged lost in `artifacts/manifest.yaml` while preserving full task history, original SHA-256, byte size, and metadata, and appends an `artifact_blobs_repaired` audit event. `orbit decision list`, `orbit search`, and bundle reads then stop failing on acknowledged lost payloads while explicit `orbit task artifact get` still refuses honestly without fabricating bytes.
+- Without `--confirm`, the preview lists missing, acknowledged-lost, and damaged entries without writing files or recording an invocation audit row. Use `--task <ID>` to narrow the scan and `--source <PATH>` to check local recovery files or directories. The preview reports source mismatches that would cause confirmation to refuse.
+- With `--confirm` and `--source <PATH>`, the repair restores verified byte-identical missing blobs under the task's exclusive bundle lock. Supplied-source mismatches and containment violations cause refusal.
+- With `--confirm --acknowledge-loss --reason <TEXT>`, the repair records unrecoverable missing payloads as operator-acknowledged lost in the manifest, preserving their original SHA-256, size, metadata, and task history. Bundle reads accept the acknowledged absence. An explicit `orbit task artifact get` still reports the loss, and a backlog pilot receipt that needs those bytes still has unreadable evidence.
+- Combine restoration and loss acknowledgment with one `--confirm`. Confirmed invocations are audited, and each applied repair adds an `artifact_blobs_repaired` task history event.
 
 ### `state-directory-permissions` scan and repair
 

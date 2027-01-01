@@ -673,6 +673,236 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
 }
 
+fn delivery_coverage_write_refuses_mismatched_frozen_identity_and_accepts_correction() {
+    use orbit_engine::TaskAutomationUpdate;
+    use orbit_tools::{ReservationOwnerContext, ToolContext};
+    use orbit_types::tool::McpCapability;
+    use orbit_types::workflow::automation::{
+        COVERAGE_ARTIFACT, CoverageClass, EVIDENCE_AUTHORITY_ARTIFACT, evidence_template,
+    };
+    use std::collections::BTreeSet;
+
+    let (_root, runtime, repo_root) = test_runtime();
+    let machine_id = "local-machine";
+    let runtime =
+        orbit_core::runtime::with_automation_machine_identity(runtime, Some(machine_id.into()));
+    let task = create_task(
+        &runtime,
+        &repo_root,
+        "delivery review task",
+        "owes delivery coverage",
+        TaskStatus::InProgress,
+        &[],
+    );
+    let attempt = seed_open_delivery_batch_attempt(&runtime, machine_id, &task.id);
+    let own_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
+        "task_local_pipeline",
+        1,
+        chrono::Utc::now(),
+        Some(json!({ "task_id": task.id })),
+        None,
+    )
+    .expect("insert own run");
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
+        &task.id,
+        TaskAutomationUpdate {
+            job_run_id: Some(own_run.run_id.clone()),
+            ..TaskAutomationUpdate::default()
+        },
+    )
+    .expect("bind task run");
+
+    let source = repo_root.join("automation-coverage-identity-fixture.json");
+    let put = |content: &str| {
+        std::fs::write(&source, content).expect("write coverage fixture");
+        orbit_core::test_support::EngineHost::new(&runtime).run_tool_with_context(
+            "orbit.task.artifact.put",
+            json!({
+                "id": task.id,
+                "source_path": source.to_string_lossy(),
+                "path": COVERAGE_ARTIFACT,
+                "model": "codex",
+            }),
+            ToolContext {
+                session_context: ToolSessionContext {
+                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                    ..ToolSessionContext::default()
+                },
+                reservation_owner: Some(ReservationOwnerContext {
+                    owner_run_id: own_run.run_id.clone(),
+                    owner_metadata: None,
+                }),
+                ..ToolContext::default()
+            },
+        )
+    };
+    let assert_nothing_stored = |label: &str| {
+        assert!(
+            task::get_task_artifact(runtime.stored(), &task.id, COVERAGE_ARTIFACT)
+                .expect("read coverage")
+                .is_none(),
+            "{label}: coverage must not be stored"
+        );
+        assert!(
+            task::get_task_artifact(runtime.stored(), &task.id, EVIDENCE_AUTHORITY_ARTIFACT)
+                .expect("read authority")
+                .is_none(),
+            "{label}: authority witness must not be stored"
+        );
+    };
+
+    // Valid template baseline — intentionally leaves examination incomplete to
+    // verify examination rules stay with settlement.
+    let base = evidence_template(&attempt);
+    let mut cases: Vec<(&str, &str, &str, &str, _)> = vec![];
+    let mut e = base.clone();
+    e.from_exclusive.commit = "c".into();
+    cases.push(("revision_mismatch", "from_exclusive.commit", "c1", "c", e));
+    let mut e = base.clone();
+    e.schema_version = 1;
+    cases.push(("unsupported_schema_version", "schema_version", "2", "1", e));
+    let mut e = base.clone();
+    e.batch_id = "other-batch".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "batch_id",
+        "batch-open",
+        "other-batch",
+        e,
+    ));
+    let mut e = base.clone();
+    e.consumer = "other-consumer".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "consumer",
+        attempt.batch.consumer.as_str(),
+        "other-consumer",
+        e,
+    ));
+    let mut e = base.clone();
+    e.epoch = "other-epoch".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "epoch",
+        "epoch",
+        "other-epoch",
+        e,
+    ));
+    let mut e = base.clone();
+    e.input_digest = "wrong-digest".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "input_digest",
+        "digest",
+        "wrong-digest",
+        e,
+    ));
+    let mut e = base.clone();
+    e.action_id = "ORB-99999".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "action_id",
+        task.id.as_str(),
+        "ORB-99999",
+        e,
+    ));
+    let mut e = base.clone();
+    e.attempt = 99;
+    cases.push(("batch_or_attempt_mismatch", "attempt", "1", "99", e));
+    let mut e = base.clone();
+    e.coverage = CoverageClass::ScopedSecurityReviewV1;
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "coverage",
+        "landed_code_review_v1",
+        "scoped_security_review_v1",
+        e,
+    ));
+    let mut e = base.clone();
+    e.from_exclusive.tree = "wrong-tree".into();
+    cases.push((
+        "revision_mismatch",
+        "from_exclusive.tree",
+        "t1",
+        "wrong-tree",
+        e,
+    ));
+    let mut e = base.clone();
+    e.through_inclusive.commit = "wrong-commit".into();
+    cases.push((
+        "revision_mismatch",
+        "through_inclusive.commit",
+        "c1",
+        "wrong-commit",
+        e,
+    ));
+    let mut e = base.clone();
+    e.through_inclusive.tree = "wrong-tree".into();
+    cases.push((
+        "revision_mismatch",
+        "through_inclusive.tree",
+        "t1",
+        "wrong-tree",
+        e,
+    ));
+    let mut both = base.clone();
+    both.schema_version = 1;
+    both.from_exclusive.commit = "c".into();
+    cases.push((
+        "unsupported_schema_version",
+        "schema_version",
+        "2",
+        "1",
+        both,
+    ));
+
+    for (reason, field, expected, given, evidence) in cases {
+        let payload = serde_json::to_string(&evidence).expect("serialize coverage");
+        let error = put(&payload).expect_err("mismatched identity must be refused");
+        let orbit_common::OrbitError::InvalidInput(message) = error else {
+            panic!("{field}: expected InvalidInput, got {error}");
+        };
+        assert!(
+            message.contains(reason)
+                && message.contains(&format!("`{field}`"))
+                && message.contains(&format!("expected `{expected}`"))
+                && message.contains(&format!("got `{given}`")),
+            "{field}: unexpected refusal message: {message}"
+        );
+        assert_nothing_stored(field);
+    }
+
+    // Malformed JSON from the task's own run still gets the store's field/type refusal.
+    let mut malformed = serde_json::to_value(&base).expect("coverage json");
+    malformed["batch_id"] = json!({"wrong": true});
+    let error = put(&malformed.to_string()).expect_err("malformed json must be refused");
+    let orbit_common::OrbitError::InvalidInput(message) = error else {
+        panic!("expected InvalidInput for malformed json, got {error}");
+    };
+    assert!(
+        message.contains("batch_id") && message.contains("invalid type: map, expected a string"),
+        "malformed refusal must keep path-aware error: {message}"
+    );
+    assert_nothing_stored("malformed");
+
+    // Corrected file in the same run is accepted even while examination is incomplete.
+    let corrected = serde_json::to_string(&base).expect("serialize corrected coverage");
+    put(&corrected).expect("corrected coverage must be accepted in the same run");
+    std::fs::remove_file(&source).ok();
+    assert!(
+        task::get_task_artifact(runtime.stored(), &task.id, COVERAGE_ARTIFACT)
+            .expect("read coverage")
+            .is_some()
+    );
+    assert!(
+        task::get_task_artifact(runtime.stored(), &task.id, EVIDENCE_AUTHORITY_ARTIFACT)
+            .expect("read authority")
+            .is_some()
+    );
+}
+
 fn moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns() {
     use crate::admission_audit::tool_support::run_tool_as_operator;
 
@@ -974,6 +1204,7 @@ crate::scenario_table!(
     task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution,
     artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error,
     delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run,
+    delivery_coverage_write_refuses_mismatched_frozen_identity_and_accepts_correction,
     moving_delivery_coverage_task_to_in_progress_outside_orbit_run_warns,
     missing_file_context_records_creation_intent,
     selectors_resolve_against_the_fetched_base_tip_when_the_checkout_lags

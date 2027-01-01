@@ -632,12 +632,60 @@ fn stamp_coverage_is_refused_and_per_delivery_evidence_settles() {
     let mut stamp = complete.clone();
     stamp.schema_version = 1;
     stamp.delivery_examinations.clear();
+    // Version-1 stamps are now refused at put while the run can still fix them.
+    fs::write(
+        fixture.repo.join("automation-coverage.json"),
+        serde_json::to_vec(&stamp).expect("coverage serializes"),
+    )
+    .unwrap();
+    let stamp_input = json!({
+        "action": "put",
+        "id": action_id,
+        "source_path": "automation-coverage.json",
+        "path": "automation-coverage.json",
+        "model": "grok",
+    })
+    .to_string();
+    let stamp_output = fixture
+        .command(&[
+            "tool",
+            "run",
+            "orbit.task.artifact",
+            "--input",
+            &stamp_input,
+        ])
+        .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
+        .env("ORBIT_RUN_ID", &run_id)
+        .output()
+        .expect("run artifact put");
+    assert!(
+        !stamp_output.status.success(),
+        "version-1 stamp must be refused at put"
+    );
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&stamp_output.stdout),
+        String::from_utf8_lossy(&stamp_output.stderr)
+    );
+    assert!(
+        combined.contains("unsupported_schema_version")
+            && combined.contains("`schema_version`")
+            && combined.contains("expected `2`")
+            && combined.contains("got `1`"),
+        "expected schema_version refusal naming both values, got: {combined}"
+    );
+    assert!(
+        task::get_task_artifact(runtime.stored(), &action_id, "automation-coverage.json")
+            .expect("read coverage")
+            .is_none(),
+        "refused stamp must store nothing"
+    );
+
     let mut unexamined = complete.clone();
     unexamined.delivery_examinations.clear();
     let mut wrong_paths = complete.clone();
     wrong_paths.delivery_examinations[0].examined_paths = vec!["src/elsewhere.rs".into()];
     for (reason, evidence) in [
-        ("unsupported_schema_version", stamp),
         ("missing_delivery_examination", unexamined),
         ("examined_paths_mismatch", wrong_paths),
     ] {

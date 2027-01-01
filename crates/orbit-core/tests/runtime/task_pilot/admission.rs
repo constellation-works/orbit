@@ -2685,6 +2685,24 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "orbit.decision.raise",
         ),
         (
+            "Request owner decision prose",
+            "Request an owner decision if the query choice is unsettled.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "File owner decision prose",
+            "File an owner decision request if needed.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
+            "Raise decision for the task prose",
+            "Raise a decision for the task if the query choice is unsettled.",
+            json!({}),
+            "orbit.decision.raise",
+        ),
+        (
             "Negated resolution condition",
             "If the owner decision is not already resolved, ask with `orbit.decision` \
              and deliver the script part.",
@@ -2963,6 +2981,16 @@ fn claimed_decision_route_holds_until_resolved_or_rewritten() {
             "Meta-noun after end of 6-word window",
             "Create a new owner pilot routing decision test.",
             "The routing decision test passes.",
+        ),
+        (
+            "Descriptive duplicate decision task-pair symptom",
+            "The intake can file duplicate decision/amend task pairs when a run repeats.",
+            "A repeated run creates no second task pair.",
+        ),
+        (
+            "Descriptive duplicate decision task pairs via task.add",
+            "The intake can create duplicate decision task pairs via task.add.",
+            "A repeated run creates no second task pair.",
         ),
     ] {
         let task_ws = Workspace::new();

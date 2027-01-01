@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
+use crate::TIMEOUT_DEFAULT_MS;
 
 const DEFAULT_LIMIT: u64 = 30;
 
@@ -45,8 +45,8 @@ super::gh_tool! {
         )?;
         build_exec_request(input).map(|request| super::in_tool_workspace(request, ctx))
     }
-    response: |_ctx, input, result| {
-        check_exec_result(result, "gh api tags")?;
+    response: |ctx, input, result| {
+        super::check_gh_result(ctx, input, result, "gh api tags")?;
         let answer = super::parse_gh_json(&result.stdout, "gh api tags")?;
         Ok(project_tags(tag_name(input)?.as_deref(), &answer))
     }

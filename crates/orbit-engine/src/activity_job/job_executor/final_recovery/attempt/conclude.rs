@@ -384,6 +384,51 @@ pub(super) fn provider_answer(
     });
     match dispatch {
         Ok(dispatched) => {
+            if let Some((first_error, correction_error, had_repair_evidence)) =
+                dispatched.malformed_after_correction
+            {
+                let mut diagnosis = if had_repair_evidence {
+                    format!(
+                        "final recovery activity `{}` did not return a decision: invalid final \
+                         recovery decision: {first_error}; after contract correction: \
+                         {correction_error}; inspect the failed run and its final-recovery \
+                         invocation",
+                        attempt.activity.name
+                    )
+                } else {
+                    format!(
+                        "final recovery returned a malformed decision: {first_error}; after \
+                         contract correction: {correction_error}"
+                    )
+                };
+                append_original_failure(&mut diagnosis, step, error_message);
+                let fault_evidence = if had_repair_evidence {
+                    format!(
+                        "final recovery activity `{}` for run {} returned no decision: \
+                         {first_error}; after contract correction: {correction_error}",
+                        attempt.activity.name, attempt.ctx.run_id
+                    )
+                } else {
+                    format!(
+                        "final recovery returned a malformed decision: {first_error}; after \
+                         contract correction: {correction_error}"
+                    )
+                };
+                return ProviderAnswer {
+                    decision: FinalRecoveryDecision::Escalate {
+                        act: Some(orbit_types::workflow::FinalRecoveryAct::Reversible),
+                        diagnosis,
+                        human_action: orbit_types::workflow::LOOK_AT_THE_RUN.to_string(),
+                        summary: Some(
+                            "The run stopped, and Orbit's own look at it gave no usable answer."
+                                .to_string(),
+                        ),
+                    },
+                    fault: FaultAttribution::unknown(fault_evidence).judged_by(dispatched.judge),
+                    model: dispatched.model,
+                    repair_evidence: None,
+                };
+            }
             let malformed = FinalRecoveryDecision::parse_attributed(&dispatched.payload).is_err();
             let (mut decision, fault) =
                 FinalRecoveryDecision::from_attributed_output(Some(&dispatched.payload));

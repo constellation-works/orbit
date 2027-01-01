@@ -501,19 +501,19 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 }),
             };
         }
+        let merge_failure_context = format!(
+            "pr_complete: could not request {} merge on pull request #{pr_number}",
+            capabilities.strategy.as_str()
+        );
         let requested = request_merge(scope, capabilities.strategy, false, condition.as_deref())
-            .map_err(|error| {
-                merge_request_failure(
-                    error,
-                    format!(
-                        "pr_complete: could not request {} merge on pull request #{pr_number}",
-                        capabilities.strategy.as_str()
-                    ),
-                )
-            })?;
+            .map_err(|error| merge_request_failure(error, merge_failure_context.clone()))?;
         self.merge.preflight_bubblewrap = requested.preflight_bubblewrap;
         self.merge.merge_throttle = None;
         match requested.outcome {
+            ReviewedMergeOutcome::NotSent { diagnostic } => Err(merge_request_failure(
+                OrbitError::Execution(diagnostic),
+                merge_failure_context,
+            )),
             ReviewedMergeOutcome::Throttled { diagnostic } => {
                 self.merge.merge_throttle = Some(format!("merge throttle refusal ({diagnostic})"));
                 Ok(DispatchFlow::WaitPoll(None))

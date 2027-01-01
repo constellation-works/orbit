@@ -390,7 +390,18 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(
         workflow_id,
         roots,
         failed_jobs: failed,
-        authentication: json!({"run":run,"jobs":listing,"required":snapshot.required,"policy":snapshot.policy,"checks":snapshot.checks,"statuses":snapshot.statuses,"workflow_path":path,"workflow_blob":blob,"dependencies":dependencies,"logs":logs}),
+        authentication: json!({
+            "run": run,
+            "jobs": listing,
+            "required": snapshot.required,
+            "policy": snapshot.policy,
+            "checks": snapshot.checks,
+            "statuses": snapshot.statuses,
+            "workflow_path": path,
+            "workflow_blob": blob,
+            "dependencies": dependencies,
+            "logs": logs
+        }),
     };
     deadline.remaining()?;
     if serde_json::to_vec(&plan)
@@ -503,7 +514,17 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
         }
         let refreshed = ci_rerun_plan(
             process_env,
-            &json!({"workspace_path":workspace_path,"pr":plan.pr_number,"head_sha":plan.head_sha,"head_branch":plan.head_branch,"base_branch":plan.base_branch,"accepted_base":plan.accepted_base,"run_id":plan.run_id,"roots":plan.roots,"deadline_ms":input["deadline_ms"]}),
+            &json!({
+                "workspace_path": workspace_path,
+                "pr": plan.pr_number,
+                "head_sha": plan.head_sha,
+                "head_branch": plan.head_branch,
+                "base_branch": plan.base_branch,
+                "accepted_base": plan.accepted_base,
+                "run_id": plan.run_id,
+                "roots": plan.roots,
+                "deadline_ms": input["deadline_ms"]
+            }),
         )?;
         let refreshed: orbit_types::workflow::CiRerunPlan =
             serde_json::from_value(refreshed["plan"].clone())
@@ -533,7 +554,11 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
         }
         let observed = prerequisite::observe(
             process_env,
-            &json!({"workspace_path":workspace_path,"evidence":expected,"deadline_ms":input["deadline_ms"]}),
+            &json!({
+                "workspace_path": workspace_path,
+                "evidence": expected,
+                "deadline_ms": input["deadline_ms"]
+            }),
         )?;
         if observed["attempt"].as_u64() != Some(u64::from(expected.run_attempt))
             || observed["status"] != "completed"
@@ -543,7 +568,14 @@ pub(in crate::executor::automation::vcs::operations) fn ci_rerun_failed(
         }
         let refreshed = prerequisite::evidence(
             process_env,
-            &json!({"workspace_path":workspace_path,"pr":expected.pr_number,"head_sha":expected.head_sha,"head_branch":expected.head_branch,"base_branch":expected.base_branch,"deadline_ms":input["deadline_ms"]}),
+            &json!({
+                "workspace_path": workspace_path,
+                "pr": expected.pr_number,
+                "head_sha": expected.head_sha,
+                "head_branch": expected.head_branch,
+                "base_branch": expected.base_branch,
+                "deadline_ms": input["deadline_ms"]
+            }),
         )?;
         let refreshed: orbit_types::workflow::PrInfrastructureEvidence =
             serde_json::from_value(refreshed["evidence"].clone())

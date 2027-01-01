@@ -279,7 +279,7 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
         return None;
     }
     io::create_private_dir_all(&dir).ok()?;
-    let _ = live_participants(&root, None, true);
+    let _ = live_participants(&root, true);
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).ok()?;
     let name = format!("{}-{}.json", record.pid, lower_hex(nonce));
@@ -322,14 +322,10 @@ pub(super) fn register(root: &Path, record: &ParticipantRecord) -> Option<Regist
     registered
 }
 
-/// Every live participant under `root` other than `except`. With `collect`,
-/// records whose owner has exited are removed, as are staged records a
-/// crashed registration left behind.
-pub(super) fn live_participants(
-    root: &Path,
-    except: Option<&Registration>,
-    collect: bool,
-) -> Vec<ParticipantRecord> {
+/// Every live participant under `root`. With `collect`, records whose owner
+/// has exited are removed, as are staged records a crashed registration left
+/// behind.
+pub(super) fn live_participants(root: &Path, collect: bool) -> Vec<ParticipantRecord> {
     let Ok(root) = validated_generation_root(root) else {
         return Vec::new();
     };
@@ -363,9 +359,6 @@ pub(super) fn live_participants(
                 continue;
             }
             _ => continue,
-        }
-        if except.is_some_and(|own| own.path == path) {
-            continue;
         }
         let Ok(mut file) = io::open_read_only_no_follow(&path) else {
             continue;

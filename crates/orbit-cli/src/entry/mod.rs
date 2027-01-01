@@ -13,6 +13,7 @@ pub(super) mod run;
 mod run_broker;
 
 pub(crate) use discover::builtin_cli_command;
+pub(crate) use run::{pin_command_generation, validate_explicit_root_for_command};
 
 #[cfg(test)]
 mod tests;

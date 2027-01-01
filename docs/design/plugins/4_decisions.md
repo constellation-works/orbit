@@ -48,6 +48,7 @@ STD-05 §R9 governs state Orbit loads. The granted workspace file is repository 
 **Updated:** 2026-12 · [ORB-31777]
 **Updated:** 2026-12 · [ORB-31776]
 **Updated:** 2026-12 · [ORB-31803]
+**Updated:** 2027-01 · [ORB-45172]
 **Code anchors:** `crates/orbit-tools/src/plugin/schema.rs::compile_validator`, `crates/orbit-tools/src/plugin/schema.rs::refuse_unresolvable_refs`, `crates/orbit-config/src/plugins.rs::compile_schema`, `crates/orbit-store/src/json_schema.rs::validate_schema_document`
 
 ### Context
@@ -143,6 +144,7 @@ directory instead.
 - [ORB-32088] — added per-program consent to follow a PATH symlink.
 - [ORB-25145] — extended the exact-file write grant to a workspace root file that is a symlink inside the worktree, with the spawn-time re-check and conformance file creation.
 - [ORB-31382] — upgraded `jsonschema` to 0.64 and kept Draft 7 for schemas without a known `$schema`.
+- [ORB-45172] — upgraded `jsonschema` to 0.68; the Draft 7 selection above is unchanged.
 - [ORB-31776] — kept Draft 7 for the versionless `json-schema.org/schema` URI the crate maps to its moving default.
 - [ORB-31777] — corrected the decision's 2019-09 and 2020-12 keyword claims.
 - [ORB-31803] — scoped the Draft 2019-09 `prefixItems` no-error claim to keyword validation and recorded that the reference preflight still walks `prefixItems`.

@@ -10,7 +10,7 @@ use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::{Value, json};
 
-use crate::{TIMEOUT_DEFAULT_MS, check_exec_result};
+use crate::TIMEOUT_DEFAULT_MS;
 
 /// The branch's head, classic required contexts and check rollup.
 const REF_ROLLUP_QUERY: &str = "query($owner:String!,$repo:String!,$ref:String!){\
@@ -53,7 +53,7 @@ super::gh_tool! {
         let rollup_request = super::in_tool_workspace(rollup_request(&input)?, ctx);
         let rollup =
             crate::github_quota::run_gh_request(&ctx.env, caller, &rollup_request)?;
-        check_exec_result(&rollup, "gh api graphql")?;
+        super::check_gh_result(ctx, &input, &rollup, "gh api graphql")?;
         let rollup = super::parse_gh_json(&rollup.stdout, "gh api graphql")?;
         let rules_request = super::in_tool_workspace(rules_request(&input)?, ctx);
         let rules = crate::github_quota::run_gh_request(&ctx.env, caller, &rules_request)

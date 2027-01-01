@@ -408,23 +408,60 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
             // manifest read, definition retirement and manifest persistence so
             // overlapping deletes, restores and syncs cannot lose an opt-out
             // or provenance update (matches `workspace sync` and CRUD).
-            let state_path = cursor_state_path(&rt.shared_root().join("state"));
-            removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
-                let mut count = retire_catalog(&catalog)?;
-                if rt.local_root() != rt.shared_root() {
-                    let shared_dir = auto_tasks_dir(&rt.shared_root());
-                    if shared_dir != catalog.dir {
-                        catalog.dir = shared_dir;
-                        count += retire_catalog(&catalog)?;
-                    }
+            //
+            // When neither the local nor the shared catalog has a managed
+            // manifest, retirement is a no-op for both, so do not require the
+            // sidecar: an unavailable or contended cursor must not abort
+            // retirement of the catalogs that follow. This presence check
+            // only decides whether the lock is needed; whenever a manifest
+            // is present, `retire_catalog` re-reads it under the lock and
+            // that locked read stays authoritative.
+            let mut catalog_dirs = vec![catalog.dir.clone()];
+            if rt.local_root() != rt.shared_root() {
+                let shared_dir = auto_tasks_dir(&rt.shared_root());
+                if shared_dir != catalog.dir {
+                    catalog_dirs.push(shared_dir);
                 }
-                Ok::<_, OrbitError>(count)
-            })?;
+            }
+            if catalog_dirs
+                .iter()
+                .any(|dir| managed_manifest_present(&catalog, dir))
+            {
+                let state_path = cursor_state_path(&rt.shared_root().join("state"));
+                removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
+                    let mut count = retire_catalog(&catalog)?;
+                    if rt.local_root() != rt.shared_root() {
+                        let shared_dir = auto_tasks_dir(&rt.shared_root());
+                        if shared_dir != catalog.dir {
+                            catalog.dir = shared_dir;
+                            count += retire_catalog(&catalog)?;
+                        }
+                    }
+                    Ok::<_, OrbitError>(count)
+                })?;
+            }
         } else {
             removed += retire_catalog(&catalog)?;
         }
     }
     Ok(removed)
+}
+
+/// Whether the catalog directory holds a managed manifest.
+///
+/// A manifest that fails to load counts as present, so the locked
+/// retirement pass surfaces the load error instead of silently skipping a
+/// catalog whose provenance cannot be read.
+fn managed_manifest_present(catalog: &ManagedCatalog, dir: &Path) -> bool {
+    match load_managed_asset_manifest(
+        &dir.join(MANAGED_ASSET_MANIFEST_FILE),
+        catalog.kind.asset_kind(),
+        catalog.kind.layout(),
+    ) {
+        Ok(Some(_)) => true,
+        Ok(None) => false,
+        Err(_) => true,
+    }
 }
 
 /// Command that refreshes the catalog containing this artifact kind.

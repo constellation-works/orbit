@@ -4,6 +4,7 @@
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskPilotState};
+use orbit_types::workflow::automation::BatchAttempt;
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,8 +129,11 @@ impl TaskAutomationPort for TaskPort<'_> {
         preparation::escalation_triage_checkpoints_holding(self.0, task_id)
     }
 
-    fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError> {
-        super::actions::has_open_delivery_batch_attempt(self.0.stored(), task_id)
+    fn open_delivery_batch_attempt(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<BatchAttempt>, OrbitError> {
+        super::actions::open_delivery_batch_attempt(self.0.stored(), task_id)
     }
 
     fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError> {

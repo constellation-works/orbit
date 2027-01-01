@@ -1,5 +1,4 @@
 use orbit_types::workflow::JobRunState;
-use rusqlite::types::Value;
 
 // Admitted unit test: SQL generation through SQLite's planner. Uses the same
 // builder as the store's list method; no copied query oracle.
@@ -35,17 +34,12 @@ fn recency_pages_walk_an_index_instead_of_sorting_the_workspace() {
             ..JobRunQuery::default()
         };
         let (sql, params) = job_run_list_sql("ws_a", &query);
-        let values = params
-            .iter()
-            .map(|param| match param.to_sql().unwrap() {
-                rusqlite::types::ToSqlOutput::Owned(value) => value,
-                rusqlite::types::ToSqlOutput::Borrowed(value) => Value::try_from(value).unwrap(),
-                other => panic!("unexpected parameter {other:?}"),
-            })
-            .collect::<Vec<Value>>();
         let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
         let plan: Vec<String> = stmt
-            .query_map(rusqlite::params_from_iter(values), |row| row.get(3))
+            .query_map(
+                rusqlite::params_from_iter(params.iter().map(|param| param.as_ref())),
+                |row| row.get(3),
+            )
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
@@ -118,17 +112,12 @@ fn live_run_scans_seek_the_state_index_instead_of_walking_history() {
 
 fn query_plan(conn: &rusqlite::Connection, query: &JobRunQuery) -> Vec<String> {
     let (sql, params) = job_run_list_sql("ws_a", query);
-    let values = params
-        .iter()
-        .map(|param| match param.to_sql().unwrap() {
-            rusqlite::types::ToSqlOutput::Owned(value) => value,
-            rusqlite::types::ToSqlOutput::Borrowed(value) => Value::try_from(value).unwrap(),
-            other => panic!("unexpected parameter {other:?}"),
-        })
-        .collect::<Vec<Value>>();
     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-    stmt.query_map(rusqlite::params_from_iter(values), |row| row.get(3))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap()
+    stmt.query_map(
+        rusqlite::params_from_iter(params.iter().map(|param| param.as_ref())),
+        |row| row.get(3),
+    )
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
 }

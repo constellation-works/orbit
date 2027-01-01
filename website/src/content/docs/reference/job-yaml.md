@@ -312,7 +312,7 @@ A recovery hook names a catalog activity to run after a step fails.
 | Field | Where | Behavior |
 |---|---|---|
 | `recovery_activity` | A step, or the job's `spec` | Runs once after step retries are exhausted, then the step runs once more. Step level overrides job level. |
-| `final_recovery_activity` | The job's `spec` | Runs at most once per run, after step recovery. Only `escalate` or a malformed result goes on to `failure_activity`. |
+| `final_recovery_activity` | The job's `spec` | Runs after step recovery, at most once per run, with one response-only correction for a successful agent dispatch whose decision is malformed, unless a non-resume carries repair evidence, which is refused immediately. A failed correction or still-invalid decision escalates; deterministic hooks are not corrected. An escalation goes on to `failure_activity`. |
 | `failure_activity` | The job's `spec` | Best-effort hook run once after a step failure. Use it for notification and cleanup, not repair. |
 
 `final_recovery_activity` returns one decision: `resume`, `complete_no_diff`, `reject`, `archive`, `requeue`, or `escalate`.

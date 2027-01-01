@@ -156,8 +156,8 @@ fn non_interactive_collision_with_an_agent_crew_is_refused_before_writing() {
         assert!(stderr.contains(names), "{user}: {stderr}");
         assert!(stderr.contains("agent crew"), "{user}: {stderr}");
         assert!(
-            !fixture.config_path().exists(),
-            "{user}: a refused human crew must leave no partial root"
+            !fixture.home.join(".orbit").exists(),
+            "{user}: a refused human crew must leave no .generation* files or partial root"
         );
     }
 }

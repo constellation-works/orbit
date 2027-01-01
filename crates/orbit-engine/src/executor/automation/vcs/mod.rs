@@ -78,7 +78,8 @@ pub use operations::process::{
 pub use operations::{HostWriter, PR_MERGE_ATTRIBUTION_FIELD, publish_with};
 pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub use pr::{
-    CheckState, PullRequestStatus, classify_owed_rollup_context, classify_rollup_context,
+    CheckState, PullRequestStatus, ReviewedMergeOutcome, ReviewedMergeRefusal,
+    classify_owed_rollup_context, classify_rollup_context,
 };
 pub use review_skip::review_skip_decision;
 pub use validation::{BaselineHoldStatus, baseline_hold_status, recorded_baseline_hold_status};

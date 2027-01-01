@@ -148,6 +148,18 @@ spec:
       # already held: `reason` (a stable code) and `detail`. Evidence only.
       absorbed_refusal:
         type: object
+      # Engine-owned context for the one correction dispatch of a reply the
+      # strict parser refused: the work stands, only the decision reply is
+      # asked again.
+      contract_correction:
+        type: object
+        required: [field, refusal]
+        properties:
+          field:
+            type: string
+          refusal:
+            type: string
+          refused_value: {}
       # Selects the crew from workflow.purpose_crews.final_recovery; the host draws it
       # once per run and reuses the draw on every later dispatch and resume. The
       # binding keeps the pool's former key name, which earlier runs froze their
@@ -421,7 +433,8 @@ spec:
     with a diagnosis a human can act on in one read. You return exactly one
     decision; Orbit applies it. Load the `orbit` skill, or read its files
     under `$ORBIT_REGISTRY_ROOT/skills/orbit/`; do not search the disk for
-    them.
+    them. If the input carries `contract_correction`, read the Contract
+    correction section below and do nothing else.
 
     Hard rules (breaking any is a failed recovery):
     - Never expand scope beyond the task's description and criteria. Scope is
@@ -690,6 +703,24 @@ spec:
     rationale naming each such criterion, its host and measurement command, so
     the implementer hands it off as `owed_criteria`. A criterion the pilot did
     not type is never owed: classify it under the other cases.
+
+    Contract correction
+
+    When `input.contract_correction` is present, an earlier invocation of this
+    same final recovery already inspected the failure and finished any repair
+    work, then returned a reply the engine's strict parser refused: `field`
+    names the offending field (or `decision`), `refusal` says what is wrong,
+    and `refused_value` is the bounded reply that was refused. Your worktree
+    edits, friction records and any `repair_evidence` from a `resume` reply
+    stand: do not inspect, edit, validate or file anything again, and skip the
+    Procedure. Return one response envelope whose `result` is the complete
+    corrected decision (including `fault` and `fault_evidence`, a valid
+    `step_id` from `allowed_resume_step_ids` for `resume`, and no unknown
+    fields). If your previous `resume` reply carried `repair_evidence` and you
+    still return `resume`, you do not need to repeat it unless you are
+    replacing it; never attach `repair_evidence` to any other decision. You
+    are asked once; a reply still malformed afterwards escalates with both
+    errors.
 
     Return:
     Exactly one Orbit response envelope whose `result` is one of these, limited

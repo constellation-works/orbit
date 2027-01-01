@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use super::MAX_EPISODE_AGE_HOURS;
 use super::episode::{FinalRecoveryRecord, LaterTouch, later_touch};
-use super::readout::{blocking_run_id, current_block, is_escalation};
+use super::readout::{blocking_run_id, current_block, is_escalation, recorded_escalation};
 use crate::app::task;
 use crate::app::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::Stored;
@@ -68,8 +68,11 @@ pub struct TriageEpisode {
     pub run_id: Option<String>,
     /// The note of the entry that explains the block.
     pub block_note: String,
-    /// The escalation's recorded comment, when it wrote one.
+    /// The escalation's one line; for a record written before escalations
+    /// were typed, its whole comment, when it wrote one.
     pub escalation: Option<String>,
+    /// When the escalation's comment was written.
+    pub escalation_at: Option<DateTime<Utc>>,
 }
 
 /// Whether a task's current block episode awaits triage, and why not.
@@ -291,8 +294,12 @@ pub(crate) fn triage_candidacy(
                             .as_deref()
                             .is_some_and(|run| fields.any(|field| field == run)))
             })
-        })
-        .map(|comment| comment.message.clone());
+        });
+    let escalation_at = escalation.map(|comment| comment.at);
+    let escalation = match block.and_then(|entry| recorded_escalation(entry, history)) {
+        Some((run_id, recorded)) => Some(recorded.line(run_id)),
+        None => escalation.map(|comment| comment.message.clone()),
+    };
     TriageCandidacy::Qualifies(TriageEpisode {
         task_id: task.id.clone(),
         blocked_at,
@@ -302,6 +309,7 @@ pub(crate) fn triage_candidacy(
             .and_then(|entry| entry.note.clone())
             .unwrap_or_default(),
         escalation,
+        escalation_at,
     })
 }
 

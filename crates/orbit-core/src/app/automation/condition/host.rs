@@ -10,10 +10,11 @@ use orbit_automation::condition::{
     TaskFacts, Truth, own_task_ids, self_facts,
 };
 use orbit_common::OrbitError;
-use orbit_types::task::{Task, TaskHistoryEntry};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::automation::{
-    CONDITION_FIRED_EVENT, CONDITION_SUBJECTS_PER_PASS, CONDITION_WORKSPACE_SUBJECT, ConditionFire,
-    ConditionOrigin, ConditionScope, ConditionState, ConditionTrigger,
+    CONDITION_FIRED_EVENT, CONDITION_SUBJECTS_PER_PASS, CONDITION_WORKSPACE_SUBJECT, ConditionArm,
+    ConditionFire, ConditionOrigin, ConditionScope, ConditionState, ConditionSubject,
+    ConditionTrigger,
 };
 use orbit_types::workflow::{AutoTaskDefinition, DedupePolicy, RoutineDefinition, auto_task_tag};
 use serde_json::{Value, json};
@@ -145,8 +146,9 @@ impl Host<'_> {
         }
 
         // One lap of at most 200 prefiltered tasks in ID order, continued
-        // from where the last lap stopped, plus every tracked subject that
-        // still exists so fired subjects can re-arm.
+        // from where the last lap stopped, plus tracked subjects outside the
+        // lap that still need observation (holds, deferrals, and non-archived
+        // fired subjects that can re-arm).
         let selected = facts::prefiltered(&gathered.tasks, &self.checked.prefilter)
             .into_iter()
             .filter(|task| !self.is_own(task, &own))
@@ -173,17 +175,21 @@ impl Host<'_> {
             .collect::<BTreeSet<_>>();
         let tracked = state
             .subjects
-            .keys()
-            .filter(|key| !in_lap.contains(key.as_str()))
-            .filter_map(|key| gathered.tasks.get(key))
-            .filter(|task| !self.is_own(task, &own));
+            .iter()
+            .filter(|(key, _)| !in_lap.contains(key.as_str()))
+            .filter_map(|(key, record)| gathered.tasks.get(key).map(|task| (record, task)))
+            .filter(|(record, task)| {
+                !self.is_own(task, &own) && needs_out_of_lap_observation(record, task)
+            })
+            .map(|(_, task)| task);
         let mut subjects = Vec::new();
         for task in lap.into_iter().chain(tracked) {
-            let (task_facts, mut history) =
+            let (mut task_facts, mut history) =
                 facts::task_facts(self.runtime.stored(), task, &self.checked.reads)?;
             let when = evaluator.truth(&self.checked.when, Some(&task_facts));
             if when == Truth::True && history.is_none() {
                 history = Some(facts::history_facts(self.runtime.stored(), task)?);
+                task_facts = facts::task_facts_with(task, history.as_ref());
             }
             let revision = history
                 .as_ref()
@@ -413,6 +419,18 @@ impl ConditionHost for Host<'_> {
     }
 }
 
+/// Whether a tracked task outside the current lap still needs observation:
+/// an active hold or deferral, or a non-archived fired subject waiting to
+/// re-arm. Quiescent armed subjects and archived fired subjects are omitted
+/// so `compact()` can evict quiescent subjects and retain archived fired
+/// tombstones for `CONDITION_FIRED_RETENTION_DAYS` without refreshing
+/// `observed_at`.
+fn needs_out_of_lap_observation(record: &ConditionSubject, task: &Task) -> bool {
+    record.true_since.is_some()
+        || record.deferred.is_some()
+        || (record.arm == ConditionArm::Fired && task.status != TaskStatus::Archived)
+}
+
 fn condition_entry(note: String) -> TaskHistoryEntry {
     TaskHistoryEntry::new(Utc::now(), SYSTEM_ACTOR_LABEL, CONDITION_FIRED_EVENT)
         .with_note(Some(note))
@@ -455,12 +473,12 @@ fn placeholder_value(fire: Option<&ConditionFire>, path: &str) -> String {
         Some(Value::String(text)) => text,
         Some(other) => other.to_string(),
     };
-    let mut capped = text
-        .chars()
-        .filter(|character| !character.is_control())
+    let mut filtered = text.chars().filter(|character| !character.is_control());
+    let mut capped = filtered
+        .by_ref()
         .take(PLACEHOLDER_LIMIT)
         .collect::<String>();
-    if text.chars().count() > PLACEHOLDER_LIMIT {
+    if filtered.next().is_some() {
         capped.push('…');
     }
     capped

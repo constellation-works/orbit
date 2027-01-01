@@ -187,7 +187,7 @@ pub(super) fn explain_job_auto_task_steps(
             kind: "job",
             name: entry.job_id.clone(),
             path: entry.path.display().to_string(),
-            enabled: false,
+            enabled: entry.state() == orbit_types::workflow::JobScheduleState::Enabled,
         },
         state: entry.state().to_string(),
         schema_version: entry.spec.schema_version,

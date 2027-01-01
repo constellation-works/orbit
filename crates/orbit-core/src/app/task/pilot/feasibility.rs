@@ -19,8 +19,10 @@ pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibili
 /// `"3"` restores coordinated prose raises, negated verb checks on family-action
 /// invocations, and direct-object tool cues; `"4"` clears opening an existing
 /// decision and negated read verbs beside a non-raise decision tool; `"5"`
-/// preserves identifiers and recognizes additional open decision noun phrases.
-pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "5";
+/// preserves identifiers and recognizes additional open decision noun phrases;
+/// `"6"` clears descriptive task-pair symptoms where `decision` modifies a
+/// task/pair object instead of naming the raised decision.
+pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "6";
 
 pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
 
@@ -214,6 +216,8 @@ const DECISION_RESOLVED_PHRASES: &[&str] = &[
     "link the open decision",
     "link the resolved decision",
 ];
+
+const DECISION_TASK_OBJECT_NOUNS: &[&str] = &["task", "tasks", "pair", "pairs"];
 
 const DECISION_META_AFTER_NOUNS: &[&str] = &[
     "flow", "flows", "path", "paths", "route", "routes", "record", "records", "history", "doc",
@@ -743,6 +747,22 @@ fn clause_delegates_prose_decision_raise(clause: &str, beside_decision_read: boo
         if let Some(after) = words.get(decision_idx + 1)
             && DECISION_META_AFTER_NOUNS.contains(&after.as_str())
         {
+            continue;
+        }
+        // `decision` here modifies a task/pair head (`duplicate
+        // decision/amend task pairs` filed via `task.add`), so the raised
+        // object is the task pair, not a decision. A preposition before the
+        // task noun (`raise a decision for the task`) keeps `decision` as
+        // the raised object.
+        let decision_window_end = words.len().min(decision_idx + 4);
+        let modifies_task_pair = (decision_idx + 1..decision_window_end).any(|idx| {
+            DECISION_TASK_OBJECT_NOUNS.contains(&words[idx].as_str())
+                && !words[decision_idx + 1..idx].iter().any(|token| {
+                    ROUTE_PREPOSITIONS.contains(&token.as_str())
+                        || matches!(token.as_str(), "for" | "if" | "when" | "while")
+                })
+        });
+        if modifies_task_pair {
             continue;
         }
         if rest[..decision_off]

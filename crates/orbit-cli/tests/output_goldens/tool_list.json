@@ -716,7 +716,7 @@
       },
       {
         "name": "view",
-        "description": "list: Bounded metadata view; requires `workspace` (only value: `bounded`).",
+        "description": "list: Bounded metadata view; requires `workspace` and operator capability (only value: `bounded`); omit `view` to list without it.",
         "param_type": "string",
         "required": false
       },

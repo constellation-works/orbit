@@ -12,7 +12,7 @@ use orbit_core::runtime::task_pr_forge::{
 };
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
-use orbit_types::task::ExternalRef;
+use orbit_types::task::{ExternalRef, RecordedFinalRecovery, TaskDecision};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -139,6 +139,26 @@ impl Fixture {
         )
         .unwrap();
     }
+}
+
+/// The full diagnoses `task`'s escalations stored on their typed decisions.
+pub(super) fn escalation_diagnoses(runtime: &Run, task: &str) -> String {
+    task::get_task_history(runtime.stored(), task)
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry.decision {
+            Some(TaskDecision::FinalRecovery {
+                outcome:
+                    RecordedFinalRecovery::Escalated {
+                        escalation: Some(escalation),
+                        ..
+                    },
+                ..
+            }) => Some(escalation.diagnosis),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(super) fn fixture() -> Fixture {

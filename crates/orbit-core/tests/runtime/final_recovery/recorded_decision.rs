@@ -1,15 +1,21 @@
 //! Final-recovery history records, the requests they publish, and replay.
 
 use chrono::Utc;
+use orbit_core::adapter::command::{
+    ToolEntryPoint, execute_tool_command_dispatch_with_session_context,
+};
+use orbit_core::adapter::tool_execution::run_tool;
 use orbit_core::app::task;
 use orbit_core::app::task::{FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest};
-use orbit_engine::RunLifecycle;
-use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::{
+    FinalRecoveryAdmission, FinalRecoveryApplication, Recovery, RunLifecycle, TaskAutomationUpdate,
+};
 use orbit_types::task::{
     DecisionBinding, DecisionRequest, DecisionRequestState, RecordedFinalRecovery, TaskComment,
     TaskDecision, TaskStatus,
 };
-use orbit_types::workflow::{FinalRecoveryDecision, RecoveryFault};
+use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::workflow::{FinalRecoveryDecision, RecoveryFault, TransientInfrastructure};
 use serde_json::{Value, json};
 
 use super::{Fixture, fixture};
@@ -341,20 +347,19 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
         );
         let committed_comments = comments();
         assert_eq!(committed_comments.len(), before_comments.len() + 1);
-        assert!(
-            committed_comments
-                .last()
-                .unwrap()
-                .message
-                .ends_with(&format!("\ndecision: {}", decision_request.id))
-        );
-        assert_eq!(
-            typed_decisions(&fixture, &id),
-            vec![(
-                run.clone(),
-                RecordedFinalRecovery::Escalated { reason: None }
-            )]
-        );
+        assert!(committed_comments.last().unwrap().message.ends_with(
+            &match decision["human_action"].as_str() {
+                Some(action) => format!(" Next step: {action}"),
+                None => format!(" decision: {}", decision_request.id),
+            }
+        ));
+        assert!(matches!(
+            typed_decisions(&fixture, &id).as_slice(),
+            [(
+                decided,
+                RecordedFinalRecovery::Escalated { reason: None, .. }
+            )] if *decided == run
+        ));
         assert_eq!(
             task::get_task_decision_requests(&fixture.runtime, &id).unwrap()[0].state,
             DecisionRequestState::Open
@@ -376,11 +381,202 @@ fn a_failed_decision_request_read_leaves_the_escalation_retryable() {
     }
 }
 
+/// The task's `blocked` attention item, whose reason triage supplies.
+fn blocked_attention(fixture: &Fixture, task: &str) -> Value {
+    let read = execute_tool_command_dispatch_with_session_context(
+        &fixture.runtime,
+        "orbit.attention",
+        json!({"kind": ["blocked"], "task": task}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        ToolSessionContext {
+            effective_capabilities: [McpCapability::Operator].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .value;
+    read["items"][0].clone()
+}
+
+fn show(fixture: &Fixture, task: &str) -> Value {
+    run_tool(&fixture.runtime, "orbit.task.show", json!({"id": task})).unwrap()
+}
+
+fn an_escalation_says_one_line_and_stores_its_diagnosis_whole() {
+    let fixture = fixture("[\"sol\"]");
+    let id = fixture.task();
+    let run = fixture.running_run(&id);
+    let diagnosis = format!(
+        "step `ci` failed:\n{}",
+        "raw log line of the failed check\n".repeat(130)
+    ) + "end of log";
+    assert!(diagnosis.len() > 4_000);
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &id,
+        TaskAutomationUpdate {
+            job_run_id: Some(run.clone()),
+            status: Some(TaskStatus::InProgress),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    task::apply_final_recovery(
+        &fixture.runtime,
+        &recovery_request(&fixture, &id, &run),
+        Some(&json!({
+            "decision": "escalate",
+            "diagnosis": diagnosis,
+            "summary": "The required check failed on\nevery attempt.",
+            "human_action": "Fix the check,\nthen requeue.",
+        })),
+    )
+    .unwrap();
+
+    let line = format!(
+        "final recovery (run_id={run}) escalated: The required check failed on every attempt."
+    );
+    let comments = task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
+    let comment = &comments.last().unwrap().message;
+    assert_eq!(
+        comment.lines().collect::<Vec<_>>(),
+        [
+            format!("final_recovery run_id={run} decision=escalate outcome=escalated").as_str(),
+            "The required check failed on every attempt. Next step: Fix the check, then requeue.",
+        ]
+    );
+    let history = task::get_task_history(fixture.runtime.stored(), &id).unwrap();
+    let escalated = history
+        .iter()
+        .find(|entry| entry.event == "final_recovery_escalated")
+        .unwrap();
+    assert_eq!(escalated.note.as_deref(), Some(line.as_str()));
+    let [(_, RecordedFinalRecovery::Escalated { escalation, .. })] =
+        &typed_decisions(&fixture, &id)[..]
+    else {
+        panic!("expected one typed escalation");
+    };
+    assert_eq!(escalation.as_ref().unwrap().diagnosis, diagnosis);
+    let requests = task::get_task_decision_requests(&fixture.runtime, &id).unwrap();
+    assert_eq!(requests[0].operator_detail.as_deref(), Some(&*diagnosis));
+
+    let block = show(&fixture, &id)["block"].clone();
+    assert_eq!(block["reason"], line.as_str(), "{block}");
+    assert_eq!(block["run_id"], run.as_str(), "{block}");
+    assert_eq!(block["next_action"], "Fix the check,\nthen requeue.");
+}
+
+/// An infrastructure escalation opens no request, so its typed record holds
+/// the next step, and triage reads the block from that record.
+fn an_infrastructure_escalation_keeps_its_next_step_without_a_request() {
+    let fixture = fixture("[\"sol\"]");
+    let id = fixture.task();
+    let run = fixture.running_run(&id);
+    assert_eq!(fixture.admit(&run, &id), FinalRecoveryAdmission::Admitted);
+    let diagnosis = "step `implement` failed on transient infrastructure:\nraw error";
+    Recovery::apply_final_recovery(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        &run,
+        &FinalRecoveryApplication {
+            fault: Default::default(),
+            task_id: id.clone(),
+            failed_step_id: "implement".into(),
+            decision: FinalRecoveryDecision::Escalate {
+                act: None,
+                diagnosis: diagnosis.into(),
+                human_action: "wait for the condition to clear".into(),
+                summary: None,
+            },
+            resume_step_index: None,
+            preserved_steps: Vec::new(),
+            repair_commit: None,
+            resume_context: None,
+            workspace_path: fixture.repo.clone(),
+            completion_done: false,
+            infrastructure: Some(TransientInfrastructure::LockBusy),
+            completion_observation: false,
+        },
+    )
+    .unwrap();
+
+    let line = format!(
+        "final recovery (run_id={run}) escalated: blocked on transient infrastructure ({})",
+        TransientInfrastructure::LockBusy.as_str()
+    );
+    let comments = task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
+    assert_eq!(
+        comments.last().unwrap().message.lines().nth(1).unwrap(),
+        format!(
+            "blocked on transient infrastructure ({}). Next step: wait for the condition to clear",
+            TransientInfrastructure::LockBusy.as_str()
+        )
+    );
+    let block = show(&fixture, &id)["block"].clone();
+    assert_eq!(block["reason"], line.as_str(), "{block}");
+    assert_eq!(block["next_action"], "wait for the condition to clear");
+    let item = blocked_attention(&fixture, &id);
+    assert_eq!(item["reason"], line.as_str(), "{item}");
+}
+
+/// An escalation recorded before escalations were typed keeps the reason its
+/// comment and note say.
+fn an_escalation_in_the_old_comment_format_keeps_its_reason() {
+    let fixture = fixture("[\"sol\"]");
+    let id = fixture.task();
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+    let update = |update| RunLifecycle::apply_task_automation_update(&host, &id, update).unwrap();
+    update(TaskAutomationUpdate {
+        status: Some(TaskStatus::InProgress),
+        ..Default::default()
+    });
+    let comment = format!(
+        "final_recovery run_id={RUN} decision=escalate outcome=escalated\n\
+         diagnosis: the old diagnosis\nhuman_action: renew the credential"
+    );
+    update(TaskAutomationUpdate {
+        status: Some(TaskStatus::Blocked),
+        status_event: Some("final_recovery_escalated".into()),
+        status_note: Some(format!(
+            "final recovery (run_id={RUN}) escalated: the old diagnosis"
+        )),
+        ..Default::default()
+    });
+    let blocked_at = task::get_task_history(fixture.runtime.stored(), &id)
+        .unwrap()
+        .iter()
+        .rfind(|entry| entry.event == "final_recovery_escalated")
+        .unwrap()
+        .at;
+    update(TaskAutomationUpdate {
+        append_comments: vec![TaskComment {
+            actor: None,
+            at: blocked_at,
+            by: "system".to_string(),
+            message: comment,
+            operation_id: None,
+        }],
+        ..Default::default()
+    });
+
+    let block = show(&fixture, &id)["block"].clone();
+    assert_eq!(block["reason"], "the old diagnosis", "{block}");
+    assert_eq!(block["run_id"], RUN, "{block}");
+    assert_eq!(block["next_action"], "renew the credential", "{block}");
+    let item = blocked_attention(&fixture, &id);
+    let reason = item["reason"].as_str().unwrap();
+    assert!(reason.contains("diagnosis: the old diagnosis"), "{item}");
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_replay_reads_the_typed_decision_not_a_decision_comment_scenarios,
     a_replay_reads_the_typed_decision_not_a_decision_comment,
     untrusted_legacy_outcomes_do_not_suppress_a_fresh_decision,
     a_decision_records_its_fault_and_shows_it,
-    a_failed_decision_request_read_leaves_the_escalation_retryable
+    a_failed_decision_request_read_leaves_the_escalation_retryable,
+    an_escalation_says_one_line_and_stores_its_diagnosis_whole,
+    an_infrastructure_escalation_keeps_its_next_step_without_a_request,
+    an_escalation_in_the_old_comment_format_keeps_its_reason
 );

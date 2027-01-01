@@ -93,7 +93,6 @@ pub(super) fn reseed_if_unheld(
             write_compat(root, recorded, &fresh)
         } else {
             Err(refusal::upgrade_admission_unwritable(
-                UpgradeAdmissionRefusalKind::Other,
                 "joining an empty authority would replace the recorded generation, which \
                  cannot be written from here",
             ))

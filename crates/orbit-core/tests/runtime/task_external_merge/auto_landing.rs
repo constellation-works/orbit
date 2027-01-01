@@ -4,7 +4,7 @@
 //! next pass. Anything else carries a typed follow-up instead of sitting.
 
 use orbit_core::app::task::{self, LANDING_FOLLOW_UP_EVENT, LandingFollowUp};
-use orbit_core::runtime::task_pr_forge::ForgeMergeBase;
+use orbit_core::runtime::task_pr_forge::{ForgeMergeBase, LeasePullRequest, PullRequestBlockers};
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::contract::JobRunStepParams;
@@ -19,6 +19,7 @@ use orbit_types::workflow::{
 use super::manual_link::{link_fields, open_pr, operator_command};
 use super::session_link::raise_decision;
 use super::*;
+use crate::task_delivery::source_repair::escalated_publication::conflicting_success;
 
 crate::scenario_table!(
     auto_landing,
@@ -49,13 +50,89 @@ crate::scenario_table!(
     an_authorised_delivery_lands_once_its_unmet_criteria_report_is_cleared,
     a_base_that_moves_after_its_blockers_read_refuses_the_merge,
     fresh_check_blockers_on_final_reread_refuse_the_merge,
-    landing_refuses_unreported_inconclusive_or_unreadable_checks
+    landing_refuses_unreported_inconclusive_or_unreadable_checks,
+    a_non_successor_stopped_publication_checks_its_open_pr_url
 );
 
 crate::scenario_table!(
     landing_refusal_logging,
     repeated_land_refusals_log_once_per_reason_across_fresh_passes
 );
+
+struct UrlPinForge {
+    pull: ForgePullRequest,
+    head_sha: String,
+    url: std::sync::Mutex<Option<String>>,
+    url_reads: std::sync::atomic::AtomicUsize,
+    merges: std::sync::Mutex<Vec<(u64, String)>>,
+}
+
+impl TaskPrForge for UrlPinForge {
+    fn open_pull_requests(&self, _: &std::path::Path) -> Result<Vec<ForgePullRequest>, OrbitError> {
+        Ok(vec![self.pull.clone()])
+    }
+
+    fn lease_pull_request(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+    ) -> Result<Option<LeasePullRequest>, OrbitError> {
+        Ok(Some(LeasePullRequest {
+            number: self.pull.number,
+            base_branch: "main".into(),
+            merged: false,
+        }))
+    }
+
+    fn pull_request_blockers(
+        &self,
+        _: &std::path::Path,
+        number: u64,
+    ) -> Result<Option<PullRequestBlockers>, OrbitError> {
+        Ok((self.pull.number == number).then(|| PullRequestBlockers {
+            pull: self.pull.clone(),
+            head_sha: self.head_sha.clone(),
+            conflicting: false,
+            passed_required_checks: vec!["Check".into(), "Test".into()],
+            requires_status_checks: Some(true),
+            merge_base: Some(judged_merge_base()),
+            ..PullRequestBlockers::default()
+        }))
+    }
+
+    fn open_pull_request_url(
+        &self,
+        _: &std::path::Path,
+        _: u64,
+    ) -> Result<Option<String>, OrbitError> {
+        self.url_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(self.url.lock().unwrap().clone())
+    }
+
+    fn merge_pull_request(
+        &self,
+        _: &std::path::Path,
+        number: u64,
+        head_sha: &str,
+        _: &orbit_types::workflow::MergeMessage,
+    ) -> Result<orbit_core::runtime::task_pr_forge::PullRequestMergeOutcome, OrbitError> {
+        self.merges.lock().unwrap().push((number, head_sha.into()));
+        Ok(
+            orbit_core::runtime::task_pr_forge::PullRequestMergeOutcome::Merged {
+                merge_commit: MERGE_COMMIT.into(),
+            },
+        )
+    }
+
+    fn authenticated_login(&self, _: &std::path::Path) -> Result<String, OrbitError> {
+        Ok("orbit-bot".into())
+    }
+
+    fn close_pull_request(&self, _: &std::path::Path, _: u64, _: &str) -> Result<(), OrbitError> {
+        Ok(())
+    }
+}
 
 /// The land tool merges with no waiting run to answer for the holds, so it asks
 /// them itself: a recorded hold, an open decision, a rule, and the same of
@@ -1878,4 +1955,37 @@ fn rewind_land_summary(fx: &Fixture) {
             Ok(())
         })
         .expect("rewind hourly summary");
+}
+
+fn a_non_successor_stopped_publication_checks_its_open_pr_url() {
+    let published = conflicting_success();
+    let repo_root = published.runtime.base().paths().repo_root.clone();
+    let pull = published
+        .runtime
+        .host()
+        .task_pr_forge()
+        .open_pull_requests(&repo_root)
+        .unwrap()
+        .into_iter()
+        .next()
+        .expect("published PR");
+    let forge = std::sync::Arc::new(UrlPinForge {
+        pull,
+        head_sha: published.head.clone(),
+        url: std::sync::Mutex::new(Some("https://github.com/other/repository/pull/17".into())),
+        url_reads: std::sync::atomic::AtomicUsize::new(0),
+        merges: std::sync::Mutex::new(Vec::new()),
+    });
+    let rt = orbit_core::runtime::with_task_pr_forge(published.runtime.clone(), forge.clone());
+
+    let landed = task::land_completion_authorized_tasks(&rt).unwrap();
+    assert!(landed.is_empty(), "mismatched URL must block auto-land");
+    assert!(
+        forge.url_reads.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "auto_land_one must pin publication.url so merge_delivery_pull_request checks it"
+    );
+    assert!(
+        forge.merges.lock().unwrap().is_empty(),
+        "no merge may be sent when the open PR URL does not match the publication"
+    );
 }

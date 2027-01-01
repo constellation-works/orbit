@@ -125,15 +125,9 @@ fn force_refuses_missing_or_invalid_identity_flags_before_deleting_the_root() {
         String::from_utf8_lossy(&absent_no_confirm.stderr).contains("--confirm"),
         "absent-root refusal must mention --confirm: {absent_no_confirm:?}"
     );
-    // Generation-admission creates `.generation*` before command dispatch
-    // (tracked separately by ORB-44804); verify no Orbit state was seeded.
     assert!(
-        !empty_fixture.root().join("config.toml").exists(),
-        "refused wipe-all must not write config.toml"
-    );
-    assert!(
-        !empty_fixture.root().join("resources").exists(),
-        "refused wipe-all must not seed resources"
+        !empty_fixture.root().exists(),
+        "refused wipe-all must leave absent root uncreated (no .generation* or Orbit state)"
     );
 
     // `--wipe-all --confirm` without `--non-interactive` and without identity

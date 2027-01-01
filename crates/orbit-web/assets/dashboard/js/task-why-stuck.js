@@ -375,7 +375,7 @@ export function buildTaskBlockCallout(task, detail) {
     el("strong", { text: "Do this: " }),
     el("span", { text: next }),
   ]));
-  content.append(buildBlockActions(task, block, detail), buildBlockDetails(block, reason));
+  content.append(buildBlockActions(task, block, detail), buildBlockDetails(task, block, reason));
   return el("section", { class: "task-attention warning task-block-callout", "aria-labelledby": headingId }, [
     el("span", { class: "task-attention-icon", "aria-hidden": "true" }), content,
   ]);
@@ -386,14 +386,29 @@ export function buildTaskBlockCallout(task, detail) {
 // finding and route the request recorded, which say the diagnosis in full.
 export function buildBlockEvidence(task, decision, detail, exact = "") {
   const block = task.block || {};
-  return [buildBlockActions(task, block, detail), buildBlockDetails(block, decision.summary || block.reason, exact)];
+  const summary = decision.summary || block.reason;
+  return [buildBlockActions(task, block, detail), buildBlockDetails(task, block, summary, exact)];
 }
 
-function buildBlockDetails(block, summary, exact = "") {
+// The full diagnosis the block's final-recovery escalation stored on its typed
+// history decision; `block.reason` says it in one line. Empty on older records.
+function escalationDiagnosis(task, block) {
+  const history = Array.isArray(task.history) ? task.history : [];
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const decision = history[index] && history[index].decision;
+    if (decision && decision.kind === "final_recovery" && decision.run_id === block.run_id &&
+        decision.outcome && decision.outcome.kind === "escalated") {
+      return (decision.outcome.escalation && decision.outcome.escalation.diagnosis) || "";
+    }
+  }
+  return "";
+}
+
+function buildBlockDetails(task, block, summary, exact = "") {
   const details = el("details", { class: "task-block-details" }, [
     el("summary", { text: "Details" }),
   ]);
-  const raw = exact || block.reason || "";
+  const raw = exact || escalationDiagnosis(task, block) || block.reason || "";
   if (raw && raw !== summary) {
     details.appendChild(el("p", { class: "task-block-diagnosis", text: raw }));
   }

@@ -3,6 +3,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::OrbitError;
 use orbit_types::task::{
     ArtifactPresentation, Task, TaskArtifact, TaskComment, artifact_presentation,
+    history_note_summary,
 };
 use serde_json::{Map, Value, json};
 
@@ -16,8 +17,21 @@ use crate::runtime::Run;
 /// How many history rows an unprojected `orbit.task.show` answer holds.
 const SHOW_HISTORY_ROWS: usize = 20;
 
+/// How many comments an unprojected `orbit.task.show` answer holds.
+const SHOW_COMMENT_ROWS: usize = 20;
+
+/// The longest JSON history note, in characters, an unprojected answer carries
+/// whole.
+const SHOW_NOTE_MAX_CHARS: usize = 1_000;
+
 /// Beside `history` when rows are left out: how many.
 const SHOW_HISTORY_OMITTED: &str = "history_omitted";
+
+/// Beside `comments` when entries are left out: how many.
+const SHOW_COMMENTS_OMITTED: &str = "comments_omitted";
+
+/// On a history row whose `note` is a summary of the stored one.
+const SHOW_NOTE_SUMMARIZED: &str = "note_summarized";
 
 /// The sidecars an unprojected answer shortens.
 const SHOW_BOUNDED_SIDECARS: [&str; 2] = ["history", "comments"];
@@ -30,25 +44,62 @@ pub(crate) fn serialize_task(runtime: &Run, task: &Task) -> Result<Value, OrbitE
 
 /// The unprojected `orbit.task.show` answer: [`task_show_json`], with the
 /// append-heavy sidecars bounded. `history` keeps its newest
-/// [`SHOW_HISTORY_ROWS`] rows, and a task-pilot receipt that names an
-/// assessment artifact carries its summary as `message`. A `fields`
-/// projection reads both as stored.
+/// [`SHOW_HISTORY_ROWS`] rows and `comments` its newest [`SHOW_COMMENT_ROWS`],
+/// a JSON history note over [`SHOW_NOTE_MAX_CHARS`] is summarized, and a
+/// task-pilot receipt that names an assessment artifact carries its summary as
+/// `message`. A `fields` projection reads all of these as stored.
 pub(crate) fn serialize_task_show(runtime: &Run, row: &TaskRow) -> Result<Value, OrbitError> {
     let status_by_id = task_reference_status_index(runtime.stored(), &row.task)?;
     let mut object = task_show_json(runtime, row, &status_by_id)?;
-    bound_history(&mut object);
+    keep_newest(
+        &mut object,
+        "history",
+        SHOW_HISTORY_ROWS,
+        SHOW_HISTORY_OMITTED,
+    );
+    summarize_history_notes(&mut object);
+    // Receipts pair with `row.comments` by position, so summarize before
+    // dropping the oldest.
     summarize_pilot_receipts(&mut object, &row.comments);
+    keep_newest(
+        &mut object,
+        "comments",
+        SHOW_COMMENT_ROWS,
+        SHOW_COMMENTS_OMITTED,
+    );
     Ok(Value::Object(object))
 }
 
-fn bound_history(object: &mut Map<String, Value>) {
+/// Keep the newest `keep` entries of the `field` sidecar, in stored order, and
+/// count any left out under `omitted_key`.
+fn keep_newest(object: &mut Map<String, Value>, field: &str, keep: usize, omitted_key: &str) {
+    let Some(Value::Array(entries)) = object.get_mut(field) else {
+        return;
+    };
+    let omitted = entries.len().saturating_sub(keep);
+    if omitted > 0 {
+        entries.drain(..omitted);
+        object.insert(omitted_key.into(), json!(omitted));
+    }
+}
+
+/// Replace each long JSON history note with its one-line summary and mark the
+/// row. A note that is not a JSON record summarizes to itself and stays whole.
+fn summarize_history_notes(object: &mut Map<String, Value>) {
     let Some(Value::Array(rows)) = object.get_mut("history") else {
         return;
     };
-    let omitted = rows.len().saturating_sub(SHOW_HISTORY_ROWS);
-    if omitted > 0 {
-        rows.drain(..omitted);
-        object.insert(SHOW_HISTORY_OMITTED.into(), json!(omitted));
+    for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(summary) = row
+            .get("note")
+            .and_then(Value::as_str)
+            .filter(|note| note.chars().count() > SHOW_NOTE_MAX_CHARS)
+            .and_then(|note| Some(history_note_summary(note)).filter(|summary| summary != note))
+        else {
+            continue;
+        };
+        row.insert("note".into(), Value::String(summary));
+        row.insert(SHOW_NOTE_SUMMARIZED.into(), Value::Bool(true));
     }
 }
 
@@ -87,17 +138,21 @@ fn summarize_pilot_receipts(object: &mut Map<String, Value>, comments: &[TaskCom
 /// Whether [`serialize_task_show`] shortened anything in `answer`. An answer
 /// from a host that serves the whole record says no.
 fn is_bounded_show(answer: &Value) -> bool {
-    answer.get(SHOW_HISTORY_OMITTED).is_some()
-        || answer
-            .get("comments")
+    let entries = |field| {
+        answer
+            .get(field)
             .and_then(Value::as_array)
-            .is_some_and(|comments| {
-                comments.iter().any(|comment| {
-                    comment.get("pilot").is_some_and(|pilot| {
-                        pilot.get("assessment_artifact").is_some() && pilot.get("summary").is_none()
-                    })
-                })
+            .into_iter()
+            .flatten()
+    };
+    answer.get(SHOW_HISTORY_OMITTED).is_some()
+        || answer.get(SHOW_COMMENTS_OMITTED).is_some()
+        || entries("history").any(|row| row.get(SHOW_NOTE_SUMMARIZED).is_some())
+        || entries("comments").any(|comment| {
+            comment.get("pilot").is_some_and(|pilot| {
+                pilot.get("assessment_artifact").is_some() && pilot.get("summary").is_none()
             })
+        })
 }
 
 /// Give a surface that shows the whole record the stored `history` and
@@ -127,6 +182,7 @@ pub fn complete_task_show(
         object.insert(field.into(), value);
     }
     object.shift_remove(SHOW_HISTORY_OMITTED);
+    object.shift_remove(SHOW_COMMENTS_OMITTED);
     Ok(answer)
 }
 
