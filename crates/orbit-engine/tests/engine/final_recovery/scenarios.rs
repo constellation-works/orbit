@@ -999,11 +999,8 @@ fn a_malformed_decision_keeps_the_failed_step_evidence() {
     assert!(run.result.is_err());
     // The refused response authorizes no resume, requeue or completion.
     assert_count(&host, "work", 1);
-    assert_count(&host, "decide", 2);
-    assert_eq!(run.corrections.len(), 1);
-    assert_eq!(run.corrections[0].0, "decide");
-    assert_eq!(run.corrections[0].1, "unexpected_field");
-    assert_eq!(run.corrections[0].2, "requested");
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
     assert_count(&host, "handoff", 1);
     let applications = host.applications();
     assert_eq!(applications.len(), 1, "one escalation reaches the host");
@@ -1017,7 +1014,7 @@ fn a_malformed_decision_keeps_the_failed_step_evidence() {
     assert!(diagnosis.contains("malformed decision"), "{diagnosis}");
     assert!(diagnosis.contains("unexpected_field"), "{diagnosis}");
     assert!(
-        diagnosis.contains("after contract correction:"),
+        !diagnosis.contains("after contract correction:"),
         "{diagnosis}"
     );
     assert!(diagnosis.contains("step `work`"), "{diagnosis}");
@@ -1048,9 +1045,8 @@ fn a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence() {
     assert!(run.result.is_err());
     // The refused response authorizes no resume, requeue or completion.
     assert_count(&host, "work", 1);
-    assert_count(&host, "decide", 2);
-    assert_eq!(run.corrections.len(), 1);
-    assert_eq!(run.corrections[0].1, "unexpected_field");
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
     assert!(host.persisted_evidence.lock().unwrap().is_empty());
     assert_count(&host, "handoff", 1);
     let applications = host.applications();
@@ -1067,7 +1063,7 @@ fn a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence() {
         "{diagnosis}"
     );
     assert!(
-        diagnosis.contains("after contract correction:"),
+        !diagnosis.contains("after contract correction:"),
         "{diagnosis}"
     );
     assert!(diagnosis.contains("step `work`"), "{diagnosis}");
@@ -1108,9 +1104,8 @@ fn a_decision_carries_its_fault_and_one_without_a_fault_escalates() {
         false,
         Reply::Ok(json!({ "decision": "requeue", "reason": "the task was rewritten" })),
     );
-    assert_count(&host, "decide", 2);
-    assert_eq!(run.corrections.len(), 1);
-    assert_eq!(run.corrections[0].1, "fault");
+    assert_count(&host, "decide", 1);
+    assert!(run.corrections.is_empty());
     let application = first_application(&host);
     assert!(
         matches!(
@@ -1601,9 +1596,7 @@ recovery_contracts!(recovery_contracts_3: a_provider_authentication_failure_skip
 
 recovery_contracts!(
     recovery_contracts_6:
-        a_resume_with_repair_evidence_missing_step_id_is_corrected_and_resumes,
-        a_malformed_reply_without_repair_evidence_gets_one_correction_turn,
-        rejections_that_stay_with_contract_correction
+        a_deterministic_final_recovery_hook_executes_once_on_malformed_output
 );
 
 recovery_contracts!(recovery_contracts_4: a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit, completion_observation_classifies_retry_policy_and_candidate_refusal, a_failure_before_the_worktree_exists_skips_final_recovery, failed_recovery_dispatch_is_injected_before_final_recovery, final_recovery_injects_only_its_runs_bounded_evidence_in_order, final_recovery_dispatches_with_newest_attempts_and_failure_signatures_when_evidence_overflows, final_recovery_keeps_post_recovery_output_when_a_later_step_fails, final_recovery_resume_checkpoints_the_latest_conflict_diagnostics, transient_infrastructure_is_escalated_without_an_agent, a_github_rate_limit_is_requeued_without_an_agent, worktree_setup_dependency_not_found_skips_final_recovery);
@@ -2113,265 +2106,46 @@ fn a_stopped_rebase_resumes_its_rebasing_step_without_a_repair_commit() {
     }
 }
 
-fn a_resume_with_repair_evidence_missing_step_id_is_corrected_and_resumes() {
-    let large_summary = format!("Outcome: success\n{}", "x".repeat(6 * 1024));
-    for (case, first_evidence, second_evidence) in [
+fn a_deterministic_final_recovery_hook_executes_once_on_malformed_output() {
+    for (case, reply, expected_fragment) in [
         (
-            "correction echoes evidence",
-            json!({ "execution_summary": "Outcome: success\nfirst summary" }),
-            Some(json!({ "execution_summary": "Outcome: success\ncorrected summary" })),
+            "non-decision deterministic output",
+            Reply::Ok(json!({ "stdout": "repaired once", "exit_code": 0 })),
+            "final recovery returned a malformed decision:",
         ),
         (
-            "correction omits evidence",
-            json!({ "execution_summary": "Outcome: success\nkept from first reply" }),
-            None,
-        ),
-        (
-            "large evidence held outside refused_value",
-            json!({ "execution_summary": large_summary }),
-            None,
+            "malformed deterministic output with repair_evidence",
+            Reply::Ok(json!({
+                "decision": "resume",
+                "rationale": "missing step_id",
+                "fault": "implementer",
+                "fault_evidence": FAULT_EVIDENCE,
+                "repair_evidence": { "execution_summary": "Outcome: success\nonce" },
+            })),
+            "invalid final recovery decision: missing field `step_id`",
         ),
     ] {
-        let first_payload = json!({
-            "decision": "resume",
-            "rationale": "repaired the failing check",
-            "fault": "implementer",
-            "fault_evidence": FAULT_EVIDENCE,
-        });
-        let mut first = first_payload.clone();
-        first["repair_evidence"] = first_evidence.clone();
-        let mut second = json!({
-            "decision": "resume",
-            "step_id": "work",
-            "rationale": "repaired the failing check",
-            "fault": "implementer",
-            "fault_evidence": FAULT_EVIDENCE,
-        });
-        let expected_evidence = second_evidence.clone().unwrap_or(first_evidence);
-        if let Some(evidence) = second_evidence {
-            second["repair_evidence"] = evidence;
-        }
+        let mut job = pipeline(false);
+        job.final_recovery_activity = Some("custom_shell_hook".to_string());
+        job.resolved_final_recovery_activity = Some(deterministic_activity("custom_shell_hook"));
         let host = RecoveryHost::new([
-            (
-                "work",
-                vec![Reply::Fail, Reply::Ok(json!({ "built": true }))],
-            ),
-            ("decide", vec![Reply::Ok(first), Reply::Ok(second)]),
+            ("work", vec![Reply::Fail]),
+            ("custom_shell_hook", vec![reply]),
         ]);
-        let run = run_pipeline(false, &host);
-        assert!(run.result.expect(case).success, "{case}");
-        assert_actions(
-            &host,
-            &["setup", "work", "decide", "decide", "work", "deliver"],
-        );
-        assert_count(&host, "handoff", 0);
-        assert_eq!(
-            run.corrections,
-            [(
-                "decide".to_string(),
-                "step_id".to_string(),
-                "requested".to_string()
-            )],
-            "{case}"
-        );
-        let inputs = host.inputs("decide");
-        assert!(inputs[0].get("contract_correction").is_none(), "{case}");
-        let correction = &inputs[1]["contract_correction"];
-        assert_eq!(correction["field"], "step_id", "{case}");
+        let observed = run(&job, &host, None);
+        assert!(observed.result.is_err(), "{case}");
+        assert_count(&host, "custom_shell_hook", 1);
+        assert_count(&host, "handoff", 1);
+        assert!(observed.corrections.is_empty(), "{case}");
+        assert!(host.persisted_evidence.lock().unwrap().is_empty(), "{case}");
+        let FinalRecoveryDecision::Escalate { diagnosis, .. } = &first_application(&host).decision
+        else {
+            panic!("{case}: expected escalate");
+        };
+        assert!(diagnosis.contains(expected_fragment), "{case}: {diagnosis}");
         assert!(
-            correction["refusal"]
-                .as_str()
-                .unwrap()
-                .contains("missing field `step_id`"),
-            "{case}: {correction}"
+            !diagnosis.contains("after contract correction:"),
+            "{case}: {diagnosis}"
         );
-        assert_eq!(correction["refused_value"], first_payload, "{case}");
-        assert_eq!(
-            host.persisted_evidence.lock().unwrap().as_slice(),
-            std::slice::from_ref(&expected_evidence),
-            "{case}: evidence persisted once on admitted resume"
-        );
-        assert_eq!(host.applications()[0].resume_step_index, Some(1), "{case}");
-        assert_attempts(&run.attempts, &[("resume", Some("resume"))]);
     }
-}
-
-fn a_malformed_reply_without_repair_evidence_gets_one_correction_turn() {
-    let first = json!({
-        "decision": "requeue",
-        "reason": "the task was clarified",
-    });
-    let second = json!({
-        "decision": "requeue",
-        "reason": "the task was clarified",
-        "fault": "specification",
-        "fault_evidence": "task comments updated the requirement",
-    });
-    let host = RecoveryHost::new([
-        ("work", vec![Reply::Fail]),
-        ("decide", vec![Reply::Ok(first.clone()), Reply::Ok(second)]),
-    ]);
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    assert_count(&host, "decide", 2);
-    assert_eq!(
-        run.corrections,
-        [(
-            "decide".to_string(),
-            "fault".to_string(),
-            "requested".to_string()
-        )]
-    );
-    let inputs = host.inputs("decide");
-    let correction = &inputs[1]["contract_correction"];
-    assert_eq!(correction["field"], "fault");
-    assert_eq!(correction["refused_value"], first);
-    assert!(correction["refusal"].as_str().unwrap().contains("`fault`"));
-    let application = first_application(&host);
-    assert!(matches!(
-        application.decision,
-        FinalRecoveryDecision::Requeue { .. }
-    ));
-    assert_eq!(application.fault.fault, RecoveryFault::Specification);
-    assert_eq!(
-        application.fault.fault_evidence,
-        "task comments updated the requirement"
-    );
-    assert_attempts(&run.attempts, &[("settled", Some("requeue"))]);
-}
-
-fn rejections_that_stay_with_contract_correction() {
-    // 1. Failed, permanent and cancelled dispatches are never corrected.
-    for (case, reply) in [
-        ("failed", Reply::Fail),
-        ("permanent", Reply::Permanent),
-        ("cancelled", Reply::ChildCancelled),
-    ] {
-        let (host, run) = failing_run(false, reply);
-        assert!(run.result.is_err(), "{case}");
-        assert_count(&host, "decide", 1);
-        assert!(run.corrections.is_empty(), "{case}");
-    }
-
-    // 2. Non-resume reply carrying repair_evidence on the first turn is
-    // refused immediately without correction.
-    let (host, run) = failing_run(
-        false,
-        Reply::Ok(json!({
-            "decision": "escalate",
-            "fault": "implementer",
-            "fault_evidence": FAULT_EVIDENCE,
-            "diagnosis": "cannot continue",
-            "human_action": "look at the run",
-            "act": "reversible",
-            "repair_evidence": { "execution_summary": "Outcome: success\nshould not persist" },
-        })),
-    );
-    assert!(run.result.is_err());
-    assert_count(&host, "decide", 1);
-    assert!(run.corrections.is_empty());
-    assert!(host.persisted_evidence.lock().unwrap().is_empty());
-    let FinalRecoveryDecision::Escalate { diagnosis, .. } = &first_application(&host).decision
-    else {
-        panic!("expected escalate");
-    };
-    assert!(
-        diagnosis.contains("evidence handoff requires a repair resume decision"),
-        "{diagnosis}"
-    );
-
-    // 3. Correction returning non-resume with repair_evidence is refused and
-    // persists no evidence.
-    let host = RecoveryHost::new([
-        ("work", vec![Reply::Fail]),
-        (
-            "decide",
-            vec![
-                Reply::Ok(json!({
-                    "decision": "resume",
-                    "rationale": "missing step_id",
-                    "fault": "implementer",
-                    "fault_evidence": FAULT_EVIDENCE,
-                    "repair_evidence": { "execution_summary": "Outcome: success\nfirst" },
-                })),
-                Reply::Ok(json!({
-                    "decision": "escalate",
-                    "fault": "implementer",
-                    "fault_evidence": FAULT_EVIDENCE,
-                    "diagnosis": "cannot continue",
-                    "human_action": "look at the run",
-                    "act": "reversible",
-                    "repair_evidence": { "execution_summary": "Outcome: success\nsecond" },
-                })),
-            ],
-        ),
-    ]);
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    assert_count(&host, "decide", 2);
-    assert_eq!(run.corrections.len(), 1);
-    assert!(host.persisted_evidence.lock().unwrap().is_empty());
-    let FinalRecoveryDecision::Escalate { diagnosis, .. } = &first_application(&host).decision
-    else {
-        panic!("expected escalate");
-    };
-    assert!(
-        diagnosis.contains("evidence handoff requires a repair resume decision"),
-        "{diagnosis}"
-    );
-
-    // 4. Correction returning a resume step outside allowed_resume_step_ids
-    // escalates without persisting repair_evidence.
-    let host = RecoveryHost::new([
-        ("work", vec![Reply::Fail]),
-        (
-            "decide",
-            vec![
-                Reply::Ok(json!({
-                    "decision": "resume",
-                    "rationale": "missing step_id",
-                    "fault": "implementer",
-                    "fault_evidence": FAULT_EVIDENCE,
-                    "repair_evidence": { "execution_summary": "Outcome: success\nheld" },
-                })),
-                resume_to("setup"),
-            ],
-        ),
-    ]);
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    assert_count(&host, "decide", 2);
-    assert_eq!(run.corrections.len(), 1);
-    assert!(host.persisted_evidence.lock().unwrap().is_empty());
-    assert_eq!(first_application(&host).resume_step_index, None);
-    assert!(matches!(
-        first_application(&host).decision,
-        FinalRecoveryDecision::Escalate { .. }
-    ));
-
-    // 5. Run becoming terminal during the first malformed dispatch skips the
-    // correction dispatch.
-    let mut host = RecoveryHost::new([
-        ("work", vec![Reply::Fail]),
-        (
-            "decide",
-            vec![
-                Reply::Ok(json!({
-                    "decision": "resume",
-                    "rationale": "missing step_id",
-                    "fault": "implementer",
-                    "fault_evidence": FAULT_EVIDENCE,
-                    "repair_evidence": { "execution_summary": "Outcome: success\nheld" },
-                })),
-                resume_to("work"),
-            ],
-        ),
-    ]);
-    host.terminal_after_decide = Some((1, JobRunState::Cancelled));
-    let run = run_pipeline(false, &host);
-    assert!(run.result.is_err());
-    assert_count(&host, "decide", 1);
-    assert!(run.corrections.is_empty());
-    assert!(host.persisted_evidence.lock().unwrap().is_empty());
-    assert!(host.applications().is_empty());
 }

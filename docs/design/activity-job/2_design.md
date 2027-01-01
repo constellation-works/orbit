@@ -1978,25 +1978,30 @@ path, so the correction is asked once. A completed correction whose response is 
 keeps the original refusal as the step outcome, and its invocation trace is still persisted once,
 after the original's (ORB-24154).
 
-A `final_recovery` reply that the strict decision parser refuses gets the same single
-correction turn before escalating. When a successful dispatch returns a reply (with or without
-`repair_evidence`) that `FinalRecoveryDecision::parse_attributed` refuses, the engine audits
-`step.contract_correction` with the activity name, offending field (or `decision`), bounded
-redacted refusal and `outcome: "requested"`, then dispatches the activity once more with
-`input.contract_correction` (`field`, the bounded redacted `refusal`, and the bounded
-`refused_value`, with `repair_evidence` held outside `refused_value` so a large summary does
-not crowd out the decision fields). The activity's `Contract correction` instruction tells
-that turn its repair work stands and asks only for the complete corrected decision. Each
-dispatch persists its invocation trace once. The corrected reply passes through the same strict
-parser: unknown fields, missing `fault` and missing `fault_evidence` are never filled in by
-Orbit, and `repair_evidence` on any reply other than `resume` is refused (both on the first
-reply without correction and on the corrected reply). A first reply's held `repair_evidence`
-is kept only when the corrected reply is a valid `resume` that supplies none of its own, and
-is still persisted only after resume step admission and any repair commit succeed. A failed,
-cancelled or timed-out dispatch is never corrected; a run that turned terminal during the first
-dispatch skips the correction; a resume step outside `allowed_resume_step_ids` and a task that
-changed or became terminal keep their existing refusals; and a correction dispatch that fails
-or stays malformed escalates with both errors.
+An `agent_loop` `final_recovery_activity` reply that the strict decision parser refuses gets
+the same single correction turn before escalating. When a successful dispatch returns a reply
+(with or without `repair_evidence`) that `FinalRecoveryDecision::parse_attributed` refuses,
+the engine audits `step.contract_correction` with the activity name, offending field (or
+`decision`), bounded redacted refusal and `outcome: "requested"`, then dispatches the activity
+once more with `input.contract_correction` (`field`, the bounded redacted `refusal`, and the
+bounded `refused_value`, with `repair_evidence` held outside `refused_value` so a large
+summary does not crowd out the decision fields). On that correction turn, the engine replaces
+the activity's instruction with its own response-only `Contract correction` instruction
+(carrying `allowed_resume_step_ids` and clearing steering, notice, and provider-denial
+guidance), telling the turn its repair work stands and asking only for the complete corrected
+decision — so custom agent catalog assets receive a response-only correction turn too. A
+deterministic `final_recovery_activity` is never re-dispatched: it executes once and
+escalates directly with its original parse refusal. Each dispatch persists its invocation
+trace once. The corrected reply passes through the same strict parser: unknown fields, missing
+`fault` and missing `fault_evidence` are never filled in by Orbit, and `repair_evidence` on
+any reply other than `resume` is refused (both on the first reply without correction and on
+the corrected reply). A first reply's held `repair_evidence` is kept only when the corrected
+reply is a valid `resume` that supplies none of its own, and is still persisted only after
+resume step admission and any repair commit succeed. A failed, cancelled or timed-out dispatch
+is never corrected; a run that turned terminal during the first dispatch skips the
+correction; a resume step outside `allowed_resume_step_ids` and a task that changed or became
+terminal keep their existing refusals; and a correction dispatch that fails or stays
+malformed escalates with both errors.
 
 A typed stop keeps its type when the retry after step recovery reaches it, as
 it does when the first attempt does (ORB-21581). A settled review awaiting
