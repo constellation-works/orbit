@@ -3,7 +3,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskComment;
 use orbit_types::workflow::{
     EngineDeterministicAction, ForgeUnavailableHold, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker,
-    PrAutoFixPush, pr_auto_fix_pushes,
+    PrAutoFixPush, has_pending_completion_hold_gate, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -373,7 +373,16 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         {
             return Err(outcome);
         }
-        if remote_sha.as_deref() != Some(lease.as_str()) {
+        if remote_sha.as_deref() != Some(lease.as_str())
+            && !verified_landing_push_replay(
+                host,
+                input,
+                workspace_path,
+                lease,
+                &local_sha,
+                remote_sha.as_deref(),
+            )?
+        {
             return Err(OrbitError::Execution(format!(
                 "push_lease_lost: 'origin/{branch}' is at {}, not the published head {lease} the \
              review settled on; the reviewer fix is not pushed",
@@ -513,6 +522,59 @@ fn push_with_writer<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     output["push_attempts"] = pushed.attempts;
     output["push_waited_ms"] = pushed.waited_ms;
     Ok(output)
+}
+
+fn verified_landing_push_replay<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    workspace_path: &Path,
+    lease: &str,
+    local_sha: &str,
+    remote_sha: Option<&str>,
+) -> Result<bool, OrbitError> {
+    if host.worker_claim().is_some() || remote_sha != Some(local_sha) || local_sha == lease {
+        return Ok(false);
+    }
+    let Some(pr_number) = input_string_field(input, "pr_number") else {
+        return Ok(false);
+    };
+    let Some(task_ids) = completed_task_ids_from_input(input) else {
+        return Ok(false);
+    };
+    let Some(primary_task) = task_ids.iter().map(String::as_str).min() else {
+        return Ok(false);
+    };
+    let Some(run_id) =
+        input_string_field(input, "run_id").or_else(|| input_string_field(input, "job_run_id"))
+    else {
+        return Ok(false);
+    };
+    if !git::is_ancestor(
+        &host.run_settings().execution.delivery,
+        workspace_path,
+        lease,
+        local_sha,
+    )? {
+        return Ok(false);
+    }
+    let expected_push = PrAutoFixPush {
+        pr_number: pr_number.clone(),
+        from_head_sha: lease.to_string(),
+        to_head_sha: local_sha.to_string(),
+        blocker: PrAutoFixBlocker::LandingReview,
+        run_id: run_id.clone(),
+    };
+    let primary_history = host.get_task_history(primary_task)?;
+    if pr_auto_fix_pushes(&primary_history, &pr_number)?.contains(&expected_push) {
+        return Ok(true);
+    }
+    for task_id in &task_ids {
+        let history = host.get_task_history(task_id)?;
+        if has_pending_completion_hold_gate(&history, &run_id, &pr_number, lease, local_sha) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn resolve_workspace_path<H: HostEnvironment + ?Sized>(

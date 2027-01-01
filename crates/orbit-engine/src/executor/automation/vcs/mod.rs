@@ -57,7 +57,7 @@ pub(crate) use delivery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub use delivery::{
     MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
     candidate_completion_hold, merged_pull_completion_hold,
-    paths_have_unresolved_adoption_conflicts,
+    paths_have_unresolved_adoption_conflicts, prepare_landing_push_completion_hold,
 };
 pub(crate) use delivery::{
     adapt_forge_observation_hold_for_source_repair, forge_observation_hold_message,

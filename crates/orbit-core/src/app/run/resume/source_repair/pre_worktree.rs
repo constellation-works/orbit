@@ -85,17 +85,32 @@ pub(in crate::app::run::resume::source_repair) struct VerifiedRecoverableRepairS
 }
 
 /// Prove that `run` is a conclusively stopped owner-local `source_repair` run
-/// for `task` that failed before `worktree_setup` succeeded, with zero
-/// checkout, zero candidate, zero handoff, and zero post-worktree step starts.
+/// for `task` that failed (or timed out) before `worktree_setup` succeeded,
+/// with zero checkout, zero candidate, zero handoff, and zero post-worktree
+/// step starts. Used for same-head retry exemption; cancelled or interrupted
+/// attempts keep their head reservation and are not exempted.
 pub(in crate::app::run::resume::source_repair) fn authenticate_pre_worktree_source_repair_failure(
     rt: &Run,
     task: &Task,
     run: &JobRun,
 ) -> Result<VerifiedPreWorktreeFailure, OrbitError> {
-    authenticate_pre_worktree_source_repair_failure_inner(rt, task, run, false)
+    if !matches!(run.state, JobRunState::Failed | JobRunState::Timeout) {
+        return Err(refuse(
+            "pre-worktree failure must be a failed or timed-out owner-local pipeline run",
+        ));
+    }
+    authenticate_pre_worktree_source_repair_stop_inner(rt, task, run, false)
 }
 
-fn authenticate_pre_worktree_source_repair_failure_inner(
+pub(in crate::app::run::resume::source_repair) fn authenticate_pre_worktree_source_repair_stop(
+    rt: &Run,
+    task: &Task,
+    run: &JobRun,
+) -> Result<VerifiedPreWorktreeFailure, OrbitError> {
+    authenticate_pre_worktree_source_repair_stop_inner(rt, task, run, false)
+}
+
+fn authenticate_pre_worktree_source_repair_stop_inner(
     rt: &Run,
     task: &Task,
     run: &JobRun,
@@ -421,17 +436,28 @@ pub(in crate::app::run::resume::source_repair) fn latest_recoverable_repair_stop
         {
             continue;
         }
-        // Only recover a post-worktree stop if it never promoted a new head.
-        let promoted =
-            run.steps.iter().any(|step| {
-                step.target_id == "promote_tasks" && step.state == JobRunState::Success
-            }) || read_run_state(rt.stored(), &run.run_id)?.is_some_and(|state| {
-                state
-                    .pipeline
-                    .get("promote_tasks")
-                    .is_some_and(|v| !v.is_null())
+        // Only recover a post-worktree stop if it never published a replacement
+        // head or opened/promoted a replacement pull request.
+        let published = rt
+            .stored()
+            .stores()
+            .jobs()
+            .local_pull_for_run(&run.run_id)?
+            .is_some()
+            || run.steps.iter().any(|step| {
+                PUBLICATION_KEYS.contains(&step.target_id.as_str())
+                    || matches!(
+                        step.target_id.as_str(),
+                        "landing_push" | "git_push" | "pr_promote" | "pr_complete"
+                    )
+            })
+            || read_run_state(rt.stored(), &run.run_id)?.is_some_and(|state| {
+                PUBLICATION_KEYS
+                    .iter()
+                    .chain(std::iter::once(&"landing_push"))
+                    .any(|key| state.pipeline.get(*key).is_some_and(|v| !v.is_null()))
             });
-        if promoted {
+        if published {
             continue;
         }
         return Ok(Some(VerifiedRecoverableRepairStop {
@@ -472,8 +498,9 @@ pub(in crate::app::run::resume::source_repair) fn reservation_ended_in_pre_workt
         && verified.branch == record.binding.branch)
 }
 
-/// The most recent authenticated pre-worktree failed `source_repair` run for
-/// `source_run_id` recorded on `task`, if any.
+/// The most recent authenticated pre-worktree stopped `source_repair` run for
+/// `source_run_id` recorded on `task`, if any (including `failed`, `timeout`,
+/// `cancelled`, or `interrupted` pre-worktree stops eligible for `recover`).
 pub(in crate::app::run::resume::source_repair) fn latest_pre_worktree_failed_repair_for_source(
     rt: &Run,
     task: &Task,
@@ -493,7 +520,9 @@ pub(in crate::app::run::resume::source_repair) fn latest_pre_worktree_failed_rep
         if run.retry_source_run_id.as_deref() != Some(source_run_id) {
             continue;
         }
-        if let Ok(verified) = authenticate_pre_worktree_source_repair_failure(rt, task, &run) {
+        if let Ok(verified) =
+            authenticate_pre_worktree_source_repair_stop_inner(rt, task, &run, false)
+        {
             return Ok(Some(verified));
         }
     }
@@ -558,7 +587,7 @@ pub(crate) fn pre_worktree_failed_source_repair_from_status(
     {
         return Ok(None);
     }
-    let Ok(verified) = authenticate_pre_worktree_source_repair_failure_inner(rt, task, run, true)
+    let Ok(verified) = authenticate_pre_worktree_source_repair_stop_inner(rt, task, run, true)
     else {
         return Ok(None);
     };
@@ -649,7 +678,8 @@ pub(crate) fn prior_completion_hold_across_pre_worktree_repairs(
             let Some(run) = get_job_run_backend(rt.stored(), &run_id)? else {
                 return Ok(None);
             };
-            let Ok(verified) = authenticate_pre_worktree_source_repair_failure(rt, task, &run)
+            let Ok(verified) =
+                authenticate_pre_worktree_source_repair_stop_inner(rt, task, &run, false)
             else {
                 return Ok(None);
             };

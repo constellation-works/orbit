@@ -43,7 +43,7 @@ pub(crate) use completion_hold::{
 };
 pub use completion_hold::{
     MergedPullDiff, approved_candidate_hold, candidate_commit_completion_hold,
-    candidate_completion_hold, merged_pull_completion_hold,
+    candidate_completion_hold, merged_pull_completion_hold, prepare_landing_push_completion_hold,
 };
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(in crate::executor::automation) use failure::pr_failure_handoff;

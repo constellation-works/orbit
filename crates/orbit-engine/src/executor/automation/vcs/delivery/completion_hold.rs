@@ -13,11 +13,13 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, CompletionHoldRule,
-    SOURCE_REPAIR_READMITTED, completion_hold_complexity_rank, current_completion_hold,
-    normalize_instruction_tag, pending_source_repair_completion_hold,
+    COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
+    CompletionHold, CompletionHoldField, CompletionHoldPublicationGate, CompletionHoldRule,
+    PrAutoFixBlocker, PrAutoFixPush, SOURCE_REPAIR_READMITTED, completion_hold_complexity_rank,
+    completion_hold_gate_settled, current_completion_hold, has_pending_completion_hold_gate,
+    normalize_instruction_tag, pending_source_repair_completion_hold, pr_auto_fix_pushes,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -28,7 +30,9 @@ use crate::context::{
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::fetch_merged_pull;
 use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
-use crate::executor::automation::vcs::worktree::Checkout;
+use crate::executor::automation::vcs::worktree::{
+    Checkout, commit_at, current_branch, is_contained_in,
+};
 
 /// The merged pull request whose diff [`merged_pull_completion_hold`] reads.
 pub struct MergedPullDiff<'a> {
@@ -393,19 +397,34 @@ pub(crate) fn reassess_source_repair_completion_hold(
     Ok(None)
 }
 
-/// Re-evaluate `completion.hold` after a before-landing reviewer fix push
-/// (`landing_push`) on a `source_repair` run that left a held `review`.
-pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
+fn source_repair_review_prior_hold(history: &[TaskHistoryEntry]) -> Option<CompletionHold> {
+    let (readmit_index, _) = history.iter().enumerate().rev().find(|(_, entry)| {
+        entry.event == SOURCE_REPAIR_READMITTED && entry.to_status == Some(TaskStatus::InProgress)
+    })?;
+    let left_review_after_promote = history[readmit_index + 1..]
+        .iter()
+        .any(|entry| matches!(entry.to_status, Some(s) if s != TaskStatus::Review));
+    if left_review_after_promote {
+        return None;
+    }
+    pending_source_repair_completion_hold(TaskStatus::InProgress, &history[..=readmit_index])
+        .cloned()
+}
+
+/// Record a durable pending completion-hold gate BEFORE a before-landing
+/// reviewer fix push (`landing_push`) moves a held repair PR head, closing the
+/// crash/store-failure window between publication and hold reassessment.
+pub fn prepare_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
-    output: &Value,
 ) -> Result<(), OrbitError> {
-    if input_string_field(input, "lease_remote_sha").is_none()
-        || input_string_field(input, "pr_number").is_none()
-    {
+    if host.worker_claim().is_some() {
         return Ok(());
     }
-    let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
+    let (Some(lease), Some(pr_number)) = (
+        input_string_field(input, "lease_remote_sha"),
+        input_string_field(input, "pr_number"),
+    ) else {
         return Ok(());
     };
     let has_tasks = input
@@ -416,7 +435,142 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
         return Ok(());
     }
     let context = load_handoff_context(host, input, "git_push")?;
+    let settings = host.run_settings();
+    let branch = input_string_field(input, "branch")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| {
+            current_branch(&settings.execution.delivery, &context.workspace_path)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        });
+    if branch.is_empty() || branch == "HEAD" {
+        return Ok(());
+    }
+    let Ok(local_sha) = commit_at(
+        &settings.execution.delivery,
+        &context.workspace_path,
+        &branch,
+    ) else {
+        return Ok(());
+    };
+    if input_string_field(input, "expected_local_sha").is_some_and(|expected| expected != local_sha)
+        || local_sha == lease
+    {
+        return Ok(());
+    }
+    if !is_contained_in(
+        &settings.execution.delivery,
+        &context.workspace_path,
+        &lease,
+        &local_sha,
+    )
+    .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    if let Some(primary) = context.tasks.iter().map(|task| task.id.as_str()).min() {
+        pr_auto_fix_pushes(&host.get_task_history(primary)?, &pr_number)?;
+    }
     let run_id = input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone());
+    for task in &context.tasks {
+        if task.status != TaskStatus::Review {
+            continue;
+        }
+        let history = host.get_task_history(&task.id)?;
+        let Some(prior_hold) = source_repair_review_prior_hold(&history) else {
+            continue;
+        };
+        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, &local_sha)
+            || has_pending_completion_hold_gate(&history, &run_id, &pr_number, &lease, &local_sha)
+        {
+            continue;
+        }
+        let pending_hold = CompletionHold {
+            rule: prior_hold.rule.clone(),
+            field: prior_hold.field,
+            pattern: prior_hold.pattern.clone(),
+            matched: format!(
+                "pending reassessment for reviewer publication {local_sha} (prior match: {})",
+                prior_hold.matched
+            ),
+            matched_task_id: None,
+            run_id: run_id.clone(),
+        };
+        let gate = CompletionHoldPublicationGate {
+            run_id: run_id.clone(),
+            pr_number: pr_number.clone(),
+            from_head_sha: lease.clone(),
+            to_head_sha: local_sha.clone(),
+            hold: pending_hold,
+        };
+        let entry =
+            TaskHistoryEntry::new(chrono::Utc::now(), "system", COMPLETION_HOLD_PENDING_EVENT)
+                .with_note(Some(format!(
+                    "pending completion hold across reviewer publication {lease} -> {local_sha} \
+             (PR #{pr_number}, run {run_id})"
+                )))
+                .with_decision(Some(TaskDecision::CompletionHoldPending(gate)));
+        host.apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..TaskAutomationUpdate::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Reconcile `completion.hold` after a before-landing reviewer fix push
+/// (`landing_push`) on a `source_repair` run against verified publication
+/// evidence (`pr_auto_fix_pushed`).
+pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    output: &Value,
+) -> Result<(), OrbitError> {
+    if host.worker_claim().is_some() {
+        return Ok(());
+    }
+    let (Some(lease), Some(pr_number)) = (
+        input_string_field(input, "lease_remote_sha"),
+        input_string_field(input, "pr_number"),
+    ) else {
+        return Ok(());
+    };
+    let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if local_sha == lease {
+        return Ok(());
+    }
+    let has_tasks = input
+        .get("completed_task_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| !ids.is_empty());
+    if !has_tasks {
+        return Ok(());
+    }
+    let context = load_handoff_context(host, input, "git_push")?;
+    let run_id = input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone());
+    let Some(primary_task) = context.tasks.iter().map(|task| task.id.as_str()).min() else {
+        return Ok(());
+    };
+    let expected_push = PrAutoFixPush {
+        pr_number: pr_number.clone(),
+        from_head_sha: lease.clone(),
+        to_head_sha: local_sha.to_string(),
+        blocker: PrAutoFixBlocker::LandingReview,
+        run_id: run_id.clone(),
+    };
+    let primary_history = host.get_task_history(primary_task)?;
+    if !pr_auto_fix_pushes(&primary_history, &pr_number)?.contains(&expected_push) {
+        return Err(OrbitError::Execution(format!(
+            "landing_push completion-hold reconciliation requires verified publication evidence \
+             for PR #{pr_number} ({lease} -> {local_sha}, run {run_id})"
+        )));
+    }
     let settings = host.run_settings();
     let checkout = Checkout::local(&settings.execution.delivery, &context.workspace_path);
     let base = input_string_field(input, "base");
@@ -426,23 +580,15 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
             continue;
         }
         let history = host.get_task_history(&task.id)?;
-        let Some((readmit_index, _)) = history.iter().enumerate().rev().find(|(_, entry)| {
-            entry.event == SOURCE_REPAIR_READMITTED
-                && entry.to_status == Some(TaskStatus::InProgress)
-        }) else {
-            continue;
-        };
-        let left_review_after_promote = history[readmit_index + 1..]
-            .iter()
-            .any(|entry| matches!(entry.to_status, Some(s) if s != TaskStatus::Review));
-        if left_review_after_promote {
+        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, local_sha) {
             continue;
         }
-        let Some(prior_hold) = pending_source_repair_completion_hold(
-            TaskStatus::InProgress,
-            &history[..=readmit_index],
-        )
-        .cloned() else {
+        let prior_hold = source_repair_review_prior_hold(&history).or_else(|| {
+            has_pending_completion_hold_gate(&history, &run_id, &pr_number, &lease, local_sha)
+                .then(|| current_completion_hold(task.status, &history).cloned())
+                .flatten()
+        });
+        let Some(prior_hold) = prior_hold else {
             continue;
         };
         let changed = pull_request_changed_paths(
@@ -459,6 +605,28 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
             &prior_hold,
         )? {
             record_completion_hold(host, std::slice::from_ref(&task.id), &evaluated)?;
+        } else if current_completion_hold(task.status, &history).is_some() {
+            let entry = TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                "system",
+                COMPLETION_HOLD_RECONCILED_EVENT,
+            )
+            .with_note(Some(format!(
+                "reconciled completion hold for verified reviewer publication {local_sha} \
+                 (PR #{pr_number}, run {run_id}): no rule matched"
+            )))
+            .with_decision(Some(TaskDecision::CompletionHoldReconciled {
+                run_id: run_id.clone(),
+                pr_number: pr_number.clone(),
+                head_sha: local_sha.to_string(),
+            }));
+            host.apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![entry],
+                    ..TaskAutomationUpdate::default()
+                },
+            )?;
         }
     }
     Ok(())

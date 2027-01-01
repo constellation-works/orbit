@@ -79,14 +79,13 @@ use orbit_types::task::{
     names_task_delivery_pull_request,
 };
 use orbit_types::workflow::{
-    AgentBlocker, BaselineRedHold, COMPLETION_HELD_EVENT, DeliveryRefusal, HeldFailure, JobRun,
-    JobRunState, LandingMethod, LandingObservationStatus, PipelineState, ProviderFailureClass,
-    ReviewGateHistoryEvent, ReviewGateHistoryNote, RunDeliveryObservation, SOURCE_REPAIR_KEY,
-    SourceRepairAdmission, TaskCancellationPolicy, UPGRADE_PENDING_REQUEUED_EVENT,
-    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_LIMIT, UpgradeReadmission,
-    UpgradeReadmissionEpisode, is_baseline_red_failure, is_footprint_unavailable,
-    is_operator_stopped, is_upgrade_pending, pending_source_repair_completion_hold,
-    upgrade_attempt_token,
+    AgentBlocker, BaselineRedHold, COMPLETION_HELD_EVENT, CompletionHold, DeliveryRefusal,
+    HeldFailure, JobRun, JobRunState, LandingMethod, LandingObservationStatus, PipelineState,
+    ProviderFailureClass, ReviewGateHistoryEvent, ReviewGateHistoryNote, RunDeliveryObservation,
+    TaskCancellationPolicy, UPGRADE_PENDING_REQUEUED_EVENT, UPGRADE_READMISSION_EXHAUSTED_EVENT,
+    UPGRADE_READMISSION_LIMIT, UpgradeReadmission, UpgradeReadmissionEpisode,
+    is_baseline_red_failure, is_footprint_unavailable, is_operator_stopped, is_upgrade_pending,
+    pending_source_repair_completion_hold, upgrade_attempt_token,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -118,6 +117,8 @@ enum CancelledTaskLanding {
         pr_number: u64,
         url: Option<String>,
         base_branch: Option<String>,
+        head_branch: Option<String>,
+        head_sha: Option<String>,
         merge_commit: Option<String>,
         merged_at: Option<DateTime<Utc>>,
     },
@@ -347,7 +348,7 @@ fn block_tasks_for_terminal_run(
             .is_some_and(|policy| !policy.block)
     {
         for task in tasks.values() {
-            if task_coupled_to_run(rt.stored(), &run, task)?.is_some() {
+            if task_coupled_to_run(rt.stored(), &run, state, task)?.is_some() {
                 let observation =
                     super::delivery::observe_run_delivery_for_task(rt, &run.run_id, task).ok();
                 let target_branch = task::delivery_target_branch(rt.stored(), task);
@@ -371,7 +372,7 @@ fn block_tasks_for_terminal_run(
         let cancelled_landing = cancelled_landings.get(&task.id);
         let result = rt.stored().stores().tasks().with_task_write_lock(&task.id, &mut || {
             let current = task::get_task(rt.stored(), &task.id)?;
-            let Some(history) = task_coupled_to_run(rt.stored(), &run, &current)? else {
+            let Some(history) = task_coupled_to_run(rt.stored(), &run, state, &current)? else {
                 return Ok(());
             };
             if source_repair_hold && current.status != TaskStatus::InProgress {
@@ -518,17 +519,14 @@ fn block_tasks_for_terminal_run(
                     },
                 );
             }
-            // A `source_repair` run that stopped before `worktree_setup` created
-            // a checkout never touched the published candidate or PR. Restore a
-            // task readmitted from `review` back to `review` with its standing
-            // `completion_hold` re-evaluated/preserved instead of stranding it
-            // `in-progress` or dropping its completion hold.
+            // A `source_repair` run that stopped conclusively before
+            // `worktree_setup` created a checkout never touched the published
+            // candidate or PR. Restore a task readmitted from `review` back to
+            // `review` with its standing `completion_hold` re-evaluated/preserved
+            // instead of stranding it `in-progress` or dropping its completion hold.
             if matches!(
                 state,
-                JobRunState::Failed
-                    | JobRunState::Timeout
-                    | JobRunState::Cancelled
-                    | JobRunState::Interrupted
+                JobRunState::Failed | JobRunState::Timeout | JobRunState::Cancelled
             ) && hold.is_none()
                 && provider_failure.is_none()
                 && !upgrade_pending
@@ -599,38 +597,25 @@ fn block_tasks_for_terminal_run(
                         cancelled_review_update(&run, &current, policy, landing)?;
                     if let Some(prior_hold) =
                         pending_source_repair_completion_hold(current.status, &history).cloned()
+                        && let Some(preserved_hold) = reassess_cancelled_landing_completion_hold(
+                            rt,
+                            &current,
+                            &run,
+                            run_state.as_ref(),
+                            landing,
+                            &prior_hold,
+                        )?
                     {
-                        let evaluated = run
-                            .input
-                            .as_ref()
-                            .and_then(|input| input.get(SOURCE_REPAIR_KEY))
-                            .and_then(|v| {
-                                serde_json::from_value::<SourceRepairAdmission>(v.clone()).ok()
-                            })
-                            .map(|admission| {
-                                reassess_unchanged_candidate_completion_hold(
-                                    rt,
-                                    &current,
-                                    &admission.binding.base_branch,
-                                    &admission.binding.head_sha,
-                                    &admission.binding.source_run_id,
-                                    &prior_hold,
-                                )
-                            })
-                            .transpose()?
-                            .unwrap_or(Some(prior_hold));
-                        if let Some(preserved_hold) = evaluated {
-                            review_update.append_history.push(
-                                TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
-                                    .with_note(Some(format!(
-                                        "preserved across cancelled source_repair ({run_id}): {}",
-                                        preserved_hold.summary()
-                                    )))
-                                    .with_decision(Some(TaskDecision::CompletionHeld(
-                                        preserved_hold,
-                                    ))),
-                            );
-                        }
+                        review_update.append_history.push(
+                            TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                                .with_note(Some(format!(
+                                    "preserved across cancelled source_repair ({run_id}): {}",
+                                    preserved_hold.summary()
+                                )))
+                                .with_decision(Some(TaskDecision::CompletionHeld(
+                                    preserved_hold,
+                                ))),
+                        );
                     }
                     review_update
                 } else {
@@ -751,6 +736,7 @@ fn failed_run_error_context(run: &JobRun) -> (Option<String>, Option<String>) {
 fn task_coupled_to_run(
     rt: &crate::runtime::Stored,
     run: &JobRun,
+    state: JobRunState,
     task: &Task,
 ) -> Result<Option<Vec<TaskHistoryEntry>>, OrbitError> {
     if !task_is_blockable_on_run_failure(task.status) {
@@ -770,7 +756,10 @@ fn task_coupled_to_run(
         .as_deref()
         .map(|owner| resumed_task_run_id(&history, owner).unwrap_or(owner));
     if coupled_run != Some(run.run_id.as_str()) {
-        let source_repair_coupled = task.status == TaskStatus::InProgress
+        let source_repair_coupled = matches!(
+            state,
+            JobRunState::Failed | JobRunState::Timeout | JobRunState::Cancelled
+        ) && task.status == TaskStatus::InProgress
             && task.job_run_id.as_deref().is_some_and(|owner| {
                 is_source_repair_linked_coupling(&history, owner, &run.run_id)
             });
@@ -827,6 +816,14 @@ fn observe_cancelled_task_landing(
                             .as_ref()
                             .map(|merged| merged.base_branch.clone())
                             .filter(|base| !base.trim().is_empty()),
+                        head_branch: forge_merged
+                            .as_ref()
+                            .map(|merged| merged.pull.head_branch.clone())
+                            .filter(|branch| !branch.trim().is_empty()),
+                        head_sha: forge_merged
+                            .as_ref()
+                            .map(|merged| merged.head_sha.clone())
+                            .filter(|sha| !sha.trim().is_empty()),
                         merge_commit: observation.landing.landed_commit.or_else(|| {
                             forge_merged
                                 .as_ref()
@@ -889,6 +886,9 @@ fn observe_cancelled_task_landing(
                     url: (!merged.url.trim().is_empty()).then_some(merged.url),
                     base_branch: (!merged.base_branch.trim().is_empty())
                         .then_some(merged.base_branch),
+                    head_branch: (!merged.pull.head_branch.trim().is_empty())
+                        .then_some(merged.pull.head_branch),
+                    head_sha: (!merged.head_sha.trim().is_empty()).then_some(merged.head_sha),
                     merge_commit: (!merged.merge_commit.trim().is_empty())
                         .then_some(merged.merge_commit),
                     merged_at: Some(merged.merged_at),
@@ -990,4 +990,82 @@ fn cancelled_review_update(
         }),
         ..TaskAutomationUpdate::default()
     })
+}
+
+/// Re-evaluate an unresolved `source_repair` completion hold against the actual
+/// landed delivery observed on cancellation (never the pre-repair admission
+/// head), failing closed under the cancelled repair run's id when exact proof
+/// is unavailable or no rules are loaded.
+fn reassess_cancelled_landing_completion_hold(
+    rt: &Run,
+    task: &Task,
+    run: &JobRun,
+    run_state: Option<&PipelineState>,
+    landing: &CancelledTaskLanding,
+    prior_hold: &CompletionHold,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let fail_closed = |reason: &str| CompletionHold {
+        rule: prior_hold.rule.clone(),
+        field: prior_hold.field,
+        pattern: prior_hold.pattern.clone(),
+        matched: format!("{reason} (prior match: {})", prior_hold.matched),
+        matched_task_id: None,
+        run_id: run.run_id.clone(),
+    };
+    let rules = rt.base().completion_hold_rules();
+    if rules.is_empty() {
+        return Ok(Some(fail_closed(
+            "unverified across cancelled source_repair: no completion.hold rules loaded",
+        )));
+    }
+    match landing {
+        CancelledTaskLanding::PullRequest {
+            pr_number,
+            base_branch: Some(base_branch),
+            head_branch: Some(head_branch),
+            head_sha: Some(head_sha),
+            merge_commit: Some(merge_commit),
+            ..
+        } => orbit_engine::merged_pull_completion_hold(
+            rt.base().env(),
+            rules,
+            task,
+            &rt.base().paths().repo_root,
+            &orbit_engine::MergedPullDiff {
+                head_sha,
+                merge_commit,
+                base_branch,
+                head_branch,
+                pull_request: *pr_number,
+            },
+            &run.run_id,
+        ),
+        CancelledTaskLanding::LocalFastForward {
+            landed_commit: Some(landed_commit),
+        } => {
+            let base_sha = run_state
+                .and_then(|state| state.pipeline.get("sync_base"))
+                .and_then(|value| value.get("base_sha"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|sha| !sha.is_empty());
+            match base_sha {
+                Some(base_sha) => orbit_engine::candidate_commit_completion_hold(
+                    rt.base().env(),
+                    rules,
+                    task,
+                    &rt.base().paths().repo_root,
+                    base_sha,
+                    landed_commit,
+                    &run.run_id,
+                ),
+                None => Ok(Some(fail_closed(
+                    "unverified local landing on cancelled source_repair",
+                ))),
+            }
+        }
+        _ => Ok(Some(fail_closed(
+            "unverified merged delivery on cancelled source_repair",
+        ))),
+    }
 }

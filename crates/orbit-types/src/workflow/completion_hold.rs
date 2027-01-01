@@ -18,6 +18,17 @@ pub const COMPLETION_HOLD_KEY: &str = "completion.hold";
 /// `review`. Its decision is [`TaskDecision::CompletionHeld`].
 pub const COMPLETION_HELD_EVENT: &str = "completion_held";
 
+/// History event recording a durable pending completion-hold gate written
+/// before a reviewer publication (`landing_push`) moves a held repair PR head.
+/// Its decision is [`TaskDecision::CompletionHoldPending`].
+pub const COMPLETION_HOLD_PENDING_EVENT: &str = "completion_hold_pending";
+
+/// History event recording that a pending reviewer-publication completion gate
+/// was reconciled against verified publication evidence and proven not to match
+/// any configured `completion.hold` rule. Its decision is
+/// [`TaskDecision::CompletionHoldReconciled`].
+pub const COMPLETION_HOLD_RECONCILED_EVENT: &str = "completion_hold_reconciled";
+
 /// Status transition events recorded when a managed `source_repair` run
 /// terminates or hands off without an ordinary operator release.
 const MANAGED_REPAIR_STOP_EVENTS: &[&str] = &[
@@ -154,6 +165,23 @@ impl fmt::Display for CompletionHold {
     }
 }
 
+/// Durable pending completion-hold gate written before a reviewer publication
+/// (`landing_push`) advances a held repair pull request head, and reconciled
+/// idempotently against verified publication evidence afterward.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompletionHoldPublicationGate {
+    /// The executing run publishing the reviewer commit.
+    pub run_id: String,
+    /// Pull request number being updated.
+    pub pr_number: String,
+    /// Published head leased before the reviewer push.
+    pub from_head_sha: String,
+    /// Reviewer head being published.
+    pub to_head_sha: String,
+    /// Fail-closed completion hold surfaced until reconciled.
+    pub hold: CompletionHold,
+}
+
 /// The rank of an assessed complexity on the `low < medium < hard < xhard`
 /// scale; `None` for `unassessed`.
 pub fn completion_hold_complexity_rank(complexity: TaskComplexity) -> Option<u8> {
@@ -191,26 +219,106 @@ pub fn current_completion_hold(
     review_completion_hold(history)
 }
 
-/// The latest [`COMPLETION_HELD_EVENT`] recorded in `history` while the task
-/// has not left `review` since.
+/// The latest active hold or durable pending gate recorded in `history` while
+/// the task has not left `review` since. A [`COMPLETION_HOLD_RECONCILED_EVENT`]
+/// written after a pending gate clears the active hold without erasing
+/// historical [`COMPLETION_HELD_EVENT`] evidence.
 fn review_completion_hold(history: &[TaskHistoryEntry]) -> Option<&CompletionHold> {
-    let (hold_index, hold) = history
-        .iter()
-        .enumerate()
-        .rev()
-        .find_map(|(index, entry)| match &entry.decision {
+    for entry in history.iter().rev() {
+        if matches!(entry.to_status, Some(status) if status != TaskStatus::Review) {
+            return None;
+        }
+        match &entry.decision {
             Some(TaskDecision::CompletionHeld(hold)) if entry.event == COMPLETION_HELD_EVENT => {
-                Some((index, hold))
+                return Some(hold);
             }
-            _ => None,
-        })?;
-    let left_review_since_hold = history[hold_index + 1..]
-        .iter()
-        .any(|entry| matches!(entry.to_status, Some(status) if status != TaskStatus::Review));
-    if left_review_since_hold {
-        return None;
+            Some(TaskDecision::CompletionHoldPending(gate))
+                if entry.event == COMPLETION_HOLD_PENDING_EVENT =>
+            {
+                return Some(&gate.hold);
+            }
+            Some(TaskDecision::CompletionHoldReconciled { .. })
+                if entry.event == COMPLETION_HOLD_RECONCILED_EVENT =>
+            {
+                return None;
+            }
+            _ => {}
+        }
     }
-    Some(hold)
+    None
+}
+
+/// Whether `history` records a durable [`COMPLETION_HOLD_PENDING_EVENT`] gate
+/// for `(run_id, pr_number, from_head_sha -> to_head_sha)` in the current
+/// `review` stay (without leaving `review` afterward).
+pub fn has_pending_completion_hold_gate(
+    history: &[TaskHistoryEntry],
+    run_id: &str,
+    pr_number: &str,
+    from_head_sha: &str,
+    to_head_sha: &str,
+) -> bool {
+    for entry in history.iter().rev() {
+        if matches!(entry.to_status, Some(status) if status != TaskStatus::Review) {
+            return false;
+        }
+        if entry.event == COMPLETION_HOLD_PENDING_EVENT
+            && let Some(TaskDecision::CompletionHoldPending(gate)) = &entry.decision
+            && gate.run_id == run_id
+            && gate.pr_number == pr_number
+            && gate.from_head_sha == from_head_sha
+            && gate.to_head_sha == to_head_sha
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the durable [`COMPLETION_HOLD_PENDING_EVENT`] gate for
+/// `(run_id, pr_number, from_head_sha -> to_head_sha)` has already been
+/// settled in the current `review` stay by a subsequent `CompletionHeld` for
+/// `run_id` or `CompletionHoldReconciled` for `(run_id, pr_number, to_head_sha)`.
+pub fn completion_hold_gate_settled(
+    history: &[TaskHistoryEntry],
+    run_id: &str,
+    pr_number: &str,
+    from_head_sha: &str,
+    to_head_sha: &str,
+) -> bool {
+    let Some((gate_index, _)) = history.iter().enumerate().rev().find(|(_, entry)| {
+        entry.event == COMPLETION_HOLD_PENDING_EVENT
+            && matches!(
+                &entry.decision,
+                Some(TaskDecision::CompletionHoldPending(gate))
+                    if gate.run_id == run_id
+                        && gate.pr_number == pr_number
+                        && gate.from_head_sha == from_head_sha
+                        && gate.to_head_sha == to_head_sha
+            )
+    }) else {
+        return false;
+    };
+    let after = &history[gate_index + 1..];
+    if after
+        .iter()
+        .any(|entry| matches!(entry.to_status, Some(status) if status != TaskStatus::Review))
+    {
+        return false;
+    }
+    after.iter().any(|entry| match &entry.decision {
+        Some(TaskDecision::CompletionHeld(hold)) if entry.event == COMPLETION_HELD_EVENT => {
+            hold.run_id == run_id
+        }
+        Some(TaskDecision::CompletionHoldReconciled {
+            run_id: settled_run,
+            pr_number: settled_pr,
+            head_sha,
+        }) if entry.event == COMPLETION_HOLD_RECONCILED_EVENT => {
+            settled_run == run_id && settled_pr == pr_number && head_sha == to_head_sha
+        }
+        _ => false,
+    })
 }
 
 /// The unresolved completion hold carried across an active managed

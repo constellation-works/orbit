@@ -17,19 +17,59 @@ use orbit_core::app::run::{
     write_run_state,
 };
 use orbit_core::app::task::{self, TaskUpdateParams};
+use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
+use orbit_engine::test_support::{prepare_landing_push_completion_hold, push_batch_changes};
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate, execute_deterministic_action};
 use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, JobRunState, JobTargetType,
-    current_completion_hold, source_repair_reservations, unresolved_source_repair_completion_hold,
+    COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
+    CompletionHold, CompletionHoldField, JobRunState, JobTargetType, PR_AUTO_FIX_PUSHED_EVENT,
+    PrAutoFixBlocker, PrAutoFixPush, TaskCancellationPolicy, current_completion_hold,
+    pr_auto_fix_pushes, source_repair_reservations, unresolved_source_repair_completion_hold,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::inline_publication::{rework, supported_incident};
 use super::published_owner::{get_task, host, save_run};
 use super::*;
+
+struct MergedReplacementForge {
+    merged: MergedPullRequest,
+}
+
+impl TaskPrForge for MergedReplacementForge {
+    fn open_pull_requests(
+        &self,
+        _repo_root: &Path,
+    ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
+        Ok(Vec::new())
+    }
+
+    fn authenticated_login(&self, _repo_root: &Path) -> Result<String, orbit_common::OrbitError> {
+        Ok("orbit-bot".into())
+    }
+
+    fn close_pull_request(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _comment: &str,
+    ) -> Result<(), orbit_common::OrbitError> {
+        Ok(())
+    }
+
+    fn merged_pull_request(
+        &self,
+        _repo_root: &Path,
+        number: u64,
+    ) -> Result<Option<MergedPullRequest>, orbit_common::OrbitError> {
+        Ok((self.merged.pull.number == number).then(|| self.merged.clone()))
+    }
+}
 
 fn configure_completion_hold_rules(f: &mut Fixture, rules_toml: &str) {
     let path = f.repo.join(".orbit/config.toml");
@@ -448,7 +488,9 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
 }
 
 fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
-    // Subcase A: Cancelled & interrupted pre-worktree source_repair runs restore review + hold.
+    // Subcase A: Pre-worktree Cancelled auto-restores review + hold; pre-worktree
+    // Interrupted preserves the pending gate while in-progress and restores review
+    // + hold cleanly via `recover`.
     for state in [JobRunState::Cancelled, JobRunState::Interrupted] {
         let (mut f, _, _) = supported_incident();
         configure_completion_hold_rules(
@@ -480,18 +522,46 @@ fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
         )
         .unwrap();
 
-        let task = get_task(&f, &f.task);
-        assert_eq!(
-            task.status,
-            TaskStatus::Review,
-            "pre-worktree {state} must restore review"
-        );
-        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        assert_eq!(
-            current_completion_hold(task.status, &history),
-            Some(&hold),
-            "pre-worktree {state} must restore completion_hold"
-        );
+        if state == JobRunState::Cancelled {
+            let task = get_task(&f, &f.task);
+            assert_eq!(
+                task.status,
+                TaskStatus::Review,
+                "pre-worktree Cancelled must auto-restore review"
+            );
+            let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+            assert_eq!(
+                current_completion_hold(task.status, &history),
+                Some(&hold),
+                "pre-worktree Cancelled must restore completion_hold"
+            );
+        } else {
+            let task = get_task(&f, &f.task);
+            assert_eq!(task.status, TaskStatus::InProgress);
+            let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+            assert_eq!(
+                current_completion_hold(task.status, &history),
+                Some(&hold),
+                "pre-worktree Interrupted must preserve active pending gate"
+            );
+            // Returning an interrupted repair task to review preserves/re-evaluates hold.
+            task::update_task_as_human(
+                &f.runtime,
+                &f.task,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+            let after_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+            assert_eq!(
+                current_completion_hold(TaskStatus::Review, &after_history),
+                Some(&hold),
+                "returning pre-worktree Interrupted to review must restore completion_hold"
+            );
+        }
     }
 
     // Subcase B: Post-worktree cancelled/failed repair moves task to Blocked ->
@@ -725,10 +795,774 @@ fn unheld_review_task_source_repair_stays_unaffected() {
     );
 }
 
+fn branch_worktree(f: &Fixture) -> std::path::PathBuf {
+    let raw = f.state.pipeline["worktree"]["workspace_path"]
+        .as_str()
+        .unwrap_or_else(|| f.repo.to_str().unwrap());
+    std::path::PathBuf::from(raw)
+}
+
+fn commit_in_dir(
+    dir: &Path,
+    branch: &str,
+    edits: &[(&str, Option<&str>)],
+    message: &str,
+) -> String {
+    git(dir, &["checkout", "-q", "-B", branch, "main"]);
+    for (rel, content) in edits {
+        let full = dir.join(rel);
+        match content {
+            Some(text) => {
+                if let Some(parent) = full.parent() {
+                    std::fs::create_dir_all(parent).unwrap();
+                }
+                std::fs::write(&full, text).unwrap();
+                git(dir, &["add", rel]);
+            }
+            None => {
+                if full.exists() {
+                    git(dir, &["rm", "-q", rel]);
+                }
+            }
+        }
+    }
+    git(dir, &["commit", "-qm", message]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn commit_on_head_in_dir(dir: &Path, edits: &[(&str, Option<&str>)], message: &str) -> String {
+    for (rel, content) in edits {
+        let full = dir.join(rel);
+        match content {
+            Some(text) => {
+                if let Some(parent) = full.parent() {
+                    std::fs::create_dir_all(parent).unwrap();
+                }
+                std::fs::write(&full, text).unwrap();
+                git(dir, &["add", rel]);
+            }
+            None => {
+                if full.exists() {
+                    git(dir, &["rm", "-q", rel]);
+                }
+            }
+        }
+    }
+    git(dir, &["commit", "-qm", message]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn landing_push_input(
+    f: &Fixture,
+    workspace: &Path,
+    repair_run_id: &str,
+    branch: &str,
+    lease_remote_sha: &str,
+) -> Value {
+    json!({
+        "run_id": repair_run_id,
+        "job_run_id": repair_run_id,
+        "completed_task_ids": [f.task],
+        "workspace_path": workspace,
+        "branch": branch,
+        "base": "main",
+        "base_ref": "main",
+        "base_sync": "local",
+        "lease_remote_sha": lease_remote_sha,
+        "pr_number": "17",
+    })
+}
+
+fn set_live_pr_head(f: &Fixture, head_sha: &str) {
+    let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    answer["headRefOid"] = json!(head_sha);
+    std::fs::write(&f.answer, answer.to_string()).unwrap();
+}
+
+fn record_run_push_checkpoint(f: &Fixture, repair_run_id: &str, branch: &str, local_sha: &str) {
+    let path = f
+        ._root
+        .path()
+        .join("global/resources/jobs/task_pr_pipeline.yaml");
+    let job: Value = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let push_index = job["spec"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|step| step["id"] == "push")
+        .unwrap() as u32;
+    let output = json!({
+        "phase": "push",
+        "branch": branch,
+        "local_sha": local_sha,
+    });
+    let mut st = read_run_state(f.runtime.stored(), repair_run_id)
+        .unwrap()
+        .unwrap_or_else(|| {
+            orbit_types::workflow::PipelineState::new(
+                repair_run_id.to_string(),
+                orbit_types::workflow::TASK_PR_PIPELINE_JOB.to_string(),
+                json!({}),
+            )
+        });
+    st.step_states.insert(push_index, JobRunState::Success);
+    st.step_outputs.insert(push_index, output.clone());
+    st.record_pipeline_output("push", output);
+    write_run_state(f.runtime.stored(), repair_run_id, &st).unwrap();
+}
+
+fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently() {
+    // Subcase A: pr_promote clears hold on unprotected H1; reviewer commit H2 touches a
+    // protected path; interruption happens right after git push (before landing.record
+    // and reassessment). Durable pending gate stays active immediately, and replaying
+    // landing_push succeeds and reconciles idempotently to concrete CompletionHeld.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"source.txt\", \"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("clean h1\n"))],
+            "source repair clean h1",
+        );
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+        let after_h1 = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            current_completion_hold(TaskStatus::Review, &after_h1),
+            None,
+            "clean H1 clears active hold on pr_promote"
+        );
+
+        let h2 = commit_on_head_in_dir(
+            &wt,
+            &[("docs/standards/STD-02.md", Some("# Reviewer edit\n"))],
+            "reviewer follow-up commit",
+        );
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let engine_host = host(&f).with_run_id(&repair_run_id);
+
+        // Simulate crash right after durable pending gate + remote git push (before
+        // landing.record and before reassess_landing_push_completion_hold).
+        prepare_landing_push_completion_hold(&engine_host, &input).unwrap();
+        git(&wt, &["push", "-q", "origin", &branch]);
+        set_live_pr_head(&f, &h2);
+        forge.set(&h2, &["help-entrypoint"], &[], &[]);
+
+        let mid_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let pending = current_completion_hold(TaskStatus::Review, &mid_history)
+            .expect("durable pending gate must protect H2 immediately after crash");
+        assert_eq!(pending.run_id, repair_run_id);
+        assert!(
+            pending.matched.contains("pending reassessment"),
+            "unexpected pending hold: {pending:?}"
+        );
+        let mid_show =
+            run_tool_as_human(&f.runtime, "orbit.task.show", json!({"id": f.task})).unwrap();
+        assert_eq!(mid_show["completion_hold"]["run_id"], repair_run_id);
+        assert!(
+            task::land_completion_authorized_tasks(&f.runtime)
+                .unwrap()
+                .is_empty(),
+            "interrupted reviewer push must never auto-land"
+        );
+
+        // Replay landing_push with the exact original lease_remote_sha = H1 while
+        // origin/<branch> is already at H2: must reconcile cleanly, not push_lease_lost.
+        let replay = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(replay["decision"], "reused_current", "{replay}");
+
+        let reconciled = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let pushes = pr_auto_fix_pushes(&reconciled, "17").unwrap();
+        assert!(
+            pushes.contains(&PrAutoFixPush {
+                pr_number: "17".into(),
+                from_head_sha: h1.clone(),
+                to_head_sha: h2.clone(),
+                blocker: PrAutoFixBlocker::LandingReview,
+                run_id: repair_run_id.clone(),
+            }),
+            "replay must record verified publication evidence: {pushes:?}"
+        );
+        let concrete = current_completion_hold(TaskStatus::Review, &reconciled)
+            .expect("reconciled hold must be active for protected reviewer head H2");
+        assert_eq!(concrete.rule, "canon-security-paths");
+        assert_eq!(concrete.matched, "docs/standards/STD-02.md");
+        assert_eq!(concrete.run_id, repair_run_id);
+
+        // Second replay is strictly idempotent: zero duplicate gate/push/hold events.
+        let pending_count = reconciled
+            .iter()
+            .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+            .count();
+        let push_count = reconciled
+            .iter()
+            .filter(|e| e.event == PR_AUTO_FIX_PUSHED_EVENT)
+            .count();
+        let held_count = reconciled
+            .iter()
+            .filter(|e| e.event == COMPLETION_HELD_EVENT)
+            .count();
+        let replay2 = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(replay2["decision"], "reused_current", "{replay2}");
+        let after_replay2 = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            after_replay2
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_PENDING_EVENT)
+                .count(),
+            pending_count
+        );
+        assert_eq!(
+            after_replay2
+                .iter()
+                .filter(|e| e.event == PR_AUTO_FIX_PUSHED_EVENT)
+                .count(),
+            push_count
+        );
+        assert_eq!(
+            after_replay2
+                .iter()
+                .filter(|e| e.event == COMPLETION_HELD_EVENT)
+                .count(),
+            held_count
+        );
+    }
+
+    // Subcase B: H1 held on docs/standards/STD-02.md; reviewer commit H2 removes
+    // docs/standards/STD-02.md (absent on main) and edits only README.md. Crash
+    // between push_batch_changes and reassessment leaves pending gate active; replay
+    // reconciles to CompletionHoldReconciled (current hold None) while keeping
+    // original completion_held evidence intact.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "docs/standards/**".into(),
+            matched: "docs/standards/STD-02.md".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("docs/standards/STD-02.md", Some("protected h1\n"))],
+            "source repair protected h1",
+        );
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+        let h2 = commit_on_head_in_dir(
+            &wt,
+            &[
+                ("docs/standards/STD-02.md", None),
+                ("README.md", Some("clean reviewer fix\n")),
+            ],
+            "reviewer clean h2",
+        );
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let engine_host = host(&f).with_run_id(&repair_run_id);
+
+        // Simulate crash right after push_batch_changes (after landing.record, before
+        // reassess_landing_push_completion_hold).
+        prepare_landing_push_completion_hold(&engine_host, &input).unwrap();
+        let pushed = push_batch_changes(&engine_host, &input).unwrap();
+        assert_eq!(pushed["local_sha"], h2);
+        set_live_pr_head(&f, &h2);
+        forge.set(&h2, &["help-entrypoint"], &[], &[]);
+        let mid_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &mid_history)
+                .is_some_and(|h| h.matched.contains("pending reassessment")),
+            "pending gate must stay active until reconciled"
+        );
+
+        let replay = execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(replay["decision"], "reused_current", "{replay}");
+        let reconciled = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            current_completion_hold(TaskStatus::Review, &reconciled),
+            None,
+            "clean H2 must clear active hold via CompletionHoldReconciled"
+        );
+        assert_eq!(
+            reconciled
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            1
+        );
+        assert!(
+            reconciled.iter().any(|e| e.event == COMPLETION_HELD_EVENT),
+            "historical completion_held evidence remains preserved"
+        );
+
+        // Second replay writes zero duplicate reconciled events.
+        execute_deterministic_action(
+            &engine_host,
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap();
+        let after_replay2 = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            after_replay2
+                .iter()
+                .filter(|e| e.event == COMPLETION_HOLD_RECONCILED_EVENT)
+                .count(),
+            1
+        );
+    }
+
+    // Subcase C: Genuine third-party push moving origin/<branch> to an unrelated commit
+    // is still rejected with push_lease_lost.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\npaths = [\"source.txt\"]\n",
+        );
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("h1\n"))],
+            "source repair h1",
+        );
+        git(&wt, &["push", "--force", "-q", "origin", &branch]);
+        record_run_push_checkpoint(&f, &repair_run_id, &branch, &h1);
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+        run_pr_promote(&f, &repair_run_id, &branch, Some("main"), Some(&h1));
+
+        // Third party moves remote to foreign commit; local commits a different H2.
+        let foreign =
+            commit_on_head_in_dir(&wt, &[("foreign.txt", Some("foreign\n"))], "foreign commit");
+        git(&wt, &["push", "-q", "origin", &branch]);
+        set_live_pr_head(&f, &foreign);
+        forge.set(&foreign, &["help-entrypoint"], &[], &[]);
+        git(&wt, &["reset", "--hard", "-q", &h1]);
+        let _h2 = commit_on_head_in_dir(
+            &wt,
+            &[("README.md", Some("local h2\n"))],
+            "local reviewer h2",
+        );
+
+        let input = landing_push_input(&f, &wt, &repair_run_id, &branch, &h1);
+        let err = execute_deterministic_action(
+            &host(&f).with_run_id(&repair_run_id),
+            "git_push",
+            &json!({}),
+            &input,
+            false,
+            &HashMap::new(),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("push_lease_lost"),
+            "foreign remote move must still fail with push_lease_lost, got: {err}"
+        );
+    }
+}
+
+fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_closed() {
+    // Subcase A: Repair fails AFTER successful `push` (publishing H1 touching
+    // docs/standards/STD-02.md) and BEFORE pr_open/promote_tasks. Rules only hold
+    // docs/standards/** (old H0 only touched source.txt and would NOT match!).
+    // Updating task back to review authenticates H1 and holds under repair_run_id.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[(
+                "docs/standards/STD-02.md",
+                Some("# Published before pr_open fail\n"),
+            )],
+            "published before pr_open fail",
+        );
+        if let Some(mut st) = read_run_state(f.runtime.stored(), &repair_run_id).unwrap() {
+            st.record_pipeline_output("worktree", json!({"job_run_id": repair_run_id}));
+            st.record_pipeline_output("sync_base", json!({"base": "main", "head": f.branch}));
+            st.record_pipeline_output("push", json!({"local_sha": h1}));
+            write_run_state(f.runtime.stored(), &repair_run_id, &st).unwrap();
+        }
+        let mut run = show_job_run_observed(f.runtime.stored(), &repair_run_id).unwrap();
+        run.state = JobRunState::Failed;
+        run.pid = None;
+        run.finished_at = Some(Utc::now());
+        save_run(&f, &run);
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Blocked),
+                    job_run_id: Some(repair_run_id.clone()),
+                    status_event: Some("workflow_run_failed".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // Update mock forge + live gh answer to report live PR #17 at H1.
+        set_live_pr_head(&f, &h1);
+        let forge = super::escalated_publication::green_forge(&mut f);
+        forge.set(&h1, &["help-entrypoint"], &[], &[]);
+
+        // `recover` must refuse because the repair run already published a replacement.
+        let recover_err = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            f.request("recover"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            recover_err.contains("no verified stopped source-repair attempt")
+                || recover_err.contains("source"),
+            "recover must refuse post-push repair run, got: {recover_err}"
+        );
+
+        // Returning the blocked task to review (`--force`) must authenticate H1 and
+        // attribute to repair_run_id.
+        task::force_update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let hold = current_completion_hold(TaskStatus::Review, &history)
+            .expect("published H1 touching protected path must remain held on return to review");
+        assert_eq!(hold.rule, "canon-security-paths");
+        assert_eq!(hold.matched, "docs/standards/STD-02.md");
+        assert_eq!(
+            hold.run_id, repair_run_id,
+            "hold must bind to repair_run_id, never stale source_run_id"
+        );
+    }
+
+    // Subcase B: Repair fails after `push` (even for an unprotected H1), but live forge
+    // does NOT confirm H1 (mismatch / proof unavailable) -> MUST FAIL CLOSED under
+    // repair_run_id rather than clearing against unverified or pre-repair SHA.
+    {
+        let (mut f, _, _) = supported_incident();
+        let wt = branch_worktree(&f);
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        let branch = f.branch.clone();
+        let clean_h1 = commit_in_dir(
+            &wt,
+            &branch,
+            &[("README.md", Some("clean\n"))],
+            "clean post-push head",
+        );
+        if let Some(mut st) = read_run_state(f.runtime.stored(), &repair_run_id).unwrap() {
+            st.record_pipeline_output("worktree", json!({"job_run_id": repair_run_id}));
+            st.record_pipeline_output("sync_base", json!({"base": "main", "head": f.branch}));
+            st.record_pipeline_output("push", json!({"local_sha": clean_h1}));
+            write_run_state(f.runtime.stored(), &repair_run_id, &st).unwrap();
+        }
+        let mut run = show_job_run_observed(f.runtime.stored(), &repair_run_id).unwrap();
+        run.state = JobRunState::Failed;
+        run.pid = None;
+        run.finished_at = Some(Utc::now());
+        save_run(&f, &run);
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Blocked),
+                    job_run_id: Some(repair_run_id.clone()),
+                    status_event: Some("workflow_run_failed".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        // Live forge still reports stale f.head != clean_h1 (mismatch -> exact proof unavailable).
+        task::force_update_task_with_identity(
+            &f.runtime,
+            &f.task,
+            TaskUpdateParams {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let hold = current_completion_hold(TaskStatus::Review, &history)
+            .expect("unverified post-push return to review must fail closed");
+        assert!(
+            hold.matched.contains("unverified published candidate"),
+            "expected fail-closed unverified hold, got: {hold:?}"
+        );
+        assert_eq!(hold.run_id, repair_run_id);
+    }
+
+    // Subcase C: Cancelled post-worktree source_repair with observed merged replacement
+    // delivery (`block_on_run_failure.rs`) evaluates the observed merged commit rather
+    // than admission's old pre-repair head, attributing to repair_run_id.
+    {
+        let (mut f, _, _) = supported_incident();
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+             paths = [\"docs/standards/**\"]\n",
+        );
+        let original_hold = CompletionHold {
+            rule: "canon-security-paths".into(),
+            field: CompletionHoldField::Paths,
+            pattern: "source.txt".into(),
+            matched: "source.txt".into(),
+            matched_task_id: None,
+            run_id: f.source.run_id.clone(),
+        };
+        seed_completion_hold(&f, &original_hold);
+        let admitted =
+            run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
+        let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+        f.wait(&repair_run_id);
+        f.start_actions(&repair_run_id);
+
+        // Create a real merged replacement commit touching docs/standards/STD-02.md.
+        let h1 = commit_candidate_branch(
+            &f,
+            "orbit/repair-merged-candidate",
+            &[("docs/standards/STD-02.md", Some("# Merged replacement\n"))],
+        );
+        git(&f.repo, &["checkout", "-q", "main"]);
+        git(
+            &f.repo,
+            &[
+                "merge",
+                "--no-ff",
+                "-q",
+                "-m",
+                "Merge PR #17",
+                "orbit/repair-merged-candidate",
+            ],
+        );
+        let merge_commit = git(&f.repo, &["rev-parse", "HEAD"]);
+        git(&f.repo, &["push", "-q", "origin", "main"]);
+
+        // Mark post-worktree + pr_open + non-blocking cancellation policy so
+        // block_on_run_failure returns the task to review via cancelled_review_update.
+        let now = Utc::now();
+        host(&f)
+            .complete_job_run_step(
+                &repair_run_id,
+                &JobRunStepParams {
+                    step_index: 0,
+                    target_type: JobTargetType::Activity,
+                    target_id: "worktree".into(),
+                    state: JobRunState::Success,
+                    started_at: now,
+                    finished_at: now,
+                    duration_ms: Some(1),
+                    exit_code: Some(0),
+                    lock_wait_ms: None,
+                    agent_response_json: None,
+                    error_code: None,
+                    error_message: None,
+                },
+            )
+            .unwrap();
+        if let Some(mut st) = read_run_state(f.runtime.stored(), &repair_run_id).unwrap() {
+            st.record_pipeline_output("worktree", json!({"job_run_id": repair_run_id}));
+            st.record_pipeline_output("pr_open", json!({"pr_number": "17"}));
+            st.task_cancellation_policy = Some(TaskCancellationPolicy {
+                block: false,
+                note: "operator cancelled after merge".into(),
+                provenance: None,
+            });
+            write_run_state(f.runtime.stored(), &repair_run_id, &st).unwrap();
+        }
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    job_run_id: Some(repair_run_id.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let merged_forge = MergedReplacementForge {
+            merged: MergedPullRequest {
+                pull: ForgePullRequest {
+                    number: 17,
+                    head_branch: "orbit/repair-merged-candidate".into(),
+                    body: format!("Orbit-Task: {}", f.task),
+                    author: "orbit-bot".into(),
+                },
+                url: "https://github.com/owner/repository/pull/17".into(),
+                base_branch: "main".into(),
+                head_sha: h1,
+                merge_commit,
+                merged_at: Utc::now(),
+            },
+        };
+        let rt_with_merged =
+            orbit_core::runtime::with_task_pr_forge(f.runtime.clone(), Arc::new(merged_forge));
+
+        finalize_job_run_with_reservation_cleanup(
+            &rt_with_merged,
+            &repair_run_id,
+            JobRunState::Cancelled,
+            Utc::now(),
+            None,
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+
+        let task = get_task(&f, &f.task);
+        assert_eq!(task.status, TaskStatus::Review);
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let hold = current_completion_hold(task.status, &history)
+            .expect("cancelled repair with merged protected delivery must hold on observed diff");
+        assert_eq!(hold.rule, "canon-security-paths");
+        assert_eq!(hold.matched, "docs/standards/STD-02.md");
+        assert_eq!(hold.run_id, repair_run_id);
+    }
+}
+
 crate::scenario_table!(
     completion_hold_continuity_scenarios,
     orb44948_fresh_pilot_held_review_source_repair_same_protected_paths_and_replay,
     orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_closed_unreadable,
     cancelled_interrupted_and_failed_source_repair_preserve_hold,
     unheld_review_task_source_repair_stays_unaffected,
+    landing_push_pending_gate_survives_interruption_and_reconciles_idempotently,
+    stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_closed,
 );

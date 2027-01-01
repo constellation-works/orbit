@@ -197,7 +197,6 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
     for status in [
         TaskStatus::Blocked,
         TaskStatus::InProgress,
-        TaskStatus::Review,
         TaskStatus::Done,
         TaskStatus::Archived,
         TaskStatus::Rejected,
@@ -281,7 +280,9 @@ fn explicit_task_pilot_refuses_unsupported_status_before_submission() {
             );
         }
         assert!(
-            message.contains("proposed") && message.contains("backlog"),
+            message.contains("proposed")
+                && message.contains("backlog")
+                && message.contains("review"),
             "{message}"
         );
         assert_eq!(

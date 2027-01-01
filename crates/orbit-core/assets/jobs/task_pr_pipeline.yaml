@@ -583,6 +583,7 @@ spec:
         branch: "{{ steps.sync_base.output.head }}"
         base: "{{ steps.sync_base.output.base }}"
         base_ref: "{{ steps.sync_base.output.base_ref }}"
+        base_sync: "{{ input.base_sync }}"
         lease_remote_sha: "{{ steps.push.output.local_sha }}"
         pr_number: "{{ steps.pr_open.output.pr_number }}"
 

@@ -1978,6 +1978,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::JobStepInvocation(_)
         | TaskDecision::AgentBlocked { .. }
         | TaskDecision::CompletionHeld(_)
+        | TaskDecision::CompletionHoldPending(_)
+        | TaskDecision::CompletionHoldReconciled { .. }
         | TaskDecision::CrewAssignment(_)
         | TaskDecision::CiRerunReserved(_)
         | TaskDecision::ExternalMergeSettled(_)
@@ -2832,7 +2834,8 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
         None
     );
 
-    let mut released = base;
+    let released_done = base.clone();
+    let mut released = released_done;
     released.push(status_entry(
         "completed",
         TaskStatus::Review,
@@ -2847,4 +2850,62 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
         unresolved_source_repair_completion_hold(TaskStatus::Backlog, &released),
         None
     );
+
+    // Durable pending gate across reviewer publication and reconciliation.
+    use orbit_types::workflow::{
+        COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
+        CompletionHoldPublicationGate, completion_hold_gate_settled,
+        has_pending_completion_hold_gate,
+    };
+    let pending_gate = CompletionHoldPublicationGate {
+        run_id: "jrun-repair".into(),
+        pr_number: "17".into(),
+        from_head_sha: "1111111111111111111111111111111111111111".into(),
+        to_head_sha: "2222222222222222222222222222222222222222".into(),
+        hold: CompletionHold {
+            run_id: "jrun-repair".into(),
+            matched: "pending reassessment".into(),
+            ..hold.clone()
+        },
+    };
+    let mut pending = vec![
+        status_entry("pr_promoted", TaskStatus::InProgress, TaskStatus::Review),
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HOLD_PENDING_EVENT).with_decision(
+            Some(TaskDecision::CompletionHoldPending(pending_gate.clone())),
+        ),
+    ];
+    assert_eq!(
+        current_completion_hold(TaskStatus::Review, &pending),
+        Some(&pending_gate.hold)
+    );
+    assert!(has_pending_completion_hold_gate(
+        &pending,
+        "jrun-repair",
+        "17",
+        &pending_gate.from_head_sha,
+        &pending_gate.to_head_sha,
+    ));
+    assert!(!completion_hold_gate_settled(
+        &pending,
+        "jrun-repair",
+        "17",
+        &pending_gate.from_head_sha,
+        &pending_gate.to_head_sha,
+    ));
+    pending.push(
+        TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HOLD_RECONCILED_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHoldReconciled {
+                run_id: "jrun-repair".into(),
+                pr_number: "17".into(),
+                head_sha: pending_gate.to_head_sha.clone(),
+            })),
+    );
+    assert_eq!(current_completion_hold(TaskStatus::Review, &pending), None);
+    assert!(completion_hold_gate_settled(
+        &pending,
+        "jrun-repair",
+        "17",
+        &pending_gate.from_head_sha,
+        &pending_gate.to_head_sha,
+    ));
 }

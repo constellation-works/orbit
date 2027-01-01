@@ -26,7 +26,7 @@ pub use shell::local_shell;
 #[cfg(feature = "test-support")]
 pub use task_update::task_complete;
 #[cfg(feature = "test-support")]
-pub use vcs::{git_commit, handoff_land, push_batch_changes};
+pub use vcs::{git_commit, handoff_land, prepare_landing_push_completion_hold, push_batch_changes};
 
 #[derive(Debug, Clone, Default)]
 pub struct StateExecutionContext {
@@ -92,6 +92,7 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
         }
         EngineDeterministicAction::PrFailureHandoff => vcs::pr_failure_handoff(host, input),
         EngineDeterministicAction::GitPush => {
+            vcs::prepare_landing_push_completion_hold(host, input)?;
             let output = vcs::push_batch_changes(host, input)?;
             vcs::reassess_landing_push_completion_hold(host, input, &output)?;
             Ok(output)

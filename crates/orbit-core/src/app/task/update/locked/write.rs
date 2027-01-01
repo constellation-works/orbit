@@ -9,8 +9,7 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, SHORTFALL_ACCEPTED_EVENT, source_repair_authorizations,
-    unresolved_source_repair_completion_hold,
+    COMPLETION_HELD_EVENT, SHORTFALL_ACCEPTED_EVENT, unresolved_source_repair_completion_hold,
 };
 
 use super::admission::{
@@ -18,6 +17,7 @@ use super::admission::{
     refuse_operator_only_write,
 };
 use super::apply::ForgeObservations;
+use super::completion_hold::reassess_stopped_source_repair_completion_hold;
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::port::TaskReview;
@@ -80,6 +80,7 @@ pub(in crate::app::task::update) fn update_task_locked(
         manual_delivery,
         landing,
         asks_landing,
+        review_pull_request,
     } = forge;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
         Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
@@ -474,48 +475,26 @@ pub(in crate::app::task::update) fn update_task_locked(
         let existing_history = task::get_task_history(rt.stored(), id)?;
         if let Some(prior_hold) =
             unresolved_source_repair_completion_hold(task.status, &existing_history).cloned()
+            && let Some(preserved_hold) = reassess_stopped_source_repair_completion_hold(
+                rt,
+                &task,
+                &existing_history,
+                &prior_hold,
+                review_pull_request.as_ref(),
+            )?
         {
-            let rules = rt.base().completion_hold_rules();
-            let evaluated = if rules.is_empty() {
-                Some(prior_hold)
-            } else {
-                source_repair_authorizations(&existing_history)
-                    .ok()
-                    .and_then(|records| records.into_iter().last())
-                    .map(|record| {
-                        orbit_engine::candidate_completion_hold(
-                            rt.base().env(),
-                            rules,
-                            &task,
-                            &rt.base().paths().repo_root,
-                            &record.binding.base_branch,
-                            &record.binding.head_sha,
-                            &record.binding.source_run_id,
-                        )
-                        .map(|evaluated| match evaluated {
-                            Some(hold) if hold.matched.starts_with("changed files unreadable") => {
-                                Some(prior_hold.clone())
-                            }
-                            other => other,
-                        })
-                    })
-                    .transpose()?
-                    .unwrap_or(Some(prior_hold))
-            };
-            if let Some(preserved_hold) = evaluated {
-                append_history.push(
-                    TaskHistoryEntry::new(
-                        chrono::Utc::now(),
-                        SYSTEM_ACTOR_LABEL,
-                        COMPLETION_HELD_EVENT,
-                    )
-                    .with_note(Some(format!(
-                        "preserved on return to review from stopped source_repair: {}",
-                        preserved_hold.summary()
-                    )))
-                    .with_decision(Some(TaskDecision::CompletionHeld(preserved_hold))),
-                );
-            }
+            append_history.push(
+                TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    SYSTEM_ACTOR_LABEL,
+                    COMPLETION_HELD_EVENT,
+                )
+                .with_note(Some(format!(
+                    "preserved on return to review from stopped source_repair: {}",
+                    preserved_hold.summary()
+                )))
+                .with_decision(Some(TaskDecision::CompletionHeld(preserved_hold))),
+            );
         }
     }
     if asks_landing {
