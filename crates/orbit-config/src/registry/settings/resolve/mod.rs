@@ -17,7 +17,6 @@ pub(in crate::registry::settings) use primitive::{
     resolve_name_list, resolve_non_empty, resolve_optional_choice, resolve_optional_non_empty,
     resolve_required_fields, resolve_step_name_patterns,
 };
-pub(crate) use runtime::DEFAULT_FINAL_RECOVERY_CREWS;
 pub(in crate::registry::settings) use runtime::{
     DEFAULT_RETENTION_DAYS, DEFAULT_WORKER_MEMORY_HIGH, DEFAULT_WORKER_MEMORY_MAX,
     default_pass_list, normalize_login_auth, normalize_pass_list, resolve_branch_template,

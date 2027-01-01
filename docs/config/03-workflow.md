@@ -132,7 +132,7 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 
 - `task_pilot`, `failure_recovery`, `auto_fix`, `baseline_red_repair`, `sweep_tasks` and `pilot_warning_triage` are ordinary purpose pools.
 - `pilot_warning_triage` keeps only crews whose executor declares `inspection_args`. It falls back to `workflow.hard_complexity_crews` while unset, or when no member qualifies.
-- `final_recovery` defaults to `["sol:100", "opus:20"]`, and `[]` disables it. See the [final recovery pool](26-final-recovery.md#final-recovery-pool).
+- `final_recovery` defaults to `["sol:100", "opus:100", "neon:100"]`, and `[]` disables it. See the [final recovery pool](26-final-recovery.md#final-recovery-pool).
 - `review` and `pre_landing_review` keep their own rules. See [automatic review](11-review.md#review-and-operation--automatic-review).
 
 ### Provider usage limits
@@ -260,13 +260,13 @@ These additions apply on any row, and alone when neither codex nor claude is det
 | Detected | Added to |
 |---|---|
 | `grok` | `medium`: `grok` |
-| `agy` | `medium`: `helium`. `hard`: `neon`. `xhard`: `carbon`. (Nothing added to `low`.) |
+| `agy` | `low`: `hydrogen`. `medium`: `helium`. `hard`: `neon`. `xhard`: `carbon`. |
 | `muse` | `low`: `muse-ember`. `medium`: `muse-wonder`. `hard`: `muse-wonder-full`. |
 
 With codex, claude, grok, `agy` and `muse` all detected, the pools are:
 
 ```toml
-low = ["haiku", "luna", "muse-ember"]
+low = ["haiku", "luna", "hydrogen", "muse-ember"]
 medium = ["terra", "sonnet", "grok", "helium", "muse-wonder"]
 hard = ["sol", "opus", "neon", "muse-wonder-full"]
 xhard = ["fable", "astra", "carbon"]
@@ -279,13 +279,13 @@ Copilot leaves the pools as they are. An empty pool routes to `default_crew`. In
 Each pool keeps only the members whose crew is enabled.
 
 ```toml
-review = ["sol", "sonnet", "muse-wonder", "grok", "opus@medium"]
-task_pilot = ["luna@high", "haiku@high", "muse-ember@high"]
-failure_recovery = ["luna", "haiku", "muse-ember", "grok"]
-auto_fix = ["luna", "haiku", "muse-ember"]
-final_recovery = ["sol", "muse-wonder", "opus@medium"]
-baseline_red_repair = ["terra", "sonnet", "muse-wonder", "grok"]
-pre_landing_review = ["luna", "haiku", "muse-ember"]
+review = ["sol", "sonnet", "muse-wonder", "grok", "opus@medium", "helium", "neon"]
+task_pilot = ["luna@high", "haiku@high", "muse-ember@high", "hydrogen@high"]
+failure_recovery = ["luna", "haiku", "muse-ember", "grok", "hydrogen"]
+auto_fix = ["luna", "haiku", "muse-ember", "hydrogen"]
+final_recovery = ["sol:100", "opus:100", "neon:100"]
+baseline_red_repair = ["terra", "sonnet", "muse-wonder", "grok", "helium", "neon"]
+pre_landing_review = ["luna", "haiku", "muse-ember", "hydrogen"]
 ```
 
 - A pool left empty is omitted and keeps its earlier route.
