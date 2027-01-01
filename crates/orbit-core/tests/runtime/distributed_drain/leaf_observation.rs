@@ -202,6 +202,27 @@ fn an_unreachable_owner_costs_the_leaf_nothing_and_is_retried() {
     assert_eq!(owner_attention(&pair, "run_stuck").len(), 1);
 }
 
+fn missing_or_blank_inputs_are_refused_with_sweep_clock_hint() {
+    let pair = Pair::new(0);
+    let hint = orbit_common::governance::drain::CLAIM_OBSERVE_SWEEP_CLOCK_HINT;
+    for (input, missing) in [
+        (json!({}), "claim_id"),
+        (json!({"claim_id": "clm-1"}), "run_id"),
+        (json!({"claim_id": "   ", "run_id": "jrun-1"}), "claim_id"),
+        (json!({"claim_id": "clm-1", "run_id": ""}), "run_id"),
+    ] {
+        let error = pair.wire.call("", OBSERVE, input.clone()).unwrap_err();
+        let message = match &error {
+            OrbitError::InvalidInput(message) => message,
+            other => panic!("expected invalid input for {input}, got {other:?}"),
+        };
+        assert!(
+            message.contains(&format!("missing `{missing}`")) && message.contains(hint),
+            "unexpected refusal for {input}: {message}"
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     leaf_observation_scenarios,
@@ -210,4 +231,5 @@ crate::scenario_table!(
     an_expired_claim_whose_remote_leaf_is_alive_suggests_inspecting_it_first,
     only_the_machine_running_the_leaf_may_report_on_it,
     an_unreachable_owner_costs_the_leaf_nothing_and_is_retried,
+    missing_or_blank_inputs_are_refused_with_sweep_clock_hint,
 );

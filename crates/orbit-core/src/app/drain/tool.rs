@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_common::governance::drain::DrainVerb;
+use orbit_common::governance::drain::{CLAIM_OBSERVE_SWEEP_CLOCK_HINT, DrainVerb};
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
 use orbit_store::contract::{
     AdmissionRequest, ClaimAttribution, ClaimMutation, ClaimMutationResult, LateLeafReport,
@@ -307,8 +307,8 @@ fn claim_observe(
     input: &OperationInput,
 ) -> Result<Value, OrbitError> {
     let input = input.as_value();
-    let claim_id = orbit_tools::require_str(input, "claim_id")?;
-    let run_id = orbit_tools::require_str(input, "run_id")?;
+    let claim_id = require_observe_field(input, "claim_id")?;
+    let run_id = require_observe_field(input, "run_id")?;
     let memory_stalled_since = input
         .get("memory_stalled_since")
         .filter(|value| !value.is_null())
@@ -316,6 +316,13 @@ fn claim_observe(
         .transpose()?;
     let result = serve_claim_observe(runtime, session, &claim_id, &run_id, memory_stalled_since)?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
+}
+
+fn require_observe_field(input: &Value, key: &str) -> Result<String, OrbitError> {
+    // Mirror the spec-layer hint so blank strings and direct calls refuse the same way.
+    orbit_tools::require_str(input, key).map_err(|_| {
+        OrbitError::InvalidInput(format!("missing `{key}`: {CLAIM_OBSERVE_SWEEP_CLOCK_HINT}"))
+    })
 }
 
 fn parse_field<T: serde::de::DeserializeOwned>(input: &Value, key: &str) -> Result<T, OrbitError> {
