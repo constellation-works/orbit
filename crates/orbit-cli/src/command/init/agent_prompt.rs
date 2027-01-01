@@ -171,3 +171,10 @@ fn detection_lines(detected: &DetectedAgents) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// The detected-agents block `orbit init` prints. Test builds only; production
+/// callers keep the formatter private.
+#[cfg(test)]
+pub(super) fn detected_agent_lines(detected: &DetectedAgents) -> String {
+    detection_lines(detected)
+}

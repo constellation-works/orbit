@@ -408,8 +408,11 @@ fn resolve_global_root(
 
 /// The one line `--host-prerequisites-only` prints off Linux, where there is no
 /// sandbox to prepare. Without it the command exits 0 in silence.
-#[cfg(not(target_os = "linux"))]
-fn host_prerequisites_noop_notice(os: &str) -> String {
+///
+/// Test builds compile this on Linux. The call site stays non-Linux only, so a
+/// production Linux binary still omits the helper.
+#[cfg(any(test, not(target_os = "linux")))]
+pub(super) fn host_prerequisites_noop_notice(os: &str) -> String {
     format!(
         "Linux sandbox preparation is a no-op on {os}; this host has no Linux sandbox prerequisites to prepare."
     )
