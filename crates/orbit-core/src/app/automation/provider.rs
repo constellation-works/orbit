@@ -77,6 +77,10 @@ pub(crate) fn group(
             .iter()
             .chain(&state.waived)
             .any(|delivery| delivery.key == association.key)
+            || state
+                .excluded
+                .iter()
+                .any(|excluded| excluded.delivery.key == association.key)
         {
             continue;
         }
