@@ -534,14 +534,16 @@ fn claimed_owner(
     Ok((bound && admitted).then(|| format!("run:{}/{run_id}", claimed.machine_id)))
 }
 
-/// Whether `task_id` currently owns an open (`Claimed` or `Admitted`) delivery
-/// batch attempt in this workspace's automation consumers.
-pub(crate) fn has_open_delivery_batch_attempt(
+/// The open (`Claimed` or `Admitted`) delivery batch attempt `task_id` owes
+/// in this workspace's automation consumers, if any. When a `Claimed` attempt
+/// has not yet checkpointed its `action_id`, the returned copy carries
+/// `task_id` once resolved through its durable action key.
+pub(crate) fn open_delivery_batch_attempt(
     runtime: &Stored,
     task_id: &str,
-) -> Result<bool, OrbitError> {
+) -> Result<Option<BatchAttempt>, OrbitError> {
     let Some(machine) = runtime.automation_machine_identity() else {
-        return Ok(false);
+        return Ok(None);
     };
     let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let store = runtime.sqlite_store()?;
@@ -562,14 +564,18 @@ pub(crate) fn has_open_delivery_batch_attempt(
             let matches = attempt.action_id.as_deref() == Some(task_id)
                 || (attempt.action_id.is_none()
                     && action_id(runtime, attempt)?.as_deref() == Some(task_id));
-            Ok(if matches {
-                ControlFlow::Break(())
+            if matches {
+                let mut resolved = attempt.clone();
+                if resolved.action_id.is_none() {
+                    resolved.action_id = Some(task_id.to_string());
+                }
+                Ok(ControlFlow::Break(resolved))
             } else {
-                ControlFlow::Continue(())
-            })
+                Ok(ControlFlow::Continue(()))
+            }
         },
     )?;
-    Ok(found.is_break())
+    Ok(found.break_value())
 }
 
 /// Find an earlier attempt replaced by the active retry or an accepted receipt.

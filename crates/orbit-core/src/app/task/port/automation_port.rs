@@ -13,6 +13,7 @@
 use orbit_automation::AutomationError;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskPilotState};
+use orbit_types::workflow::automation::BatchAttempt;
 use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolicy};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,9 +124,12 @@ pub(crate) trait TaskAutomationPort {
         task_id: &str,
     ) -> Result<BTreeMap<String, Value>, OrbitError>;
 
-    /// Whether `task_id` owes an open (`Claimed` or `Admitted`) delivery
-    /// batch attempt in this workspace.
-    fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError>;
+    /// The open (`Claimed` or `Admitted`) delivery batch attempt `task_id`
+    /// owes in this workspace, if any.
+    fn open_delivery_batch_attempt(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<BatchAttempt>, OrbitError>;
 
     /// Reason this task is an earlier, superseded delivery attempt, if any.
     fn superseded_delivery_attempt(&self, task_id: &str) -> Result<Option<String>, OrbitError>;

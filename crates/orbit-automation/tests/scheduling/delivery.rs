@@ -907,3 +907,149 @@ fn excluded_prefix_validator_accepts_shorter_prefixes_and_enforces_exact_rules()
         );
     }
 }
+
+#[test]
+fn check_frozen_identity_reports_first_differing_field_and_matches_settlement() {
+    let (store, host, trigger) = setup();
+    host.page(0, 2);
+    let state = evaluate(&store, &host, &trigger, true).state.unwrap();
+    let attempt = state.active.unwrap();
+    host.evidence(&attempt);
+    let valid = host.evidence.lock().unwrap().clone().unwrap();
+    assert!(delivery::evidence::check_frozen_identity(&attempt, &valid).is_ok());
+
+    let mut cases = vec![];
+    let mut e = valid.clone();
+    e.schema_version = 1;
+    cases.push(("unsupported_schema_version", "schema_version", "2", "1", e));
+    let mut e = valid.clone();
+    e.batch_id = "other".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "batch_id",
+        attempt.batch.id.as_str(),
+        "other",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.consumer = "other/consumer".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "consumer",
+        attempt.batch.consumer.as_str(),
+        "other/consumer",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.epoch = "other-epoch".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "epoch",
+        attempt.batch.epoch.as_str(),
+        "other-epoch",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.input_digest = "stale".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "input_digest",
+        attempt.input_digest.as_str(),
+        "stale",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.action_id = "wrong-action".into();
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "action_id",
+        attempt.action_id.as_deref().unwrap(),
+        "wrong-action",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.attempt = 9;
+    cases.push(("batch_or_attempt_mismatch", "attempt", "1", "9", e));
+    let mut e = valid.clone();
+    e.coverage = CoverageClass::LandedCodeReviewV1;
+    cases.push((
+        "batch_or_attempt_mismatch",
+        "coverage",
+        "integrated_qa_v1",
+        "landed_code_review_v1",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.from_exclusive.commit = "bad-from-commit".into();
+    cases.push((
+        "revision_mismatch",
+        "from_exclusive.commit",
+        attempt.batch.from_exclusive.commit.as_str(),
+        "bad-from-commit",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.from_exclusive.tree = "bad-from-tree".into();
+    cases.push((
+        "revision_mismatch",
+        "from_exclusive.tree",
+        attempt.batch.from_exclusive.tree.as_str(),
+        "bad-from-tree",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.through_inclusive.commit = "bad-through-commit".into();
+    cases.push((
+        "revision_mismatch",
+        "through_inclusive.commit",
+        attempt.batch.through_inclusive.commit.as_str(),
+        "bad-through-commit",
+        e,
+    ));
+    let mut e = valid.clone();
+    e.through_inclusive.tree = "bad-through-tree".into();
+    cases.push((
+        "revision_mismatch",
+        "through_inclusive.tree",
+        attempt.batch.through_inclusive.tree.as_str(),
+        "bad-through-tree",
+        e,
+    ));
+
+    for (reason, field, expected, given, evidence) in cases {
+        let mismatch = delivery::evidence::check_frozen_identity(&attempt, &evidence)
+            .expect_err("mismatch expected");
+        assert_eq!(mismatch.reason, reason, "{field}");
+        assert_eq!(mismatch.field, field, "{field}");
+        assert_eq!(mismatch.expected, expected, "{field}");
+        assert_eq!(mismatch.given, given, "{field}");
+
+        let bytes = serde_json::to_vec(&evidence).unwrap();
+        let facts = EvidenceFacts {
+            artifact_digest: delivery::digest(&bytes),
+            bytes,
+            reference: "artifact".into(),
+            submitted_by: "run".into(),
+            authorized: true,
+            source_verified: true,
+            action_stopped: false,
+            changed_paths: attempt
+                .batch
+                .deliveries
+                .iter()
+                .map(|d| (d.key.clone(), changed_paths(d)))
+                .collect(),
+        };
+        let err = delivery::evidence::validate(&attempt, &facts, now())
+            .expect_err("settlement must refuse")
+            .to_string();
+        assert!(err.ends_with(reason), "{field}: {err}");
+    }
+
+    let mut unset_action = attempt.clone();
+    unset_action.action_id = None;
+    let mismatch = delivery::evidence::check_frozen_identity(&unset_action, &valid)
+        .expect_err("unset action_id must mismatch");
+    assert_eq!(mismatch.field, "action_id");
+    assert_eq!(mismatch.expected, "<none>");
+}
