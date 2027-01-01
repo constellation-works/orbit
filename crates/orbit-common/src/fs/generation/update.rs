@@ -249,7 +249,7 @@ impl GenerationUpdate {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                let live = registry::live_participants(&self.root, None, false);
+                let live = registry::live_participants(&self.root, false);
                 return Err(handover_outlasted(bound, &live));
             }
             std::thread::sleep(SETTLE_POLL);
@@ -269,7 +269,7 @@ impl GenerationUpdate {
             if FileExt::try_lock_exclusive(&self.generation.file).is_ok() {
                 return Ok(());
             }
-            let live = registry::live_participants(&self.root, None, false);
+            let live = registry::live_participants(&self.root, false);
             if live.is_empty() && !registry::releasing(&self.root) {
                 let since = *unregistered_since.get_or_insert_with(Instant::now);
                 if since.elapsed() >= PROBE_SETTLE {
@@ -574,7 +574,7 @@ fn quiesce_holders(
         if FileExt::try_lock_exclusive(&generation.file).is_ok() {
             return Ok(Vec::new());
         }
-        let live = registry::live_participants(root, None, false);
+        let live = registry::live_participants(root, false);
         if live.is_empty() && registry::releasing(root) {
             // A registered participant has withdrawn its record and is
             // releasing the lock: it is finishing, not unregistered.

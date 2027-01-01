@@ -93,7 +93,7 @@ impl GenerationGuard {
                 // generation lock until it withdraws) keeps the authority
                 // non-empty. Otherwise only an exclusive probe can tell.
                 if envelope != Envelope::of(identity, access)
-                    && registry::live_participants(root, None, false).is_empty()
+                    && registry::live_participants(root, false).is_empty()
                 {
                     return Ok(None);
                 }
@@ -315,13 +315,13 @@ impl GenerationGuard {
                     );
                 }
                 if Instant::now() >= deadline {
-                    let blockers = registry::live_participants(root, None, true);
+                    let blockers = registry::live_participants(root, true);
                     drop(held);
                     drop(claim);
                     return Err(quiesce_timeout(reason, bound, &blockers));
                 }
             } else if Instant::now() >= deadline {
-                let blockers = registry::live_participants(root, None, false);
+                let blockers = registry::live_participants(root, false);
                 drop(claim);
                 return Err(quiesce_timeout(reason, bound, &blockers));
             }
