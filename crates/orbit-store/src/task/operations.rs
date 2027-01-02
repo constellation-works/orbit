@@ -427,8 +427,9 @@ impl TaskV2Store {
         self.in_boundary(|| self.task_candidate_keys_bare(filter, limit))
     }
 
-    /// Every registered bundle id in newest-first listing order.
-    pub fn registered_task_bundle_ids(&self) -> Result<Option<Vec<String>>, OrbitError> {
+    /// Every registered bundle id, in newest-first listing order when the
+    /// index covers every registration and in `task_id` order otherwise.
+    pub fn registered_task_bundle_ids(&self) -> Result<Vec<String>, OrbitError> {
         self.in_boundary(|| self.registered_task_bundle_ids_bare())
     }
 

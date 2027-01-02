@@ -93,14 +93,7 @@ fn migrate_task_tool_names_by_id(rt: &Stored, id: &str) -> bool {
 pub(crate) fn migrate_stored_task_tool_names(rt: &Stored) -> Result<usize, OrbitError> {
     rt.ensure_coordination_task_write_permitted()?;
     let store = rt.stores().tasks();
-    let ids = match store.registered_task_bundle_ids()? {
-        Some(ids) => ids,
-        None => store
-            .list_tasks()?
-            .into_iter()
-            .map(|task| task.id)
-            .collect(),
-    };
+    let ids = store.registered_task_bundle_ids()?;
     let mut migrated = 0;
     for batch in ids.chunks(TASK_ENVELOPE_BATCH) {
         let batch = batch.iter().cloned().collect();

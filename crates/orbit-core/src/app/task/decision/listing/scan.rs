@@ -402,9 +402,7 @@ fn decision_scan_task_ids(
         if !rt.task().reads_visible() {
             return Ok(Vec::new());
         }
-        if let Some(ids) = rt.stores().tasks().registered_task_bundle_ids()? {
-            return Ok(ids);
-        }
+        return rt.stores().tasks().registered_task_bundle_ids();
     }
     Ok(task::list_task_metadata(rt)?
         .into_iter()
