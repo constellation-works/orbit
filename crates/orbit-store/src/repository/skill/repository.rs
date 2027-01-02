@@ -59,8 +59,8 @@ impl<'a> SkillRepository<'a> {
         Ok(rows)
     }
 
-    /// The skill `skill_id`: the workspace one when present, otherwise the
-    /// global default. Not found when neither exists.
+    /// Checks that the skill `skill_id` loads (workspace first, then global)
+    /// and returns no record. Not found when neither exists.
     pub fn get(&self, skill_id: &str) -> Result<(), OrbitError> {
         let workspace = self.dirs.workspace_dir(skill_id)?;
         if workspace.exists() {
