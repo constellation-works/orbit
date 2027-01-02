@@ -1563,9 +1563,10 @@ fn list_uses_the_shared_default_limit() {
     assert_eq!(listed["notices"].as_array().unwrap().len(), 50);
 }
 
-/// One unreadable notice row matching all three closure-sweep passes is
-/// logged and skipped so readable notices in the same workspace still close,
-/// while closing that unreadable notice directly still returns the parse error.
+/// An unreadable notice document matching all three closure-sweep passes, and
+/// a row whose timestamp column does not decode, are logged and skipped so
+/// readable notices in the same workspace still close. Closing the unreadable
+/// document directly and listing strictly still return their errors.
 fn closure_tick_skips_unreadable_notice_and_closes_readable_ones() {
     use chrono::{Duration, Utc};
     use orbit_core::app::notice::run_notice_closure_tick;
@@ -1654,6 +1655,7 @@ fn closure_tick_skips_unreadable_notice_and_closes_readable_ones() {
     let workspace_id = runtime.base().workspace_id().unwrap();
     let resident_notice_id = "ntc_readable_resident_fixture";
     let unreadable_id = "ntc_unreadable_fixture";
+    let undecodable_id = "ntc_undecodable_fixture";
     let prefix = resident_notice_key_prefix(&done_task);
     let now = Utc::now();
     store
@@ -1705,8 +1707,23 @@ fn closure_tick_skips_unreadable_notice_and_closes_readable_ones() {
                 revision: 1,
                 record_json: "{not-json".into(),
             })?;
+
+            // Linked to the same done task; its column is damaged below.
+            let mut undecodable_row = template.clone();
+            undecodable_row.id = undecodable_id.into();
+            undecodable_row.dedupe_key = "undecodable".into();
+            notices.put(&undecodable_row)?;
             Ok(())
         })
+        .unwrap();
+    // A malformed timestamp column fails SQLite row hydration, before any
+    // `record_json` is parsed.
+    rusqlite::Connection::open(root.path().join("home/.orbit/orbit.db"))
+        .unwrap()
+        .execute(
+            "UPDATE notices SET opened_at = 'not-a-timestamp' WHERE id = ?1",
+            [undecodable_id],
+        )
         .unwrap();
 
     let log = root.path().join("notice-closure-warn.log");
@@ -1755,6 +1772,21 @@ fn closure_tick_skips_unreadable_notice_and_closes_readable_ones() {
     ] {
         assert!(logs.contains(pass), "logs missing pass '{pass}': {logs}");
     }
+    // Both reads that reach the damaged row name it and the column at fault.
+    for pass in ["notice closure sweep", "linked-task closure sweep"] {
+        assert!(
+            logs.lines().any(|line| line.contains(pass)
+                && line.contains(undecodable_id)
+                && line.contains("index: 11")),
+            "logs missing damaged row in '{pass}': {logs}"
+        );
+    }
+    let error = call(&runtime, "orbit.notice.list", json!({}), &operator)
+        .expect_err("strict listing must still refuse a damaged row");
+    assert!(
+        error.contains("index: 11"),
+        "unexpected strict listing error: {error}"
+    );
 
     let error = call(
         &runtime,

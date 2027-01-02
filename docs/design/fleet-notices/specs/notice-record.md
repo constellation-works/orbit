@@ -98,6 +98,10 @@ honest for consumers that read rows. For linked notices, two writers persist
 - the existing scheduler sweep, for anything the transition missed (a linked task in another
   workspace on the same owner).
 
+Both writers skip a linked notice they cannot read, whether a stored column does not decode or the
+document does not parse, log its id and cause, and continue with the rest. The sweep does the same
+in its other passes. Strict reads still return the error.
+
 The sweep also closes an open workspace `warn` with `linked_pull_request_task_finished` when
 its linked task is `done`, `archived` or `rejected` and typed `pull_request` evidence matches the
 task's current recorded PR. Evidence can be a number, `#335`, `owner/repo#335` or a PR URL.
