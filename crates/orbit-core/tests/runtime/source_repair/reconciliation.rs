@@ -776,7 +776,7 @@ crate::scenario_table!(
 fn a_reservation_without_policy_is_not_policy_drift() {
     let f = Fixture::new();
     let mut input = f.submit(f.inspect());
-    let result = orbit_core::adapter::tool_execution::run_tool_as_human(
+    orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
         input.clone(),
