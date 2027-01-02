@@ -12,7 +12,6 @@ use orbit_core::app::task::{
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
 };
-use orbit_types::telemetry::SELF_REPORTED_ACTOR_MAX_LEN;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -27,8 +26,10 @@ use crate::state::{DashboardState, WsCore};
 
 /// Actor recorded for a dashboard-authored comment when the request supplies no
 /// usable human identity. The dashboard is a human-operated surface, so this is
-/// the floor — never the server process's ambient agent identity.
-const HUMAN_ACTOR_LABEL: &str = "human";
+/// the floor — never the server process's ambient agent identity. The audit row
+/// of a comment or a decision answer always has it as its role, so that no sent
+/// author reaches the audit.
+pub(in crate::api) const HUMAN_ACTOR_LABEL: &str = "human";
 
 /// Audit and provenance metadata attached to one web task mutation.
 pub(in crate::api) struct WebTaskMutationMeta {
@@ -357,7 +358,7 @@ pub(in crate::api) async fn add_task_comment_action(
     let author = human_comment_author(body.author.as_deref());
     let id = id.to_string();
     let mut meta = WebTaskMutationMeta::new(caller, "comment", Some(id.clone()), json!({}));
-    meta.role = Some(author.clone());
+    meta.role = Some(HUMAN_ACTOR_LABEL.to_string());
     task_mutation_response(
         core,
         "task comment",
@@ -374,8 +375,7 @@ pub(in crate::api) async fn add_task_comment_action(
 /// Resolve the author label recorded for a dashboard comment.
 ///
 /// A caller-supplied label is kept only if it is a genuine human identity: a
-/// blank value, one that is longer than a recorded claim may be or has control
-/// characters, a known agent family (`codex`/`claude`/…), a string that maps to
+/// blank value, a known agent family (`codex`/`claude`/…), a string that maps to
 /// one of those families as a model constant, or the `system`/`agent` role words
 /// all collapse to [`HUMAN_ACTOR_LABEL`]. That keeps a model constant out of the
 /// `by` field whether it arrives from a confused client or from the ambient
@@ -385,12 +385,11 @@ pub(in crate::api) fn human_comment_author(requested: Option<&str>) -> String {
         return HUMAN_ACTOR_LABEL.to_string();
     };
     let normalized = agent_family_from_cli(&label);
-    let unfit = label.len() > SELF_REPORTED_ACTOR_MAX_LEN || label.chars().any(char::is_control);
     let looks_like_agent = normalized == "system"
         || normalized == "agent"
         || all_agent_families().contains(&normalized.as_str())
         || infer_agent_family_from_model(&label).is_some();
-    if unfit || looks_like_agent {
+    if looks_like_agent {
         HUMAN_ACTOR_LABEL.to_string()
     } else {
         label

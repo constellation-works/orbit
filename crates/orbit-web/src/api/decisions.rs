@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::routines::action_capability;
-use super::tasks::human_comment_author;
+use super::tasks::{HUMAN_ACTOR_LABEL, human_comment_author};
 use super::{bad_request, blocking, non_empty_string, server_error};
 use crate::state::run_read;
 use crate::state::{CachedWs, DashboardState, Ws};
@@ -212,7 +212,7 @@ pub(super) async fn answer_decision(
         // The app adds the decision and the answer it could match.
         json!({}),
     );
-    meta.role = Some(author.clone());
+    meta.role = Some(HUMAN_ACTOR_LABEL.to_string());
     let core = ws.core;
     match blocking("decision answer", move || {
         super::tasks::run_audited_web_task_mutation(

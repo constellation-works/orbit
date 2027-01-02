@@ -2,6 +2,7 @@
 //! Orbit matched stays in the audit row, any other is `unknown` there, and no
 //! log line, audit row or stderr line holds its text.
 
+use orbit_core::app::task;
 use orbit_types::telemetry::AuditEvent;
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
@@ -96,7 +97,7 @@ fn fail_on_dead_host(fixture: &Fixture, paths: &[String], body: &Value) {
 fn marked() -> Value {
     json!({
         "answer": "marker-answer",
-        "author": overlong_author(),
+        "author": "marker-author",
         "confirmation": "marker-value",
         "input": {"marker-input": "marker-value"},
         "kind": "marker-kind",
@@ -106,11 +107,6 @@ fn marked() -> Value {
         "tool": "marker-tool",
         "values": {"marker-name": "marker-value"},
     })
-}
-
-/// A label longer than an author may be.
-fn overlong_author() -> String {
-    "marker-author ".repeat(10)
 }
 
 /// `marked` with some fields replaced.
@@ -212,7 +208,6 @@ fn an_answer_or_comment_keeps_no_unmatched_name() {
             let server = logged_server(&fixture, "machine-a", None);
             let body = marked();
             let good = marked_but(json!({"answer": "dismiss"}));
-            let named = marked_but(json!({"answer": "dismiss", "author": "Dana Operator"}));
             let answer = |id: &str| format!("/api/decisions/{id}/answer");
             let comment = |id: &str| format!("/api/tasks/{id}/comments");
 
@@ -229,23 +224,28 @@ fn an_answer_or_comment_keeps_no_unmatched_name() {
                 "{error}"
             );
 
-            let (_, arguments) = pressed(&fixture, &server, (2, &answer(&asked), &body), 400);
+            let (row, arguments) = pressed(&fixture, &server, (2, &answer(&asked), &body), 400);
             assert_eq!(arguments["decision_id"], asked, "{arguments}");
+            assert_eq!(row.role, "human");
 
-            let (row, arguments) = pressed(&fixture, &server, (3, &answer(&asked), &named), 200);
+            let (row, arguments) = pressed(&fixture, &server, (3, &answer(&asked), &good), 200);
             assert_eq!(arguments["decision_id"], asked, "{arguments}");
             assert_eq!(arguments["answer"], "dismiss", "{arguments}");
-            assert_eq!(row.role, "Dana Operator");
+            assert_eq!(row.role, "human");
 
             let (row, _) = pressed(&fixture, &server, (4, &comment("ORB-99999"), &body), 404);
             assert_eq!(row.role, "human");
             let (row, _) = pressed(&fixture, &server, (5, &comment(&task), &body), 200);
             assert_eq!(row.role, "human");
-            let lines = marked_but(json!({"author": "Dana\nmarker-author"}));
-            let (row, _) = pressed(&fixture, &server, (6, &comment(&task), &lines), 200);
-            assert_eq!(row.role, "human");
-            let (row, _) = pressed(&fixture, &server, (7, &comment(&task), &named), 200);
-            assert_eq!(row.role, "Dana Operator");
+            // The records themselves keep the author.
+            let comments = task::get_task_comments(fixture.runtime.stored(), &task).unwrap();
+            assert_eq!(comments.last().unwrap().by, "marker-author");
+            let decided =
+                json_ok(server.get(&format!("/api/decisions/{asked}?workspace=ws_http_fixture")));
+            assert_eq!(
+                decided["resolution"]["answered_by"], "marker-author",
+                "{decided}"
+            );
 
             assert_absent(&fixture, &server, &MARKERS);
             fail_on_dead_host(&fixture, &[answer(&asked), comment(&task)], &body);
