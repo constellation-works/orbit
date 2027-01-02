@@ -694,6 +694,73 @@ fn inline_code_edge_underscores_are_literal() {
     }
 }
 
+fn markdown_boundaries_and_literal_underscores_preserve_policy_holds() {
+    let workspace = Workspace::new();
+
+    // Criterion 1: literal underscores in inline-code modifiers stay distinct from digits.
+    for description in [
+        "The `retry_ policy` is undecided. Preserve the current `retry0 policy`.",
+        "The `_retry policy` is undecided. Preserve the current `0retry policy`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+    let same_edge_underscore = filed(
+        &workspace,
+        "The `retry_ policy` is undecided. Preserve the current `retry_ policy`.",
+    );
+    assert_no_consequential_hold(
+        &assess(&workspace, &same_edge_underscore, json!([])),
+        "resolving the same `retry_ policy` must clear its hold",
+    );
+    assert_public_clear(&workspace, &same_edge_underscore);
+
+    // Criterion 2: fenced code blocks isolate literal backticks from following prose.
+    for description in [
+        "~~~text\nA literal ` delimiter.\n~~~\nThe retry policy is _undecided_ beside `example`.",
+        "```text\nA literal ` delimiter.\n```\nThe retry policy is _undecided_ beside `example`.",
+        "```text\nA literal ` delimiter.\n\nMore code.\n```\nThe retry policy is _undecided_ beside `example`.",
+        "````markdown\n```text\nA literal ` delimiter.\n```\n````\nThe retry policy is _undecided_ beside `example`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+
+    // Criterion 3: separately backticked modifiers stay distinct and match when equal.
+    for description in [
+        "The `retry_` policy is undecided. Preserve the current `cache_` policy.",
+        "The `retry_` policy is undecided. Preserve the current `retry0` policy.",
+        "The `retry` policy is undecided. Preserve the current `cache` policy.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+    for description in [
+        "The `retry_` policy is undecided. Preserve the current `retry_` policy.",
+        "The `retry` policy is undecided. Preserve the current `retry` policy.",
+        "However, retry policy is undecided. Preserve the current retry policy.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -837,4 +904,5 @@ crate::scenario_table!(
     snake_case_identifiers_are_one_word,
     underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word,
     inline_code_edge_underscores_are_literal,
+    markdown_boundaries_and_literal_underscores_preserve_policy_holds,
 );
