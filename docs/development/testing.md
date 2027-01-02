@@ -389,7 +389,7 @@ An implementer's gate may [hand that notice off](deferred-sandbox-validation.md)
 - The setter compiles only under `orbit-exec`'s `test-support` feature, enabled solely from `[dev-dependencies]`.
 - No production code reads the variable or calls the setter, so it cannot reroute a production `orbit plugin test` run.
 
-A missing binary, spawn error, timeout or other failure fails the test. macOS host coverage sets `ORBIT_REQUIRE_SANDBOX_EXEC=1`, which makes an apply refusal fail too. A skipped run never satisfies `host_sandbox_test` evidence. Binary-absence tests use `sandbox_exec_available()`.
+A missing binary, spawn error, timeout or other failure fails the test. macOS host coverage sets `ORBIT_REQUIRE_SANDBOX_EXEC=1`, which makes an apply refusal fail too, including in the script-step cancellation rows of `orbit-cli`'s `run_observation` tests, which otherwise name the missing capability in a `test-note:`. A skipped run never satisfies `host_sandbox_test` evidence. Binary-absence tests use `sandbox_exec_available()`.
 
 ### `ps` in a macOS agent lane
 
