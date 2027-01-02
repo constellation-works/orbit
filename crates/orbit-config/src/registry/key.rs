@@ -79,12 +79,65 @@ const CI_RETRY_NOTE: &str = "CI infrastructure failures get 3 reruns per pull re
 /// (`resolved::warn_compatibility_keys`), and
 /// `orbit config get`/`set` refuse it with this note. A later release makes
 /// them errors; move each to its replacement before then [ORB-13992].
-pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[(
-    "machine.worker_containment_strict",
-    "translated: true sets machine.worker_containment = \"strict\" and false sets \"warn\" \
-     when machine.worker_containment is unset; an explicit string mode wins. Set \
-     machine.worker_containment to off, warn or strict instead",
-)];
+pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
+    (
+        "machine.worker_containment_strict",
+        "translated: true sets machine.worker_containment = \"strict\" and false sets \"warn\" \
+         when machine.worker_containment is unset; an explicit string mode wins. Set \
+         machine.worker_containment to off, warn or strict instead",
+    ),
+    // compat-until: 2027-02-01 (ORB-44845), removed at 1.0 with ORB-38957
+    (
+        "acts.host_workspace",
+        "read as decision.host_workspace when that key is unset; set decision.host_workspace \
+         instead",
+    ),
+    (
+        "acts.env_pass",
+        "read as decision.env_pass when that key is unset; set decision.env_pass instead",
+    ),
+    (
+        "acts.machine_approval",
+        "`orbit decision council on` and `off` switch the council. Until [decision.council] \
+         exists, only the value \"on\" carries acts.council over; \"off\" and \"shadow\" seat no \
+         council",
+    ),
+    ("acts.orbit", ACT_THRESHOLD_NOTE),
+    ("acts.script", ACT_THRESHOLD_NOTE),
+    ("acts.free_form", ACT_THRESHOLD_NOTE),
+    (
+        "acts.council",
+        "read as decision.council.crews while [decision.council] is absent and \
+         acts.machine_approval is \"on\"; set decision.council.crews instead",
+    ),
+    (
+        "acts.council_runs",
+        "read as decision.council.sandbox while [decision.council] is absent (\"host\" is false); \
+         set decision.council.sandbox instead",
+    ),
+    (
+        "acts.council_ceiling.write_roots",
+        "read as decision.council.write_roots while [decision.council] is absent; set \
+         decision.council.write_roots instead",
+    ),
+    (
+        "acts.council_ceiling.network",
+        "ignored: a council-approved line in the script sandbox never reaches the network",
+    ),
+    (
+        "acts.council_ceiling.env_pass",
+        "read as decision.council.env_pass while [decision.council] is absent; set \
+         decision.council.env_pass instead",
+    ),
+    (
+        "acts.allow",
+        "still read until the first standing act is added; add each line with `orbit decision \
+         act add`, then delete the [[acts.allow]] entries",
+    ),
+];
+
+const ACT_THRESHOLD_NOTE: &str =
+    "ignored: every crew in decision.council.crews must approve, whatever the act's kind";
 
 /// Registry keys `orbit config set` refuses to write, with the reason an
 /// operator needs. Unlike [`REMOVED_CONFIG_KEYS`] these are live settings —
@@ -106,7 +159,10 @@ pub(crate) const IMMUTABLE_CONFIG_KEYS: &[(&str, &str)] = &[
 /// Dotted prefix of the `[machine]` table only the global `config.toml` may carry.
 pub(crate) const GLOBAL_ONLY_KEY_PREFIX: &str = "machine.";
 
-/// Dotted prefix of the `[acts]` table only the global `config.toml` may carry.
+/// Dotted prefix of the `[decision]` tables only the global `config.toml` may carry.
+pub(crate) const GLOBAL_ONLY_DECISION_KEY_PREFIX: &str = "decision.";
+
+/// Dotted prefix of the deprecated `[acts]` table, equally global-only.
 pub(crate) const GLOBAL_ONLY_ACTS_KEY_PREFIX: &str = "acts.";
 
 /// The choices an enum key accepts, from its declared allowed values; empty
@@ -167,13 +223,16 @@ pub(crate) fn is_machine_identity_key(key: &str) -> bool {
 }
 
 /// Whether `key` names a setting a workspace `config.toml` may not supply:
-/// the `[machine]` and `[acts]` tables, and each crew's `env` list, which
+/// the `[machine]`, `[decision]` and `[acts]` tables, and each crew's `env` list, which
 /// routes host variables into that crew's agents.
 pub fn is_global_only_key(key: &str) -> bool {
-    key == GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.')
-        || key.starts_with(GLOBAL_ONLY_KEY_PREFIX)
-        || key == GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.')
-        || key.starts_with(GLOBAL_ONLY_ACTS_KEY_PREFIX)
+    [
+        GLOBAL_ONLY_KEY_PREFIX,
+        GLOBAL_ONLY_DECISION_KEY_PREFIX,
+        GLOBAL_ONLY_ACTS_KEY_PREFIX,
+    ]
+    .iter()
+    .any(|prefix| key == prefix.trim_end_matches('.') || key.starts_with(prefix))
         || matches!(
             parse_crew_field_key(key),
             Ok(Some(CrewFieldKey { field: "env", .. }))

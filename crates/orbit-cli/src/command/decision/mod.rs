@@ -13,11 +13,12 @@
 //! core refuses registering, revoking and rotating from an agent envelope,
 //! and the CLI's pre-dispatch gate already refuses every plain command to a
 //! plugin callback, so no running code can mint itself a human.
-//! `council-report` reads the act council's ballots beside the operator's
-//! answers in core directly, refused from agent envelopes.
 //! `apply-tool …` records the operator's consent for a plugin decision's
 //! apply tool the same way, refused from agent envelopes in core.
+//! `act …` and `council …` are hand-wired: the operation registry, the tools
+//! and MCP know neither.
 
+mod act;
 mod answer;
 mod apply_tool;
 mod card;
@@ -26,7 +27,7 @@ mod channel_register;
 mod channel_revoke;
 mod channel_rotate_key;
 mod command;
-mod council_report;
+mod council;
 mod digest;
 mod list;
 mod raise;
@@ -36,5 +37,6 @@ mod show;
 mod submit;
 mod support;
 
-pub use command::DecisionCommand;
+pub(crate) use act::ActSubcommand;
+pub use command::{DecisionCommand, DecisionSubcommand};
 pub(crate) use show::render_value as render_routed_raise;

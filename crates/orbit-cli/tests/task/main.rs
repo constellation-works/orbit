@@ -11,9 +11,6 @@
 orbit_common::isolate_test_process!();
 
 mod acceptance_criteria_flag_cli;
-// The entry's directory is a Unix absolute path.
-#[cfg(unix)]
-mod act_check_cli;
 mod agents_cli;
 #[path = "../support/agents_fixture.rs"]
 mod agents_fixture;
@@ -72,6 +69,9 @@ mod review_crew_pool_cli;
 mod review_reset_claimed;
 mod scheduled_task_cli;
 mod shared_root_task_isolation;
+// The tests name Unix absolute directories.
+#[cfg(unix)]
+mod standing_act_cli;
 mod task_admin_cli;
 mod task_eligible;
 mod task_list;

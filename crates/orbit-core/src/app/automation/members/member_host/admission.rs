@@ -150,7 +150,7 @@ impl Host<'_> {
                     return Ok(MemberAdmission::Retire("request_not_observable".into()));
                 }
                 // A council starts only for a request it may still sit on:
-                // the table may have been turned off, or an earlier council
+                // the council may have been turned off, or an earlier council
                 // may have handed the request to the operator.
                 if act_council {
                     if !self.runtime.host().is_human_crew(task.crew.as_deref()) {

@@ -56,7 +56,8 @@ pub(crate) use answering::{
     answer_final_recovery_triage_as_resident,
 };
 pub(crate) use answering::{as_dashboard_press, complete_when_every_act_applied, record_act_row};
-pub(crate) use approval::host_acts;
+pub use approval::CouncilStatus;
+pub(crate) use approval::{council_status, host_council_settings};
 pub(crate) use council::{
     ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };

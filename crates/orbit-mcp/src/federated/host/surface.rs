@@ -233,7 +233,7 @@ fn json_type_name(value: &Value) -> &'static str {
 }
 
 /// Replace a caller-local `host` alias with the resolved destination's pinned
-/// `machine_id`, keeping `host` present so `acts.host_workspace` selection
+/// `machine_id`, keeping `host` present so `decision.host_workspace` selection
 /// still triggers on the destination.
 pub(super) fn rewrite_decision_raise_host(input: &mut Value, machine_id: &str) {
     if let Some(object) = input.as_object_mut() {

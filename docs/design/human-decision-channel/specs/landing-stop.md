@@ -179,19 +179,17 @@ The live route is operator-owned by default, not a seat route. [Decision routing
 ([ORB-33806]) marks its former resident-consensus routing table historical: resident consensus
 ([ORB-38938]) and the `[consensus]` configuration table ([ORB-38939]) were removed in v0.62.0, and
 nothing routes requests to a resident seat anymore. A landing-stop request therefore reaches the
-operator directly unless an act council is enabled under `[acts]`. These options declare no kind,
+operator directly unless the act council is on. These options declare no kind,
 so they read as `unknown`. That is deliberate, and it is not what routes the request any more: the
 discard option always carries an act, so core assigns the `act_request` gate at raise (§3, §7).
-Operator-only approval is the default because `acts.machine_approval` defaults to `"off"`:
+Operator-only approval is the default because the `act-council` routine ships disabled and
+`decision.council.crews` is empty:
 then the answer is the operator's press, and each act an answer names is the operator's —
 source repair of failed checks, discarding a published candidate, and a merge by hand.
-(`acts.orbit` accepts only the council thresholds `"single"`, `"quorum"`, or `"all"`,
-defaulting to `"single"`.) When `acts.machine_approval` is `"shadow"` or `"on"` (with
-`acts.council` configured and the workspace `act-council` routine enabled), an enabled act
-council can sit on a landing-stop `act_request` (under `shadow`) or approve it (under `on`)
-when its recommended option carries a non-floor `orbit.task.recover` act, which the repair
-and discard options carry (§7); under `on` the council's approval answers the request and
-applies that act.
+With the council on, it can sit on an `act_request` only when every act of the recommended
+option is one a council may release. That list holds `orbit.auto_task` `add` and `update`
+([operator acts §5](../../operator-act/2_design.md#5-who-approves-an-act)), so the
+`orbit.task.recover` acts of the repair and discard options (§7) stay with the operator.
 
 ## 5. One per pull request and head
 
@@ -251,7 +249,7 @@ repair budget and lineage checks, the live-run and candidate checks of the reque
 approval's own binding to the delivery task's revision. A call a guard refuses fails its act
 row with the guard's own words, applies nothing, and leaves the holder open to answer again.
 Neither act merges anything: the merge keeps its own preconditions, taken by the owner pass or
-by hand. By default an agent cannot approve; the approval is the operator's unless an act council is enabled under `[acts]` (§4). The holder's archiving (§6)
+by hand. An agent cannot approve; the approval is the operator's (§4). The holder's archiving (§6)
 supersedes the request as before.
 
 ## 8. What this leaves alone

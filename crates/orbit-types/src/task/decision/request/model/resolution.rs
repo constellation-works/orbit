@@ -231,7 +231,7 @@ pub struct DecisionResolution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act_apply: Option<act::DecisionActApply>,
     /// Set only when `answered_by` is [`act::ACT_ALLOW_ACTOR`]:
-    /// the `[[acts.allow]]` entry and the words it matched.
+    /// the standing act and the words it matched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<act::ActAllowCitation>,
 }

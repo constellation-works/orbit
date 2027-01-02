@@ -3,24 +3,24 @@
 use orbit_types::identity::resolve_crew;
 
 use crate::app::doctor::*;
-use crate::app::task::host_acts;
+use crate::app::task::host_council_settings;
 use crate::runtime::Run;
 use crate::unit::executor::can_inspect;
 
 pub(in crate::app::doctor) fn doctor_check_council(runtime: &Run) -> WorkspaceDoctorResult {
     const CHECK: &str = "council";
-    let acts = match host_acts(runtime.base()) {
-        Ok(acts) => acts,
+    let council = match host_council_settings(runtime.base()) {
+        Ok(council) => council,
         Err(error) => {
             return actionable_check(
                 CHECK,
                 WorkspaceDoctorStatus::Warning,
-                format!("cannot read acts.council: {error}"),
+                format!("cannot read decision.council: {error}"),
                 "Fix the global configuration, then rerun `orbit doctor`.".to_string(),
             );
         }
     };
-    if acts.council.is_empty() {
+    if council.crews.is_empty() {
         return check(
             CHECK,
             WorkspaceDoctorStatus::Skipped,
@@ -29,7 +29,7 @@ pub(in crate::app::doctor) fn doctor_check_council(runtime: &Run) -> WorkspaceDo
     }
     let crews = runtime.host().admission_crew_settings();
     let mut problems = Vec::new();
-    for name in &acts.council {
+    for name in &council.crews {
         let crew = match resolve_crew(name, &crews.crews) {
             Ok(crew) => crew,
             Err(error) => {

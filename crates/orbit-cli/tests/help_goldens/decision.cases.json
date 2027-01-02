@@ -4,5 +4,27 @@
       "decision"
     ],
     "golden": "decision/root.txt"
+  },
+  {
+    "argv": [
+      "decision",
+      "act"
+    ],
+    "golden": "decision/act.txt"
+  },
+  {
+    "argv": [
+      "decision",
+      "act",
+      "add"
+    ],
+    "golden": "decision/act-add.txt"
+  },
+  {
+    "argv": [
+      "decision",
+      "council"
+    ],
+    "golden": "decision/council.txt"
   }
 ]

@@ -776,9 +776,19 @@ fn grouped_command_help_stays_aligned_without_stacked_rows() {
         (
             "decision",
             &[
-                ("Read", &["list", "show", "council-report"]),
+                ("Read", &["list", "show"]),
                 ("Create", &["raise", "digest"]),
-                ("Change", &["reverse", "channel", "rule-auto", "apply-tool"]),
+                (
+                    "Change",
+                    &[
+                        "act",
+                        "council",
+                        "reverse",
+                        "channel",
+                        "rule-auto",
+                        "apply-tool",
+                    ],
+                ),
                 ("Finish", &["answer", "submit"]),
             ],
         ),

@@ -3,7 +3,6 @@
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{
     ACT_ALLOW_ACTOR, ACT_COUNCIL_ACTOR, ActAllowCitation, ActCouncilState, DecisionRequest,
-    MachineApproval,
 };
 
 use super::entry::{AnswerAuthor, answer_decision_request_admitted};
@@ -17,9 +16,9 @@ impl ActCouncils<'_> {
     /// run `run_id`, whose ballots reached its threshold. The writer is
     /// `act:council`, an automation actor, and the provenance names the run.
     ///
-    /// Under the holder's write lock the approval is judged again as the host's
-    /// `[acts]` table reads now: refused, with nothing applied, unless the
-    /// table is `on` and unchanged since the council sat, and every act of the
+    /// Under the holder's write lock the approval is judged again as the
+    /// council reads now: refused, with nothing applied, unless the council is
+    /// on with its settings unchanged since it sat, and every act of the
     /// option is still one a council may approve. A refusal leaves the request
     /// open for the operator.
     pub(in crate::app::task::decision) fn answer(
@@ -76,7 +75,7 @@ impl ActCouncils<'_> {
             .ok_or_else(|| refused(format!("run `{run_id}` is not its council run")))?;
         if council.shadow {
             return Err(refused(
-                "the council sat in shadow, where its ballots are only recorded".to_string(),
+                "the council sat when its ballots were only recorded".to_string(),
             ));
         }
         if council.state != ActCouncilState::Approved || council.answer_id != answer_id {
@@ -85,15 +84,9 @@ impl ActCouncils<'_> {
             ));
         }
         let plan = self.plan(request).map_err(&refused)?;
-        if plan.acts.machine_approval != MachineApproval::On {
-            return Err(refused(format!(
-                "acts.machine_approval is {}",
-                plan.acts.machine_approval
-            )));
-        }
         if plan.table_revision() != council.table_revision || plan.answer_id != answer_id {
             return Err(refused(
-                "the [acts] table changed since the council sat".to_string(),
+                "the [decision.council] settings changed since the council sat".to_string(),
             ));
         }
         Ok(())

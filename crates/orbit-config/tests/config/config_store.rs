@@ -59,71 +59,71 @@ fn global_only_workspace_key_refusal_points_to_global_config_and_leaves_workspac
         "refusing a global-only key leaves workspace config bytes unchanged"
     );
 
-    let acts_refusal = store
-        .set_value("acts.host_workspace", "\"ws_host\"")
-        .expect_err("acts.host_workspace must be refused in the workspace config")
+    let decision_refusal = store
+        .set_value("decision.host_workspace", "\"ws_host\"")
+        .expect_err("decision.host_workspace must be refused in the workspace config")
         .to_string();
     assert!(
-        acts_refusal.contains("--global") && acts_refusal.contains(&global_path_text),
-        "acts.host_workspace workspace write refusal must point to --global: {acts_refusal}"
+        decision_refusal.contains("--global") && decision_refusal.contains(&global_path_text),
+        "decision.host_workspace workspace write refusal must point to --global: {decision_refusal}"
     );
     assert_eq!(
-        std::fs::read(&workspace_path).expect("read workspace config after acts refusal"),
+        std::fs::read(&workspace_path).expect("read workspace config after decision refusal"),
         before
     );
 
-    // Global `[acts]` loads cleanly, while `[acts]` in a workspace config file is refused.
-    std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
-        .expect("write global acts");
+    // Global `[decision]` loads cleanly, while `[decision]` in a workspace config file is refused.
+    std::fs::write(&global_path, "[decision]\nhost_workspace = \"ws_host\"\n")
+        .expect("write global decision");
     let config_roots = ConfigRoots::new(roots.global.path(), roots.workspace.path());
     let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
-        .expect("global [acts] loads");
+        .expect("global [decision] loads");
     assert_eq!(
-        loaded.snapshot.acts_host_workspace.as_deref(),
+        loaded.snapshot.decision_host_workspace.as_deref(),
         Some("ws_host")
     );
 
-    // `acts.env_pass` is the names a `free_form` act may ask for: sorted,
+    // `decision.env_pass` is the names a `free_form` act may ask for: sorted,
     // global only, and never an `ORBIT_*` name.
-    assert!(loaded.snapshot.acts_env_pass.is_empty());
+    assert!(loaded.snapshot.decision_env_pass.is_empty());
     std::fs::write(
         &global_path,
-        "[acts]\nenv_pass = [\"GH_TOKEN\", \"CARGO_HOME\", \"GH_TOKEN\"]\n",
+        "[decision]\nenv_pass = [\"GH_TOKEN\", \"CARGO_HOME\", \"GH_TOKEN\"]\n",
     )
-    .expect("write global acts.env_pass");
+    .expect("write global decision.env_pass");
     let loaded = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
-        .expect("global acts.env_pass loads");
-    assert_eq!(loaded.snapshot.acts_env_pass, ["CARGO_HOME", "GH_TOKEN"]);
+        .expect("global decision.env_pass loads");
+    assert_eq!(loaded.snapshot.decision_env_pass, ["CARGO_HOME", "GH_TOKEN"]);
     for (value, why) in [
         ("[\"ORBIT_OPERATOR\"]", "never passed an ORBIT_* variable"),
         ("[\"NOT A NAME\"]", "invalid variable name"),
     ] {
-        std::fs::write(&global_path, format!("[acts]\nenv_pass = {value}\n"))
-            .expect("write a refused acts.env_pass");
+        std::fs::write(&global_path, format!("[decision]\nenv_pass = {value}\n"))
+            .expect("write a refused decision.env_pass");
         let refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
-            .expect_err("acts.env_pass must refuse the name")
+            .expect_err("decision.env_pass must refuse the name")
             .to_string();
         assert!(refusal.contains(why), "{value}: {refusal}");
     }
-    std::fs::write(&global_path, "[acts]\nhost_workspace = \"ws_host\"\n")
-        .expect("restore global acts");
+    std::fs::write(&global_path, "[decision]\nhost_workspace = \"ws_host\"\n")
+        .expect("restore global decision");
     let env_pass_refusal = store
-        .set_value("acts.env_pass", "[\"GH_TOKEN\"]")
-        .expect_err("acts.env_pass must be refused in the workspace config")
+        .set_value("decision.env_pass", "[\"GH_TOKEN\"]")
+        .expect_err("decision.env_pass must be refused in the workspace config")
         .to_string();
     assert!(
         env_pass_refusal.contains("--global"),
-        "acts.env_pass workspace write refusal must point to --global: {env_pass_refusal}"
+        "decision.env_pass workspace write refusal must point to --global: {env_pass_refusal}"
     );
 
-    std::fs::write(&workspace_path, "[acts]\nhost_workspace = \"ws_other\"\n")
-        .expect("write workspace acts");
+    std::fs::write(&workspace_path, "[decision]\nhost_workspace = \"ws_other\"\n")
+        .expect("write workspace decision");
     let load_refusal = ResolvedConfig::load(&orbit_common::Env::capture(), &config_roots)
-        .expect_err("workspace [acts] section must fail load")
+        .expect_err("workspace [decision] section must fail load")
         .to_string();
     assert!(
-        load_refusal.contains("[acts]") && load_refusal.contains("global"),
-        "workspace [acts] load refusal must name [acts] and global config: {load_refusal}"
+        load_refusal.contains("[decision]") && load_refusal.contains("global"),
+        "workspace [decision] load refusal must name [decision] and global config: {load_refusal}"
     );
 }
 

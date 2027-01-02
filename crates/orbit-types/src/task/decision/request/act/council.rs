@@ -40,7 +40,7 @@ pub const ACT_COUNCIL_VERDICTS: &[&str] = &[
     ACT_COUNCIL_PASS_UP,
 ];
 
-/// One member of a council: a crew of `acts.council` that sat.
+/// One member of a council: a crew of `decision.council.crews` that sat.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActCouncilMember {
     /// The name the member votes under (`member-1`, `member-2`, ...).
@@ -91,15 +91,16 @@ pub struct ActCouncil {
     pub run_id: String,
     /// The option the council judges: the request's recommended one.
     pub answer_id: String,
-    /// The table's threshold for the option's acts, the strictest of them.
+    /// What the council needs to approve: every member, unless the request was
+    /// seated under an older rule.
     pub approval: ActApproval,
-    /// `acts.machine_approval = "shadow"` at seating: ballots are recorded
-    /// and the operator decides.
-    #[serde(default)]
+    /// The council was seated under the retired shadow mode, whose ballots
+    /// were recorded while the operator decided. Read from older requests only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shadow: bool,
-    /// Digest of the `[acts]` table the council was seated under.
+    /// Digest of the council settings the council was seated under.
     pub table_revision: String,
-    /// The members who sat, in `acts.council` order.
+    /// The members who sat, in `decision.council.crews` order.
     pub members: Vec<ActCouncilMember>,
     /// The crews that sat out because the raiser runs on them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

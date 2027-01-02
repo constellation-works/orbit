@@ -20,7 +20,8 @@
 //!
 //! The same directory holds the operator's apply-tool allowlist
 //! (`apply-tools.json`, §12.5): the plugin tools a plugin decision request
-//! may name, each pinned to its plugin's manifest digest at allow time.
+//! may name, each pinned to its plugin's manifest digest at allow time. It
+//! also holds the operator's standing acts (`standing-acts.db`).
 //!
 //! Tokens are `base32(HMAC-SHA256(channel_key, request_id | task_id |
 //! epoch | expires_at_unix_seconds))` truncated to 26 chars, where the key
@@ -38,6 +39,7 @@ mod digest;
 pub(super) mod dkim;
 mod model;
 mod registration;
+mod standing_act;
 mod store;
 mod submission;
 mod token;
@@ -51,6 +53,11 @@ pub use model::DecisionSubmitParams;
 pub use registration::{
     list_decision_channels, register_decision_channel_with_dkim_requirement,
     revoke_decision_channel, rotate_decision_channel_key,
+};
+pub(crate) use standing_act::StandingActs;
+pub use standing_act::{
+    StandingAct, StandingActChange, StandingActCommand, StandingActFields, StandingActList,
+    StandingActWritten,
 };
 pub use submission::submit_decision_via_channel;
 

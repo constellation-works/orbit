@@ -853,7 +853,7 @@ fn settings_fallback_and_guarded_removal_preserve_global_act_council_crews() {
          [workflow.purpose_crews]\nreview = \"sol\"\n\n\
          [crews.fast]\nprovider = \"grok\"\nmodel = \"grok-4.7\"\n\n\
          [crews.sol]\nprovider = \"codex\"\nmodel = \"gpt-5.5\"\n\n\
-         [acts]\ncouncil = [\"fast@xhigh\"]\n",
+         [decision.council]\ncrews = [\"fast@xhigh\"]\n",
     )
     .unwrap();
     std::fs::write(

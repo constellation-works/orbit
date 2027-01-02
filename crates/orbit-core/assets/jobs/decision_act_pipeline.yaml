@@ -11,7 +11,7 @@
 # code when it refused.
 #
 # A `free_form` act: the step reads the line's directory, its head against
-# `at_head` and the host's `acts.env_pass` again, then runs the line with
+# `at_head` and the host's `decision.env_pass` again, then runs the line with
 # `/bin/sh -c` under no profile, with a cleared environment, no stdin and
 # no terminal (capped log, `script_execution` entry). The row gains this
 # run's id and how the line exited.

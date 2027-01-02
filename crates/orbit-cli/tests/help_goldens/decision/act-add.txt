@@ -1,0 +1,27 @@
+Add a standing act
+
+Usage: orbit decision act add [OPTIONS] --cwd <DIR> <LINE>
+
+Arguments:
+  <LINE>  The command line, quoted as one argument
+
+Options:
+      --cwd <DIR>                      Directory the line runs in; relative to the current directory
+      --branch <BRANCH>                Only on this branch with a clean checkout
+      --resident-only <true|false>     Let only a resident of the workspace use it [default: true]
+      --require-approval <true|false>  Make each use wait for its own approval [default: false]
+      --timeout-seconds <SECONDS>      Seconds a matched line may run
+      --off                            Add it turned off
+      --host <HOST>                    Run on this registered host instead of this machine
+  -h, --help                           Print help
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
+
+Examples:
+  orbit decision act add 'make install' --cwd /srv/checkouts/orbit
+  orbit decision act add 'git tag -a v* * -m **' --cwd /srv/checkouts/orbit --branch main

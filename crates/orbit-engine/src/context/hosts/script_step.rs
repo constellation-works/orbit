@@ -120,7 +120,7 @@ pub struct ScriptStepLine {
     pub at_head: Option<String>,
     /// Who approved it: the grantor of the one-run grant.
     pub grantor: String,
-    /// Set when a pre-approved `[[acts.allow]]` entry settled the act
+    /// Set when a standing act settled the act
     /// (operator acts §5.1): its words run directly, with no shell.
     pub allowed: Option<orbit_types::task::ActAllowCitation>,
 }

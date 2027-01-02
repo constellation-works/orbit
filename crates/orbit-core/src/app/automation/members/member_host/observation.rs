@@ -42,7 +42,7 @@ impl Host<'_> {
         if self.trigger.kind == StateTriggerKind::DecisionRequested {
             return self.observe_decision_page(after, now);
         }
-        // While `acts.machine_approval` is off the act trigger is inert.
+        // While the act council is off its trigger is inert.
         let inert = match self.trigger.kind {
             StateTriggerKind::BlockEscalated
             | StateTriggerKind::FindingUnverified
@@ -221,9 +221,9 @@ impl Host<'_> {
                         }) {
                             continue;
                         }
-                        let Ok(plan) = task::ActCouncils(self.runtime).plan(&request) else {
+                        if task::ActCouncils(self.runtime).plan(&request).is_err() {
                             continue;
-                        };
+                        }
                         candidates.push(StateMember {
                             key: task.id.clone(),
                             task_ids: vec![task.id.clone()],
@@ -231,7 +231,7 @@ impl Host<'_> {
                                 "task_id": task.id,
                                 "request_id": request.id,
                                 "gate": request.gate.as_str(),
-                                "approval": plan.approval.as_str(),
+                                "approval": orbit_types::task::ActApproval::All.as_str(),
                             }),
                             fingerprint: request.id.clone(),
                             source: source.clone(),

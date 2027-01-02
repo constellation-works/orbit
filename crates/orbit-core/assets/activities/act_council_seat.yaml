@@ -6,14 +6,15 @@ spec:
   type: deterministic
   description: >
     Seat the owning run's council on the open act request the task in
-    `task_ids` holds. The council judges the request's recommended option at
-    the strictest approval the host's global `[acts]` table gives that
-    option's acts. One member sits for each crew in `acts.council`; a crew the
-    raiser runs on sits out, and a council with no member left is not seated.
+    `task_ids` holds. The council judges the request's recommended option, and
+    every member must approve. One member sits for each crew in the host's
+    `decision.council.crews`; a crew the raiser runs on sits out, and a
+    council with no member left is not seated.
     Nothing is seated (`seated: false` with the reason, `member_count: 0`)
-    when `acts.machine_approval` is `off`, an act of the option is the
-    operator's under any table, a `free_form` line could only run above
-    `[acts.council_ceiling]` or outside the script sandbox, another live
+    when the act-council routine is disabled, `decision.council.crews` is
+    empty, an act of the option is always the operator's, a `free_form` line
+    could only run with more than `[decision.council]` passes or outside the
+    script sandbox, another live
     council run is sitting, or a council already settled the request. A
     council whose run stopped is seated again by the next run. Each returned
     member carries the brief it reads: Orbit's card of every act, then the
@@ -52,8 +53,6 @@ spec:
       approval:
         type: string
         enum: [single, quorum, all]
-      shadow:
-        type: boolean
       member_count:
         type: number
       members:

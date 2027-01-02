@@ -40,7 +40,7 @@ Design intent: [docs/design/terminal-interface/](../../docs/design/terminal-inte
 
 ## Part-migrated nouns
 
-`agents` flattens `Operation(Invocation<V>)`, and `task` flattens `Operation(TaskInvocation)`, where `TaskInvocation` is `Registry(Invocation<TaskVerb>)` plus the hand-wired `locks contention` command. A `TaskVerb` with an empty `cli_path` (`ResumeDelivery`, `BlockTriage`, `Reject`, `Delete`) gets no `orbit task` subcommand.
+`agents` flattens `Operation(Invocation<V>)`, and `task` flattens `Operation(TaskInvocation)`, where `TaskInvocation` is `Registry(Invocation<TaskVerb>)` plus the hand-wired `locks contention` command. A `TaskVerb` with an empty `cli_path` (`ResumeDelivery`, `BlockTriage`, `Reject`, `Delete`) gets no `orbit task` subcommand. `decision` flattens its registry verbs the same way, plus the hand-wired `act` and `council` commands: they are operator commands with no tool, so they stay out of the operation registry, MCP and `orbit tool list`.
 
 ## Ownership by module
 

@@ -657,7 +657,7 @@ overrides are audited under its id like any other row.
 `delivery_pr` and `delivery_head`, which link a pull request opened by hand as
 the task's delivery ([RB-33](../../runbooks/RB-33-settle-merged-delivery-prs.md#a-pull-request-you-opened-by-hand)).
 The update handler records its one decision, and both fields stay with the
-operator under any `[acts]` table.
+operator whether or not the act council is on.
 `orbit.auto_task.stop_review` covers `orbit.auto_task` `add`, `update`,
 `toggle` and `delete` when they add, switch off, loosen or remove a review Orbit
 ships, and `update` when it carries `waive_batch`.

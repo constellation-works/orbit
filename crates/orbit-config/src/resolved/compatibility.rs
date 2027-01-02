@@ -93,7 +93,7 @@ pub(super) fn reject_retired_crew_provider(
 ///
 /// Shared by config load (which retains read-time compatibility for deprecated
 /// `machine.worker_containment_strict` via
-/// [`crate::alias::translate_worker_containment_strict`]) and
+/// [`crate::alias::translate_deprecated_keys`]) and
 /// [`reject_retired_strict_or_review_gate_keys`] (used by `orbit doctor
 /// --fix-retired-config-keys`).
 pub(crate) fn reject_boolean_containment_and_review_gates(

@@ -383,10 +383,14 @@ if host['mode'] == 'no-response':
     time.sleep(5)
     sys.exit(255)
 argv = shlex.split(command)
-assert argv.pop(0) == 'orbit'
 env = dict(os.environ, HOME=host['home'], USERPROFILE=host['home'])
 for name in {dropped}:
     env.pop(name, None)
+# A login shell reads leading assignments into the command's environment.
+while '=' in argv[0]:
+    name, value = argv.pop(0).split('=', 1)
+    env[name] = value
+assert argv.pop(0) == 'orbit'
 binary = {binary}
 if host['mode'] == 'plain':
     os.chdir(host['home'])

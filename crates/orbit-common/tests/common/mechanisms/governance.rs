@@ -288,6 +288,29 @@ fn script_grant_and_revoke_are_operator_only_for_agents_and_the_cli() {
     }
 }
 
+/// What approves acts while nobody is there is the operator's to change: a
+/// standing act, and the council that answers in the operator's place.
+#[test]
+fn standing_acts_and_the_council_switch_are_operator_only_commands() {
+    for subcommand in [
+        "act-add",
+        "act-update",
+        "act-on",
+        "act-off",
+        "act-remove",
+        "council-on",
+        "council-off",
+    ] {
+        let row = governed_command("decision", subcommand)
+            .unwrap_or_else(|| panic!("decision {subcommand} has a governed row"));
+        assert_eq!(row.allowed, &[McpCapability::Operator], "{subcommand}");
+        assert!(
+            floor_reason(&format!("decision {subcommand}"), &call(&[])).is_some(),
+            "decision {subcommand} is on the floor"
+        );
+    }
+}
+
 /// Canonical call inputs from name and value pairs.
 fn call(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -329,7 +352,11 @@ fn authority_making_calls_are_on_the_floor_and_named_in_the_catalogue() {
 fn an_act_on_a_setting_is_on_the_floor_whatever_its_key() {
     for (key, reason) in [
         (
-            "acts.machine_approval",
+            "decision.council.crews",
+            "changing the operator act configuration",
+        ),
+        (
+            "decision.host_workspace",
             "changing the operator act configuration",
         ),
         ("acts.allow", "changing the operator act configuration"),

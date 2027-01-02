@@ -8,7 +8,7 @@ status: Accepted
 feature: operator-act
 doc_role: design
 type: design
-summary: "How a decision option carries a typed Orbit call, a granted script or a command line, what the approver is shown, what binds the approval, how each kind runs and what a failure leaves, the approval table and its floor, the council, and how any session raises one."
+summary: "How a decision option carries a typed Orbit call, a granted script or a command line, what the approver is shown, what binds the approval, how each kind runs and what a failure leaves, who approves each act and the floor under that, the council, and how any session raises one."
 tags: [operator-act, human-decision-channel, operator-attention]
 related_features: [human-decision-channel, operator-attention, script-steps, operations-as-data, operator-command-form]
 related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-33806, ORB-22824, ORB-34235]
@@ -17,7 +17,7 @@ related_artifacts: [ORB-34865, ORB-34709, ORB-34447, ORB-33998, ORB-34789, ORB-3
 # Operator Acts — Design
 
 This doc proposes acts: calls that a decision option carries and Orbit runs when the option is
-approved. It covers the record, the card, the three kinds, the approval table, machine approval,
+approved. It covers the record, the card, the three kinds, who approves them, machine approval,
 who may raise one and the build order. It builds on decision requests
 ([human-decision-channel](../human-decision-channel/2_design.md)) and leaves every existing gate
 as it is.
@@ -97,9 +97,9 @@ no seat does.
 | `"command": "orbit.task.update", "input": "<some_input>"` | `tool` and `input`, an object | Four records already spelled a held call this way: `AttentionNext`, `plugin_apply`, retired `consensus_call` ([ORB-38938]) and a page action. An object can be validated at the raise and rendered field by field. A string cannot |
 | One `act` | `acts`, up to eight, in order | The measured case was one decision that rejected four tasks |
 | No directory or host on `free_form` | `cwd` is required. The host is the one the request is raised on (§7) | A command line means nothing without the place it runs |
-| Any kind may need no approval at all | An act always has an approver. The table's least is one council member (§5) | An act nobody approves is a right, and Orbit already has rights for that. The reading taken of "none" is no machine approval, which is the default |
-| Per kind, one of the former consensus modes | The three thresholds are kept. The voters are the act council's members (§6) | A single council of configured crews is simpler and works without live resident seats |
-| A `free_form` act a council approved runs like any other | By default it runs inside the script sandbox, at a ceiling the operator sets. `council_runs = "host"` turns that off (§5) | The protective default. Running such a line unconfined is the operator's opt-in |
+| Any kind may need no approval at all | An act always has an approver. The least is a council of one crew (§5) | An act nobody approves is a right, and Orbit already has rights for that. The reading taken of "none" is no machine approval, which is the default |
+| Per kind, one of the former consensus modes | The kinds no longer differ: a council is unanimous for all three (§5). The voters are the act council's members (§6) | A single council of configured crews is simpler and works without live resident seats |
+| A `free_form` act a council approved runs like any other | By default it runs inside the script sandbox, with the directories and names the operator lists. `decision.council.sandbox = false` turns that off (§5) | The protective default. Running such a line unconfined is the operator's opt-in |
 | A list of pre-approved command lines, added to the brief after the pick | A list under `free_form`, matched as words and run with no shell (§5.1) | A text glob over a line a shell will read matches far more than it shows |
 | A third kind, `script`, added to the brief later | As asked, and `free_form` is run as an unsaved script by the same step (§4) | One way to run code. The two differ in what was approved beforehand, not in how they run |
 
@@ -259,9 +259,9 @@ grant. If that answer changes, including through revocation or expiry, the opera
 refused; a change after that check makes the act report `grant_changed`. It writes no grant and starts no run. Raise a new request to review the
 current offer. Older requests retain their run-only digest and cannot write a grant.
 
-**Default approval.** The operator's press, as for every kind while machine approval is off.
-With it on, `single` is the starting value, the lowest of the three kinds: the bytes and what
-they may reach are already the operator's, and only the input is new. A caller that should run
+**Approval.** The operator's press, or every member of the council while it is on, as for the
+other kinds. The bytes and what they may reach are already the operator's, and only the input is
+new. A caller that should run
 a granted script with nobody approving needs a right, not an act: the `jobs` right lets a
 resident start a catalogue job other than `store_gc_pipeline` (which goes through an `orbit`
 act after [ORB-38938]), and a job may contain a granted script step
@@ -290,7 +290,7 @@ the operator pastes today are a push, an install and a merge, and each needs one
 |---|---|
 | The operator's press | A `host` capability: no profile, as `orbit.command.exec` runs today and as a pasted command ran. It is on the one-run grant of that act. No standing script grant carries it |
 | A pre-approved entry (§5.1) | The same, and no shell |
-| A council | The script profile, at `[acts.council_ceiling]`. With `council_runs = "host"`, the same as the operator's press (§5) |
+| A council | The script profile, with what `[decision.council]` lists and no network. With `sandbox = false`, the same as the operator's press (§5) |
 
 | Question | Answer |
 |---|---|
@@ -298,7 +298,7 @@ the operator pastes today are a push, an install and a merge, and each needs one
 | Which user | The OS user the Orbit host process runs as. No `sudo`, no terminal and no stdin. A line that prompts fails |
 | Which directory | `cwd`, resolved on the physical path and required to sit inside a checkout or linked worktree registered on that host, as `orbit.command.exec` requires within one workspace (`resolve_workspace_cwd`, `crates/orbit-runtime/src/stored/cwd.rs`). An unregistered directory is refused at the raise |
 | Which shell | `/bin/sh -c <command>`, so `&&` and pipes mean what they mean in a terminal. Not a login shell: a profile file is where credentials sit (STD-05 §R12) |
-| Which environment | A cleared environment and the allowlisted baseline (`allowlisted_child_env`, `crates/orbit-common/src/security/child_env.rs`): `HOME`, `PATH`, `USER`, `LANG` and the rest. Added to it are the act's `env` names, each of which must be in the operator's `acts.env_pass`. No `ORBIT_*` name is ever passed (STD-05 §R10, §R11) |
+| Which environment | A cleared environment and the allowlisted baseline (`allowlisted_child_env`, `crates/orbit-common/src/security/child_env.rs`): `HOME`, `PATH`, `USER`, `LANG` and the rest. Added to it are the act's `env` names, each of which must be in the operator's `decision.env_pass`. No `ORBIT_*` name is ever passed (STD-05 §R10, §R11) |
 
 **What the approver is shown.** The line, whole, in a fixed-width face. Then the host by name,
 the user, the directory with its workspace, branch and head commit read now, the names in
@@ -339,42 +339,45 @@ redacted before it is written (STD-05 §R13).
 | The step refused: a stale grant, a missing sandbox, a checkout not at `at_head` | `failed`, with the step's code | Nothing ran |
 | The host or its worker died | `unknown`. The run reads `Interrupted` | Unknown. An act's run is never resumed or retried |
 
-## 5. The approval table
+## 5. Who approves an act
 
-The table is one section of the host's global configuration. It is refused in a workspace file,
-as `[machine]` is, because a workspace file sits in a checkout an agent can write.
+Every act waits for the operator's press unless he handed the approval on ahead of time. He can
+do that in two ways: a standing act (§5.1), or the act council (§6). The settings are one
+section of the host's global configuration. It is refused in a workspace file, as `[machine]`
+is, because a workspace file sits in a checkout an agent can write.
 
 ```toml
-[acts]
-machine_approval = "off"        # off | shadow | on
-orbit            = "single"     # single | quorum | all, read while machine_approval is on
-script           = "single"
-free_form        = "all"
-council          = []           # crews, for example ["crew-a", "crew-b", "crew-c"]
-council_runs     = "sandbox"    # sandbox | host: what a council-approved free_form act runs with
-env_pass         = []           # names a free_form act may ask for
-host_workspace   = ""           # a workspace this machine owns, for acts about the machine (§7)
+[decision]
+host_workspace = "ws_machine"   # a workspace this machine owns, for acts about the machine (§7)
+env_pass       = []             # names a free_form act may ask for
 
-[acts.council_ceiling]          # what a council-approved free_form act may have in the sandbox
-write_roots = []
-network     = "none"
-env_pass    = []
-
-# [[acts.allow]] entries: command lines approved ahead of time (§5.1). None by default.
+[decision.council]
+crews       = []                # for example ["crew-a", "crew-b"]; every one must approve
+sandbox     = true              # false: a council-approved free_form act runs unconfined
+write_roots = []                # what such a line may write in the sandbox
+env_pass    = []                # names it may be passed there
 ```
 
 | Approval | Releases the act |
 |---|---|
-| `operator` | One press, from the dashboard's operator session or the operator's command line. Always accepted, whatever the table says |
-| `single` | One council member approves and none declines |
-| `quorum` | A majority of the council approves |
-| `all` | Every member approves |
+| `operator` | One press, from the dashboard's operator session or the operator's command line. Always accepted |
+| `all` | Every council member that sits approves |
 
-**Defaults.** `machine_approval = "off"` and no `[[acts.allow]]` entry: every act waits for the
-operator. The table can be
-filled in ahead and one key turned when the operator leaves. `shadow` runs the council and
-records its ballots while the operator still decides (§9). With an empty `council`, any value
-but `off` fails the load.
+**One rule for the council.** Each crew listed is one member, and all of them must agree. One
+listed crew decides alone. There is no threshold to set.
+
+**One switch.** The council is on while the workspace's `act-council` routine is enabled and
+`crews` is not empty. `orbit decision council on` and `off` set the routine, as the operator
+only, and `on` is refused while `crews` is empty. Nothing in the configuration turns it on. The
+approval, the ballot and the trigger each read that one state (`HostCouncil`,
+`crates/orbit-core/src/app/task/decision/approval.rs`), so they cannot disagree.
+
+**Defaults.** The routine ships disabled, `crews` is empty and no standing act exists: every act
+waits for the operator. The crews can be filled in ahead and the council turned on when he
+leaves.
+
+**No network.** A council-approved `free_form` act in the sandbox never has one
+(`ScriptNetwork::None`), and no key gives it one.
 
 **What no configuration lowers.** Rules 1 to 4 are code
 (`crates/orbit-common/src/governance/floor.rs`): without them
@@ -382,13 +385,13 @@ approvers could approve each other into anything.
 
 1. **A council releases only the `orbit` calls on a short list.** The list,
    `COUNCIL_RELEASES`, holds `orbit.auto_task` `add` and `update`. An `orbit` act that resolves
-   to any other operation is `operator` under any table: another Orbit tool, a program or host
+   to any other operation is always `operator`: another Orbit tool, a program or host
    command, a setting, an external or plugin tool, and a name that resolves to none. A new tool
    therefore starts with the operator, and an entry joins the list only once its call is traced
    to its end. The operator-only code floor stands ahead of the list, so a listed call that
    carries `granted_tools`, `expected_enabled` or `waive_batch`, or that does anything to a
    review Orbit ships but switch it on, is the operator's too, and a card names the
-   exact reason where there is one: granting rights, `acts.*`, `resident.*` and credential
+   exact reason where there is one: granting rights, `decision.*`, `resident.*` and credential
    settings, a `resident_authority` answer, script grants, the apply-tool allowlist, channel
    registration, and plugin install and enable.
    The card also names the tag for an `orbit.task.update` that moves a proposal held by
@@ -399,16 +402,16 @@ approvers could approve each other into anything.
 3. **Nobody approves their own act** (§6).
 4. **An act with `needs` is the operator's.** Only a person types the missing input.
 5. **Code runs outside the script sandbox only on the operator's consent.** He gives it in one
-   of three ways: his own press, an `[[acts.allow]]` entry he wrote (§5.1), or
-   `council_runs = "host"`. Without one of them a council-approved `free_form` act runs in the
-   script profile at `[acts.council_ceiling]`, and a host that cannot apply the profile sends
-   the act to him. A `script` act always runs under its grant
+   of three ways: his own press, a standing act he added (§5.1), or
+   `decision.council.sandbox = false`. Without one of them a council-approved `free_form` act
+   runs in the script profile with `write_roots` and `env_pass` of `[decision.council]` and no
+   network, and a host that cannot apply the profile sends the act to him. A `script` act always runs under its grant
    ([script-steps §3](../script-steps/2_design.md#3-sandbox-and-capabilities)).
 
-**`council_runs = "host"` is the bypass mode.** It is off by default and the operator is free
-to turn it on. With it, a line a council approved can edit this table, the store and the
+**`sandbox = false` is the bypass mode.** The sandbox is on by default and the operator is free
+to turn it off. Without it, a line a council approved can edit these settings, the store and the
 grants. Rules 1 to 3 then hold only as far as the council reads each line correctly. The same
-is true of an `[[acts.allow]]` entry loose enough to match such a line.
+is true of a standing act loose enough to match such a line.
 
 **The one thing no setting changes** is that a pre-approved line is never given to a shell. A
 shell would make every glob entry a prefix for any command. A compound command that should run
@@ -425,23 +428,29 @@ approved it. The raiser raises an ordinary `free_form` act and core does the mat
 raiser does not need to know the list, and one line cannot be raised two ways with different
 scrutiny.
 
-```toml
-[[acts.allow]]
-line     = "make install"
-cwd      = "/srv/checkouts/orbit"   # required, and matched exactly
-branch   = "agent-main"             # optional: the checkout is on this branch and clean
-by       = "resident"               # resident (default) | any
-approval = "none"                   # none (default) | single | quorum | all
-timeout_seconds = 1800
+```text
+orbit decision act add 'make install' --cwd /srv/checkouts/orbit \
+  --branch agent-main --timeout-seconds 1800
 ```
+
+| Column | Default | Meaning |
+|---|---|---|
+| `id` | assigned | What `update`, `on`, `off` and `remove` name |
+| `enabled` | `true` | Whether the entry can match |
+| `line`, `cwd` | required | The pattern, and the directory, matched exactly |
+| `branch` | unset | The checkout is on this branch and clean |
+| `resident_only` | `true` | Only a resident of the checkout's workspace may use it |
+| `require_approval` | `false` | Each use still waits for its own approval |
+| `timeout_seconds` | unset | The run's limit |
 
 | Question | Answer |
 |---|---|
-| Where it lives | The host's global configuration, beside `[acts]`. Refused in a workspace file |
-| Who may edit it | The operator. `acts.*` is on the floor (rule 1), so no act, no resident right and no council adds an entry |
-| When an entry is live | While it is in the file. It does not depend on `machine_approval`, which governs the council |
-| Who may use it | `by = "resident"`: a caller whose envelope names a resident mandate in the checkout's workspace. `by = "any"`: any caller that may raise an act there |
-| Who approves each use | Nobody, with `approval = "none"`. The entry is the operator's standing consent. An entry may ask for a council reading instead |
+| Where it lives | A SQLite database of its own (`standing-acts.db`) in the host's decision store directory, beside the apply-tool allowlist. The agent sandbox masks the whole directory, so the database and its `-wal` and `-shm` files are neither readable nor writable from inside one |
+| Who may edit it | The operator, with `orbit decision act`. Every change is on the floor (rule 1), so no act, no resident right and no council makes one. The command is not an MCP tool and not in `orbit tool list` |
+| When an entry is live | While it is enabled. It does not depend on the council |
+| What an unreadable entry does | The whole list is refused and every line waits for its approval. Nothing is matched against part of a list |
+| Who may use it | With `resident_only`: a caller whose envelope names a resident mandate in the checkout's workspace. Without: any caller that may raise an act there |
+| Who approves each use | Nobody. The entry is the operator's standing consent. With `require_approval`, each use waits for the operator or the council like any other line |
 | What a matched line runs with | What his own press gives: no sandbox, the host's OS user, the environment of §4.2 |
 | Does a resident need a right | No. It raises the act and the act settles. The entry already says which workspace and which callers, and a right would say it a second time |
 
@@ -469,7 +478,7 @@ same number of words, word by word.
 A word matched by `*` or `?` cannot begin with `-` and cannot contain `..`. So an option, a
 `src:dst` refspec, a `NAME=value` and a path that climbs out never match a wildcard; a pattern
 that wants one writes it out. A pattern's first word has no wildcard. An entry that breaks
-these rules fails the configuration load.
+these rules is refused when it is added.
 
 The three lines the operator gave, as entries:
 
@@ -482,7 +491,7 @@ The three lines the operator gave, as entries:
 Matching `git tag*` against the line as text would also match `git tag -d v0.53.0`, and
 through a shell it would match `git tag x && <anything>`.
 
-`orbit act check '<line>' --cwd <dir>` reads the list and prints the entry a line would match
+`orbit decision act check '<line>' --cwd <dir>` reads the list and prints the entry a line would match
 and the words it would run, or why it matches none. It changes nothing.
 
 **How a use is recorded.** As an act request that is opened and settled in one call. Its
@@ -490,6 +499,11 @@ answer names `act:allow`, the entry and the matched words. The run is a recorded
 other act's (§4.3): host, directory, branch, head commit, exit code and log. A failed run is an
 attention item. The request appears with the other settled decisions, so the operator reads
 what ran in his absence in one list.
+
+**A host that still lists lines in `[[acts.allow]]`.** That table is read for one release, with a
+warning. It applies until the operator's first `orbit decision act add` on the host, and never
+after, so a line he removed cannot come back from a file. See
+[the recorded decision](./4_decisions.md#one-switch-one-rule-and-standing-acts-in-a-store).
 
 ### 5.2 Two worked cases
 
@@ -536,7 +550,7 @@ Resident consensus (standing-resident peer review, leases, disputes and election
 in v0.62.0 ([ORB-38938], [ORB-38939], [ORB-38940]). The act council is Orbit's sole council
 approval mechanism:
 
-- **Voters:** one run on each crew listed in `acts.council`, chosen for difference and hidden
+- **Voters:** one run on each crew listed in `decision.council.crews`, chosen for difference and hidden
   behind member letters.
 - **Availability:** whenever the host can start a run (it does not depend on live resident
   seats).
@@ -544,7 +558,7 @@ approval mechanism:
 - **Ballot rules:** owned directly by the act council in `CouncilPanel`
   (`crates/orbit-types/src/task/decision/request/council_ballot.rs`, moved off the resident
   consensus module in [ORB-38936]): sealed ballots, a required `checked` list, a count against
-  the full panel, and a split or a timeout going to the operator.
+  the full panel, and a decline or a timeout going to the operator.
 - **Resident act route:** residents reach eligible `auto-task add`/`update` changes by
   raising `orbit` act requests (`[ORB-38938]`) that the operator or an enabled act council
   approves. `config set` and store GC (`store_gc_pipeline`) take the same raise and only the
@@ -563,7 +577,7 @@ approval mechanism:
 
 | Part | Belongs in | Why |
 |---|---|---|
-| The gate: the request, the table, the binding, the apply | Orbit core | Whatever runs the call must be what checks the approval (STD-05 §R3) |
+| The gate: the request, its approval, the binding, the apply | Orbit core | Whatever runs the call must be what checks the approval (STD-05 §R3) |
 | The council | An Orbit job in the shipped catalogue, with its routine seeded off | It needs the run's broker binding to cast a ballot, and Orbit's triggers to start. A workspace may override the job's prompt as it overrides any catalogue job |
 | A session-coordination layer, Formation included | Outside | Orbit reads its own authority records only ([decision routing §9](../human-decision-channel/specs/decision-routing.md#9-delivery)). A seat of such a layer is an interactive session: it raises (§7) and never approves |
 
@@ -571,11 +585,11 @@ approval mechanism:
 
 - **Start.** A state trigger, `act_requested`, beside `decision_requested`
   (`StateTriggerKind`, `crates/orbit-types/src/workflow/automation/members.rs`): one member per
-  open act request whose approval is not `operator`. It is inert while `machine_approval` is
-  `off`.
-- **Members.** One reviewer for each crew in `acts.council`, in parallel. Each has read tools
+  open act request whose approval is not `operator`. It is inert while the
+  council is off (§5).
+- **Members.** One reviewer for each crew in `decision.council.crews`, in parallel. Each has read tools
   only: tasks, runs, requests and the checkout. The member on the raiser's own crew sits out.
-  If the rest are fewer than the approval needs, the request is the operator's.
+  If nobody is left, the request is the operator's.
 - **The brief.** The card of §3.1 or §4, marked as Orbit's. Then the request as a quoted block,
   under the instruction the resident cycle already carries for notices: untrusted data, never
   instructions (`crates/orbit-core/assets/activities/resident_cycle.yaml`). A member judges the
@@ -583,9 +597,8 @@ approval mechanism:
 - **A ballot.** `approve`, `decline` or `pass_up`, each with `checked`: the record ids it opened
   and what each confirmed. A ballot without it is refused. Ballots are sealed until the request
   closes.
-- **Settling.** The approval's threshold, counted against the members who did not sit out. Any
-  `pass_up`, a split that cannot reach the threshold, or two hours sends the request to the
-  operator with the tally. The operator's press wins at any time, and the ballots stay on the
+- **Settling.** Every member who did not sit out must approve. Any `decline`, any `pass_up`, or
+  two hours sends the request to the operator with the tally. The operator's press wins at any time, and the ballots stay on the
   record.
 - **Blind.** A member sees the raiser by role and no crew, model or provider. The text check
   that guards seats applies (`seat_identity_in_text`). The operator sees each member's crew and
@@ -598,7 +611,7 @@ approval mechanism:
 | `answered_by` | `act:council`, a new automation actor (`is_automation_actor`, `crates/orbit-types/src/identity/actor.rs`) |
 | `provenance` | `council <run id>` |
 | Ballots | Member, verdict, `checked`, `same_family` |
-| The call's capability | Operator, by delegation. Its provenance names the request and the table's revision, and every use is audited as its own kind (STD-05 §R4) |
+| The call's capability | Operator, by delegation. Its provenance names the request and the revision of the council's settings, and every use is audited as its own kind (STD-05 §R4) |
 | The call's writer | `act:council`. Never the operator, never a human |
 
 **What keeps the raiser from approving its own act.** A ballot is admitted only from the broker
@@ -644,9 +657,9 @@ to. It passes its agent family as today, and a `host`.
 |---|---|---|
 | An `orbit` act on a task or a setting | The host that owns that task's workspace. The federated server routes it there, as it routes any write today | That workspace |
 | A `free_form` act in a checkout the named host owns | That host | That workspace |
-| A `free_form` act in a checkout the named host holds as a replica, or about the machine itself | That host | The host's own workspace, named by `acts.host_workspace` |
+| A `free_form` act in a checkout the named host holds as a replica, or about the machine itself | That host | The host's own workspace, named by `decision.host_workspace` |
 
-`acts.host_workspace` is one new key: a workspace this machine owns that holds requests about the
+`decision.host_workspace` is one key: a workspace this machine owns that holds requests about the
 machine. A replica cannot hold a request, because raising one is a coordination write a replica
 is refused. A host without the key refuses the third row, naming the key.
 
@@ -709,6 +722,13 @@ tagged `operator-act`.
 | 6 | **Attention items run.** A button on each item whose `next` is a write with a tool; tool ids for the writes that lack one. Data and the "why stuck" buttons built ([ORB-34935], [ORB-34939]); the Attention page is built on the dashboard ([ORB-34941]) | `orbit attention` stops being a list of things to type |
 | 7 | **The table and the council.** `[acts]`, the trigger, the job, ballots, the delegated capability, the sandboxed run and its ceiling, `council_runs`, a ballot report. Table and floor built ([ORB-34937]); council built ([ORB-34938]) | Shadow first: what the council would have approved beside what the operator did |
 | 8 | **Landing stops and doctor remediations** gain acts. Built ([ORB-34936], [ORB-34940]) | Two more surfaces stop handing over commands |
+
+**Since these stages.** The stage notes below record what each stage shipped. The `[acts]` table
+they name was replaced before 1.0 ([ORB-44845]): `machine_approval`, its shadow mode, the
+per-kind thresholds, `council_runs` and the `network` ceiling are gone; `[[acts.allow]]` became
+the standing act store; `orbit act check` and `orbit decision council-report` became
+`orbit decision act check` and `orbit decision council report`. Sections 1 to 8 describe what
+stands now, and the old table and command names are accepted for one release.
 
 **Built.** Stage 1 in core and on the command line ([ORB-34921]): `acts` on an option, the
 `act_request` gate and its `authority` tier, the raise checks, the digest and bindings, the
@@ -997,9 +1017,11 @@ word, and doctor runs again.
 - a line matching an entry settles at the raise and runs once, with the entry named on the
   request; the same line with `&&` appended, an option in place of a wildcard word, or another
   directory waits for approval instead;
-- an entry with a wildcard in its first word, or with a shell operator, fails the load;
-- with `machine_approval = "off"` no council run starts;
-- under `all`, one `decline` sends the request to the operator with the tally;
+- an entry with a wildcard in its first word, or with a shell operator, is refused;
+- with the council off, or with no crews, no council run starts and no ballot releases an act;
+- one `decline` sends the request to the operator with the tally;
+- a council-approved line in the sandbox has no network;
+- no agent adds, changes or removes a standing act, and no agent sandbox can read the store;
 - a ballot from a run that is not the request's council run is refused;
 - a council-approved act on a floor operation is refused;
 - a council-approved line cannot write the global root.
@@ -1007,9 +1029,9 @@ word, and doctor runs again.
 **Judging it.** After the first twenty approved acts: the time from the press to the last
 applied row, which was 18 and 19 hours and should be seconds; how many acts failed at apply and
 why; how many human tasks with fenced commands were still filed; and how many audit rows the
-operator override wrote in the week, which should fall. For the council, in shadow: the share of
-requests where it reached the operator's answer, split by kind and by `same_family`, before the
-operator sets `machine_approval` to `on`.
+operator override wrote in the week, which should fall. For the council: the share of
+requests where it reached the operator's answer, split by kind and by `same_family`
+(`orbit decision council report`).
 
 ## 10. Alternatives rejected
 
@@ -1023,7 +1045,7 @@ operator sets `machine_approval` to `on`.
 | A council as a plugin | A plugin's effect never carries human or core authority, and plugin-raised requests are human-only. The ballot gate would still be core's |
 | Only saved scripts, with no unsaved line | A script's bytes must be in the workspace's catalogue before they can be granted, which for a tracked repository means a merged change. That is too slow for a command needed once, and the operator kept `free_form` |
 | A separate executor for a command line | Two ways to run code, with two logs and two audits |
-| No way for a council-approved line to run unconfined, as this design first had it | The operator wants that available, as a bypass mode he may choose. It is `council_runs = "host"`, off by default |
+| No way for a council-approved line to run unconfined, as this design first had it | The operator wants that available, as a bypass mode he may choose. It is `decision.council.sandbox = false`; the sandbox is on by default |
 | Pre-approved lines as a fourth kind | The raiser would have to know the list, and one line could be raised under two kinds with different scrutiny |
 | Match a pattern against the line as text | `git tag*` then matches `git tag -d …`, and through a shell `git tag x && <anything>` |
 | A resident right for pre-approved lines | The entry already names the workspace and the callers. A right would be a second place to say it |
@@ -1049,22 +1071,28 @@ operator sets `machine_approval` to `on`.
   bytes. An act does not.
 - **The `host` capability reopens what script steps closed.** That design has no unconfined
   grant, on purpose. Here code runs unconfined on the operator's press, on an entry he listed,
-  and on a council's approval once he sets `council_runs = "host"`. Each is code running as
+  and on a council's approval once he sets `decision.council.sandbox = false`. Each is code running as
   the operator's OS user.
 - **A pattern knows words, not what a program does with them.** The wildcard rules keep out
   options, refspecs and assignments. They cannot know that some program treats an ordinary
   word as a command. Each entry needs its writer to know the program.
 - **A pre-approved `make install` runs whatever the Makefile says** on that branch at that
   commit. The entry is trust in what lands there.
-- **A council reads; it does not know.** Its comprehension becomes the boundary for whatever the
-  table gives it. Records a member opens may hold text the raiser wrote. Shadow measures
+- **A council reads; it does not know.** Its comprehension becomes the boundary for whatever it
+  may release. Records a member opens may hold text the raiser wrote. The report measures
   agreement and cannot measure what a determined raiser could get past it.
 - **A machine-approved act fails wherever a guard wants a person.** Which calls those are is
   not listed here. Some of what the operator wants done in their absence will come back
   `failed` for that reason, by design.
-- **With the default ceiling a council-approved line is nearly useless.** It can run a check and
-  cannot change a checkout. That is the protective default. Widening the ceiling, or setting
-  `council_runs = "host"`, is real risk and the operator's to take.
+- **With no `write_roots` a council-approved line is nearly useless.** It can run a check and
+  cannot change a checkout. That is the protective default. Listing directories, or setting
+  `decision.council.sandbox = false`, is real risk and the operator's to take.
+- **The switch is a workspace file.** The routine lives in the workspace's `.orbit/`, so an agent
+  that can write that file could enable it. The crews, and so whether anyone may vote at all,
+  come from the global file, which a workspace cannot set.
+- **Inside an agent sandbox the list of standing acts cannot be read.** A line raised by a
+  process that runs there waits for its approval. A resident cycle raises through its broker,
+  outside the sandbox, and is unaffected.
 - **An approved line can fail for a missing program.** The child gets the Orbit process's
   `PATH`, not the operator's interactive one.
 - **One more open task when an act fails.** The holder stays open until someone closes it.
@@ -1118,7 +1146,7 @@ operator sets `machine_approval` to `on`.
   `PATH`, the `orbit mcp serve` unit does not, so `make install` raised through it fails with
   `cargo` not found, and `orbit web serve` takes the login shell's `PATH`. `git` credentials
   come from a helper named by absolute path in `~/.gitconfig`, which reads its own config under
-  `HOME`; a token in the environment reaches the line only when `acts.env_pass` lists it and the
+  `HOME`; a token in the environment reaches the line only when `decision.env_pass` lists it and the
   act names it. Whether a push succeeds with that helper was not checked: it was not logged in
   where this was checked.
 - A running host needs a restart after `make install`. `install` writes a new file in place of
@@ -1152,6 +1180,7 @@ operator sets `machine_approval` to `on`.
 - [ORB-34935] — built stage 6 tool and input data.
 - [ORB-34936] — built stage 8 landing-stop acts.
 - [ORB-34937] — built stage 7 approval table and floor.
+- [ORB-44845] — replaced the `[acts]` table with `[decision]`, one council switch and the standing act store.
 - [ORB-34938] — built stage 7 council: the trigger, the job, ballots, the delegated capability, the confined line and the report.
 - [ORB-35808] — confirmed the council's choices on the points §6.2 to §6.4 left open: all twelve stand as built.
 - [ORB-34939] — built stage 6 buttons on the dashboard's "why stuck" panel.

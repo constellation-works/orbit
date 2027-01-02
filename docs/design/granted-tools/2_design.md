@@ -70,8 +70,8 @@ operator authority, following the field-level authorization pattern of
   delegation, so the act floor (`ACT_PRESENT_FLOOR` in
   [`floor.rs`](../../../crates/orbit-common/src/governance/floor.rs)) keeps any call
   that carries `granted_tools` on `orbit.task.add`, `orbit.task.update`,
-  `orbit.auto_task.add` or `orbit.auto_task.update` with the operator, whatever the
-  `[acts]` table says. No council approval can set or clear a grant [ORB-38945].
+  `orbit.auto_task.add` or `orbit.auto_task.update` with the operator, whether or not
+  the act council is on. No council approval can set or clear a grant [ORB-38945].
 - **Change window.** An operator may change the grant freely while the
   task is pre-dispatch (no run, claim or worktree exists for it). Once an
   attempt is dispatched, the grant is frozen for that attempt: widening it

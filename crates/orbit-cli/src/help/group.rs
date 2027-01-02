@@ -222,10 +222,6 @@ const ROOT_OPERATE: &[GroupedRow] = &[
         "resident",
         "Grant, narrow and inspect resident orchestrator mandates",
     ),
-    (
-        "act",
-        "Check command lines against the pre-approved act entries",
-    ),
 ];
 
 const ROOT_SCHEDULER: &[GroupedRow] = &[
@@ -311,9 +307,19 @@ const BUILTIN_SUBCOMMAND_GROUPS: &[(&str, &[SubcommandGroup])] = &[
     (
         "orbit decision",
         &[
-            ("Read", &["list", "show", "council-report"]),
+            ("Read", &["list", "show"]),
             ("Create", &["raise", "digest"]),
-            ("Change", &["reverse", "channel", "rule-auto", "apply-tool"]),
+            (
+                "Change",
+                &[
+                    "act",
+                    "council",
+                    "reverse",
+                    "channel",
+                    "rule-auto",
+                    "apply-tool",
+                ],
+            ),
             ("Finish", &["answer", "submit"]),
         ],
     ),
@@ -427,6 +433,11 @@ const BUILTIN_SUBCOMMAND_ORDER: &[(&str, &[&str])] = &[
         &["list", "register", "rotate-key", "revoke"],
     ),
     ("orbit decision apply-tool", &["list", "allow", "revoke"]),
+    (
+        "orbit decision act",
+        &["list", "check", "add", "update", "on", "off", "remove"],
+    ),
+    ("orbit decision council", &["show", "report", "on", "off"]),
 ];
 
 /// One grouped row: the command spelling and its short help.

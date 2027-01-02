@@ -35,6 +35,13 @@ const OLD_NAMES: &[(&[&str], Move)] = &[
     (&["agents"], Move::Path(&["agent"])),
     // compat-until: 2027-01-28 (ORB-42692)
     (&["log", "tail"], Move::Path(&["log"])),
+    // compat-until: 2027-02-01 (ORB-44845), removed at 1.0 with ORB-38957
+    (&["act"], Move::Path(&["decision", "act"])),
+    // compat-until: 2027-02-01 (ORB-44845), removed at 1.0 with ORB-38957
+    (
+        &["decision", "council-report"],
+        Move::Path(&["decision", "council", "report"]),
+    ),
 ];
 
 /// How the words after an old command path become the new command's.

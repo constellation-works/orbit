@@ -196,7 +196,6 @@ impl ActCouncils<'_> {
                 ActCouncilState::Approved => "approved",
                 ActCouncilState::ToOperator => "to_operator",
             },
-            "shadow": council.shadow,
         });
         if council.state == ActCouncilState::Approved && !council.shadow {
             // The ballot stands whatever the approval comes to: a refusal here

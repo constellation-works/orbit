@@ -29,11 +29,11 @@ use crate::app::port::TaskJob;
 use crate::app::task;
 use crate::app::task::ApplyToolAllowlist;
 use crate::app::task::{
-    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
-    task_write_response_json, with_task_write_provenance,
+    StandingActCommand, StandingActs, TaskWriteMetadata, TaskWriteResponsePolicy,
+    task_write_response_from_tool_answer, task_write_response_json, with_task_write_provenance,
 };
 use crate::app::tool_call::ToolInvocationPort;
-use crate::runtime::Run;
+use crate::runtime::{Base, Run};
 
 /// The operation `command` performs: the names its governance rows and its
 /// audit row are keyed on. The audit names are the ones the command line
@@ -121,7 +121,21 @@ pub(super) fn operation(command: &Command<'_>) -> Operation {
             Read::NextStep { .. } => "next-step-show",
             Read::AwaitedApproval { .. } => "awaited-approval",
         }),
-        Command::ActCheck { .. } => Operation::command("act", "check"),
+        Command::StandingAct(command) => {
+            let (subcommand, id) = match command {
+                StandingActCommand::List => ("act-list", None),
+                StandingActCommand::Add(_) => ("act-add", None),
+                StandingActCommand::Update { id, .. } => ("act-update", Some(id)),
+                StandingActCommand::SetEnabled { id, enabled: true } => ("act-on", Some(id)),
+                StandingActCommand::SetEnabled { id, enabled: false } => ("act-off", Some(id)),
+                StandingActCommand::Remove { id } => ("act-remove", Some(id)),
+            };
+            Operation::command("decision", subcommand)
+                .target(Some("standing_act"), id.map(ToString::to_string))
+        }
+        Command::CouncilShow => Operation::command("decision", "council-show"),
+        Command::CouncilReport => Operation::command("decision", "council-report"),
+        Command::ActCheck { .. } => Operation::command("decision", "act-check"),
     }
 }
 
@@ -450,6 +464,14 @@ pub(super) fn settle_merged(runtime: &Run, settle: SettleMerged) -> Result<Outco
     .map(Outcome::Settled)
 }
 
+/// The name this surface's operator writes are recorded under.
+fn operator_label(base: &Base) -> String {
+    match base.actor_label().trim() {
+        "" => "human".to_string(),
+        label => label.to_string(),
+    }
+}
+
 /// One decision verb sent as fields. The reads and the channel's own two
 /// verbs run through the generic tool entry; the operator's verbs are applied
 /// here as this surface's human writer, which no tool call can reach.
@@ -466,14 +488,7 @@ pub(super) fn decision_fields(
             .map(str::to_string)
             .ok_or_else(|| OrbitError::InvalidInput(format!("`{name}` is required")))
     };
-    let operator = || {
-        let label = runtime.base().actor_label().trim();
-        if label.is_empty() {
-            "human".to_string()
-        } else {
-            label.to_string()
-        }
-    };
+    let operator = || operator_label(runtime.base());
     match verb {
         DecisionVerb::List
         | DecisionVerb::Show
@@ -528,16 +543,6 @@ pub(super) fn decision_fields(
         }
         DecisionVerb::ChannelList => {
             super::list_decision_channels(runtime.base()).map(Outcome::Channels)
-        }
-        DecisionVerb::CouncilReport => {
-            if agent_context_declared(runtime.base().env()) {
-                return Err(OrbitError::PolicyDenied(
-                    "the act council report is the operator's: it shows ballots a council \
-                     member must not read while a request is open"
-                        .into(),
-                ));
-            }
-            super::ActCouncils(runtime).report().map(Outcome::Answer)
         }
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke
@@ -614,4 +619,38 @@ pub(super) fn decision_fields(
             }
         }
     }
+}
+
+/// `orbit decision act`'s reads and changes of the host's standing acts.
+pub(super) fn standing_act(
+    core: &Core,
+    command: StandingActCommand,
+) -> Result<Outcome, crate::Error> {
+    let acts = StandingActs(core.base());
+    let operator = operator_label(core.base());
+    let written = match command {
+        StandingActCommand::List => {
+            return acts
+                .list()
+                .map(|list| Outcome::StandingActs(Box::new(list)));
+        }
+        StandingActCommand::Add(fields) => acts.add(fields, &operator),
+        StandingActCommand::Update { id, change } => acts.update(id, change, &operator),
+        StandingActCommand::SetEnabled { id, enabled } => acts.set_enabled(id, enabled, &operator),
+        StandingActCommand::Remove { id } => acts.remove(id),
+    }?;
+    Ok(Outcome::StandingAct(Box::new(written)))
+}
+
+/// `orbit decision council report`. Its ballots stay sealed from council
+/// members, so an agent envelope is refused.
+pub(super) fn council_report(runtime: &Run) -> Result<Outcome, crate::Error> {
+    if agent_context_declared(runtime.base().env()) {
+        return Err(OrbitError::PolicyDenied(
+            "the act council report is the operator's: it shows ballots a council member must \
+             not read while a request is open"
+                .into(),
+        ));
+    }
+    super::ActCouncils(runtime).report().map(Outcome::Answer)
 }

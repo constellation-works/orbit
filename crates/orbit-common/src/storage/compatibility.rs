@@ -96,6 +96,8 @@ pub enum StateComponent {
     TaskRegistry,
     /// The host-only recovery authority ledger (`authority.db`).
     RecoveryAuthority,
+    /// The operator's standing acts (`standing-acts.db`).
+    StandingActs,
     /// A feature-owned schema ledger.
     FeatureSchema,
 }
@@ -108,6 +110,7 @@ impl StateComponent {
             Self::StoreSchema => "store schema",
             Self::TaskRegistry => "task registry",
             Self::RecoveryAuthority => "recovery authority",
+            Self::StandingActs => "standing acts",
             Self::FeatureSchema => "feature schema",
         }
     }

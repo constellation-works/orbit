@@ -3,8 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_types::identity::{infer_agent_family_from_model, resolve_crew, same_crew_family};
 use orbit_types::task::{
-    ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT, ActCouncil, ActCouncilMember, ActCouncilState,
-    CouncilPanel, DecisionGate, DecisionRequest, DecisionRequestState, MachineApproval,
+    ACT_COUNCIL_ACTOR, ACT_COUNCIL_SEATED_EVENT, ActApproval, ActCouncil, ActCouncilMember,
+    ActCouncilState, CouncilPanel, DecisionGate, DecisionRequest, DecisionRequestState,
     TaskHistoryEntry,
 };
 use serde_json::{Value, json};
@@ -75,7 +75,7 @@ impl Raiser {
 impl ActCouncils<'_> {
     /// Seat the council of run `run_id` on the open act request task `task_id`
     /// holds, and return the members to start: one for each crew of
-    /// `acts.council` the raiser does not run on, each with its brief. Nothing
+    /// `decision.council.crews` the raiser does not run on, each with its brief. Nothing
     /// is seated, and no member starts, when the request is the operator's
     /// alone or a council already settled it. The members read the source with
     /// native tools, so a crew that cannot inspect refuses the seating like a
@@ -118,7 +118,6 @@ impl ActCouncils<'_> {
             "request_id": request.id,
             "answer_id": council.answer_id,
             "approval": council.approval.as_str(),
-            "shadow": council.shadow,
             "member_count": members.len(),
             "members": members,
         }))
@@ -146,7 +145,6 @@ impl ActCouncils<'_> {
         let closed = request.state != DecisionRequestState::Open;
         let outcome = match council.state {
             ActCouncilState::Open => "open",
-            ActCouncilState::Approved if council.shadow => "shadow_approved",
             ActCouncilState::Approved => "approved",
             ActCouncilState::ToOperator => "to_operator",
         };
@@ -155,7 +153,6 @@ impl ActCouncils<'_> {
             "request_id": request.id,
             "request_state": request.state.as_str(),
             "outcome": outcome,
-            "shadow": council.shadow,
             "approval": council.approval.as_str(),
             "members": council.members.len(),
             "votes_cast": council.panel.ballots.len(),
@@ -261,18 +258,18 @@ fn seating(
     let raiser = Raiser::of(request);
     let mut members = Vec::new();
     let mut sat_out = Vec::new();
-    for name in &plan.acts.council {
+    for name in &plan.settings.crews {
         // An entry is a crew name or `<crew>@<effort>`; the registry holds
         // only the base tables, so resolve it as member dispatch does.
         let crew = resolve_crew(name, &crews.crews).map_err(|error| {
             format!(
-                "acts.council lists crew `{name}`, which this workspace cannot dispatch: {error}"
+                "decision.council.crews lists crew `{name}`, which this workspace cannot dispatch: {error}"
             )
         })?;
         let crew = &crew;
         if !crew.enabled {
             return Err(format!(
-                "acts.council lists {}",
+                "decision.council.crews lists {}",
                 orbit_config::disabled_crew_message(crew.base_name())
             ));
         }
@@ -283,10 +280,12 @@ fn seating(
             continue;
         }
         if !can_inspect(rt.stored(), crew).map_err(|error| {
-            format!("acts.council crew `{name}` could not be checked for inspection: {error}")
+            format!(
+                "decision.council.crews crew `{name}` could not be checked for inspection: {error}"
+            )
         })? {
             return Err(format!(
-                "acts.council lists crew `{name}`, which cannot inspect the source: its \
+                "decision.council.crews lists crew `{name}`, which cannot inspect the source: its \
                  provider `{provider}` has no CLI runtime or its executor declares no \
                  `inspection_args`"
             ));
@@ -306,16 +305,17 @@ fn seating(
     }
     if members.is_empty() {
         return Err(
-            "every crew of acts.council sits out, because the raiser runs on it".to_string(),
+            "every crew of decision.council.crews sits out, because the raiser runs on it"
+                .to_string(),
         );
     }
-    let required = ActCouncil::required_of(plan.approval, members.len());
+    let required = ActCouncil::required_of(ActApproval::All, members.len());
     Ok(ActCouncil {
         request_id: request.id.clone(),
         run_id: run_id.to_string(),
         answer_id: plan.answer_id.clone(),
-        approval: plan.approval,
-        shadow: plan.acts.machine_approval == MachineApproval::Shadow,
+        approval: ActApproval::All,
+        shadow: false,
         table_revision: plan.table_revision(),
         panel: CouncilPanel {
             seats: members.iter().map(|member| member.member.clone()).collect(),

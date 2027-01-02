@@ -2935,14 +2935,20 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     let ws_id = bravo_ws_shown["workspace"]["id"]
         .as_str()
         .expect("bravo workspace id");
-    on_bravo(&["config", "set", "--global", "acts.host_workspace", ws_id]);
+    on_bravo(&[
+        "config",
+        "set",
+        "--global",
+        "decision.host_workspace",
+        ws_id,
+    ]);
 
     let remote_runtime = owner_runtime(&bravo.home, &bravo.repo());
     let human = |title: &str| add_human_task(&remote_runtime, title);
     let mut client = StdioClient::spawn(&fleet, &federated_decisions());
     let bravo_selector = format!("{}/{ws_id}", bravo.machine_id);
 
-    // 1. Host-only raise over federated MCP resolves acts.host_workspace on bravo.
+    // 1. Host-only raise over federated MCP resolves decision.host_workspace on bravo.
     let options = json!([notice_option("MCP host-only maintenance")]);
     let host_args = raise("codex", options, json!({"host": "peer-alias"}));
     let host_only = client.call_ok("orbit_decision", host_args);
@@ -2951,7 +2957,10 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
         .expect("holder task")
         .tags;
     let act = holder_tags.iter().any(|tag| tag == "act-request");
-    assert!(act, "holder not in bravo acts.host_workspace: {host_only}");
+    assert!(
+        act,
+        "holder not in bravo decision.host_workspace: {host_only}"
+    );
 
     // 2./3. A task-targeted raise, and a workspace-qualified one, carrying a
     // colliding caller-local host alias succeed.
@@ -3003,7 +3012,7 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     drop(client);
 
     // 4. CLI `orbit tool run orbit.decision --host <alias>` forwards machine_id
-    // and resolves acts.host_workspace on bravo.
+    // and resolves decision.host_workspace on bravo.
     let options = json!([notice_option("CLI tool run maintenance")]);
     let args = cmd!(
         "tool run orbit.decision --host peer-alias --json --input",
@@ -3014,7 +3023,7 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     bravo_act_request_holder(&tool_json, "cli tool");
 
     // 5. CLI `orbit decision raise --host <alias>` forwards machine_id and
-    // resolves acts.host_workspace on bravo.
+    // resolves decision.host_workspace on bravo.
     let options = json!([notice_option("CLI decision raise maintenance")]);
     let args = cmd!(
         "decision raise --host peer-alias --json --question",
@@ -3027,6 +3036,59 @@ fn federated_decision_raise_rewrites_caller_local_host_alias_end_to_end() {
     let raised = expect_ok(command.output().unwrap(), &strs(&args));
     let raise_json = parse(&raised.stdout, &args);
     bravo_act_request_holder(&raise_json, "cli raise");
+}
+
+/// `orbit decision act --host` changes the named host's list and no other,
+/// for the operator alone: whoever this host would refuse reaches no host.
+#[test]
+fn standing_acts_on_another_host_are_the_operators() {
+    let routed = Routed::new();
+    let add = cmd!(
+        "decision act add --cwd /srv/orbit --host bravo --json",
+        "make install"
+    );
+    routed.take_remote_argv();
+
+    let denied = "capability_denied";
+    for env in [
+        &[][..],
+        &[("ORBIT_AGENT_NAME", "codex")],
+        &[
+            ("ORBIT_AGENT_NAME", "codex"),
+            ("ORBIT_MANAGED_RUN_CONTEXT", "1"),
+            ("ORBIT_OPERATOR", "1"),
+        ],
+    ] {
+        let (code, message) = routed.refused_with(&add, env);
+        assert!(
+            code == denied || code == "policy_denied",
+            "{env:?}: {code}: {message}"
+        );
+        routed.assert_nothing_dialed("a caller this host refuses dials no other");
+    }
+    let relative = argv("decision act add make --cwd src --host bravo --json");
+    let (_, message) = routed.refused_with(&relative, OPERATOR);
+    has(&message, "absolute path", "the directory is bravo's");
+    routed.assert_nothing_dialed("a directory bravo cannot resolve is not sent");
+
+    // The login lands outside every workspace, so bravo binds the one that
+    // holds its host-level acts.
+    let shown = routed.bravo_json(&argv("workspace show --format json"));
+    let workspace = shown["workspace"]["id"].as_str().expect("workspace id");
+    let host_workspace = "config set --global decision.host_workspace";
+    routed.bravo_ok(&cmd!("{host_workspace}", workspace));
+    let added = routed.json_with(&add, OPERATOR);
+    assert_eq!(added["act"]["line"], "make install", "{added}");
+    assert_eq!(added["act"]["cwd"], "/srv/orbit", "{added}");
+    let list = argv("decision act list --json");
+    let on_bravo = routed.bravo_json(&list);
+    assert_eq!(on_bravo["acts"], json!([added["act"]]), "{on_bravo}");
+    assert_eq!(routed.json_with(&list, OPERATOR)["acts"], json!([]));
+    let id = added["act"]["id"].to_string();
+    let off = cmd!("decision act off --host bravo --json", id);
+    assert_eq!(routed.json_with(&off, OPERATOR)["act"]["enabled"], false);
+    let shown = routed.json_with(&argv("decision act list --host bravo --json"), OPERATOR);
+    assert_eq!(shown["acts"][0]["enabled"], false, "{shown}");
 }
 
 #[test]

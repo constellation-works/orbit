@@ -1,0 +1,26 @@
+Manage the command lines this host runs without asking.
+
+A standing act approves a free_form act ahead of time. Only the operator adds or changes one.
+
+A line matches when it is plain (no shell operator, expansion or substitution outside quotes) and its words match the act's line word by word, in exactly the act's directory. In a line, `*` stands for text inside one word and `**` alone for one word of any content.
+
+Usage: orbit decision act [OPTIONS] <COMMAND>
+
+Commands:
+  list    List this host's standing acts, on or off
+  check   Print the act a line would match and the words it would run, or why it matches none; changes nothing
+  add     Add a standing act
+  update  Change a standing act; fields not named stay as they are
+  on      Turn a standing act on
+  off     Turn a standing act off and keep it
+  remove  Remove a standing act
+
+Options:
+  -h, --help  Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

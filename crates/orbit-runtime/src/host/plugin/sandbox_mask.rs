@@ -1,5 +1,6 @@
 //! The agent sandbox's mask over plugin state, the plugin secret store, the
-//! decision-channel key store, the broker's GitHub run-log cache and protected host state (design
+//! decision-channel store (channel keys and the operator's standing acts), the broker's GitHub
+//! run-log cache and protected host state (design
 //! `docs/design/plugins/specs/agent-call-broker.md` §6).
 //!
 //! A host that sandboxes an agent hides `<global_root>/state/plugins/`,

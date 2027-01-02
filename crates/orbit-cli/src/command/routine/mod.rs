@@ -6,4 +6,5 @@ mod resume;
 mod show;
 mod toggle;
 
+pub(crate) use command::selected_global_root;
 pub use command::{RoutineCommand, RoutineSubcommand};

@@ -19,12 +19,12 @@ use std::sync::Arc;
 use super::bundle_publication::PublicationRestoreOutcome;
 use super::dispatch::unexpected_outcome;
 use super::{
-    AttachmentPolicy, DashboardClose, DecisionApplyTool, DecisionChannelInfo,
+    AttachmentPolicy, CouncilStatus, DashboardClose, DecisionApplyTool, DecisionChannelInfo,
     ExternalMergeSettlement, InfraBlockedTask, ListedAnswer, ListedTask, LockContentionReport,
     PostDeployOperatorRecord, ProposedTaskInput, PublicationInspection, PublicationPublishOutcome,
-    ScreenedTaskWrite, TaskCreateInput, TaskListFilter, TaskListQuery, TaskPage,
-    TaskResidentTicket, TaskRiskinessEstimator, TaskRow, TaskUpdateInput, TaskWriteMetadata,
-    TransientInfraBlockedTask,
+    ScreenedTaskWrite, StandingActCommand, StandingActList, StandingActWritten, TaskCreateInput,
+    TaskListFilter, TaskListQuery, TaskPage, TaskResidentTicket, TaskRiskinessEstimator, TaskRow,
+    TaskUpdateInput, TaskWriteMetadata, TransientInfraBlockedTask,
 };
 use crate::app::exec::DashboardOrigin;
 use crate::migrate::task_bundle::{
@@ -109,8 +109,15 @@ pub enum Command<'a> {
     Record(Box<DashboardWrite>),
     /// A read model the dashboard takes.
     Read(Read),
-    /// The host's `[[acts.allow]]` entry a command line would match in a
-    /// directory: `orbit act check`. It changes nothing.
+    /// The host's standing acts: `orbit decision act`.
+    StandingAct(StandingActCommand),
+    /// The act council's settings and switch: `orbit decision council show`.
+    CouncilShow,
+    /// The council's approvals beside what the operator did: `orbit decision
+    /// council report`.
+    CouncilReport,
+    /// The standing act a command line would match in a directory: `orbit
+    /// decision act check`. It changes nothing.
     ActCheck {
         /// The command line, as a `free_form` act would carry it.
         line: String,
@@ -601,7 +608,13 @@ pub enum Outcome {
     ApplyTool(Box<DecisionApplyTool>),
     /// This host's allowed decision apply tools.
     ApplyTools(Vec<DecisionApplyTool>),
-    /// The `[[acts.allow]]` entry a line would match, or why it matches none.
+    /// This host's standing acts.
+    StandingActs(Box<StandingActList>),
+    /// A standing act after a change.
+    StandingAct(Box<StandingActWritten>),
+    /// The act council's settings and switch.
+    Council(Box<CouncilStatus>),
+    /// The standing act a line would match, or why it matches none.
     ActCheck(Box<orbit_config::ActAllowCheck>),
     /// A dashboard write that answers the task.
     Screened(Box<ScreenedWrite>),
@@ -754,7 +767,13 @@ outcome_accessors! {
     into_apply_tool => ApplyTool(Box<DecisionApplyTool>),
     /// The decision apply tools.
     into_apply_tools => ApplyTools(Vec<DecisionApplyTool>),
-    /// The pre-approved line check.
+    /// This host's standing acts.
+    into_standing_acts => StandingActs(Box<StandingActList>),
+    /// The changed standing act.
+    into_standing_act => StandingAct(Box<StandingActWritten>),
+    /// The act council's settings and switch.
+    into_council => Council(Box<CouncilStatus>),
+    /// The standing-act check.
     into_act_check => ActCheck(Box<orbit_config::ActAllowCheck>),
     /// The dashboard write and its record.
     into_screened => Screened(Box<ScreenedWrite>),

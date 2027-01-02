@@ -1,28 +1,26 @@
 //! A `free_form` line a council approved (operator acts §5, rule 5).
 //!
 //! Code runs outside the script profile only on the operator's consent, and
-//! a council's approval is not his. A line whose approver is the council
-//! therefore runs under the script profile at the host's
-//! `[acts.council_ceiling]`: its directory read-only unless a ceiling write
-//! root holds it, the ceiling's write roots, the ceiling's network, and
-//! only the `env` names the ceiling passes. Orbit's own state (the
-//! checkout's `.orbit/`, that of every checkout registered on the host, the
-//! workspace's and the global root) is masked, so the line can edit neither
-//! the table that approved it nor a grant, and a write root inside that
-//! state is refused. A host that cannot apply the
-//! profile refuses the line with nothing run. `acts.council_runs = "host"`
-//! is the operator's opt-in to run it as his own press does.
+//! a council's approval is not the operator's. A line whose approver is the
+//! council therefore runs under the script profile with no network, its
+//! directory read-only unless a `decision.council.write_roots` entry holds
+//! it, and only the `env` names `decision.council.env_pass` passes. Orbit's
+//! own state (the checkout's `.orbit/`, that of every checkout registered on
+//! the host, the workspace's and the global root) is masked, so the line can
+//! edit neither the settings that approved it nor a grant, and a write root
+//! inside that state is refused. A host that cannot apply the profile refuses
+//! the line with nothing run. `decision.council.sandbox = false` is the
+//! operator's opt-in to run it as an operator's press does.
 
 use orbit_common::env_vars;
 use orbit_common::process::Launch;
-use orbit_config::CouncilCeiling;
+use orbit_config::CouncilSettings;
 use orbit_exec::{
     ScriptRootAccess, ScriptSandboxNetwork, ScriptSandboxRequest, ScriptSandboxRun,
     ScriptSandboxSpec,
 };
-use orbit_types::task::CouncilRuns;
 use orbit_types::workflow::activity_job::{
-    FREE_FORM_SHELL, ScriptExecutionRecord, ScriptGrantLimits, script_refusal,
+    FREE_FORM_SHELL, ScriptExecutionRecord, ScriptGrantLimits, ScriptNetwork, script_refusal,
 };
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -37,10 +35,10 @@ use crate::runtime::Base;
 
 /// What a council-approved line runs with on this host.
 pub(super) enum CouncilLineRuns {
-    /// `acts.council_runs = "host"`: as the operator's press runs it.
+    /// `decision.council.sandbox = false`: as the operator's press runs it.
     Host,
-    /// The script profile, at this ceiling.
-    Sandbox(CouncilCeiling),
+    /// The script profile, with these settings' write roots and names.
+    Sandbox(CouncilSettings),
 }
 
 /// One council-approved line to run under the profile.
@@ -57,38 +55,41 @@ pub(super) struct CouncilLine<'a> {
 }
 
 /// What a council-approved line runs with, read now from the host's global
-/// `[acts]` table. A table that cannot be read runs nothing.
+/// `[decision.council]` table. A table that cannot be read runs nothing.
 pub(super) fn council_line_runs(rt: &Base) -> Result<CouncilLineRuns, Refusal> {
-    let acts = task::host_acts(rt).map_err(|error| {
+    let settings = task::host_council_settings(rt).map_err(|error| {
         refuse(
             script_refusal::ACT_UNAVAILABLE,
-            format!("the host's [acts] table could not be read: {error}; nothing was run"),
+            format!(
+                "the host's [decision.council] settings could not be read: {error}; nothing was run"
+            ),
         )
     })?;
-    Ok(match acts.council_runs {
-        CouncilRuns::Host => CouncilLineRuns::Host,
-        CouncilRuns::Sandbox => CouncilLineRuns::Sandbox(acts.council_ceiling),
+    Ok(if settings.sandbox {
+        CouncilLineRuns::Sandbox(settings)
+    } else {
+        CouncilLineRuns::Host
     })
 }
 
-/// The first of `names` the ceiling does not pass to a council-approved
+/// The first of `names` the settings do not pass to a council-approved
 /// line.
-pub(super) fn name_above_ceiling<'a>(
-    ceiling: &CouncilCeiling,
+pub(super) fn name_not_passed<'a>(
+    settings: &CouncilSettings,
     names: &'a [String],
 ) -> Option<&'a str> {
     names
         .iter()
-        .find(|name| !ceiling.env_pass.contains(name))
+        .find(|name| !settings.env_pass.contains(name))
         .map(String::as_str)
 }
 
-/// Run `line` under the script profile at `ceiling`, or refuse it before
+/// Run `line` under the script profile with no network, or refuse it before
 /// anything is spawned. The caller has checked the run's binding, the
 /// directory and the checkout's head.
 pub(super) fn run_council_line(
     rt: &Base,
-    ceiling: &CouncilCeiling,
+    settings: &CouncilSettings,
     line: &CouncilLine<'_>,
     record: &mut ScriptExecutionRecord,
 ) -> Result<ScriptSandboxRun, Refusal> {
@@ -103,7 +104,7 @@ pub(super) fn run_council_line(
             ),
         )
     })?;
-    let write_roots = ceiling_write_roots(env, ceiling, &masked, home)?;
+    let write_roots = council_write_roots(env, settings, &masked, home)?;
     let cwd_writable = write_roots.iter().any(|root| line.cwd.starts_with(root));
     record.capabilities = Vec::new();
     record.cwd_mode = Some(
@@ -114,7 +115,7 @@ pub(super) fn run_council_line(
         }
         .to_string(),
     );
-    record.network = ceiling.network;
+    record.network = ScriptNetwork::None;
     record.write_roots = write_roots.clone();
 
     if cfg!(target_os = "macos")
@@ -135,14 +136,13 @@ pub(super) fn run_council_line(
         )
     })?;
     record.profile = Some(profile.to_string());
-    let network = ScriptSandboxNetwork::for_grant(ceiling.network);
+    let network = ScriptSandboxNetwork::for_grant(ScriptNetwork::None);
     orbit_exec::probe_script_sandbox_network(network).map_err(|reason| {
         refuse(
             script_refusal::SANDBOX_UNAVAILABLE,
             format!(
-                "acts.council_ceiling.network is `{}`, which this host cannot give a line: \
-                 {reason}; nothing was run",
-                ceiling.network
+                "a council-approved line runs with no network, which this host cannot enforce: \
+                 {reason}; nothing was run"
             ),
         )
     })?;
@@ -244,23 +244,23 @@ pub(crate) fn council_masked_trees(
     Ok(masked)
 }
 
-/// The ceiling's write roots on their physical paths. A root that does not
+/// The council's write roots on their physical paths. A root that does not
 /// resolve, that this process cannot write, or that is or lies inside
 /// Orbit's own state runs nothing: no council-approved line writes the
 /// global root or a workspace's `.orbit/`.
-fn ceiling_write_roots(
+fn council_write_roots(
     env: &orbit_common::Env,
-    ceiling: &CouncilCeiling,
+    settings: &CouncilSettings,
     masked: &[PathBuf],
     home: Option<&OsStr>,
 ) -> Result<Vec<PathBuf>, Refusal> {
-    let mut roots = Vec::with_capacity(ceiling.write_roots.len());
-    for root in &ceiling.write_roots {
+    let mut roots = Vec::with_capacity(settings.write_roots.len());
+    for root in &settings.write_roots {
         orbit_exec::probe_script_root(env, root, ScriptRootAccess::Write, home).map_err(
             |reason| {
                 refuse(
                     script_refusal::ROOT_UNAVAILABLE,
-                    format!("acts.council_ceiling.write_roots: {reason}; nothing was run"),
+                    format!("decision.council.write_roots: {reason}; nothing was run"),
                 )
             },
         )?;
@@ -268,7 +268,7 @@ fn ceiling_write_roots(
             refuse(
                 script_refusal::ROOT_UNAVAILABLE,
                 format!(
-                    "acts.council_ceiling.write_roots entry {} is unavailable: {error}; nothing \
+                    "decision.council.write_roots entry {} is unavailable: {error}; nothing \
                      was run",
                     root.display()
                 ),
@@ -282,7 +282,7 @@ fn ceiling_write_roots(
             return Err(refuse(
                 script_refusal::ROOT_UNAVAILABLE,
                 format!(
-                    "acts.council_ceiling.write_roots entry {} is inside Orbit's own state at {}, \
+                    "decision.council.write_roots entry {} is inside Orbit's own state at {}, \
                      which no council-approved line writes; nothing was run",
                     physical.display(),
                     tree.display()
@@ -294,15 +294,15 @@ fn ceiling_write_roots(
     Ok(roots)
 }
 
-/// [`ceiling_write_roots`] with its refusal as the message a card shows.
+/// [`council_write_roots`] with its refusal as the message a card shows.
 #[cfg(test)]
-pub(crate) fn ceiling_write_roots_or_message(
+pub(crate) fn council_write_roots_or_message(
     env: &orbit_common::Env,
-    ceiling: &CouncilCeiling,
+    settings: &CouncilSettings,
     masked: &[PathBuf],
     home: Option<&OsStr>,
 ) -> Result<Vec<PathBuf>, String> {
-    ceiling_write_roots(env, ceiling, masked, home).map_err(|refusal| refusal.message)
+    council_write_roots(env, settings, masked, home).map_err(|refusal| refusal.message)
 }
 
 /// The line's complete environment inside the profile: the profile's fixed

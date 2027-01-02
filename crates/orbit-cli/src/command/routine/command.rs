@@ -113,7 +113,9 @@ impl RoutineSubcommand {
     }
 }
 
-fn selected_global_root(
+/// The global root a routine command reads: the one `--root` or the
+/// environment selects, else the host's.
+pub(crate) fn selected_global_root(
     root_override: Option<&Path>,
     env: &Env,
     resolved: &Resolved,

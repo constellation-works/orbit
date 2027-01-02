@@ -32,6 +32,7 @@ pub(crate) mod routine;
 pub(crate) mod script_grant;
 pub(crate) mod session_log;
 pub(crate) mod skill;
+pub(crate) mod standing_act;
 pub(crate) mod task_bundle;
 pub(crate) mod task_commit_journal;
 pub(crate) mod task_coordination;

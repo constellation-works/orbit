@@ -1,6 +1,5 @@
-//! Pre-approved lines (operator acts §5.1): a `free_form` act whose line
-//! matches a live `[[acts.allow]]` entry is settled in the call that raised
-//! it, with no press.
+//! Standing acts (operator acts §5.1): a `free_form` act whose line matches one
+//! the operator turned on is settled in the call that raised it, with no press.
 //!
 //! The raise records the act request as usual; then, with no lock held,
 //! [`ActAllows::settle_raise`] reads the host's list. The request settles only
@@ -8,10 +7,9 @@
 //! a `free_form` line naming no `ORBIT_*` variable; the line is plain and its
 //! words match an entry for its exact directory; that entry asks for no
 //! approval; the checkout is on the entry's `branch` and clean when the
-//! entry names one; and the caller is the one the entry's `by` names. Any
-//! other request stays open and waits for its approval. An entry that asks
-//! for a council reading waits for the operator's press: no council approves
-//! a pre-approved line yet.
+//! entry names one; and the caller is a resident of the checkout's
+//! workspace unless the entry admits any caller. Any other request stays open
+//! and waits for its approval, as does every use of an entry that requires one.
 //!
 //! The answer is written by `act:allow`, an automation actor, and records the
 //! entry and the matched words. The act's run is the one an approval starts
@@ -20,15 +18,14 @@
 
 use orbit_common::fs::git::{CheckoutGit, CurrentBranchStatus};
 use orbit_common::{DecisionRefusalCode, OrbitError};
-use orbit_config::{ActAllowEntry, AllowApproval, AllowBy};
+use orbit_config::ActAllowEntry;
 use orbit_types::task::{
     ActAllowCitation, DecisionAct, DecisionGate, DecisionRequest, DecisionRequestState, FreeFormAct,
 };
 use std::path::Path;
 
-use super::approval::host_acts;
 use crate::app::port::TaskJob;
-use crate::app::task::TaskDispatchPort;
+use crate::app::task::{StandingActs, TaskDispatchPort};
 use crate::runtime::Base;
 use crate::runtime::Run;
 
@@ -40,7 +37,7 @@ const ASSUME_UNCHANGED: u16 = 0x8000;
 /// (`GIT_INDEX_ENTRY_SKIP_WORKTREE`).
 const SKIP_WORKTREE: u16 = 1 << 14;
 
-/// Who raised an act, as an entry's `by` reads it.
+/// Who raised an act, as an entry's `resident_only` reads it.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ActRaiser<'a> {
     /// The mandate task of the resident cycle whose brokered call raised the
@@ -89,7 +86,7 @@ impl ActAllows<'_> {
         let checkout = || TaskJob(self.0).free_form_checkout_git(&act.cwd);
         let allowed = match live_allowed_line(self.0.base(), &act.command, &act.cwd, checkout)
             .and_then(|allowed| {
-                self.by_admits(&allowed.entry, act, raiser)
+                self.raiser_admits(&allowed.entry, act, raiser)
                     .map(|()| allowed)
             }) {
             Ok(allowed) => allowed,
@@ -103,7 +100,7 @@ impl ActAllows<'_> {
         };
         let by_resident = self.resident_admits(&allowed.entry, act, raiser).is_ok();
         let citation = ActAllowCitation {
-            entry: allowed.entry.name(),
+            entry: allowed.entry.name.clone(),
             pattern: allowed.entry.line.clone(),
             line: act.command.clone(),
             words: allowed.words,
@@ -141,24 +138,25 @@ impl ActAllows<'_> {
         }
     }
 
-    /// Whether the entry's `by` admits `raiser` for `act`. `resident`: a
+    /// Whether the entry admits `raiser` for `act`. `resident_only` admits a
     /// resident cycle's brokered call whose mandate is in the workspace the act
     /// was raised in, with the line's directory in that workspace's own checkout
     /// or linked worktree.
-    fn by_admits(
+    fn raiser_admits(
         &self,
         entry: &ActAllowEntry,
         act: &FreeFormAct,
         raiser: ActRaiser<'_>,
     ) -> Result<(), String> {
-        match entry.by {
-            AllowBy::Any => Ok(()),
-            AllowBy::Resident => self.resident_admits(entry, act, raiser),
+        if entry.resident_only {
+            self.resident_admits(entry, act, raiser)
+        } else {
+            Ok(())
         }
     }
 
     /// Whether `raiser` is a resident of the checkout's workspace for `act`,
-    /// as `by = "resident"` asks of `entry`.
+    /// as `resident_only` asks of `entry`.
     fn resident_admits(
         &self,
         entry: &ActAllowEntry,
@@ -168,7 +166,7 @@ impl ActAllows<'_> {
         if raiser.resident_mandate.is_none() {
             return Err(format!(
                 "`{}` is for a resident of the checkout's workspace, and the act was raised by another caller",
-                entry.name()
+                entry.name.as_str()
             ));
         }
         if TaskJob(self.0).free_form_cwd_in_own_checkout(&act.cwd)? {
@@ -176,14 +174,14 @@ impl ActAllows<'_> {
         } else {
             Err(format!(
                 "`{}` is for a resident of the checkout's workspace, and the line's directory is in another workspace's checkout",
-                entry.name()
+                entry.name.as_str()
             ))
         }
     }
 }
 
-/// The live `[[acts.allow]]` entry that releases `command` in `cwd` with no
-/// press now, or why none does. It reads the host's global list and the
+/// The standing act that releases `command` in `cwd` with no
+/// press now, or why none does. It reads the host's store and the
 /// checkout as they are: the raise calls it before settling, and the act's
 /// step again before it spawns. `checkout` resolves the checkout `cwd` sits
 /// in, for an entry that names a branch.
@@ -198,9 +196,10 @@ pub(crate) fn live_allowed_line(
     if command.contains("ORBIT_") {
         return Err("the line names an ORBIT_* variable, so no entry settles it".to_string());
     }
-    let acts = host_acts(rt)
-        .map_err(|error| format!("the host's `[[acts.allow]]` list could not be read: {error}"))?;
-    let check = acts.allow.check(command, Path::new(cwd));
+    let acts = StandingActs(rt)
+        .live()
+        .map_err(|error| format!("the host's standing acts could not be read: {error}"))?;
+    let check = acts.check(command, Path::new(cwd));
     let (Some(entry), Some(words)) = (check.entry, check.words) else {
         return Err(check
             .reason
@@ -213,21 +212,21 @@ pub(crate) fn live_allowed_line(
     if words.iter().any(|word| word.contains("ORBIT_")) {
         return Err("the line names an ORBIT_* variable, so no entry settles it".to_string());
     }
-    if let AllowApproval::Council(approval) = entry.approval {
+    if entry.require_approval {
         return Err(format!(
-            "`{}` asks for `{approval}` approval of each use, so the line waits for its approval",
-            entry.name()
+            "`{}` requires an approval of each use, so the line waits for it",
+            entry.name.as_str()
         ));
     }
     if let Some(branch) = entry.branch.as_deref() {
         let checkout = checkout().map_err(|why| {
             format!(
                 "`{}` needs a checkout of the registered repository, and {why}",
-                entry.name()
+                entry.name.as_str()
             )
         })?;
         checkout_on_clean_branch(rt, &checkout, branch)
-            .map_err(|why| format!("`{}` needs {why}", entry.name()))?;
+            .map_err(|why| format!("`{}` needs {why}", entry.name.as_str()))?;
     }
     Ok(AllowedLine { entry, words })
 }

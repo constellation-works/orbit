@@ -249,9 +249,9 @@ act instead.
   - `orbit.pipeline.invoke` with `job_name` `store_gc_pipeline` and
     `input: {}`.
 - Omit `task_id` and Orbit files a holder task. Record the request ID in the
-  checkpoint and wait. Under `[acts] machine_approval = "on"` the act council
-  releases an auto-task definition at the `acts.orbit` threshold; under `shadow`
-  or `off` the operator approves it. A config change and store GC always run on
+  checkpoint and wait. While the act council is on
+  it releases an auto-task definition when every member that sits approves;
+  while it is off the operator approves it. A config change and store GC always run on
   the operator's approval. Orbit runs the approved call, so never repeat it.
 - The operator also keeps every other `orbit` act, and an auto-task act carrying
   `granted_tools`, `expected_enabled` or `waive_batch`, or doing anything to a

@@ -3,11 +3,13 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text_volatile, create_private_dir_all};
 use orbit_common::fs::path::ssh_socket_dir;
+use orbit_common::process::{CapturedOutput, run_bounded_capped};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// `ConnectTimeout`: how long one TCP connect to a host may take.
 ///
@@ -18,6 +20,12 @@ use std::process::Command;
 /// still wins (first obtained value). A live `ControlMaster` socket makes no
 /// new connection, so warm calls are unaffected.
 const SSH_CONNECT_TIMEOUT_SECS: u64 = 5;
+
+/// How long one command run on another host may take, connection included.
+const HOST_COMMAND_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How much of each output stream of such a command is kept.
+const HOST_COMMAND_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 /// Whether this SSH call shares a control connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +100,22 @@ pub(crate) fn ssh_command(
     }
     command.arg("--").arg(target);
     Ok(command)
+}
+
+/// Run `remote_command` in the login shell of `target` and capture its
+/// output, within the deadline. The caller quotes the command.
+pub fn run_host_command(
+    env: &orbit_common::Env,
+    target: &str,
+    remote_command: &str,
+) -> Result<CapturedOutput, OrbitError> {
+    let mut command = ssh_command(env, target, SshConnection::Dedicated)?;
+    command.arg(remote_command).stdin(Stdio::null());
+    run_bounded_capped(
+        &mut command,
+        HOST_COMMAND_DEADLINE,
+        HOST_COMMAND_OUTPUT_LIMIT,
+    )
 }
 
 fn config_path(path: &Path) -> Result<String, OrbitError> {

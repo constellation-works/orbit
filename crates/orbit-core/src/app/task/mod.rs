@@ -15,7 +15,7 @@
 //! - A task command that has no registry verb and stays hand-written on the
 //!   command line: archive, locks contention, recheck-blocked,
 //!   settle-merged, export, import, reindex and publication; and
-//!   `orbit act check`, which reads the host's pre-approved act lines.
+//!   `orbit decision act check`, which reads the host's standing acts.
 //! - A read model or a record the dashboard takes: [`Command::Read`] and
 //!   [`Command::Record`].
 //!
@@ -164,13 +164,13 @@ pub(crate) use context_repair::{restore_pruned_context_files, sweep_context_repa
 pub(crate) use context_widening::widen_context_files_for_paths;
 pub(crate) use contract::{TaskCodebasePort, ToolCall, ToolCaller};
 pub(crate) use create::{TaskCreateCaller, assemble_task_add_params, parse_task_create_status};
-pub use decision::DecisionListQuery;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision::raise::AgentDecisionRaise;
 pub(crate) use decision::{
     ActCouncils, CouncilCaller, act_councils_sit, council_member_read, singular_field,
 };
 pub(crate) use decision::{ActRaiser, live_allowed_line};
+pub use decision::{CouncilStatus, DecisionListQuery};
 pub(crate) use decision::{
     DecisionHistoryMatches, DecisionRaiseInput, TaskDecisionRecheck,
     archive_ended_act_request_holders, attention_act_summary, decision_holder_params,
@@ -198,9 +198,13 @@ pub(crate) use decision::{
     call_card, checked_write_call, complete_when_every_act_applied, free_form_act_digest,
     operator_session, record_act_row, script_act_digest,
 };
-pub(crate) use decision::{host_acts, withdraw_finished_task_acts};
+pub(crate) use decision::{host_council_settings, withdraw_finished_task_acts};
 pub(crate) use decision_channel::ApplyToolAllowlist;
-pub use decision_channel::{DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo};
+pub(crate) use decision_channel::StandingActs;
+pub use decision_channel::{
+    DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo, StandingAct, StandingActChange,
+    StandingActCommand, StandingActFields, StandingActList, StandingActWritten,
+};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use decision_channel::{
     DecisionSubmitCaller, DecisionSubmitParams, decision_digest, list_decision_channels,
@@ -332,6 +336,8 @@ pub(crate) use port::agent_port::TaskAgentPort;
 pub(crate) use port::auto_task_port::TaskAutoTaskPort;
 pub(crate) use port::automation_port::{SourceGit, TaskAutomationPort};
 pub(crate) use port::ci_sweep_filing::FailedOperatorCover;
+pub use port::council_routine_port::CouncilRoutine;
+pub(crate) use port::council_routine_port::TaskCouncilRoutinePort;
 pub(crate) use port::crew_draw::{
     AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
     PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_effort_note, auto_task_minted,

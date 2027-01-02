@@ -2,27 +2,26 @@
 # with the routine name, this host's registered machine id (`owner_machine`)
 # and the workspace's registered base branch resolved at seed time. It is
 # intentionally disabled: letting a council approve acts is an explicit,
-# versioned workspace decision, on top of the host's own switch.
+# versioned workspace decision. This routine is the council's one switch:
+# `orbit decision council on` and `orbit decision council off` set `enabled`
+# here, and while it is false no council sits and no ballot counts.
 #
-# Each open act request whose approval the host's global `[acts]` table gives
-# to a council is one member of this trigger, and gets one
-# `act_council_pipeline` run. A request is no member while
-# `acts.machine_approval` is `off`, while an act of its recommended option is
-# the operator's under any table, or once a council has settled it. With
-# `acts.machine_approval = "shadow"` the council runs and records its
-# ballots while the operator decides; `orbit decision council-report`
-# compares the two.
+# Each open act request a council may approve is one member of this trigger,
+# and gets one `act_council_pipeline` run. A request is no member while the
+# host's `decision.council.crews` is empty, while an act of its recommended
+# option is always the operator's, or once a council has settled it.
+# `orbit decision council report` compares the council with the operator.
 #
-# Only this host evaluates the trigger (`owner_machine`), and only its global
-# `[acts]` table is read.
+# Only this host evaluates the trigger (`owner_machine`), and the crews come
+# only from its global `[decision.council]` table.
 schemaVersion: 1
 name: __ORBIT_ROUTINE_NAME__
 description: >
-  Seat a council on each open act request the host's `[acts]` table lets a
-  council approve: one read-only member per crew in `acts.council`, each
-  casting one ballot. Disabled by default; set enabled to true in this
-  versioned definition to opt this workspace in. It starts nothing while
-  `acts.machine_approval` is off.
+  Seat a council on each open act request a council may approve: one
+  read-only member per crew in the host's `decision.council.crews`, each
+  casting one ballot, and every member must approve. Disabled by default;
+  `orbit decision council on` opts this workspace in. It starts nothing while
+  `decision.council.crews` is empty.
 enabled: false
 trigger:
   state:

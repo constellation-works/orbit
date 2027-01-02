@@ -1,9 +1,9 @@
-//! `[[acts.allow]]` (operator acts §5.1): a pre-approved line matches as
-//! words, never as text, and an entry that breaks the pattern rules fails
-//! the load.
+//! Standing act lines (operator acts §5.1): a pre-approved line matches as
+//! words, never as text. An entry of the deprecated `[[acts.allow]]` that
+//! breaks the pattern rules fails the load.
 
 use orbit_config::{
-    ActsSettings, ConfigRoots, NotPlain, ResolvedConfig, read_plain_words, read_shell_words,
+    ActAllowList, ConfigRoots, NotPlain, ResolvedConfig, read_plain_words, read_shell_words,
 };
 use std::fs;
 use std::path::Path;
@@ -21,27 +21,29 @@ const ENTRIES: &str = "[[acts.allow]]\nline = \"make install\"\ncwd = \"/srv/che
 fn load_global(text: &str) -> Result<ResolvedConfig, orbit_common::OrbitError> {
     let global = tempdir().expect("global tempdir");
     fs::write(global.path().join("config.toml"), text).expect("write global config");
-    ResolvedConfig::load(
-        &orbit_common::Env::capture(),
-        &ConfigRoots::global_only(global.path()),
-    )
+    super::operation::capture_logs(|| {
+        ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &ConfigRoots::global_only(global.path()),
+        )
+    })
+    .0
 }
 
-fn acts() -> ActsSettings {
+fn allow_list() -> ActAllowList {
     load_global(ENTRIES)
         .expect("the design's entries load")
-        .snapshot
-        .acts()
+        .legacy_act_allow
 }
 
 #[test]
 fn a_line_matches_an_entry_word_by_word_in_its_directory() {
-    let acts = acts();
+    let allow = allow_list();
     let matched = |line: &str| {
-        acts.allow
+        allow
             .check(line, Path::new(CWD))
             .entry
-            .map(|e| e.name())
+            .map(|e| e.name.clone())
     };
     for (line, entry) in [
         ("make install", "acts.allow[1]"),
@@ -54,9 +56,7 @@ fn a_line_matches_an_entry_word_by_word_in_its_directory() {
     ] {
         assert_eq!(matched(line).as_deref(), Some(entry), "{line}");
     }
-    let check = acts
-        .allow
-        .check("git tag -a v1 abc123 -m \"a && b\"", Path::new(CWD));
+    let check = allow.check("git tag -a v1 abc123 -m \"a && b\"", Path::new(CWD));
     assert_eq!(
         check.words.as_deref(),
         Some(&["git", "tag", "-a", "v1", "abc123", "-m", "a && b"].map(String::from)[..]),
@@ -83,7 +83,7 @@ fn a_line_matches_an_entry_word_by_word_in_its_directory() {
         assert_eq!(matched(line), None, "{line}");
     }
 
-    let elsewhere = acts.allow.check("make install", Path::new("/srv/other"));
+    let elsewhere = allow.check("make install", Path::new("/srv/other"));
     assert!(elsewhere.entry.is_none() && elsewhere.misses.is_empty());
     assert!(
         elsewhere
