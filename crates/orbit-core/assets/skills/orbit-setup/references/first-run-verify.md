@@ -10,8 +10,8 @@ orbit doctor
 ```
 
 Run `orbit.task.list` before `orbit doctor`, unless the task registry is lost (see below).
-`orbit init` creates the host's store database and `orbit workspace init` creates its task
-registry.
+`orbit init` and `orbit workspace init` both create the host's store database, and
+`orbit workspace init` also creates its task registry.
 
 If either file is still missing, a write-free `orbit doctor` prints a `runtime` error row.
 With no task partitions (first-time setup), that row asks for `orbit task list` to create

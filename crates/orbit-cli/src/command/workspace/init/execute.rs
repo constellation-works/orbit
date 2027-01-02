@@ -46,6 +46,21 @@ impl WorkspaceInitArgs {
                 global_root.display()
             ))
         })?;
+        // First-run creation of the host scheduler store runs after
+        // registration, so verify up front that a non-installed build would
+        // not migrate an existing host store past the installed `orbit`.
+        let canonical_global_root = std::fs::canonicalize(&global_root).map_err(|error| {
+            OrbitError::Io(format!(
+                "canonicalize global Orbit root '{}': {error}",
+                global_root.display()
+            ))
+        })?;
+        let routine_store = orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root: &canonical_global_root,
+        };
+        routine_store.verify_installed_binary_keeps_store()?;
 
         let mcp = self.mcp;
         let inject_rules = self.inject_agent_rules;
@@ -83,18 +98,7 @@ impl WorkspaceInitArgs {
         // First-run creation of the host scheduler store ensures `orbit doctor`
         // can open the runtime right after `workspace init`, even before
         // `orbit init` runs (matches `orbit init`).
-        let canonical_global_root = std::fs::canonicalize(&global_root).map_err(|error| {
-            OrbitError::Io(format!(
-                "canonicalize global Orbit root '{}': {error}",
-                global_root.display()
-            ))
-        })?;
-        orbit_core::app::routine::RoutineStore {
-            env,
-            opener: orbit_core::app::workspace::store_opener(),
-            global_root: &canonical_global_root,
-        }
-        .ensure()?;
+        routine_store.ensure()?;
         let preset = preset
             .map(|preset| apply_preset_definitions(env, &global_root, &init_result, preset))
             .transpose()?;

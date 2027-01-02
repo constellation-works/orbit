@@ -44,7 +44,7 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 ### If the workspace stores cannot open
 
-`orbit init` creates the host store database (`~/.orbit/orbit.db`), and `orbit workspace init` creates the task registry (`~/.orbit/tasks/index.sqlite`). Either file can still be missing, for example on a host where neither command ran or after a file was removed. What `orbit doctor` does depends on why the open failed.
+`orbit init` and `orbit workspace init` both create the host store database (`~/.orbit/orbit.db`), and `orbit workspace init` also creates the task registry (`~/.orbit/tasks/index.sqlite`). Either file can still be missing, for example on a host where neither command ran or after a file was removed. What `orbit doctor` does depends on why the open failed.
 
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|

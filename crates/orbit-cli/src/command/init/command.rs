@@ -291,6 +291,19 @@ impl InitCommand {
         };
         #[cfg(target_os = "linux")]
         linux_sandbox.report();
+        // Refuse before seeding defaults or swapping backups when this build is
+        // not the installed `orbit` and would migrate an existing host store
+        // past what it supports. `--wipe-all` replaces the store instead.
+        if !self.wipe_all
+            && let Ok(global_root) = std::fs::canonicalize(&global_root_for_preflight)
+        {
+            orbit_core::app::routine::RoutineStore {
+                env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root: &global_root,
+            }
+            .verify_installed_binary_keeps_store()?;
+        }
         let init_options = InitOptions {
             force: self.force,
             wipe_all: self.wipe_all,

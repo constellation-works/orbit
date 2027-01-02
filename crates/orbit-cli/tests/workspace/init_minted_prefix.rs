@@ -566,8 +566,10 @@ fn a_store_with_existing_ids_and_no_identity_still_adds_tasks() {
         serde_json::from_slice(&again.stdout).expect("workspace init json");
     let warning = report["warnings"][0].as_str().expect("identity warning");
     assert!(
-        warning.contains("cannot give it an identity") && !warning.contains("run `orbit init`"),
-        "the warning must not send a fixed-prefix store to orbit init: {warning}"
+        warning.contains("cannot give it an identity")
+            && !warning.contains("run `orbit init`")
+            && warning.contains("capability_refused"),
+        "the warning must not send a fixed-prefix store to orbit init and must note the MCP refusal: {warning}"
     );
 
     // A lost registry had issued ids, and reserving is the documented recovery.

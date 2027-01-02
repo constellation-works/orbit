@@ -459,6 +459,173 @@ fn installed_binary_guard_fails_closed_when_store_schema_probe_fails() {
     install_stand_in(&install_dir, &installed_identity);
 }
 
+/// A build that is not the installed `orbit` running `orbit workspace init`
+/// or `orbit init` against an existing host store with a breaking migration
+/// pending must refuse before changing the store (or registering a checkout).
+#[cfg(unix)]
+#[test]
+fn workspace_init_and_init_cannot_migrate_host_store_past_installed_orbit() {
+    if crate::isolated_test::run_in_child(
+        "layout_version::workspace_init_and_init_cannot_migrate_host_store_past_installed_orbit",
+    ) {
+        return;
+    }
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let first_repo = temp.path().join("first-repo");
+    let second_repo = temp.path().join("second-repo");
+    let install_dir = temp.path().join("installed-bin");
+    for dir in [&home, &first_repo, &second_repo, &install_dir] {
+        fs::create_dir_all(dir).expect("fixture dir");
+    }
+    for repo in [&first_repo, &second_repo] {
+        let init = crate::git_repo::command()
+            .args(["init", "--quiet"])
+            .current_dir(repo)
+            .output()
+            .expect("git init");
+        assert!(init.status.success(), "{init:?}");
+    }
+    let orbit = |cwd: &std::path::Path, args: &[&str]| {
+        let mut command = assert_cmd::cargo::cargo_bin_cmd!("orbit");
+        orbit_common::test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        command
+            .current_dir(cwd)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"))
+            .env("ORBIT_INSTALL_DIR", &install_dir)
+            .args(args)
+            .output()
+            .expect("run orbit")
+    };
+
+    let seeded = orbit(
+        &first_repo,
+        &["workspace", "init", "--name", "host-store-seed"],
+    );
+    assert!(seeded.status.success(), "{seeded:?}");
+
+    let database = home.join(".orbit").join("orbit.db");
+    assert!(database.is_file(), "workspace init must create orbit.db");
+
+    let compiled = orbit_core::composition::compiled_compatibility();
+    let breaking = compiled
+        .store_schema
+        .writer_floor
+        .max(compiled.store_schema.reader_floor);
+    assert!(
+        breaking > 1,
+        "fixture needs a breaking store schema migration: {compiled:?}"
+    );
+    let older = breaking - 1;
+    let max_migration = || -> String {
+        let conn = rusqlite::Connection::open_with_flags(
+            &database,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .expect("read orbit.db");
+        conn.query_row(
+            "SELECT max(key) FROM schema_meta WHERE key LIKE 'migration.v%'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("max migration key")
+    };
+    {
+        let conn = rusqlite::Connection::open(&database).expect("open orbit.db");
+        let deleted = conn
+            .execute(
+                "DELETE FROM schema_meta WHERE key LIKE 'migration.v%' AND key >= ?1",
+                [format!("migration.v{breaking:04}")],
+            )
+            .expect("rewind store schema ledger");
+        assert!(
+            deleted > 0,
+            "expected migration ledger rows >= v{breaking:04}"
+        );
+    }
+    let rewound = max_migration();
+    assert!(
+        rewound.as_str() < format!("migration.v{breaking:04}").as_str(),
+        "expected rewound schema below v{breaking:04}, got {rewound}"
+    );
+
+    let mut installed_identity = compiled.clone();
+    installed_identity.store_schema.version = older;
+    installed_identity.store_schema.writer_floor = older;
+    installed_identity.store_schema.reader_floor = older;
+    let installed = install_stand_in(&install_dir, &installed_identity);
+
+    let refused_workspace_init = orbit(
+        &second_repo,
+        &["workspace", "init", "--name", "host-store-blocked"],
+    );
+    let stderr = String::from_utf8_lossy(&refused_workspace_init.stderr);
+    assert!(
+        !refused_workspace_init.status.success(),
+        "{refused_workspace_init:?}"
+    );
+    assert!(stderr.contains("upgrade admission refused"), "{stderr}");
+    assert!(
+        stderr.contains(&installed.display().to_string()),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("supports store schema v{older}")),
+        "{stderr}"
+    );
+    assert_eq!(
+        max_migration(),
+        rewound,
+        "workspace init migrated the host store past the installed orbit"
+    );
+    assert!(
+        !second_repo.join(".orbit").exists(),
+        "refused workspace init must not create checkout .orbit state"
+    );
+
+    let refused_init = orbit(
+        &first_repo,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "host-store-guard",
+            "--task-prefix",
+            "HSG",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&refused_init.stderr);
+    assert!(!refused_init.status.success(), "{refused_init:?}");
+    assert!(stderr.contains("upgrade admission refused"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("supports store schema v{older}")),
+        "{stderr}"
+    );
+    assert_eq!(
+        max_migration(),
+        rewound,
+        "orbit init migrated the host store past the installed orbit"
+    );
+
+    // Once the installed orbit supports this build's schema, workspace init
+    // succeeds and applies the pending migration.
+    install_stand_in(&install_dir, &compiled);
+    let allowed = orbit(
+        &second_repo,
+        &["workspace", "init", "--name", "host-store-allowed"],
+    );
+    assert!(allowed.status.success(), "{allowed:?}");
+    assert_eq!(
+        max_migration(),
+        format!("migration.v{:04}", compiled.store_schema.version)
+    );
+}
+
 /// Install an `orbit` stand-in that reports `identity` through
 /// `update --contract --json`, replacing any earlier one by rename.
 #[cfg(unix)]
