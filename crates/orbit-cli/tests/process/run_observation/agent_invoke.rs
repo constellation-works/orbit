@@ -762,4 +762,112 @@ fn agent_provenance_reports_provider_model_and_leaves_interrupted_launches_unava
         "an agent activity with missing invocation evidence remains visible: {text}"
     );
     assert!(!text.contains(" actual="), "{text}");
+
+    // A direct-path run whose pinned definition shares a shipped job's name
+    // keeps its own added agent step visible in plain `orbit run show`, while
+    // a catalog-backed run of the same shipped job ignores the workspace copy.
+    let pinned_job = r#"schemaVersion: 2
+kind: Job
+metadata:
+  name: task_pr_pipeline
+spec:
+  state: enabled
+  kind: workflow
+  steps:
+    - id: pinned_only_agent
+      target: activity:agent_implement
+"#;
+    let workspace_jobs = interrupted.work.join(".orbit/resources/jobs");
+    fs::create_dir_all(&workspace_jobs).expect("create workspace jobs dir");
+    fs::write(workspace_jobs.join("task_pr_pipeline.yaml"), pinned_job)
+        .expect("write workspace copy of shipped job");
+    let job_runs_dir = interrupted
+        .registered_runtime()
+        .base()
+        .paths()
+        .job_runs_dir
+        .clone();
+    fs::create_dir_all(&job_runs_dir).expect("create job-runs dir");
+    let pinned_id = "jrun-20261031-0902";
+    let catalog_only_id = "jrun-20261031-0903";
+    fs::write(
+        job_runs_dir.join(format!("{pinned_id}.job.yaml")),
+        pinned_job,
+    )
+    .expect("write pinned run definition snapshot");
+    for run_id in [pinned_id, catalog_only_id] {
+        interrupted
+            .db()
+            .execute(
+                "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state,
+                     scheduled_at, started_at, created_at)
+                 VALUES (?1, ?2, 'task_pr_pipeline', 1, 'running',
+                     '2026-10-31T09:00:00+00:00', '2026-10-31T09:00:00+00:00',
+                     '2026-10-31T09:00:00+00:00')",
+                params![run_id, workspace_id],
+            )
+            .expect("seed shipped-name run");
+        interrupted
+            .db()
+            .execute(
+                "INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type,
+                     target_id, state, started_at)
+                 VALUES (?1, ?2, 0, 'activity', 'pinned_only_agent', 'running',
+                     '2026-10-31T09:00:01+00:00')",
+                params![workspace_id, run_id],
+            )
+            .expect("seed started pinned-only activity step");
+        interrupted
+            .db()
+            .execute(
+                "INSERT INTO agent_executions (workspace_id, run_id, activity_id, provider,
+                     model, identity_json, started_at)
+                 VALUES (?1, ?2, 'pinned_only_agent', 'codex', 'gpt-6-sol', ?3,
+                     '2026-10-31T09:00:01+00:00')",
+                params![
+                    workspace_id,
+                    run_id,
+                    serde_json::json!({"crew": "sol", "reasoning_effort": "high"}).to_string(),
+                ],
+            )
+            .expect("seed pinned-only interrupted launch");
+    }
+
+    let pinned_json = interrupted.show_json(pinned_id);
+    assert_eq!(
+        pinned_json["run"]["activity_provenance"],
+        serde_json::json!([{
+            "activity_id": "pinned_only_agent",
+            "actual_status": "unavailable",
+            "invocations": [],
+        }]),
+        "{pinned_json}"
+    );
+    let pinned_text = interrupted.show_text(pinned_id);
+    assert!(
+        pinned_text.contains("Agent provider/model (pinned_only_agent): evidence unavailable"),
+        "a started agent step from a direct-path pinned definition must remain visible: {pinned_text}"
+    );
+    assert!(!pinned_text.contains(" actual="), "{pinned_text}");
+
+    let catalog_json = interrupted.show_json(catalog_only_id);
+    assert_eq!(
+        catalog_json["run"]["activity_provenance"],
+        serde_json::json!([{
+            "activity_id": "pinned_only_agent",
+            "actual_status": "unavailable",
+            "invocations": [],
+        }]),
+        "{catalog_json}"
+    );
+    let catalog_text = interrupted.show_text(catalog_only_id);
+    assert!(
+        !catalog_text.contains("Agent provider/model (pinned_only_agent):"),
+        "catalog-backed lookup ignores the workspace copy of a shipped job: {catalog_text}"
+    );
+    let interrupted_text = interrupted.show_text(interrupted_id);
+    assert!(
+        interrupted_text.contains("Agent provider/model (implement_one): evidence unavailable"),
+        "catalog-backed run keeps its shipped agent step visible: {interrupted_text}"
+    );
 }
