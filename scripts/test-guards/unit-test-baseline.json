@@ -221,6 +221,7 @@
         "adapter/engine_host/actions/sandbox/tests/resolve.rs::undeclared_sandbox_still_resolves_to_none_on_every_os",
         "adapter/engine_host/actions/sandbox/tests/runtime_grants.rs::directory_creation_rejects_parent_replaced_after_validation",
         "adapter/engine_host/actions/sandbox/tests/runtime_grants.rs::rejects_a_store_that_traverses_or_escapes_the_root",
+        "app/agent/tests/api.rs::agent_duration_spans_reject_non_plural_s_suffixes_and_accept_valid_units",
         "app/agent/tests/api.rs::attempt_without_a_run_cannot_borrow_a_later_runs_effort",
         "app/agent/tests/api.rs::crew_label_effort_counts_when_no_effort_is_recorded",
         "app/agent/tests/api.rs::follower_review_effort_is_used_for_scorecard_and_attribution",
