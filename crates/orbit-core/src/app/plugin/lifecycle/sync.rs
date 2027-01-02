@@ -6,6 +6,7 @@ use orbit_types::plugin::{
     escape_terminal_control, git_commit_source, parse_archive_digest, parse_grants,
     render_shell_arg,
 };
+use std::collections::{HashMap, HashSet};
 
 use super::enable::{
     PluginEnableOptions, PluginEnableResult, apply_enabled_contributions, enable_plugin,
@@ -21,10 +22,7 @@ use crate::app::plugin::install::install_pinned_plugin;
 use crate::app::plugin::seed::PluginSeedOutcome;
 use crate::runtime::Base;
 use crate::runtime::Host;
-use crate::runtime::plugin::build_witness::verify_build_record;
-use crate::runtime::plugin::cache::load_installed_plugin;
-use crate::runtime::plugin::grants::{verify_install_path, verify_recorded_grants};
-use crate::runtime::plugin::host::projected_status;
+use crate::runtime::plugin::discovery::workspace_plugin_registry;
 use crate::runtime::plugin::paths::read_pin_file;
 
 /// What `orbit plugin sync` found for one pinned plugin.
@@ -34,6 +32,11 @@ pub struct PluginSyncOutcome {
     pub status: PluginStatus,
     /// What sync did, or what the operator has to do.
     pub message: String,
+}
+
+struct PendingSyncOutcome {
+    name: String,
+    message: String,
 }
 
 enum SyncEnable {
@@ -120,10 +123,10 @@ pub fn sync_plugins(
     // Pins act on this workspace's toggles; read them once, as they are on
     // disk, rather than from the runtime's build-time snapshot.
     let toggles = workspace_plugin_toggles(runtime.base())?;
-    let mut outcomes = Vec::new();
+    let mut pending = Vec::new();
     // Pins whose installed build does not satisfy them; the final projection
     // must keep that visible rather than report the host row as `Active`.
-    let mut unsatisfied = std::collections::HashSet::new();
+    let mut unsatisfied = HashSet::new();
     for pin in &pins.plugins {
         let installed = runtime
             .stored()
@@ -158,9 +161,8 @@ pub fn sync_plugins(
                     };
                     format!("{drift}; {switched_off}")
                 };
-                outcomes.push(PluginSyncOutcome {
+                pending.push(PendingSyncOutcome {
                     name: pin.name.clone(),
-                    status: PluginStatus::Inactive,
                     message,
                 });
             }
@@ -193,8 +195,8 @@ pub fn sync_plugins(
                     }
                 });
                 let toggle = toggles.get(&pin.name).copied();
-                let (status, action_message) = if dry_run {
-                    let message = match (pin.enabled, installed.enabled, toggle) {
+                let action_message = if dry_run {
+                    match (pin.enabled, installed.enabled, toggle) {
                         (false, _, Some(false)) => "switched off in this workspace".to_string(),
                         (false, _, _) => "would switch off in this workspace".to_string(),
                         (true, false, _) => "would enable after grant review".to_string(),
@@ -202,114 +204,61 @@ pub fn sync_plugins(
                                                       and reconcile workspace contributions"
                             .to_string(),
                         (true, true, _) => "would reconcile workspace contributions".to_string(),
-                    };
-                    (
-                        if installed.enabled && toggle != Some(false) {
-                            PluginStatus::Active
-                        } else {
-                            PluginStatus::Disabled
-                        },
-                        message,
-                    )
+                    }
                 } else if !pin.enabled {
                     // A pin is workspace content, so `enabled: false` switches
                     // the plugin off here and nowhere else: never the host
                     // row, never another workspace.
                     if toggle == Some(false) {
-                        (
-                            PluginStatus::Disabled,
-                            format!(
-                                "installed v{} (switched off in this workspace)",
-                                installed.version
-                            ),
+                        format!(
+                            "installed v{} (switched off in this workspace)",
+                            installed.version
                         )
                     } else {
                         match disable_plugin_in_workspace(runtime.stored(), &pin.name) {
-                            Ok(_) => (
-                                PluginStatus::Disabled,
-                                "switched off in this workspace by the pin".to_string(),
-                            ),
-                            Err(error) => (
-                                if installed.enabled {
-                                    PluginStatus::Active
-                                } else {
-                                    PluginStatus::Disabled
-                                },
-                                format!(
-                                    "cannot switch off in this workspace to match the pin: \
-                                     {error}"
-                                ),
+                            Ok(_) => "switched off in this workspace by the pin".to_string(),
+                            Err(error) => format!(
+                                "cannot switch off in this workspace to match the pin: {error}"
                             ),
                         }
                     }
                 } else if !installed.enabled {
-                    match enable_for_sync(runtime, &pin.name, &grants) {
-                        Ok(SyncEnable::Enabled(result)) => {
-                            let (status, reopened) = reopen_workspace_toggle(
-                                runtime.base(),
-                                &pin.name,
-                                toggle,
-                                result.summary.status,
-                            );
-                            (
-                                status,
-                                describe_seeded(
-                                    format!("enabled installed v{}{reopened}", installed.version),
-                                    &result.seeded,
-                                ),
-                            )
-                        }
-                        Ok(SyncEnable::NeedsGrant(names)) => (
-                            PluginStatus::Disabled,
-                            format!(
-                                "installed but disabled; {}",
-                                grant_review_message(&pin.name, &names)
-                            ),
-                        ),
-                        Err(error) => (
-                            PluginStatus::Disabled,
-                            format!("installed but could not be enabled: {error}"),
-                        ),
-                    }
+                    enable_for_sync_message(
+                        runtime,
+                        &pin.name,
+                        &grants,
+                        toggle,
+                        format!("enabled installed v{}", installed.version),
+                        "installed but disabled",
+                        "installed but could not be enabled",
+                    )
                 } else if toggle == Some(false) {
                     match enable_plugin_in_workspace(runtime, &pin.name, false) {
-                        Ok(result) => (
-                            result.summary.status,
-                            describe_seeded(
-                                format!(
-                                    "installed v{}; switched back on in this workspace",
-                                    installed.version
-                                ),
-                                &result.seeded,
-                            ),
-                        ),
-                        Err(error) => (
-                            PluginStatus::Disabled,
+                        Ok(result) => describe_seeded(
                             format!(
-                                "installed v{}, but could not be switched back on in this \
-                                 workspace: {error}",
+                                "installed v{}; switched back on in this workspace",
                                 installed.version
                             ),
+                            &result.seeded,
+                        ),
+                        Err(error) => format!(
+                            "installed v{}, but could not be switched back on in this \
+                             workspace: {error}",
+                            installed.version
                         ),
                     }
                 } else {
                     match verified_install_path(runtime.base(), &installed).and_then(
                         |install_path| apply_enabled_contributions(runtime, &install_path, false),
                     ) {
-                        Ok(contributions) => (
-                            PluginStatus::Active,
-                            describe_seeded(
-                                format!("installed v{}", installed.version),
-                                &contributions.seeded,
-                            ),
+                        Ok(contributions) => describe_seeded(
+                            format!("installed v{}", installed.version),
+                            &contributions.seeded,
                         ),
-                        Err(error) => (
-                            PluginStatus::Inactive,
-                            format!(
-                                "installed v{}, but workspace contributions could not be \
-                                 reconciled: {error}",
-                                installed.version
-                            ),
+                        Err(error) => format!(
+                            "installed v{}, but workspace contributions could not be \
+                             reconciled: {error}",
+                            installed.version
                         ),
                     }
                 };
@@ -317,17 +266,15 @@ pub fn sync_plugins(
                     Some(version) => format!("{version}; {action_message}"),
                     None => action_message,
                 };
-                outcomes.push(PluginSyncOutcome {
+                pending.push(PendingSyncOutcome {
                     name: pin.name.clone(),
-                    status,
                     message,
                 });
             }
             (None, _) => {
                 let Some(source) = pin.source.clone() else {
-                    outcomes.push(PluginSyncOutcome {
+                    pending.push(PendingSyncOutcome {
                         name: pin.name.clone(),
-                        status: PluginStatus::Missing,
                         message: "not installed and the pin names no `source`; add a source \
                                   to `.orbit/plugins.yaml` or run `orbit plugin add <source>`"
                             .to_string(),
@@ -336,9 +283,8 @@ pub fn sync_plugins(
                 };
                 let safe_source = escape_terminal_control(&source).into_owned();
                 if dry_run {
-                    outcomes.push(PluginSyncOutcome {
+                    pending.push(PendingSyncOutcome {
                         name: pin.name.clone(),
-                        status: PluginStatus::Missing,
                         message: format!("would install from {safe_source}"),
                     });
                     continue;
@@ -377,9 +323,8 @@ pub fn sync_plugins(
                             .and_then(|installed| build_pin_drift(pin, &installed));
                         if let Some(drift) = drift {
                             unsatisfied.insert(pin.name.clone());
-                            outcomes.push(PluginSyncOutcome {
+                            pending.push(PendingSyncOutcome {
                                 name: pin.name.clone(),
-                                status: PluginStatus::Inactive,
                                 message: format!(
                                     "installed v{} from {safe_source}, but left disabled; {drift}",
                                     summary.version
@@ -387,45 +332,19 @@ pub fn sync_plugins(
                             });
                             continue;
                         }
-                        let (status, message) = match enable_for_sync(runtime, &pin.name, &grants) {
-                            Ok(SyncEnable::Enabled(result)) => {
-                                let (status, reopened) = reopen_workspace_toggle(
-                                    runtime.base(),
-                                    &pin.name,
-                                    toggles.get(&pin.name).copied(),
-                                    result.summary.status,
-                                );
-                                (
-                                    status,
-                                    describe_seeded(
-                                        format!(
-                                            "installed v{} from {safe_source}{reopened}",
-                                            summary.version
-                                        ),
-                                        &result.seeded,
-                                    ),
-                                )
-                            }
-                            Ok(SyncEnable::NeedsGrant(names)) => (
-                                PluginStatus::Disabled,
-                                format!(
-                                    "installed v{} from {safe_source}, but left disabled; {}",
-                                    summary.version,
-                                    grant_review_message(&pin.name, &names)
-                                ),
-                            ),
-                            Err(error) => (
-                                PluginStatus::Disabled,
-                                format!(
-                                    "installed v{} from {safe_source}, but could not be enabled: \
-                                     {error}",
-                                    summary.version
-                                ),
-                            ),
-                        };
-                        outcomes.push(PluginSyncOutcome {
+                        let installed_prefix =
+                            format!("installed v{} from {safe_source}", summary.version);
+                        let message = enable_for_sync_message(
+                            runtime,
+                            &pin.name,
+                            &grants,
+                            toggles.get(&pin.name).copied(),
+                            installed_prefix.clone(),
+                            &format!("{installed_prefix}, but left disabled"),
+                            &format!("{installed_prefix}, but could not be enabled"),
+                        );
+                        pending.push(PendingSyncOutcome {
                             name: pin.name.clone(),
-                            status,
                             message,
                         });
                     }
@@ -446,9 +365,8 @@ pub fn sync_plugins(
                                 summary.version
                             ),
                         };
-                        outcomes.push(PluginSyncOutcome {
+                        pending.push(PendingSyncOutcome {
                             name: pin.name.clone(),
-                            status: PluginStatus::Disabled,
                             message,
                         });
                     }
@@ -467,133 +385,136 @@ pub fn sync_plugins(
                                  --allow-build`"
                             ),
                         };
-                        outcomes.push(PluginSyncOutcome {
+                        pending.push(PendingSyncOutcome {
                             name: pin.name.clone(),
-                            status: PluginStatus::Missing,
                             message,
                         });
                     }
                     // One pin's failure must not stop the rest: a host that
                     // cannot reach one source still converges on the others.
-                    Err(error) => outcomes.push(PluginSyncOutcome {
+                    Err(error) => pending.push(PendingSyncOutcome {
                         name: pin.name.clone(),
-                        status: PluginStatus::Missing,
                         message: format!("cannot install from {safe_source}: {error}"),
                     }),
                 }
             }
         }
     }
-    // This runtime predates the writes above. Project from the final stored
-    // host row and workspace config, using the loader's eligibility decision
-    // rather than the success of seeding or a pre-toggle enable summary.
-    for outcome in &mut outcomes {
-        let Some(installed) = runtime
-            .stored()
-            .stores()
-            .host_store()
-            .read()
-            .and_then(|snapshot| snapshot.plugin().get(&outcome.name))?
-        else {
-            continue;
-        };
-        let (mut status, diagnostic) = sync_effective_status(runtime.base(), &installed)?;
-        if unsatisfied.contains(&outcome.name) {
-            // Unsatisfied is not active, and an unsatisfied entry the pin
-            // wants enabled stays unsatisfied even though its row is disabled.
-            let pin_enabled = pins
-                .plugins
-                .iter()
-                .any(|pin| pin.name == outcome.name && pin.enabled);
-            if status == PluginStatus::Active || pin_enabled {
-                status = PluginStatus::Inactive;
-            }
-        }
-        outcome.status = status;
-        if let Some(diagnostic) = diagnostic {
-            outcome.message.push_str("; ");
-            outcome.message.push_str(&diagnostic);
-        }
+    if pending.is_empty() {
+        return Ok(Vec::new());
     }
+    // The loader reports a failed store read as a diagnostic instead of an
+    // error, so check readability here before projecting outcomes.
+    let _ = runtime
+        .stored()
+        .stores()
+        .host_store()
+        .read()
+        .and_then(|snapshot| snapshot.plugin().list())?;
+    let config =
+        runtime
+            .base()
+            .environment()
+            .config()
+            .resolve_layers(&orbit_config::ConfigRoots::new(
+                runtime.base().global_root(),
+                runtime.base().shared_root(),
+            ))?;
+    // Re-read toggles after the writes above so the loader sees the final state.
+    let final_toggles = workspace_plugin_toggles(runtime.base())?;
+    let (_registry, load) = workspace_plugin_registry(
+        &runtime.base().global_root(),
+        &runtime.base().shared_root(),
+        runtime.stored().stores().host_store(),
+        &config.plugins,
+        &final_toggles,
+    )?;
+    if let Some(diagnostic) = load.diagnostics.iter().find(|diagnostic| {
+        diagnostic.plugin.is_empty()
+            && diagnostic
+                .message
+                .starts_with("cannot read the host plugin records: ")
+    }) {
+        return Err(OrbitError::Store(diagnostic.message.clone()));
+    }
+    let registered: HashMap<&str, _> = load
+        .registered
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry))
+        .collect();
+    // This runtime predates the writes above. Project each outcome's status
+    // from the loader's final decision rather than the success of seeding or
+    // a pre-toggle enable summary.
+    let outcomes = pending
+        .into_iter()
+        .map(|PendingSyncOutcome { name, mut message }| {
+            let (mut status, diagnostic) = match registered.get(name.as_str()) {
+                Some(entry) => (entry.status, entry.diagnostic.as_deref()),
+                None => (PluginStatus::Missing, None),
+            };
+            if unsatisfied.contains(&name) {
+                // Unsatisfied is not active, and an unsatisfied entry the pin
+                // wants enabled stays unsatisfied even though its row is disabled.
+                let pin_enabled = pins
+                    .plugins
+                    .iter()
+                    .any(|pin| pin.name == name && pin.enabled);
+                if status == PluginStatus::Active || pin_enabled {
+                    status = PluginStatus::Inactive;
+                }
+            }
+            if let Some(diagnostic) = diagnostic {
+                message.push_str("; ");
+                message.push_str(diagnostic);
+            }
+            PluginSyncOutcome {
+                name,
+                status,
+                message,
+            }
+        })
+        .collect();
     Ok(outcomes)
 }
 
-/// Read the final state as the next workspace load will see it. The loader
-/// verifies an enabled row before applying the workspace toggle, then checks
-/// the loaded manifest against the effective plugin config. A host-disabled
-/// row skips the grant and build witnesses there, but its install path is
-/// still verified before any lazy reader touches the tree.
-fn sync_effective_status(
-    runtime: &Base,
-    installed: &InstalledPlugin,
-) -> Result<(PluginStatus, Option<String>), OrbitError> {
-    let global_root = runtime.global_root();
-    if !installed.enabled {
-        if let Err(diagnostic) = verify_install_path(&global_root, installed) {
-            return Ok((PluginStatus::Inactive, Some(diagnostic)));
+/// Enable an installed plugin for sync and format its outcome message.
+fn enable_for_sync_message(
+    runtime: &Host,
+    name: &str,
+    grants: &PluginGrantSet,
+    toggle: Option<bool>,
+    enabled_prefix: String,
+    disabled_prefix: &str,
+    error_prefix: &str,
+) -> String {
+    match enable_for_sync(runtime, name, grants) {
+        Ok(SyncEnable::Enabled(result)) => {
+            let reopened = reopen_workspace_toggle(runtime.base(), name, toggle);
+            describe_seeded(format!("{enabled_prefix}{reopened}"), &result.seeded)
         }
-        return Ok((PluginStatus::Disabled, None));
-    }
-    if let Err(diagnostic) = verify_recorded_grants(&global_root, installed) {
-        return Ok((PluginStatus::Inactive, Some(diagnostic)));
-    }
-    if let Err(diagnostic) = verify_install_path(&global_root, installed) {
-        return Ok((PluginStatus::Inactive, Some(diagnostic)));
-    }
-    if let Err(diagnostic) = verify_build_record(&global_root, installed) {
-        return Ok((PluginStatus::Inactive, Some(diagnostic)));
-    }
-    if workspace_plugin_toggles(runtime)?.get(&installed.name) == Some(&false) {
-        return Ok((PluginStatus::Disabled, None));
-    }
-    let plugin = match load_installed_plugin(installed) {
-        Ok(plugin) => plugin,
-        Err(error) => {
-            return Ok((
-                PluginStatus::Inactive,
-                Some(format!(
-                    "plugin '{}' no longer loads from {}: {error}; reinstall it with `orbit plugin add`",
-                    installed.name, installed.install_path
-                )),
-            ));
+        Ok(SyncEnable::NeedsGrant(names)) => {
+            format!("{disabled_prefix}; {}", grant_review_message(name, &names))
         }
-    };
-    let config = runtime
-        .environment()
-        .config()
-        .resolve_layers(&orbit_config::ConfigRoots::new(
-            global_root,
-            runtime.shared_root(),
-        ))?;
-    let projection = projected_status(installed, &plugin, &runtime.global_root(), &config.plugins);
-    Ok((projection.status, projection.diagnostic))
+        Err(error) => format!("{error_prefix}: {error}"),
+    }
 }
 
 /// After sync enabled the host row for a pin that says `enabled: true`, clear
-/// a `false` workspace toggle too, so the pin's intent holds here. The status
-/// is provisional until sync projects the final stored state for all pins.
-fn reopen_workspace_toggle(
-    runtime: &Base,
-    name: &str,
-    toggle: Option<bool>,
-    status: PluginStatus,
-) -> (PluginStatus, &'static str) {
+/// a `false` workspace toggle too, so the pin's intent holds here.
+fn reopen_workspace_toggle(runtime: &Base, name: &str, toggle: Option<bool>) -> &'static str {
     if toggle != Some(false) {
-        return (status, "");
+        return "";
     }
     let path = runtime.shared_root().join("config.toml");
     match write_workspace_toggle(&path, &runtime.global_root(), name, true) {
-        Ok(()) => (status, "; switched back on in this workspace"),
+        Ok(()) => "; switched back on in this workspace",
         Err(error) => {
             tracing::warn!(
                 target: "orbit.core.plugin",
                 plugin = %name,
                 "sync could not switch the plugin back on in this workspace: {error}"
             );
-            (
-                PluginStatus::Disabled,
-                "; still switched off in this workspace (the toggle could not be written)",
-            )
+            "; still switched off in this workspace (the toggle could not be written)"
         }
     }
 }

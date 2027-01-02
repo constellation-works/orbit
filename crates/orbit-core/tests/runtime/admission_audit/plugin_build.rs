@@ -1428,4 +1428,54 @@ fn prepare_build_and_sync_consent_quote_metacharacters_and_neutralize_controls()
     );
 }
 
+/// Sync takes each row's status and diagnostic from the plugin loader, so an
+/// enabled plugin whose installed files changed since its grant is reported
+/// inactive with the loader's diagnostic rather than active.
+#[test]
+fn sync_reports_changed_installed_files_as_inactive_with_loader_diagnostic() {
+    let test = "sync_reports_changed_installed_files_as_inactive_with_loader_diagnostic";
+    if !crate::admission_audit::isolate(module_path!(), test) {
+        return;
+    }
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = write_build_source(&fixture, true);
+    let installed = install_plugin(
+        fixture.runtime.host(),
+        source.to_str().expect("utf8 path"),
+        &PluginAddOptions {
+            enable: true,
+            ..PluginAddOptions::default()
+        },
+    )
+    .expect("install and enable plugin");
+    write_pins(&fixture, "  - name: demo\n    enabled: true\n");
+
+    let install_root = Path::new(&installed.install_path);
+    let granted = orbit_tools::plugin::plugin_tree_digest(install_root).expect("granted digest");
+    std::fs::write(
+        install_root.join("bin/backend"),
+        "#!/bin/sh\necho changed\n",
+    )
+    .expect("modify installed backend");
+    let changed = orbit_tools::plugin::plugin_tree_digest(install_root).expect("changed digest");
+
+    let shown = show_plugin(fixture.reopen().host(), "demo").expect("show");
+    assert_eq!(shown.status, PluginStatus::Inactive);
+    let loader_diagnostic = shown.diagnostic.expect("loader diagnostic");
+
+    let outcomes = sync_plugins(fixture.reopen().host(), false, &[]).expect("sync");
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].name, "demo");
+    assert_eq!(outcomes[0].status, PluginStatus::Inactive, "{outcomes:?}");
+    assert!(
+        outcomes[0].message.contains(&loader_diagnostic)
+            && outcomes[0].message.contains(&granted)
+            && outcomes[0].message.contains(&changed),
+        "sync must include the loader diagnostic: {outcomes:?}; expected: {loader_diagnostic}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
