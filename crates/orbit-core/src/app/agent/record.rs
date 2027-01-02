@@ -185,7 +185,7 @@ pub(in crate::app::agent) fn block_cause(
     if is_spec_signal(entry, history) {
         return Cause::Spec;
     }
-    match classify_block(entry, settlements) {
+    match classify_block(entry, history, settlements) {
         BlockCause::Infra(_) => Cause::Infrastructure,
         // An agent blocker that does not name the criteria is an external
         // dependency or decision, not the crew's work.

@@ -30,8 +30,11 @@ use crate::app::task;
 use crate::runtime::Stored;
 
 /// Bump when [`HistoryFacts`] or anything it serializes changes shape or
-/// meaning: every stored row is then recomputed and replaced.
-pub(super) const FACTS_FORMAT_VERSION: u32 = 4;
+/// meaning: every stored row is then recomputed and replaced. Version 5
+/// reads paired `final_recovery_decided` escalation diagnostics and fault
+/// when classifying `final_recovery_escalated` blocks whose note holds only
+/// the one-line summary.
+pub(super) const FACTS_FORMAT_VERSION: u32 = 5;
 
 /// One task's facts during a scan, and whether they need writing back.
 pub(super) struct Entry {
