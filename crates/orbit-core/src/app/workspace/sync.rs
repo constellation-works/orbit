@@ -21,6 +21,7 @@ use crate::app::auto_task::{
 };
 use crate::app::routine::RoutineSeedIdentity;
 use crate::app::routine::reconcile_default_routines_for_policy;
+use crate::app::routine::routines_lock_target;
 use crate::app::routine::seeded_defaults;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{DEFAULT_SKILL_FILES, inject_skill_template_tokens};
@@ -670,13 +671,23 @@ fn reconcile_managed_artifacts(
     );
 
     if let Some(routine_identity) = routine_identity {
-        let routines = reconcile_default_routines_for_policy(
-            &workspace_orbit_root.join("routines"),
-            routine_identity,
-            false,
-            mode,
-            &policies.routines,
-        )?;
+        let routines_dir = routines_lock_target(workspace_orbit_root);
+        let reconcile_routines = || {
+            reconcile_default_routines_for_policy(
+                &routines_dir,
+                routine_identity,
+                false,
+                mode,
+                &policies.routines,
+            )
+        };
+        let routines = if mode.writes() {
+            // Serialize routine reconciliation with guarded definition edits
+            // (toggle, trigger edit) on the workspace's advisory routines lock.
+            with_exclusive_file_lock(&routines_dir, "routines", reconcile_routines)?
+        } else {
+            reconcile_routines()?
+        };
         append_actions(
             &mut report,
             ManagedArtifactScope::WorkspaceLocal,

@@ -40,6 +40,7 @@ pub use crate::unit::store_opener::StoreOpener;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
 };
+pub(crate) use guarded_edit::routines_lock_target;
 pub use launch_env::{
     ClockEnvDiagnostics, ClockLaunchReadiness, ClockLaunchReadinessState,
     ServiceLaunchEnvDiagnostics, clock_launch_readiness,

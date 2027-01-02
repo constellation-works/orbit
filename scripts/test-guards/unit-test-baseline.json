@@ -318,6 +318,8 @@
         "app/review/gate/tests/judgement.rs::system_writes_cannot_borrow_the_operator_for_history",
         "app/review/gate/tests/required_check.rs::a_hosted_ci_requirement_names_only_the_whole_check",
         "app/review/tests/scenario_row.rs::unclosed_attribute_at_target_end_does_not_panic_and_earlier_declarations_still_index",
+        "app/routine/tests/guarded_edit.rs::sync_check_takes_no_lock_and_writing_modes_use_shared_lock",
+        "app/routine/tests/guarded_edit.rs::toggle_and_trigger_edit_serialize_under_lock_and_both_survive",
         "app/routine/tests/materialize.rs::confined_writer_preserves_the_previous_file_when_staging_write_fails",
         "app/routine/tests/materialize.rs::confined_writer_refuses_links",
         "app/routine/tests/materialize.rs::confined_writer_replaces_the_file_without_changing_an_open_readers_content",
