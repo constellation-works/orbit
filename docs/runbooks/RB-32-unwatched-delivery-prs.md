@@ -151,7 +151,7 @@ If final recovery requeued the task and its newest delivery held before it publi
 
 The limit per head and blocker prevents concurrent repairs. While an attempt is live, or while its run's end cannot be confirmed, no other run can repair that same head and blocker. Once the run is confirmed ended without publishing a new head, its admitted attempt still counts toward the pull request's three-attempt budget. A later run may try the same head and blocker while budget remains.
 
-An out-of-run hand-back (a repair started by a drain pass or by **Fix PR**, not by the leaf's own run) reserves its head and blocker until the resumed run admits an attempt. If that run ends without admitting one, the same head and blocker are not handed back again. This stops a hand-back that never reaches repair admission from looping. Blocker hand-backs are also capped at three per pull request.
+An out-of-run hand-back (a repair started by a drain pass or by **Fix PR**, not by the leaf's own run) reserves its head and blocker until the resumed run admits an attempt. If that run ends without admitting one, the same head and blocker are not handed back again, unless it only waited for [another pull request's repair of the same failure](../config/27-pr-repair.md#failures-several-pull-requests-share). This stops a hand-back that never reaches repair admission from looping. Blocker hand-backs are also capped at three per pull request.
 
 ### Repairs that wait
 
@@ -187,6 +187,7 @@ Then read `step_output.auto_fix.skipped`. Each entry names `task_id`, `pr_number
 | `live_run`, `claimed_execution` | Another run or machine owns the delivery. |
 | `not_resumable` | Checkpoint resume refused the run, for example one that stopped before its completion step. |
 | `base_red` | The head failed only as its base did, and the base is not proven repaired yet; the detail names the commit that decided. No repair is spent. |
+| `shared_repair` | Another pull request's live run is repairing the same failure; the detail names it. The head is handed back once that run lands the repair or ends. No repair is spent. |
 | `already_refreshed`, `base_contained` | This head already used its refresh for this base tip, or the forge reported the tip was already present. In the latter case the next pass checks the repair ledger. |
 | `refresh_conflicted`, `refresh_refused`, `refresh_failed` | The base refresh did not move the head. Only a newer base tip earns the same head another refresh. |
 | `held_successor` | The task's newest delivery held before it published, and the blocker is not a failure that a now-green base caused. |

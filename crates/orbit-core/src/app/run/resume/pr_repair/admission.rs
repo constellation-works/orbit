@@ -17,10 +17,12 @@ use orbit_engine::{PrAutoFixAdmission, PrAutoFixRequest, TaskAutomationUpdate};
 use orbit_types::task::{TaskComplexity, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     CrewPurpose, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_CREWS_KEY,
-    PrAutoFixClaim, PrAutoFixDecision, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
+    PR_AUTO_FIX_HEAD_FAILURE_EVENT, PrAutoFixClaim, PrAutoFixDecision, PrAutoFixHeadFailure,
+    PrAutoFixLead, decide_pr_auto_fix_settled, decide_shared_repair, pr_auto_fix_attempts,
 };
 use serde_json::json;
 
+use super::shared;
 use crate::app::port::JobDrain;
 use crate::app::run::JobDrainPort;
 use crate::app::task;
@@ -44,6 +46,11 @@ fn host_for_run<'a, P: EngineHostPort>(port: &'a P, bound_run_id: Option<&str>) 
 /// repair activity's dispatch reads, so the recorded crew is the one that
 /// runs. A pool the run's allowlist, the configured crews or this host
 /// cannot serve refuses the repair; nothing escalates to another pool.
+///
+/// A failure another pull request can share is first compared with the repairs
+/// open tasks run, under one workspace lock: a covering repair is the answer
+/// and nothing is recorded. An admitted repair records the failure it was
+/// handed in the same write as its attempt, so the next caller sees it.
 pub(crate) fn admit_pr_auto_fix(
     rt: &Run,
     bound_run_id: Option<&str>,
@@ -61,6 +68,49 @@ pub(crate) fn admit_pr_auto_fix(
             "the pull request names no task to keep its auto-fix ledger on".to_string(),
         ));
     };
+    let shareable = request
+        .failure
+        .as_ref()
+        .filter(|failure| failure.can_share_repair());
+    let Some(failure) = shareable else {
+        return admit_own_repair(rt, bound_run_id, request, primary, None);
+    };
+    shared::with_lead_lock(rt, || {
+        let others = shared::other_leads(rt.stored(), &request.task_ids)?;
+        admit_own_repair(rt, bound_run_id, request, primary, Some((failure, &others)))
+    })
+}
+
+/// Decide the request against the primary task's ledger, unless one of the
+/// other pull requests' repairs in `sharing` covers the failure.
+fn admit_own_repair(
+    rt: &Run,
+    bound_run_id: Option<&str>,
+    request: &PrAutoFixRequest,
+    primary: &str,
+    sharing: Option<(&PrAutoFixHeadFailure, &[PrAutoFixLead])>,
+) -> Result<PrAutoFixAdmission, OrbitError> {
+    let history = task::get_task_history(rt.stored(), primary)?;
+    // A repair this head already has is settled by its own ledger.
+    let repaired = pr_auto_fix_attempts(&history, &request.pr_number)?
+        .iter()
+        .any(|attempt| {
+            attempt.head_sha == request.head_sha
+                && attempt.blocker == request.blocker
+                && !run_ended(rt, &attempt.run_id)
+        });
+    if let Some((failure, others)) = sharing.filter(|_| !repaired)
+        && let Some(shared) = decide_shared_repair(
+            failure,
+            primary,
+            &history,
+            others,
+            request.landed_repair_applied,
+            &|repair| shared::lead_state(rt.stored(), repair),
+        )
+    {
+        return Ok(PrAutoFixAdmission::Shared(shared));
+    }
     let draw_input = json!({
         "job_run_id": request.run_id,
         "allowed_crews": request.allowed_crews,
@@ -118,12 +168,8 @@ pub(crate) fn admit_pr_auto_fix(
             let attempts = pr_auto_fix_attempts(&history, &request.pr_number)?;
             // An earlier run's attempt on this head that ended without
             // publishing a new head leaves the head repairable.
-            let ended = |attempt: &orbit_types::workflow::PrAutoFixAttempt| {
-                matches!(
-                    rt.stored().stores().jobs().get_job_run(&attempt.run_id),
-                    Ok(Some(run)) if run.state.is_terminal()
-                )
-            };
+            let ended =
+                |attempt: &orbit_types::workflow::PrAutoFixAttempt| run_ended(rt, &attempt.run_id);
             let source_repairs = source_repairs_reserved(&history, &request.pr_number)?;
             let decided = decide_pr_auto_fix_settled(
                 &attempts,
@@ -139,16 +185,21 @@ pub(crate) fn admit_pr_auto_fix(
                         "auto-fix attempt could not be recorded: {error}"
                     ))
                 })?;
+                let now = Utc::now();
+                let mut append_history = vec![
+                    TaskHistoryEntry::new(now, "system", PR_AUTO_FIX_ADMITTED_EVENT)
+                        .with_note(Some(note))
+                        .with_decision(Some(TaskDecision::PrAutoFixAdmitted(attempt.clone()))),
+                ];
+                append_history.extend(request.failure.as_ref().map(|failure| {
+                    TaskHistoryEntry::new(now, "system", PR_AUTO_FIX_HEAD_FAILURE_EVENT)
+                        .with_note(Some(failure.history_note()))
+                        .with_decision(Some(TaskDecision::PrAutoFixHeadFailure(failure.clone())))
+                }));
                 host_for_run(rt, bound_run_id).apply_task_automation_update(
                     primary,
                     TaskAutomationUpdate {
-                        append_history: vec![
-                            TaskHistoryEntry::new(Utc::now(), "system", PR_AUTO_FIX_ADMITTED_EVENT)
-                                .with_note(Some(note))
-                                .with_decision(Some(TaskDecision::PrAutoFixAdmitted(
-                                    attempt.clone(),
-                                ))),
-                        ],
+                        append_history,
                         ..TaskAutomationUpdate::default()
                     },
                 )?;
@@ -163,6 +214,14 @@ pub(crate) fn admit_pr_auto_fix(
         decision,
         source_repairs,
     })
+}
+
+/// Whether `run_id` is recorded and finished. An unreadable run is not.
+fn run_ended(rt: &Run, run_id: &str) -> bool {
+    matches!(
+        rt.stored().stores().jobs().get_job_run(run_id),
+        Ok(Some(run)) if run.state.is_terminal()
+    )
 }
 
 /// Reserve infrastructure recovery without drawing or invoking a crew.

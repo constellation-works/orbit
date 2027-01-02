@@ -5,6 +5,7 @@ mod admission;
 mod adoption;
 mod held;
 mod ledger;
+mod shared;
 mod task_auto_fix;
 
 use adoption::{

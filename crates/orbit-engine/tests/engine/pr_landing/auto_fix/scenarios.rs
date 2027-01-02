@@ -4,6 +4,8 @@
 mod publication_lease;
 #[path = "red_base_wait.rs"]
 mod red_base_wait;
+#[path = "shared_repair.rs"]
+mod shared_repair;
 
 use orbit_engine::HostEnvironment;
 use orbit_types::workflow::{
@@ -15,6 +17,8 @@ use std::io::Write as _;
 use std::rc::Rc;
 
 use super::*;
+
+pub(super) use shared_repair::decide_shared;
 
 const REPAIR_ACTS: &[(&str, &str)] = &[
     ("checkpoint", "test_checkpoint"),

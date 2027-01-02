@@ -1,14 +1,15 @@
 //! Known-red evidence from the base branch's latest push jobs, read back
 //! along its first-parent history from the tip.
 
-use orbit_types::workflow::PrAutoFixBaseRed;
+use orbit_types::workflow::{PrAutoFixBaseRed, PrAutoFixFailedCheck};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
 
 use super::base_update::contains;
 use super::jobs::{
-    answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, same_job, unsuccessful,
+    answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, job_label, same_job,
+    unsuccessful,
 };
 use super::log::{CheckReadGap, prerequisite_log};
 use crate::context::{HostEnvironment, VcsEnvironment};
@@ -43,14 +44,38 @@ impl DecisiveJob {
 }
 
 /// The base branch's latest push jobs, read once per commit in one call.
-struct BaseHistory<'a, H: ?Sized> {
+pub(super) struct BaseHistory<'a, H: ?Sized> {
     host: &'a H,
     workspace: &'a Path,
     base_branch: &'a str,
     jobs: HashMap<String, Option<Vec<CiCommitJobEvidence>>>,
 }
 
-impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
+impl<'a, H: HostEnvironment + ?Sized> BaseHistory<'a, H> {
+    pub(super) fn new(host: &'a H, workspace: &'a Path, base_branch: &'a str) -> Self {
+        Self {
+            host,
+            workspace,
+            base_branch,
+            jobs: HashMap::new(),
+        }
+    }
+
+    /// Whether the base passes `job` on its tip, or on an earlier commit that
+    /// contains every commit recorded red for the head of `query`.
+    pub(super) fn passes_recorded_red(
+        &mut self,
+        query: &BaseTipQuery<'_>,
+        job: &CiCommitJobEvidence,
+    ) -> bool {
+        let process_env = &self.host.run_settings().execution.delivery;
+        self.decisive(process_env, query.tip, job)
+            .filter(|base| base.concluded(CiJobConclusion::Success))
+            .is_some_and(|base| {
+                base.commit == query.tip || contains_recorded_red(process_env, query, &base.commit)
+            })
+    }
+
     /// The newest commit, from `start` back along first-parent history,
     /// whose `job` ran to success or failure, with that job. A commit whose
     /// same job is still running is read past and noted. `None` when a commit
@@ -225,6 +250,18 @@ impl BaseTipOutcome {
             source: Some("latest_push".into()),
             checks: Some(self.checks_json()),
             path: Some(self.kind.path().into()),
+            failures: self
+                .checks
+                .iter()
+                .filter_map(|check| match &check.outcome {
+                    BaseJobOutcome::Failed { signature, .. } => Some(PrAutoFixFailedCheck {
+                        check: job_label(&check.failed_job),
+                        step: failed_step(&check.failed_job).to_string(),
+                        signature: signature.clone(),
+                    }),
+                    BaseJobOutcome::Passed { .. } => None,
+                })
+                .collect(),
         })
     }
 
@@ -280,7 +317,18 @@ pub(in crate::executor::automation::vcs) struct BaseTipQuery<'a> {
     /// The base commits earlier polls recorded red for `head`; `None` when
     /// that record could not be read.
     pub(in crate::executor::automation::vcs) recorded_red: Option<&'a [String]>,
+    /// The failures of `head` those records proved to be the base's own.
+    pub(in crate::executor::automation::vcs) recorded_failures: &'a [PrAutoFixFailedCheck],
     pub(in crate::executor::automation::vcs) deadline_ms: Option<u64>,
+}
+
+impl BaseTipQuery<'_> {
+    /// Whether an earlier poll recorded the base failing as `failure`.
+    pub(super) fn records(&self, failure: &PrAutoFixFailedCheck) -> bool {
+        self.recorded_failures
+            .iter()
+            .any(|recorded| recorded.same_failure(failure))
+    }
 }
 
 /// Compare every required failure with the base's latest push jobs. A green
@@ -313,7 +361,9 @@ pub(in crate::executor::automation::vcs) struct BaseTipQuery<'a> {
 /// A green base commit is not proof that the base fixed that one failure.
 /// When the head's fork point, read back the same way, also passed the same
 /// job, the failure is the candidate's: that check adds no refresh evidence
-/// and does not end the comparison. A required sibling that fails on the
+/// and does not end the comparison, unless an earlier poll recorded the base
+/// failing with the head's diagnostic: then the base broke after the fork
+/// point, and its passing commit refreshes the head. A required sibling that fails on the
 /// base with the same diagnostic is still a known-red base, and it wins.
 /// A known-red result's entries cover the examined checks that are not
 /// candidate-owned. A check the fork point and the base both passed is the
@@ -356,12 +406,7 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: HostEnvir
     let Ok(jobs) = commit_jobs(host, workspace, head) else {
         return Ok(None);
     };
-    let mut history = BaseHistory {
-        host,
-        workspace,
-        base_branch,
-        jobs: HashMap::new(),
-    };
+    let mut history = BaseHistory::new(host, workspace, base_branch);
     let mut fork_point = None;
     let mut evidence = Vec::new();
     let mut red = false;
@@ -403,6 +448,7 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: HostEnvir
             if fork_job
                 .as_ref()
                 .is_some_and(|fork_job| fork_job.concluded(CiJobConclusion::Success))
+                && !recorded_inheritance(host, &query, job)?
             {
                 candidate_owned = true;
                 continue;
@@ -510,6 +556,40 @@ pub(in crate::executor::automation::vcs) fn base_tip_check_evidence<H: HostEnvir
         branch: base_branch.to_string(),
         fork_point: fork_point.flatten(),
         checks: evidence,
+    }))
+}
+
+/// Whether `job` still fails on the head of `query` the way an earlier poll
+/// recorded the base failing it. Only a recorded check has its log read.
+fn recorded_inheritance<H: HostEnvironment + ?Sized>(
+    host: &H,
+    query: &BaseTipQuery<'_>,
+    job: &CiCommitJobEvidence,
+) -> Result<bool, CheckReadGap> {
+    let check = job_label(job);
+    let (Some(run), Some(id)) = (job.run_id.number(), job.job_id.number()) else {
+        return Ok(false);
+    };
+    if !query
+        .recorded_failures
+        .iter()
+        .any(|recorded| recorded.check == check)
+    {
+        return Ok(false);
+    }
+    let log = prerequisite_log(
+        host,
+        query.workspace,
+        query.head,
+        job,
+        run,
+        id,
+        query.deadline_ms,
+    )?;
+    Ok(query.records(&PrAutoFixFailedCheck {
+        check,
+        step: failed_step(job).to_string(),
+        signature: error_signature(&log, failed_step(job)).text,
     }))
 }
 

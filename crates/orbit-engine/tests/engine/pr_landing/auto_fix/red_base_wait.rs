@@ -7,7 +7,7 @@ const SHARED: &str = "error[E0433]: cannot find module `broken_base`\n";
 
 /// The CI reads each status read was followed by: `runs`, `jobs` and
 /// `check-runs`, by status read number.
-fn ci_reads(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
+pub(super) fn ci_reads(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
     let mut reads = BTreeMap::<usize, Vec<String>>::new();
     for line in fs::read_to_string(fx.forge.join("ci-reads"))
         .unwrap_or_default()
@@ -20,7 +20,7 @@ fn ci_reads(fx: &Fixture) -> BTreeMap<usize, Vec<String>> {
     reads
 }
 
-fn full_read(reads: &BTreeMap<usize, Vec<String>>, poll: usize) -> bool {
+pub(super) fn full_read(reads: &BTreeMap<usize, Vec<String>>, poll: usize) -> bool {
     reads
         .get(&poll)
         .is_some_and(|kinds| kinds.iter().any(|kind| kind == "runs" || kind == "jobs"))
@@ -55,7 +55,7 @@ fn held_on_red_checks(
 
 /// Complete with logical time. `on_wait` runs in each sleep, numbered from
 /// one; the sleeps are returned in seconds.
-fn complete_recording_waits(
+pub(super) fn complete_recording_waits(
     host: &DeliveryHost,
     input: &Value,
     on_wait: impl Fn(usize) + 'static,
@@ -737,6 +737,108 @@ fn rest_rollup_fallback_reads_fresh_full_evidence_before_refresh() {
                 assert_ne!(refreshed, fx.candidate, "the head is refreshed");
                 assert_eq!(output["merge"]["head_sha"], refreshed);
             });
+        },
+    );
+}
+
+/// The order several pull requests met at once: the base still passed the
+/// check, then failed it with the head's own diagnostic, and the recorded hold
+/// was followed by a repair. The fork point passed the check, so once the red
+/// tip's result goes away (its job runs again, or a newer tip is still
+/// running) only an older green commit is left to read, and that one says
+/// nothing about the recorded failure. The hold stands until a base commit
+/// that contains the red one passes the check, which refreshes the head, or
+/// until the head itself fails differently, which is the candidate's.
+#[test]
+fn a_recorded_red_base_admits_no_repair_until_the_base_passes() {
+    auto_fix_table(
+        "auto_fix::red_base_wait::a_recorded_red_base_admits_no_repair_until_the_base_passes",
+        "tip_reruns tip_unreadable newer_tip_running tip_fails_differently base_fixed \
+         head_fails_differently",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            let fork_point = fx.local_tip(BASE);
+            plant_commit_ci(&fx, &fork_point, 21, "success", "");
+            let tip = land_on_base(&fx, "its dependency is about to break");
+            plant_commit_ci(&fx, &tip, 31, "failure", SHARED);
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", SHARED);
+            // Green on the first read, red with the head's diagnostic from
+            // the second.
+            stage_commit_jobs(&fx, &tip, 1, Some(&[("test", "success")]));
+            stage_commit_jobs(&fx, &tip, 2, Some(&[("test", "failure")]));
+            match case {
+                "tip_reruns" => stage_commit_jobs(&fx, &tip, 4, Some(&[("test", "")])),
+                "tip_unreadable" => stage_commit_jobs(&fx, &tip, 4, None),
+                "tip_fails_differently" => fs::write(
+                    fx.forge.join("commit-ci").join(&tip).join("log-from-4"),
+                    "error[E0599]: no method named `reran_base`\n",
+                )
+                .unwrap(),
+                "head_fails_differently" => {
+                    stage_commit_jobs(&fx, &tip, 4, Some(&[("test", "")]));
+                    fs::write(
+                        fx.forge
+                            .join("commit-ci")
+                            .join(&fx.candidate)
+                            .join("log-from-4"),
+                        "error[E0599]: no method named `reran_head`\n",
+                    )
+                    .unwrap();
+                }
+                _ => {}
+            }
+            let mut states = vec!["pending"];
+            states.extend(["failure"; 3]);
+            if case == "base_fixed" {
+                states.push("success");
+            }
+            fx.script_checks(&states);
+            let (fx, host) = (Rc::new(fx), Rc::new(host));
+            let (changing, change) = (Rc::clone(&fx), case.to_string());
+            let input = waited_auto_fix_input(&fx, 60, Some(5));
+            let (result, _) = complete_recording_waits(&host, &input, move |wait| {
+                if wait != 3 {
+                    return;
+                }
+                match change.as_str() {
+                    "newer_tip_running" => {
+                        let running = land_on_base(&changing, "still running");
+                        plant_commit_ci(&changing, &running, 41, "", "");
+                    }
+                    "base_fixed" => {
+                        let fixed = land_on_base(&changing, "fix the base");
+                        plant_commit_ci(&changing, &fixed, 41, "success", "");
+                    }
+                    _ => {}
+                }
+            });
+            let attempts = repair_attempts(&host);
+            let recorded = host
+                .history(TASK_ID)
+                .iter()
+                .filter_map(PrAutoFixBaseRed::from_entry)
+                .any(|record| {
+                    record.failed_head == fx.candidate && record.red_commits() == [tip.as_str()]
+                });
+            assert!(recorded, "{case}: the red base is recorded: {result:?}");
+            if case == "head_fails_differently" {
+                let error = result.expect_err("the candidate needs a repair");
+                assert!(is_check_repair(&error), "{case}: {error}");
+                assert_eq!(attempts.len(), 1, "{case}");
+                return;
+            }
+            assert!(attempts.is_empty(), "{case}: {attempts:?} {result:?}");
+            if case == "base_fixed" {
+                let output = result.unwrap_or_else(|error| panic!("{case}: {error}"));
+                let refreshed = fx.remote_tip(BRANCH);
+                assert_ne!(refreshed, fx.candidate, "{case}: the head is refreshed");
+                assert_eq!(output["merge"]["head_sha"], refreshed, "{case}");
+                return;
+            }
+            let error = result.expect_err("the base is still red");
+            assert!(error.contains("base_red"), "{case}: {error}");
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
         },
     );
 }

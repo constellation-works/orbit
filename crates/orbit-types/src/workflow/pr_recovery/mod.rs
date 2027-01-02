@@ -11,6 +11,7 @@ mod failure_handoff;
 mod infrastructure;
 mod ledger;
 mod pull_request_association;
+mod shared_repair;
 
 pub use auto_fix::{
     PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_BUDGET,
@@ -68,3 +69,7 @@ pub use infrastructure::{
 };
 pub use ledger::read_pr_ledger_note;
 pub use pull_request_association::PullRequestAssociation;
+pub use shared_repair::{
+    PR_AUTO_FIX_SHARED_REPAIR_EVENT, PrAutoFixLead, PrAutoFixLeadState, PrAutoFixLeadingRepair,
+    PrAutoFixSharedRepair, PrAutoFixSharedRepairHold, decide_shared_repair, pr_auto_fix_leads,
+};

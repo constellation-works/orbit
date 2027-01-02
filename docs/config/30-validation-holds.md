@@ -66,7 +66,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
 | `delivery_landing_repair_requeue` | [Details](#delivery_landing_repair_requeue) |
 | `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, without a failed check. |
-| `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. |
+| `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. Under `--auto-fix` it also ends a wait for [another pull request's repair of the same failure](27-pr-repair.md#failures-several-pull-requests-share). |
 | `delivery_candidate_rerun_pending` | The owner landing reached its deadline while observing a reserved CI rerun. The owner sweep can retry once the pull request is mergeable and its required and owner-owed checks pass. |
 | `delivery_completion_budget_expired` | [Details](#delivery_completion_budget_expired) |
 | `delivery_check_evidence_inconclusive` | [Details](#delivery_check_evidence_inconclusive) |

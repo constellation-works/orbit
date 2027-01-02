@@ -1320,6 +1320,8 @@ fn terminal_run_fences_review_gate_and_owed_criteria_admissions() {
                 head_sha: "a".repeat(40),
                 blocker: PrAutoFixBlocker::FailedChecks,
                 allowed_crews: json!(null),
+                failure: None,
+                landed_repair_applied: false,
             })
             .map(drop),
         );

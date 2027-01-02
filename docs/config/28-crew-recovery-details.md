@@ -467,6 +467,11 @@ commit proves the repair, or when its jobs cannot be read.
   full read every ten minutes finds it.
 - Once a head is recorded that way (`pr_auto_fix_base_red`), a later poll that cannot read
   the base evidence again keeps waiting instead of repairing.
+- The record names the failures the base was found with. While the head still fails one of
+  them with the same diagnostic, the hold stands until the base passes that check on its
+  tip, or on a commit that contains every base commit recorded red for this head. An older
+  commit that passed before the base broke does not end it, not even the head's own fork
+  point. When the base does pass, the head is refreshed rather than repaired.
 
 ### Refresh a pull request onto its base
 
@@ -511,7 +516,8 @@ the tip past commits that skipped the job, supply the evidence.
 ### When some checks are the candidate's and some the base's
 
 When the head's fork point, read back the same way, passed the same job, the failure is
-the candidate's. That check does not by itself end the comparison.
+the candidate's, unless an earlier poll recorded the base failing with the head's
+diagnostic. That check does not by itself end the comparison.
 
 - When every failed required check is candidate-owned that way, completion spends no base
   refresh and admits one ordinary repair. That holds even when the pull request's one base
@@ -589,7 +595,9 @@ A hold's reason names why no refresh ran or why it was refused:
 
 When a check repair is admitted, every watched task records `pr_auto_fix_head_failure`.
 It holds the PR, the failed head, and each failed workflow check with its failed step and
-normalized error signature.
+normalized error signature. It also marks a failure outside its candidate: every failed
+check has a diagnostic of its own, and none cites a file the candidate changed. Only such a
+repair leads [other pull requests that fail the same way](27-pr-repair.md#failures-several-pull-requests-share).
 
 - A repair that cannot clear the head holds the run. The task stays in `review` with its
   locks.

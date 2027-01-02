@@ -2,7 +2,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
-use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker, PrAutoFixSharedRepairHold};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -69,6 +69,63 @@ pub(super) enum LandedRefresh {
     ForReview(Value),
     /// The validated merge was published as this head.
     Published(String),
+    /// The pull request's base update is spent or already reserved, for this
+    /// reason; nothing was merged.
+    NotReserved(String),
+}
+
+/// Why a failed head is refreshed onto `tip` of `branch`.
+pub(super) struct LandedEvidence {
+    record: Value,
+    tip: String,
+    branch: String,
+    /// The head waited for another pull request's repair, and can be repaired
+    /// on its own when it cannot be refreshed.
+    pub(super) shared_repair: bool,
+}
+
+impl LandedEvidence {
+    /// The evidence of a landed shared repair: the base tip read now, which
+    /// contains it. `None` when the held head already contains that tip.
+    pub(super) fn of_shared_repair<H>(
+        scope: &DriveScope<'_, H>,
+        hold: &PrAutoFixSharedRepairHold,
+    ) -> Result<Option<Self>, OrbitError>
+    where
+        H: HostEnvironment + ?Sized,
+    {
+        let env = &scope.host.run_settings().execution.delivery;
+        let workspace = scope.workspace();
+        let base = refreshed_base_tip(env, workspace, scope.input, &hold.base_branch)?;
+        if is_contained_in(env, workspace, &base.commit, &hold.failed_head)? {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            record: json!({
+                "failed_head": hold.failed_head,
+                "landed_base": base.commit,
+                "base_branch": hold.base_branch,
+                "source": "shared_repair",
+                "leader": hold.leader,
+                "checks": hold.checks,
+                "path": "base_refresh",
+            }),
+            tip: base.commit,
+            branch: hold.base_branch.clone(),
+            shared_repair: true,
+        }))
+    }
+}
+
+impl From<&BaseTipOutcome> for LandedEvidence {
+    fn from(outcome: &BaseTipOutcome) -> Self {
+        Self {
+            record: outcome.to_json(),
+            tip: outcome.tip().to_string(),
+            branch: outcome.branch().to_string(),
+            shared_repair: false,
+        }
+    }
 }
 
 /// Confirm the prepared head has exactly the two parents and tree we checked.
@@ -245,7 +302,7 @@ pub(super) fn refresh_landed_base<H>(
     auto_fix: &AutoFix,
     status: &PullRequestStatus,
     candidate: Option<&HandoffCandidate>,
-    evidence: &BaseTipOutcome,
+    evidence: &LandedEvidence,
     budget: &WaitBudget,
 ) -> Result<LandedRefresh, OrbitError>
 where
@@ -262,11 +319,15 @@ where
             "the base refresh lacks an owned candidate identity",
         )
     })?;
-    let record = evidence.to_json();
-    reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, &record)?;
+    let record = evidence.record.clone();
+    if let Some(reason) =
+        reserve_base_refresh(host, auto_fix, candidate, budget.deadline_ms, &record)?
+    {
+        return Ok(LandedRefresh::NotReserved(reason));
+    }
     record_landed_repair(host, auto_fix, pr_number, &record)?;
-    let expected_base = evidence.tip();
-    let base_branch = evidence.branch();
+    let expected_base = evidence.tip.as_str();
+    let base_branch = evidence.branch.as_str();
     let workspace = scope.workspace();
     let env = host.run_settings().execution.delivery.clone();
     let base = refreshed_base_tip(&env, workspace, input, base_branch)?;
