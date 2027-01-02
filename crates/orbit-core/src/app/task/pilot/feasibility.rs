@@ -3,9 +3,10 @@
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::Task;
 use orbit_types::tool::is_claimed_owner_tool;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
+use super::utility_warning::{self, UtilityHold};
 use crate::app::task::validation_tool::{blank_quoted_regions, sentences};
 
 pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibility_rules";
@@ -23,10 +24,6 @@ pub(in crate::app::task::pilot) const FEASIBILITY_RULES: &str = "pilot_feasibili
 /// `"6"` clears descriptive task-pair symptoms where `decision` modifies a
 /// task/pair object instead of naming the raised decision.
 pub(in crate::app::task::pilot) const FEASIBILITY_CLASSIFIER_VERSION: &str = "6";
-
-pub(in crate::app::task::pilot) const SANDBOXED_GIT_METADATA: &str = "sandboxed_git_metadata";
-
-pub(in crate::app::task::pilot) const CLAIMED_DECISION_ROUTE: &str = "claimed_decision_route";
 
 const DECISION_RAISE_TOOL: &str = "orbit.decision.raise";
 
@@ -278,29 +275,6 @@ pub(in crate::app::task::pilot) fn feasibility_rules_current(record: &Value) -> 
     !current.is_empty() && record[FEASIBILITY_RULES].as_str() == Some(current)
 }
 
-/// An implementation instruction that requires an unavailable Git write.
-pub(in crate::app::task::pilot) fn sandboxed_git_metadata_warning(
-    assessment: &Value,
-) -> Option<&str> {
-    assessment["utility_warnings"]
-        .as_array()?
-        .iter()
-        .find(|finding| finding["hold"] == SANDBOXED_GIT_METADATA)
-        .and_then(super::promotion::warning_text)
-}
-
-/// A task requirement or conditional delegation to raise an owner decision
-/// without a claimed-owner write route.
-pub(in crate::app::task::pilot) fn claimed_decision_route_warning(
-    assessment: &Value,
-) -> Option<&str> {
-    assessment["utility_warnings"]
-        .as_array()?
-        .iter()
-        .find(|finding| finding["hold"] == CLAIMED_DECISION_ROUTE)
-        .and_then(super::promotion::warning_text)
-}
-
 /// Attach a holding `claimed_decision_route` finding when the task's
 /// description or acceptance criteria require or conditionally delegate raising
 /// an owner decision and `orbit.decision.raise` has no claimed-owner write route.
@@ -319,63 +293,30 @@ pub(in crate::app::task::pilot) fn attach_claimed_decision_route_warnings(
     let Some(action) = unrouted_decision_raise_action(task) else {
         return;
     };
-    let Some(object) = assessment.as_object_mut() else {
+    let Some(warnings) = utility_warning::list_mut(assessment) else {
         return;
     };
-    if !object.get("utility_warnings").is_some_and(Value::is_array) {
-        object.insert("utility_warnings".to_string(), json!([]));
-    }
-    let Some(warnings) = object
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    let canonical = json!({
-        "text": format!(
-            "Claimed-leaf decision routing gap: this task requires or conditionally delegates \
-             raising an owner decision via `{action}`, which has no claimed-owner write route \
-             (claimed coordination writes without an owner route are refused, and `{DECISION_RAISE_TOOL}` \
-             is outside the closed claimed-owner bridge). Provide an authorized owner handoff or \
-             rewrite the task to split the owner decision action from portable implementation. \
-             Do not broaden grants or treat the decision as already made."
-        ),
-        "holds_promotion": true,
-        "hold": CLAIMED_DECISION_ROUTE,
-    });
-    if let Some(existing) = warnings
-        .iter_mut()
-        .find(|finding| finding["hold"] == CLAIMED_DECISION_ROUTE)
-    {
-        stamp_decision_route_finding(existing, &canonical);
-        return;
-    }
-    if let Some(existing) = warnings.iter_mut().find(|finding| {
-        super::promotion::warning_text(finding).is_some_and(|text| {
-            let lower = text.to_ascii_lowercase();
-            lower.contains("orbit.decision") && !lower.contains("orbit.decision.submit")
-        })
-    }) {
-        stamp_decision_route_finding(existing, &canonical);
-        return;
-    }
-    warnings.push(canonical);
-}
-
-fn stamp_decision_route_finding(existing: &mut Value, canonical: &Value) {
-    if let Some(object) = existing.as_object_mut() {
-        object.insert("holds_promotion".to_string(), json!(true));
-        object.insert("hold".to_string(), json!(CLAIMED_DECISION_ROUTE));
-        let missing_text = object
-            .get("text")
-            .and_then(Value::as_str)
-            .is_none_or(|text| text.trim().is_empty());
-        if missing_text && let Some(text) = canonical.get("text") {
-            object.insert("text".to_string(), text.clone());
-        }
-    } else {
-        *existing = canonical.clone();
-    }
+    let text = format!(
+        "Claimed-leaf decision routing gap: this task requires or conditionally delegates \
+         raising an owner decision via `{action}`, which has no claimed-owner write route \
+         (claimed coordination writes without an owner route are refused, and `{DECISION_RAISE_TOOL}` \
+         is outside the closed claimed-owner bridge). Provide an authorized owner handoff or \
+         rewrite the task to split the owner decision action from portable implementation. \
+         Do not broaden grants or treat the decision as already made."
+    );
+    let hold = UtilityHold::ClaimedDecisionRoute;
+    let existing = warnings
+        .iter()
+        .position(|finding| hold.marks(finding))
+        .or_else(|| {
+            warnings.iter().position(|finding| {
+                super::promotion::warning_text(finding).is_some_and(|text| {
+                    let lower = text.to_ascii_lowercase();
+                    lower.contains("orbit.decision") && !lower.contains("orbit.decision.submit")
+                })
+            })
+        });
+    utility_warning::stamp(warnings, existing, hold, text);
 }
 
 fn unrouted_decision_raise_action(task: &Task) -> Option<&'static str> {

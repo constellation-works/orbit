@@ -22,10 +22,11 @@ use crate::app::task::pilot::apply::admission::{PreparedTaskSnapshot, ValidatedT
 use crate::app::task::pilot::discover_pilot_dependency_graph;
 use crate::app::task::pilot::persist::{assessed_material_drift, with_task_locks};
 use crate::app::task::pilot::promotion::{
-    DECISION_PENDING, FOOTPRINT_UNRESOLVED, PromotionFindings, auto_approval_hold, footprint_hold,
-    promotion_findings, promotion_task_ids, warning_text,
+    DECISION_PENDING, PromotionFindings, auto_approval_hold, promotion_findings,
+    promotion_task_ids, warning_text,
 };
 use crate::app::task::pilot::reread_pilot_dependency_graph;
+use crate::app::task::pilot::utility_warning::{FOOTPRINT_UNRESOLVED, UtilityHold};
 use crate::app::task::pilot::{
     PILOT_VERIFIED_NO_DIFF, STABLE_TIER_BREAKING_HOLD, StableTierBreakingHold, VerifiedNoDiff,
     stable_tier_breaking_hold,
@@ -405,7 +406,7 @@ pub(super) fn classify_promotion(input: &PromotionClassification<'_>) -> Option<
     {
         return hold("release_action_required", finding.clone());
     }
-    if let Some(finding) = footprint_hold(assessment) {
+    if let Some(finding) = UtilityHold::FootprintUnresolved.find(assessment) {
         return Some(PromotionHold {
             classification: FOOTPRINT_UNRESOLVED,
             evidence: finding.clone(),

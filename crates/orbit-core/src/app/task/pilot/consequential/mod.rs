@@ -14,12 +14,12 @@ mod ownership;
 mod surface;
 mod text;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use self::ownership::ownership_name;
 use self::surface::surface_subject;
 use self::text::{joins_after, joins_before};
-use super::promotion::UNDECIDED_CONSEQUENTIAL_DECISION;
+use super::utility_warning::{self, UtilityHold};
 
 struct Decision {
     /// Substring that identifies this decision in an existing finding.
@@ -36,19 +36,19 @@ pub(super) fn attach_undecided_consequential_decisions(assessment: &mut Value, d
     if decisions.is_empty() {
         return;
     }
-    let Some(warnings) = utility_warnings_mut(assessment) else {
+    let Some(warnings) = utility_warning::list_mut(assessment) else {
         return;
     };
     for decision in decisions {
-        let finding = finding_value(&decision);
-        if let Some(existing) = warnings
-            .iter_mut()
-            .find(|item| finding_names(item, &decision.name))
-        {
-            stamp_existing(existing, &finding);
-        } else {
-            warnings.push(finding);
-        }
+        let existing = warnings
+            .iter()
+            .position(|item| finding_names(item, &decision.name));
+        utility_warning::stamp(
+            warnings,
+            existing,
+            UtilityHold::UndecidedConsequentialDecision,
+            decision.text,
+        );
     }
 }
 
@@ -80,32 +80,6 @@ fn decisions_in(description: &str) -> Vec<Decision> {
     decisions
 }
 
-fn finding_value(decision: &Decision) -> Value {
-    json!({
-        "text": decision.text,
-        "holds_promotion": true,
-        "hold": UNDECIDED_CONSEQUENTIAL_DECISION,
-    })
-}
-
-fn stamp_existing(existing: &mut Value, canonical: &Value) {
-    if let Some(object) = existing.as_object_mut() {
-        object.insert("holds_promotion".to_string(), json!(true));
-        object.insert("hold".to_string(), json!(UNDECIDED_CONSEQUENTIAL_DECISION));
-        let missing_text = object
-            .get("text")
-            .and_then(Value::as_str)
-            .is_none_or(|text| text.trim().is_empty());
-        if missing_text && let Some(text) = canonical.get("text") {
-            object.insert("text".to_string(), text.clone());
-        }
-    } else {
-        // A legacy string cannot carry the hold marker. Replace it with the
-        // object so a done or dependency id in the prose cannot release it.
-        *existing = canonical.clone();
-    }
-}
-
 fn finding_names(finding: &Value, name: &str) -> bool {
     let Some(text) = finding
         .as_str()
@@ -115,14 +89,4 @@ fn finding_names(finding: &Value, name: &str) -> bool {
     };
     text.to_ascii_lowercase()
         .contains(&name.to_ascii_lowercase())
-}
-
-fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
-    let object = assessment.as_object_mut()?;
-    if !object.get("utility_warnings").is_some_and(Value::is_array) {
-        object.insert("utility_warnings".to_string(), json!([]));
-    }
-    object
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
 }
