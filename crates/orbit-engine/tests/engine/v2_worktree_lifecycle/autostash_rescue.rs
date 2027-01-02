@@ -1014,38 +1014,96 @@ fn the_other_rebase_state_files_are_read_under_the_same_limits() {
         ] {
             let path = state.join(file);
             let recorded = fs::read_to_string(&path).unwrap();
-            let kept = |case: &str| {
+            let kept = |case: &str, expected: &str| {
                 for delete in [false, true] {
                     let report = &stopped.collect(delete).reports[0];
                     assert_eq!(report.action, action, "{backend} {case}: {report:?}");
+                    let detail = report.detail.as_deref().unwrap_or("");
+                    assert!(
+                        detail.contains(expected),
+                        "{backend} {case}: expected {expected:?} in {report:?}"
+                    );
                     assert!(stopped.checkout.path.exists(), "{backend} {case}");
                 }
             };
 
             fs::write(&path, format!("{recorded}{}", "\n".repeat(8192))).unwrap();
-            kept("oversized");
+            kept("oversized", "longer than");
 
             let elsewhere = stopped.fixture.repo.parent().unwrap().join(file);
             fs::write(&elsewhere, &recorded).unwrap();
             fs::remove_file(&path).unwrap();
             std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-            kept("symbolic link");
+            kept("symbolic link", "symbolic link");
 
-            // `git status` reads `head-name` itself, so a pipe there stalls
-            // Git until its own timeout.
-            if file == "orig-head" {
-                fs::remove_file(&path).unwrap();
-                let made = std::process::Command::new("mkfifo")
-                    .arg(&path)
-                    .status()
-                    .unwrap();
-                assert!(made.success(), "{made}");
-                kept("named pipe");
-            }
+            fs::remove_file(&path).unwrap();
+            let made = std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap();
+            assert!(made.success(), "{made}");
+            kept("named pipe", "not a regular file");
 
             fs::remove_file(&path).unwrap();
             fs::write(&path, recorded).unwrap();
         }
+
+        // Even when HEAD is back on a branch, `git status` still opens
+        // `head-name`; validate it before status so a pipe cannot stall Git.
+        let head_name = state.join("head-name");
+        git(
+            &stopped.checkout.path,
+            &["checkout", "--force", &stopped.checkout.branch],
+        );
+        fs::remove_file(&head_name).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&head_name)
+            .status()
+            .unwrap();
+        assert!(made.success(), "{made}");
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:branch_unknown",
+                "{backend}: {report:?}"
+            );
+            let detail = report.detail.as_deref().unwrap_or("");
+            assert!(
+                detail.contains("cannot read rebase branch")
+                    && detail.contains("not a regular file"),
+                "{backend}: {report:?}"
+            );
+            assert!(stopped.checkout.path.exists(), "{backend}");
+        }
+    }
+}
+
+/// A leftover state directory without `head-name` keeps a checkout that is
+/// back on its branch, clean, and would be collected without the directory.
+fn an_incomplete_rebase_state_directory_keeps_an_attached_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let path = &stopped.checkout.path;
+        let state = stopped.autostash.parent().unwrap();
+        git(path, &["checkout", "--force", &stopped.checkout.branch]);
+        fs::remove_file(&stopped.autostash).unwrap();
+        fs::remove_file(state.join("head-name")).unwrap();
+
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:branch_unknown",
+                "{backend}: {report:?}"
+            );
+            let detail = report.detail.as_deref().unwrap_or("");
+            assert!(detail.contains("has no head-name"), "{backend}: {report:?}");
+            assert!(path.exists(), "{backend}");
+        }
+
+        fs::remove_dir_all(state).unwrap();
+        let report = &stopped.collect(true).reports[0];
+        assert_eq!(report.action, "removed", "{backend}: {report:?}");
+        assert!(!path.exists(), "{backend}");
     }
 }
 
@@ -1235,6 +1293,10 @@ fn autostash_gc_contracts() {
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",
                 the_other_rebase_state_files_are_read_under_the_same_limits,
+            ),
+            (
+                "an_incomplete_rebase_state_directory_keeps_an_attached_worktree",
+                an_incomplete_rebase_state_directory_keeps_an_attached_worktree,
             ),
             (
                 "run_setup_keeps_the_put_aside_edits_of_a_hand_deleted_worktree",

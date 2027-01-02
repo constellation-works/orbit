@@ -350,21 +350,8 @@ fn classify_settled<H: HostEnvironment + ?Sized>(
         ));
     }
 
-    // The safety net: a task can be settled with uncommitted content still
-    // sitting in the worktree. Only a sweep that rescues dirty candidates
-    // removes one, and only once that content is recoverable elsewhere.
-    let dirty = !git_output(
-        process_env,
-        path,
-        &["status", "--porcelain", "--untracked-files=all"],
-    )?
-    .trim()
-    .is_empty();
-    if dirty && !options.rescue_dirty {
-        report.action = "skipped:dirty_rescue_candidate".to_string();
-        return Ok(report);
-    }
-
+    // Validate rebase branch metadata before `git status`, which opens
+    // `head-name` itself and would stall on a non-regular file such as a pipe.
     let (branch, rebasing) = match branch_name(process_env, path) {
         Ok(branch) => branch,
         Err(error) => {
@@ -385,7 +372,22 @@ fn classify_settled<H: HostEnvironment + ?Sized>(
         }
         return rescue_rebase_worktree(process_env, repo_root, path, run, &branch, options, report);
     }
+
+    // The safety net: a task can be settled with uncommitted content still
+    // sitting in the worktree. Only a sweep that rescues dirty candidates
+    // removes one, and only once that content is recoverable elsewhere.
+    let dirty = !git_output(
+        process_env,
+        path,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )?
+    .trim()
+    .is_empty();
     if dirty {
+        if !options.rescue_dirty {
+            report.action = "skipped:dirty_rescue_candidate".to_string();
+            return Ok(report);
+        }
         // A rescue patch pins its base commit, and a published ref holds
         // the whole candidate, so the branch's commits survive either way.
         return rescue_dirty_worktree(process_env, repo_root, path, run, &branch, options, report);

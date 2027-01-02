@@ -133,24 +133,18 @@ pub(super) fn on_disk_worktrees(
     Ok(paths)
 }
 
-pub(super) fn branch_name(
+/// The local branch an interrupted rebase names, `None` when there is no
+/// rebase state. A state directory without `head-name` is refused, because
+/// nothing says what it was rebasing; `git am` leaves one too.
+fn rebase_branch(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
-) -> Result<(String, bool), OrbitError> {
-    let branch = git_output(
-        process_env,
-        worktree,
-        &["rev-parse", "--abbrev-ref", "HEAD"],
-    )?;
-    let branch = branch.trim();
-    if !branch.is_empty() && branch != "HEAD" {
-        return Ok((branch.to_string(), false));
-    }
-    let admin = autostash::admin_dir(process_env, worktree)?;
+    admin: &Path,
+) -> Result<Option<String>, OrbitError> {
     let mut found = None;
     for directory in ["rebase-merge", "rebase-apply"] {
         let name = format!("{directory}/head-name");
-        match state_file::read(&admin, &name, NAME_LIMIT) {
+        match state_file::read(admin, &name, NAME_LIMIT) {
             Ok(Some(value)) => {
                 let full = value.trim();
                 let short = full
@@ -172,6 +166,11 @@ pub(super) fn branch_name(
                 }
                 found = Some(short.to_owned());
             }
+            Ok(None) if autostash::present(admin, directory) => {
+                return Err(OrbitError::Execution(format!(
+                    "incomplete rebase state: '{directory}' has no head-name"
+                )));
+            }
             Ok(None) => {}
             Err(error) => {
                 return Err(OrbitError::Execution(format!(
@@ -180,7 +179,27 @@ pub(super) fn branch_name(
             }
         }
     }
-    found.map(|branch| (branch, true)).ok_or_else(|| {
+    Ok(found)
+}
+
+pub(super) fn branch_name(
+    process_env: &dyn VcsEnvironment,
+    worktree: &Path,
+) -> Result<(String, bool), OrbitError> {
+    let admin = autostash::admin_dir(process_env, worktree)?;
+    // Validate `head-name` even when HEAD is on a branch: `git status` still
+    // opens it and stalls on a non-regular file such as a named pipe.
+    let rebase_branch = rebase_branch(process_env, worktree, &admin)?;
+    let branch = git_output(
+        process_env,
+        worktree,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+    )?;
+    let branch = branch.trim();
+    if !branch.is_empty() && branch != "HEAD" {
+        return Ok((branch.to_string(), false));
+    }
+    rebase_branch.map(|branch| (branch, true)).ok_or_else(|| {
         OrbitError::Execution(format!(
             "cannot safely collect detached worktree '{}'",
             worktree.display()
