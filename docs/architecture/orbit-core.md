@@ -48,6 +48,7 @@ Names lists, in declared order, every app an app or frame module names in produc
 | `unit::routine_sweep_lock` | unit | — |
 | `unit::change_watch` | unit | — |
 | `unit::executor` | unit | — |
+| `unit::first_task_id` | unit | — |
 | `unit::host_label` | unit | — |
 | `unit::statistics` | unit | — |
 | `unit::store_opener` | unit | — |
@@ -92,7 +93,7 @@ Names lists, in declared order, every app an app or frame module names in produc
 
 ## Main modules and types
 
-`unit` (admission, authority_ledger, backlog_forecast, change_watch, crew_pool, distributed, executor, friction, host_label, landing, managed_asset, pull_drain, routine_sweep_lock, seeding_policy, statistics, store_opener, sweep_filing, tag_instruction, workspace_auto), `migrate` (`task_bundle`, `tool_name`), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core/mod.rs`), `bootstrap`, `runtime` (layer exports in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`unit` (admission, authority_ledger, backlog_forecast, change_watch, crew_pool, distributed, executor, first_task_id, friction, host_label, landing, managed_asset, pull_drain, routine_sweep_lock, seeding_policy, statistics, store_opener, sweep_filing, tag_instruction, workspace_auto), `migrate` (`task_bundle`, `tool_name`), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `doctor`, `drain`, `experiment`, `friction`, `gc`, `host`, `inventory`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `fan_out` (bounded ordered workspace reads), `composition` (`Core` in `crates/orbit-core/src/composition/core/mod.rs`), `bootstrap`, `runtime` (layer exports in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 

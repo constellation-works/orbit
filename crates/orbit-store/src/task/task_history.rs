@@ -88,9 +88,10 @@ impl TaskHistoryRepository {
         self.store.record_merge_settlement_refusal(id, status, note)
     }
 
-    /// Commit an entry immediately after the explicit status event. Both use
-    /// the entry's timestamp so the follow-up can bind to the transition
-    /// before either record is published.
+    /// Commit an entry immediately after the explicit status event. The
+    /// status event takes the entry's timestamp, so the follow-up can bind to
+    /// the transition before either record is published; the entry's own row
+    /// is stamped when it commits.
     pub fn update_task_history_with_status_followup(
         &self,
         id: &str,

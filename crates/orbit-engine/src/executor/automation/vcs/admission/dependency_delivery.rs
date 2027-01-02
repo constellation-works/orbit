@@ -22,6 +22,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::refusal::dependency_lookup_failed;
 use crate::context::{RunLifecycle, RuntimeHostRunSettings, VcsEnvironment};
 use crate::executor::automation::vcs::commit::delivery_marker::{
     commits_matching, commits_matching_ids,
@@ -207,7 +208,10 @@ pub(super) fn ensure_dependencies_delivered_into_base<
             // A dependency may be owned by another workspace on this
             // machine; read it through its registered owner, the way
             // `resolved_dependencies` does, not workspace-locally.
-            let Some(dependency) = host.get_dependency_task(&dependency_id)? else {
+            let Some(dependency) = host
+                .get_dependency_task(&dependency_id)
+                .map_err(|error| dependency_lookup_failed(&dependency_id, error))?
+            else {
                 // A dangling dependency belongs to the lifecycle gate, not to
                 // us: there is no completed work to look for.
                 continue;
@@ -218,7 +222,8 @@ pub(super) fn ensure_dependencies_delivered_into_base<
                 || (dependency.status == TaskStatus::Archived
                     && archived_task_completed_before_archive(
                         &host
-                            .get_dependency_history(&dependency_id)?
+                            .get_dependency_history(&dependency_id)
+                            .map_err(|error| dependency_lookup_failed(&dependency_id, error))?
                             .unwrap_or_default(),
                     ));
             if !completed {

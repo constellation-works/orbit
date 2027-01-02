@@ -97,7 +97,8 @@ tower-http = { version = "0.6", features = ["compression-gzip"] }
 jsonschema = { version = "0.68.0", default-features = false, features = ["idna"] }
 libc = "0.2"
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint", "trace"] }
-reqwest = { version = "0.12", features = ["blocking", "json"] }
+# Keep the platform TLS library intentionally.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "json", "native-tls", "query", "system-proxy"] }
 # The code a phone scans to enrol on a dashboard; no dependencies of its own.
 qrcodegen = "1.8"
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }

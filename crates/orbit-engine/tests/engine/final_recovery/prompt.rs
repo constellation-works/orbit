@@ -579,6 +579,41 @@ fn agent_contract_correction_handles_evidence_and_refusals() {
         );
     }
 
+    // A credential-shaped unknown member must not cross the provider or audit
+    // boundary, including when the refused reply exceeds the diagnostic budget.
+    let credential = format!("{}{}", "ghp_", "A".repeat(36));
+    for oversized in [false, true] {
+        let mut first = json!({
+            "decision": "resume", "step_id": "work", "rationale": "safe context",
+            "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
+        });
+        first["extra"] = json!({ &credential: if oversized {
+            "x".repeat(6000)
+        } else {
+            "safe".into()
+        }});
+        let second = json!({
+            "decision": "resume", "step_id": "work", "rationale": "safe context",
+            "fault": "implementer", "fault_evidence": FAULT_EVIDENCE,
+        });
+        let (_, observed, count, envelope) = run_scripted(
+            first,
+            Some(second),
+            vec![Reply::Fail, Reply::Ok(json!({"delivered": true}))],
+            false,
+        );
+        assert!(observed.result.is_ok());
+        assert_eq!(count, 2);
+        let correction = &envelope.unwrap()["input"]["contract_correction"];
+        assert!(!correction.to_string().contains(&credential));
+        assert!(!observed.corrections[0].1.contains(&credential));
+        assert!(correction["refusal"].as_str().unwrap().len() <= 4096);
+        if !oversized {
+            assert_eq!(correction["refused_value"]["decision"], "resume");
+            assert_eq!(correction["refused_value"]["step_id"], "work");
+        }
+    }
+
     // 2. Malformed reply without repair_evidence gets one correction turn.
     let first = json!({ "decision": "requeue", "reason": "the task was clarified" });
     let second = json!({

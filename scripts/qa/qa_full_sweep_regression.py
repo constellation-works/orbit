@@ -1002,6 +1002,7 @@ def self_test_cases():
         case(managed_asset_manifest_self_test, False),
         case(candidate_build_report_self_test, True),
         case(native_emitter_cleanup_self_test, False),
+        case(native_required_rows_self_test, False),
         case(native_recorder_prefix_self_test, True),
         case(process_observation_denial_self_test, True),
         case(darwin_process_observation_self_test, True),
@@ -2066,6 +2067,47 @@ def native_emitter_cleanup_self_test(harness, scratch):
             status, message = emit(record)
             assert status == 1 and refusal in message, (refusal, status, message)
             assert record is missing or "cleanup was not verified" not in message, (refusal, message)
+
+
+def native_required_rows_self_test(harness, scratch):
+    """A native run whose cancellation rows did not execute earns no evidence.
+
+    The test itself passes and only notes the unavailable capability, so the
+    missing pass marker is what the validator has to refuse."""
+    loaded = runpy.run_path(str(harness))
+    rows = ["a_script_that_ignores_sigterm_is_stopped", "a_program_that_outlives_its_script_is_stopped"]
+    checkout = Path(__file__).resolve().parents[2]
+    commands = [command for command in loaded["native_required_commands"](checkout)
+                if loaded["native_required_rows"](command)]
+    assert len(commands) == 1 and loaded["native_required_rows"](commands[0]) == rows, commands
+    command = commands[0]
+    head = "a" * 40
+    with fixture_repo(scratch, "native-rows", directories=[".github/workflows"]) as repo:
+        (repo / ".github/workflows/ci-macos.yml").write_text(
+            "python3 scripts/qa/test-qa-full-sweep.py --record-native-command " + " ".join(command) + "\n")
+
+        def refusal(completed):
+            lines = [f"qa-scenario-pass: {row}" if row in completed
+                     else f"test-note: {row}: sandbox_apply: Operation not permitted" for row in rows]
+            record = {
+                "command": command, "executed_command": loaded["native_execution_command"](command),
+                "source_revision": head, "source_status": [], "source_stable": True,
+                "exit_code": 0, "cleanup_verified": True,
+                "stdout": one_test_suite("run_observation::cancel_children::cancel_stops_the_child_of_a_script_step"),
+                "stderr": "\n".join(["     Running tests/process/main.rs (target/debug/deps/process-fixture)",
+                                     *lines, ""]),
+            }
+            try:
+                loaded["validate_native_execution"]([record], repo, head)
+            except ValueError as error:
+                return str(error)
+            return None
+
+        assert refusal(rows) is None, refusal(rows)
+        for completed in ([], rows[:1], rows[1:]):
+            message = refusal(completed)
+            missing = sorted(set(rows) - set(completed))
+            assert message and f"required behavioral rows: {missing}" in message, (completed, message)
 
 
 def native_recorder_prefix_self_test(harness, scratch):

@@ -34,11 +34,13 @@ pub use state::{KernelLiveness, PidNamespaceScope, ProbeOutcome, ProcessLiveness
 #[cfg(all(test, target_os = "macos"))]
 pub(super) use token::darwin_lstart_utc;
 pub(crate) use token::self_start_identity_probe_blocker;
+#[cfg(unix)]
+pub use token::token_is_from_another_boot;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use token::with_identity_proc_root;
 pub use token::{
     STABLE_TOKEN_PREFIX, STABLE_TOKEN_PREFIX_V1, STABLE_TOKEN_PREFIX_V3, current_pid_namespace,
     is_stable_token, pid_namespace_scope, probe_process_start_identity,
     probe_process_start_identity_for_token, process_start_identity_token, stable_tokens_match,
-    token_is_from_another_boot, token_pid_namespace, token_start_identity,
+    token_pid_namespace, token_start_identity,
 };

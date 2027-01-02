@@ -9,9 +9,63 @@ use crate::identity::agent_pair::{agent_family_from_cli, all_agent_families};
 /// and nothing names the caller.
 pub const UNIDENTIFIED_ACTOR_LABEL: &str = "unidentified";
 
+/// Actor label recorded when no attribution at all was resolved.
+pub(crate) const UNKNOWN_ACTOR_LABEL: &str = "unknown";
+
 /// Prefix for an explicitly named program actor (Orbit's own processes and
 /// scripts setting `ORBIT_ACTOR=program:<name>`).
 pub const PROGRAM_ACTOR_PREFIX: &str = "program:";
+
+/// Prefix for a named human actor label (`human:<user>`), as emitted by
+/// `ActorIdentity::human(format!("human:{user}"))`.
+pub(crate) const HUMAN_ACTOR_PREFIX: &str = "human:";
+
+/// Labels that are recorded on actor/role fields but do not name an agent model.
+///
+/// Shared between `telemetry::canonical_actor_for_role_label`,
+/// [`is_automation_actor`], and [`is_unattributed_actor`]. Editing this table
+/// is an audit alias-map change: bump `telemetry::ACTOR_ALIAS_MAP_VERSION`
+/// (and add a migration if stored rows must re-derive).
+const NON_AGENT_ALIASES: &[(&str, NonAgentAliasKind)] = &[
+    // `role: "admin"` is hardcoded on ID-allocation events and on every direct
+    // CLI command's audit row; it is Orbit acting, not a distinct caller.
+    ("admin", NonAgentAliasKind::System),
+    ("system", NonAgentAliasKind::System),
+    ("hook", NonAgentAliasKind::Hook),
+    ("human", NonAgentAliasKind::Human),
+    ("operator", NonAgentAliasKind::Human),
+    // The dashboard records operator actions taken in the web UI under the
+    // bare `dashboard` role; a person driving the UI, not an agent.
+    ("dashboard", NonAgentAliasKind::Human),
+    // Attribution was attempted and produced nothing usable. `unverified` is
+    // the MCP trust boundary's marker and must keep its own identity;
+    // `unidentified` marks a non-terminal CLI call with no caller name.
+    (UNKNOWN_ACTOR_LABEL, NonAgentAliasKind::Unattributed),
+    ("unverified", NonAgentAliasKind::Unattributed),
+    (UNIDENTIFIED_ACTOR_LABEL, NonAgentAliasKind::Unattributed),
+    // The generic fallback `audit_role_label` emits when identity resolution
+    // yields neither a family nor a model.
+    ("agent", NonAgentAliasKind::Unattributed),
+];
+
+/// Model shorthands Orbit itself emits that the model-string family rules do
+/// not already cover.
+///
+/// Shared between `telemetry::canonical_actor_for_role_label` and
+/// [`is_automation_actor`]. Editing this table is an audit alias-map change:
+/// bump `telemetry::ACTOR_ALIAS_MAP_VERSION` (and add a migration if stored
+/// rows must re-derive).
+const MODEL_SHORTHAND_ALIASES: &[(&str, &str)] = &[("haiku", "claude")];
+
+/// Shared classification for known non-agent actor aliases used by both audit
+/// canonicalization (`telemetry::audit_actor`) and task/automation actor checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NonAgentAliasKind {
+    Human,
+    System,
+    Hook,
+    Unattributed,
+}
 
 /// Typed identity for attribution across all Orbit artifacts.
 ///
@@ -203,6 +257,22 @@ struct AgentFields {
     model: String,
 }
 
+/// Look up a trimmed, lower-cased label in [`NON_AGENT_ALIASES`].
+pub(crate) fn non_agent_alias(lowered: &str) -> Option<(&'static str, NonAgentAliasKind)> {
+    NON_AGENT_ALIASES
+        .iter()
+        .copied()
+        .find(|(alias, _)| *alias == lowered)
+}
+
+/// Look up a trimmed, lower-cased model shorthand in [`MODEL_SHORTHAND_ALIASES`].
+pub(crate) fn model_shorthand_family(lowered: &str) -> Option<&'static str> {
+    MODEL_SHORTHAND_ALIASES
+        .iter()
+        .find(|(alias, _)| *alias == lowered)
+        .map(|(_, family)| *family)
+}
+
 /// Infer Orbit's agent family from a model identifier.
 pub fn agent_from_model(model: &str) -> Option<&'static str> {
     let model = model.trim().to_ascii_lowercase();
@@ -293,39 +363,59 @@ pub fn parse_program_actor_name(label: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
+/// Extract the non-empty human name from a `human:<user>` actor label.
+pub(crate) fn parse_human_actor_name(label: &str) -> Option<&str> {
+    label
+        .trim()
+        .strip_prefix(HUMAN_ACTOR_PREFIX)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+}
+
 /// Whether `label` names a program actor (`program:<name>` with a non-empty name).
 pub fn is_program_actor(label: &str) -> bool {
     parse_program_actor_name(label).is_some()
 }
 
 /// Whether `label` names an unattributed caller (`unidentified`, `unknown`,
-/// `unverified`, `anonymous`, or an empty `program:` prefix) rather than a
-/// person or Orbit automation.
+/// `unverified`, `agent`, `anonymous`, `program`, or an empty `program:` or
+/// `human:` prefix) rather than a person or Orbit automation. Surrounding
+/// whitespace and ASCII case are ignored.
 pub fn is_unattributed_actor(label: &str) -> bool {
-    let label = label.trim();
+    let lowered = label.trim().to_ascii_lowercase();
     matches!(
-        label,
-        UNIDENTIFIED_ACTOR_LABEL | "unknown" | "unverified" | "anonymous" | "program"
-    ) || (label.starts_with(PROGRAM_ACTOR_PREFIX) && !is_program_actor(label))
+        non_agent_alias(&lowered),
+        Some((_, NonAgentAliasKind::Unattributed))
+    ) || matches!(lowered.as_str(), "anonymous" | "program")
+        || (lowered.starts_with(PROGRAM_ACTOR_PREFIX) && !is_program_actor(&lowered))
+        || (lowered.starts_with(HUMAN_ACTOR_PREFIX) && parse_human_actor_name(&lowered).is_none())
 }
 
-/// Whether a persisted writer label belongs to Orbit automation rather than
-/// an operator. Other labels include `human:<user>`, `operator`, an
-/// `ORBIT_ACTOR` or dashboard author. Shared by recovery and pilot admission.
-/// The decision `model` actor is automation, so no guard that needs a human
-/// resolution accepts a model answer; the act council (`act:council`) and a
-/// pre-approved line (`act:allow`) are automation for the same reason.
+/// Whether a persisted writer label belongs to Orbit automation (including
+/// shared non-human aliases such as `admin`, `system`, and `hook`, and model
+/// shorthands such as `haiku`) rather than an operator. Other labels include
+/// `human:<user>`, `operator`, `dashboard`, an `ORBIT_ACTOR` or dashboard
+/// author. Shared by recovery and pilot admission. The decision `model` actor
+/// is automation, so no guard that needs a human resolution accepts a model
+/// answer; the act council (`act:council`) and a pre-approved line
+/// (`act:allow`) are automation for the same reason. Surrounding whitespace
+/// and ASCII case are ignored (except for the lowercase `hm_` machine-id
+/// prefix).
 pub fn is_automation_actor(label: &str) -> bool {
-    let label = label.trim();
-    label == "system"
-        || is_program_actor(label)
-        || label == crate::task::MODEL_ANSWER_ACTOR
-        || label == crate::workflow::CONSENSUS_PEER_ACTOR
-        || label == crate::task::ACT_COUNCIL_ACTOR
-        || label == crate::task::ACT_ALLOW_ACTOR
-        || label == "task-pilot"
-        || label == "finding-verification"
-        || label.starts_with(MACHINE_ID_PREFIX)
-        || all_agent_families().contains(&label)
-        || agent_from_model(label).is_some()
+    let trimmed = label.trim();
+    let lowered = trimmed.to_ascii_lowercase();
+    matches!(
+        non_agent_alias(&lowered),
+        Some((_, NonAgentAliasKind::System | NonAgentAliasKind::Hook))
+    ) || is_program_actor(&lowered)
+        || lowered == crate::task::MODEL_ANSWER_ACTOR
+        || lowered == crate::workflow::CONSENSUS_PEER_ACTOR
+        || lowered == crate::task::ACT_COUNCIL_ACTOR
+        || lowered == crate::task::ACT_ALLOW_ACTOR
+        || lowered == "task-pilot"
+        || lowered == "finding-verification"
+        || trimmed.starts_with(MACHINE_ID_PREFIX)
+        || all_agent_families().contains(&lowered.as_str())
+        || agent_from_model(&lowered).is_some()
+        || model_shorthand_family(&lowered).is_some()
 }

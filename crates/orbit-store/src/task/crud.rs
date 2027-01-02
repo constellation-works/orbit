@@ -483,7 +483,14 @@ impl TaskV2Store {
                 canonical.display()
             )));
         }
-        match owner.read_bundle(id) {
+        let checkout = self
+            .registry
+            .find_workspace_checkout(&binding.partition_id)?;
+        let selector = checkout
+            .as_ref()
+            .map(|checkout| checkout.repo_root.to_string_lossy().into_owned())
+            .unwrap_or_else(|| binding.partition_id.clone());
+        match owner.read_bundle_for_owner(id, (&binding.partition_id, &selector)) {
             Ok(bundle) => Ok(Some(bundle)),
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Task,

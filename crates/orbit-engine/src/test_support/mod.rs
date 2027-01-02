@@ -10,6 +10,8 @@ pub use crate::activity_job::cli_runner::{
 pub use crate::activity_job::job_executor::loop_clock::with_loop_clock;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use crate::executor::automation::vcs::with_host_target_removal_hook;
+#[cfg(unix)]
+pub use crate::executor::automation::vcs::{StateReadBoundary, with_state_read_hook};
 pub use crate::executor::automation::vcs::{
     with_prerequisite_clock, with_remote_probe_backoff, with_vcs_retry_wait,
     with_worktree_setup_fetch_limits,

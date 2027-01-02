@@ -472,8 +472,18 @@ fn bad_bodies(server: &Server, method: &str, path: &str, wrong_type: &str) {
     perr!(send_raw( server, method, path, Some("application/json"), Some(wrong_type), ) => "invalid type");
 }
 
+// Rewrite the global config around the machine identity the fixture registered its workspace with.
 fn cfg_global(fixture: &Fixture, content: &str) {
-    std::fs::write(fixture.global.join("config.toml"), content).unwrap();
+    let machine = orbit_registry::machine_identity::load_machine_identity(&fixture.global).unwrap();
+    let identity = format!(
+        "[machine]\nid = \"{}\"\nname = \"{}\"\ntask_prefix = \"{}\"\n",
+        machine.id, machine.name, machine.task_prefix
+    );
+    std::fs::write(
+        fixture.global.join("config.toml"),
+        format!("{identity}\n{content}"),
+    )
+    .unwrap();
 }
 
 fn save_state(fixture: &Fixture, run_id: &str, state: &PipelineState) {
@@ -1553,13 +1563,12 @@ fn notice_fixture(extra: &str) -> Fixture {
     let fixture = Fixture::new();
     fixture.job("workspace_auto_pipeline");
     fixture.job("task_auto_pipeline");
-    std::fs::write(
-        fixture.global.join("config.toml"),
-        format!(
+    cfg_global(
+        &fixture,
+        &format!(
             "[execution.env]\npass = [\"HOME\", \"PATH\", \"CLAUDE_CODE_OAUTH_TOKEN\", \"{UNSET_PASS}\"]\n\n{extra}"
         ),
-    )
-    .unwrap();
+    );
     fixture
 }
 
@@ -1633,10 +1642,11 @@ wf_test!(auto_start_and_ship_report_the_submission_notices, {
     let server = fixture.server(false);
     let started = ok_post(&server, &auto_uri(), json!({"for_duration":"1m"}));
     let warnings = warning_lines(&started);
-    assert_eq!(warnings.len(), 3, "{started}");
+    assert_eq!(warnings.len(), 4, "{started}");
     chk!(warnings[0].starts_with("Admissions throttled: ") => "{started}");
     chk!(warnings[1].contains(&elsewhere.id) && warnings[1].contains("another OS") => "{started}");
     assert!(warnings[2].contains(UNSET_PASS), "{started}");
+    chk!(warnings[3].starts_with("Task pilot is not enabled for workspace ") => "{started}");
     chk!(started["resource_throttle"]["resources"] .as_array() .is_some_and(|resources| !resources.is_empty()) => "{started}");
     let notes = note_lines(&started);
     let macos = usize::from(cfg!(target_os = "macos"));

@@ -201,7 +201,8 @@ fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
         is_draft: Some(false),
         mergeable: Some(true),
         failed_required_checks: vec!["Required check".into()],
-        pending_required_checks: false,
+        pending_required_checks: Some(false),
+        inconclusive_required_checks: false,
         base_green: false,
         observed_at: at,
         pushed_at: Some(at - Duration::minutes(minutes_idle)),
@@ -303,7 +304,11 @@ fn cancelled_delivery_before_review_is_listed_with_manual_next_step() {
     // are all confirmed; until then the item names what is missing.
     let ready = green_head(now);
     let pending = ReviewDeliveryHead {
-        pending_required_checks: true,
+        pending_required_checks: Some(true),
+        ..ready.clone()
+    };
+    let unknown_requirements = ReviewDeliveryHead {
+        pending_required_checks: None,
         ..ready.clone()
     };
     let unknown_mergeability = ReviewDeliveryHead {
@@ -314,8 +319,20 @@ fn cancelled_delivery_before_review_is_listed_with_manual_next_step() {
         is_draft: None,
         ..ready.clone()
     };
+    let inconclusive = ReviewDeliveryHead {
+        inconclusive_required_checks: true,
+        ..ready.clone()
+    };
     for (head, blocker) in [
         (pending, "required checks are not green"),
+        (
+            inconclusive,
+            "required checks are inconclusive (skipped or neutral)",
+        ),
+        (
+            unknown_requirements,
+            "GitHub has not said whether a required check is missing",
+        ),
         (unknown_mergeability, "GitHub has not reported it mergeable"),
         (unknown_draft, "GitHub has not confirmed it is not a draft"),
     ] {

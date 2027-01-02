@@ -603,10 +603,17 @@ fn derive_blocked(
         return Ok(None);
     }
     let artifacts = task::get_task_artifact_manifest(subject.runtime.stored(), &task.id)?;
-    let TriageCandidacy::Qualifies(episode) =
-        triage_candidacy(task, history, comments, &artifacts, subject.now)
-    else {
-        return Ok(None);
+    let episode = match triage_candidacy(task, history, comments, &artifacts, subject.now) {
+        TriageCandidacy::Qualifies(episode) => episode,
+        // Nobody is known to have taken the block over, so leaving the task
+        // out silently would pass this read off as complete.
+        TriageCandidacy::UnexplainedChange { changed_at } => {
+            return Err(OrbitError::Execution(format!(
+                "the task changed at {} with no record of who changed it, so whether its block still waits is unknown",
+                changed_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )));
+        }
+        _ => return Ok(None),
     };
     let mut next = subject.family_tool_next(
         "orbit.task.recover",

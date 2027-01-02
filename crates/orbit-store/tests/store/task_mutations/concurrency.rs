@@ -170,3 +170,40 @@ fn desktop_concurrent_status_receipts_are_atomic_and_durable() {
         committed.revision
     );
 }
+
+/// A follow-up is stamped by its caller before the write commits, and a busy
+/// host can put seconds between the two. The write must still explain its own
+/// `updated_at`, or a reader takes it for an edit nobody recorded.
+#[test]
+fn a_late_status_followup_explains_the_tasks_last_write() {
+    if !support::isolated("concurrency::a_late_status_followup_explains_the_tasks_last_write") {
+        return;
+    }
+    let temp = TempDir::new().expect("temporary directory");
+    let store = store(&temp);
+    let id = create_tasks(&store, 1).remove(0);
+    let bound_at = Utc::now() - chrono::Duration::seconds(5);
+
+    store
+        .history
+        .update_task_history_with_status_followup(
+            &id,
+            TaskHistoryUpdateParams {
+                actor: "system".to_string(),
+                status: Some(TaskStatus::Blocked),
+                status_event: Some("final_recovery_escalated".to_string()),
+                ..Default::default()
+            },
+            &orbit_types::task::TaskHistoryEntry::new(bound_at, "system", "decision_requested"),
+        )
+        .expect("block with a follow-up");
+
+    let written = snapshot(&id);
+    let [.., blocked, followup] = written.events.as_slice() else {
+        panic!("a status event and its follow-up: {:?}", written.events);
+    };
+    assert_eq!(blocked.to_status, Some(TaskStatus::Blocked));
+    assert_eq!(blocked.at, bound_at, "the follow-up binds to this time");
+    assert_eq!(followup.event_type, "decision_requested");
+    assert_eq!(followup.at, written.envelope.updated_at);
+}

@@ -3,6 +3,7 @@ use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg_if_needed;
 use orbit_core::app::workspace;
+use orbit_types::identity::LEGACY_TASK_PREFIX;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -16,6 +17,18 @@ const ONBOARDING_FINALIZE_GUIDANCE: &str = "review the managed `.gitignore` entr
 
 const RELOCATED_ROOT_ONBOARDING_GUIDANCE: &str = "review generated Orbit definitions in the configured Orbit root before local workflows (Orbit does not auto-commit or discard operator changes)";
 
+const MISSING_MACHINE_IDENTITY_WARNING: &str = "\
+no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
+skipped and adding a first task requires `orbit init` (run it to initialize \
+machine identity and seed routines)";
+
+/// The same warning for a store whose task IDs already use the historical
+/// prefix: `orbit init` refuses it, so the warning must not send anyone there.
+const LEGACY_IDS_WITHOUT_IDENTITY_WARNING: &str = "\
+no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
+skipped. This machine's task IDs already use the historical 'ORB' prefix, so `orbit init` \
+cannot give it an identity; adding tasks keeps working";
+
 pub(super) struct WorkspaceInitReport {
     id: String,
     name: String,
@@ -28,6 +41,7 @@ pub(super) struct WorkspaceInitReport {
     owner_host: Option<String>,
     onboarding: &'static str,
     checkout_files: Vec<String>,
+    warnings: Vec<String>,
     allocator: AllocatorOutcome,
     mcp: McpOutcome,
     rules: RulesOutcome,
@@ -153,6 +167,16 @@ pub(super) fn collect_init_report(
         RulesOutcome::Skipped
     };
 
+    let mut warnings = Vec::new();
+    if init_result.task_prefix.is_none() {
+        let warning = match workspace::allocated_task_prefix(global_root)? {
+            Some((prefix, _)) if prefix == LEGACY_TASK_PREFIX => {
+                LEGACY_IDS_WITHOUT_IDENTITY_WARNING
+            }
+            _ => MISSING_MACHINE_IDENTITY_WARNING,
+        };
+        warnings.push(warning.to_string());
+    }
     let owner_host = match (init_result.role, init_result.owner_machine_id.as_deref()) {
         (Some(WorkspaceCheckoutRole::Replica), Some(owner)) => registered_owner(global_root, owner),
         _ => None,
@@ -167,6 +191,7 @@ pub(super) fn collect_init_report(
         owner_host,
         onboarding,
         checkout_files: checkout_files.into_iter().collect(),
+        warnings,
         allocator,
         mcp: mcp_outcome,
         rules: rules_outcome,
@@ -219,6 +244,11 @@ pub(super) fn workspace_init_json(report: &WorkspaceInitReport) -> Value {
         "rules": rules_json(&report.rules),
         "browser_kit": browser_kit_json(&report.browser_kit),
     });
+    if !report.warnings.is_empty()
+        && let Some(object) = document.as_object_mut()
+    {
+        object.insert("warnings".to_string(), json!(report.warnings));
+    }
     if let (Some(preset), Some(object)) = (&report.preset, document.as_object_mut()) {
         object.insert(
             "preset".to_string(),
@@ -305,6 +335,9 @@ pub(super) fn format_workspace_init(report: &WorkspaceInitReport) -> String {
         lines.push(format!("  owner:     {owner}"));
     }
     lines.push(format!("  onboarding: {}", report.onboarding));
+    for warning in &report.warnings {
+        lines.push(format!("  warning:   {warning}"));
+    }
     if report.role == Some(WorkspaceCheckoutRole::Replica) {
         lines.push(match (&report.owner_host, report.owner_machine_id.as_deref()) {
             (Some(host), owner) => {

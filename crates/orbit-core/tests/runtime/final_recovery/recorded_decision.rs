@@ -569,6 +569,207 @@ fn an_escalation_in_the_old_comment_format_keeps_its_reason() {
     assert!(reason.contains("diagnosis: the old diagnosis"), "{item}");
 }
 
+fn an_escalation_with_infra_diagnosis_classifies_as_infra() {
+    let fixture = fixture("[\"sol\"]");
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+    let escalate = |status: TaskStatus, summary: &str, diagnosis: &str, fault: &str| {
+        let id = fixture.task();
+        let run = fixture.running_run(&id);
+        RunLifecycle::apply_task_automation_update(
+            &host,
+            &id,
+            TaskAutomationUpdate {
+                job_run_id: Some(run.clone()),
+                status: Some(status),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let decision = json!({
+            "decision": "escalate",
+            "summary": summary,
+            "diagnosis": diagnosis,
+            "human_action": "Check the host and retry.",
+            "fault": fault,
+            "fault_evidence": "see diagnosis",
+        });
+        task::apply_final_recovery(
+            &fixture.runtime,
+            &recovery_request(&fixture, &id, &run),
+            Some(&decision),
+        )
+        .unwrap();
+        id
+    };
+    let plain_summary = "The run failed, and Orbit's own look at it ended without an answer.";
+
+    let disk = escalate(
+        TaskStatus::InProgress,
+        plain_summary,
+        "step `implement` failed: no space left on device while writing artifact",
+        "unknown",
+    );
+    let sandbox = escalate(
+        TaskStatus::InProgress,
+        plain_summary,
+        "step `implement` failed: bwrap: Creating new namespace failed: EPERM",
+        "unknown",
+    );
+    let auth = escalate(
+        TaskStatus::InProgress,
+        plain_summary,
+        "step `implement` failed: oauth session expired during dispatch",
+        "unknown",
+    );
+    let already_blocked_disk = escalate(
+        TaskStatus::Blocked,
+        plain_summary,
+        "step `implement` failed: no space left on device",
+        "unknown",
+    );
+    let typed_infra = escalate(
+        TaskStatus::InProgress,
+        plain_summary,
+        "the runner lost connectivity mid-step",
+        "infrastructure",
+    );
+    let non_infra = escalate(
+        TaskStatus::InProgress,
+        "The unit test failed on the candidate.",
+        "assertion failed: left == right in widget::tests",
+        "unknown",
+    );
+    // Legacy escalation written before typed RecordedEscalation existed.
+    let legacy = fixture.task();
+    RunLifecycle::apply_task_automation_update(
+        &host,
+        &legacy,
+        TaskAutomationUpdate {
+            status: Some(TaskStatus::Blocked),
+            status_event: Some("final_recovery_escalated".into()),
+            status_note: Some(format!(
+                "final recovery (run_id={RUN}) escalated: no space left on device"
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    for (label, id) in [
+        ("disk", &disk),
+        ("sandbox", &sandbox),
+        ("auth", &auth),
+        ("already_blocked_disk", &already_blocked_disk),
+        ("typed_infra", &typed_infra),
+        ("legacy_disk", &legacy),
+    ] {
+        let block = show(&fixture, id)["block"].clone();
+        assert_eq!(block["cause"], "infra", "{label}: {block}");
+    }
+    let non_infra_block = show(&fixture, &non_infra)["block"].clone();
+    assert_eq!(non_infra_block["cause"], "escalation", "{non_infra_block}");
+
+    // Verify codebase analytics counts all escalated infra blocks as
+    // infrastructure rather than footprint run failures.
+    let query = orbit_core::app::codebase::CodebaseQuery::parse(Some("all"), Some(1), Some("file"))
+        .unwrap();
+    let analytics = orbit_core::app::codebase::scan_analytics(&fixture.runtime, &query).unwrap();
+    let blocked = &analytics["blocked"];
+    let cause_tasks = |name: &str| {
+        blocked["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["cause"] == name)
+            .and_then(|row| row["tasks"].as_u64())
+            .unwrap_or(0)
+    };
+    assert_eq!(cause_tasks("disk"), 2, "{blocked}");
+    assert_eq!(cause_tasks("sandbox"), 1, "{blocked}");
+    assert_eq!(cause_tasks("auth"), 1, "{blocked}");
+    assert_eq!(cause_tasks("environment"), 1, "{blocked}");
+    assert_eq!(cause_tasks("run_failure"), 1, "{blocked}");
+    assert_eq!(blocked["infrastructure_tasks"], 5, "{blocked}");
+}
+
+fn a_recorded_non_unknown_fault_overrides_infra_text_in_diagnosis() {
+    let fixture = fixture("[\"sol\"]");
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+    let escalate = |summary: &str, diagnosis: &str, fault: &str| {
+        let id = fixture.task();
+        let run = fixture.running_run(&id);
+        RunLifecycle::apply_task_automation_update(
+            &host,
+            &id,
+            TaskAutomationUpdate {
+                job_run_id: Some(run.clone()),
+                status: Some(TaskStatus::InProgress),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let decision = json!({
+            "decision": "escalate",
+            "summary": summary,
+            "diagnosis": diagnosis,
+            "human_action": "Check the failure and retry.",
+            "fault": fault,
+            "fault_evidence": "see diagnosis",
+        });
+        task::apply_final_recovery(
+            &fixture.runtime,
+            &recovery_request(&fixture, &id, &run),
+            Some(&decision),
+        )
+        .unwrap();
+        id
+    };
+    let plain_summary = "The candidate's parser test failed on valid input.";
+    let quoting_diagnosis =
+        "The candidate's parser rejects valid input with `invalid token`; its unit test fails.";
+
+    for fault in ["implementer", "review", "orbit", "external"] {
+        let id = escalate(plain_summary, quoting_diagnosis, fault);
+        let block = show(&fixture, &id)["block"].clone();
+        assert_eq!(block["cause"], "escalation", "{fault}: {block}");
+    }
+    let quoting_summary = escalate(
+        "The candidate's parser rejects valid input with `invalid token`.",
+        "assertion failed: left == right in parser::tests",
+        "implementer",
+    );
+    let quoting_summary_block = show(&fixture, &quoting_summary)["block"].clone();
+    assert_eq!(
+        quoting_summary_block["cause"], "escalation",
+        "{quoting_summary_block}"
+    );
+    let infra_disk = escalate(
+        "The run failed, and Orbit's own look at it ended without an answer.",
+        "step `implement` failed: no space left on device while writing artifact",
+        "infrastructure",
+    );
+    let infra_disk_block = show(&fixture, &infra_disk)["block"].clone();
+    assert_eq!(infra_disk_block["cause"], "infra", "{infra_disk_block}");
+
+    let query = orbit_core::app::codebase::CodebaseQuery::parse(Some("all"), Some(1), Some("file"))
+        .unwrap();
+    let analytics = orbit_core::app::codebase::scan_analytics(&fixture.runtime, &query).unwrap();
+    let blocked = &analytics["blocked"];
+    let cause_tasks = |name: &str| {
+        blocked["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["cause"] == name)
+            .and_then(|row| row["tasks"].as_u64())
+            .unwrap_or(0)
+    };
+    assert_eq!(cause_tasks("run_failure"), 5, "{blocked}");
+    assert_eq!(cause_tasks("auth"), 0, "{blocked}");
+    assert_eq!(cause_tasks("disk"), 1, "{blocked}");
+    assert_eq!(blocked["infrastructure_tasks"], 1, "{blocked}");
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_replay_reads_the_typed_decision_not_a_decision_comment_scenarios,
@@ -578,5 +779,7 @@ crate::scenario_table!(
     a_failed_decision_request_read_leaves_the_escalation_retryable,
     an_escalation_says_one_line_and_stores_its_diagnosis_whole,
     an_infrastructure_escalation_keeps_its_next_step_without_a_request,
-    an_escalation_in_the_old_comment_format_keeps_its_reason
+    an_escalation_in_the_old_comment_format_keeps_its_reason,
+    an_escalation_with_infra_diagnosis_classifies_as_infra,
+    a_recorded_non_unknown_fault_overrides_infra_text_in_diagnosis
 );

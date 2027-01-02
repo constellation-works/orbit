@@ -7,6 +7,7 @@ pub(crate) mod change_watch;
 pub mod crew_pool;
 pub mod distributed;
 pub(crate) mod executor;
+pub(crate) mod first_task_id;
 pub(crate) mod friction;
 pub mod host_label;
 pub mod landing;

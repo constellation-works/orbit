@@ -33,7 +33,7 @@
   "overrides": {
     "yaml": "2.8.3",
     "esbuild": "0.28.1",
-    "js-yaml": "4.3.2",
+    "js-yaml": "4.3.3",
     "fast-uri": ">=4.2.3",
     "postcss-selector-parser": "7.1.8",
     "css-what": "8.1.0",

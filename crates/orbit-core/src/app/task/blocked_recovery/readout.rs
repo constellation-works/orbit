@@ -1,25 +1,13 @@
 //! Read-only explanation of the current block, independent of recovery eligibility.
 
-use orbit_types::task::{
-    DecisionRequest, RecordedEscalation, RecordedFinalRecovery, TaskDecision, TaskHistoryEntry,
-    TaskStatus, paired_final_recovery_entry,
-};
+use orbit_types::task::{DecisionRequest, RecordedEscalation, TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::app::task::SYSTEM_ACTOR_LABEL;
+use crate::app::task::block_cause::paired_escalation_decision;
 use crate::app::task::{BlockCause, TaskRow, classify_block};
 
-pub(super) fn is_escalation(entry: &TaskHistoryEntry) -> bool {
-    entry.event == "final_recovery_escalated"
-        || (entry.by == SYSTEM_ACTOR_LABEL
-            && matches!(
-                entry.decision,
-                Some(TaskDecision::FinalRecovery {
-                    outcome: RecordedFinalRecovery::Escalated { .. },
-                    ..
-                })
-            ))
-}
+pub(super) use crate::app::task::block_cause::is_escalation;
 
 /// The typed record of the escalation `entry` explains, with its run: the
 /// entry's own decision, or the one recorded for the same run beside its
@@ -29,25 +17,8 @@ pub(super) fn recorded_escalation<'a>(
     entry: &'a TaskHistoryEntry,
     history: &'a [TaskHistoryEntry],
 ) -> Option<(&'a str, &'a RecordedEscalation)> {
-    if !is_escalation(entry) {
-        return None;
-    }
-    let decided = match &entry.decision {
-        Some(TaskDecision::FinalRecovery { .. }) => entry,
-        _ => paired_final_recovery_entry(entry, history, entry.transition_run_id()?)?,
-    };
-    match &decided.decision {
-        Some(TaskDecision::FinalRecovery {
-            run_id,
-            outcome:
-                RecordedFinalRecovery::Escalated {
-                    escalation: Some(escalation),
-                    ..
-                },
-            ..
-        }) => Some((run_id, escalation)),
-        _ => None,
-    }
+    let (run_id, escalation, _) = paired_escalation_decision(entry, history)?;
+    Some((run_id, escalation?))
 }
 
 /// An escalation can refine an existing block without a status transition.
@@ -145,7 +116,7 @@ pub(crate) fn block_json(row: &TaskRow) -> Option<Value> {
         || reason.trim().to_string(),
         |(run_id, escalation)| escalation.line(run_id),
     );
-    let cause = entry.map(|entry| classify_block(entry, &[]));
+    let cause = entry.map(|entry| classify_block(entry, &row.history, &[]));
     let cause = match cause {
         Some(BlockCause::Infra(_)) => "infra",
         Some(BlockCause::Run) if escalation => "escalation",

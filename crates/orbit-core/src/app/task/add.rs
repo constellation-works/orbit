@@ -22,6 +22,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::first_task_id::first_task_id_needs_identity;
 use crate::unit::host_label::refuse_unservable_labels;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
@@ -182,6 +183,20 @@ fn ungrantable_required_tool(rt: &Host, message: String) -> OrbitError {
     OrbitError::invalid_input_with_suggestions(message, agent_facing_names)
 }
 
+/// Refuse the first task ID of a machine that has no identity yet; see
+/// [`first_task_id_needs_identity`].
+fn refuse_first_id_without_identity(rt: &Run) -> Result<(), OrbitError> {
+    if !first_task_id_needs_identity(&rt.base().global_root())? {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(
+        "cannot add the first task before this machine has an identity: its ID would use the \
+         historical 'ORB' prefix, and `orbit init --task-prefix <PREFIX>` could then no longer \
+         choose another. Run `orbit init` first."
+            .to_string(),
+    ))
+}
+
 pub fn add_task(rt: &Run, params: TaskAddParams) -> Result<Task, OrbitError> {
     add_task_with_options(rt, params, TaskAddOptions::default()).map(|(task, _)| task)
 }
@@ -200,6 +215,7 @@ pub fn add_task_with_options(
         request_digest: digest,
     } = options;
     rt.stored().ensure_coordination_task_write_permitted()?;
+    refuse_first_id_without_identity(rt)?;
     // A requirement from a definition written before tool families is
     // stored as its family action, so the new task never holds an old
     // name [ORB-23552].
