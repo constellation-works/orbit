@@ -32,9 +32,12 @@ outcome.
 
 ## Migration
 
-Each retired declaration is recognized, so it is either accepted as inert or
-refused with an actionable message. Nothing is silently reinterpreted; the
-reason is in [refuse, not degrade](../../../principles/07-refuse-not-degrade.md).
+Activity-asset `backend:` declarations remain recognized so `cli` parses as
+inert and `http`, `auto`, or any other value is refused at asset load with an
+actionable message. The retired `config.toml` keys (`[runtime] backend` and
+`[crews.<name>] backend`) are now unknown and ignored, and the backend
+environment override was removed. Nothing is silently reinterpreted; the reason
+is in [refuse, not degrade](../../../principles/07-refuse-not-degrade.md).
 
 | Declaration | `cli` | `http` / `auto` |
 |---|---|---|
@@ -58,8 +61,10 @@ values manually when doctor reports them.
 ## Invariants
 
 - `target: activity:<name>` resolution happens before job execution begins.
-- Retired backend values are rejected during asset or configuration loading,
-  before a run is persisted or a detached worker is started.
+- Retired `backend:` values in activity assets are rejected during asset
+  loading, before a run is persisted or a detached worker is started; retired
+  `[runtime] backend` and `[crews.<name>] backend` config keys are ignored as
+  unknown settings, and the backend environment override is removed.
 - `openai_compat` has no CLI runtime and therefore cannot be executed by any
   crew; selecting it fails structurally rather than falling back.
 

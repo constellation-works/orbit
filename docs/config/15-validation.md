@@ -32,7 +32,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 | ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |
 | `invalid type: string "…", expected a boolean` for `enabled` | Write `enabled = true` or `enabled = false`, unquoted |
 | `execution.codex.sandbox has invalid value '<x>'` | Use `read-only`, `workspace-write` or `danger-full-access` |
-| `operation.review_policy (deprecated) has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]` |
+| `review.timing has invalid value '<x>'; expected one of: off, before_pr, before_landing, none, before-pr, before-landing, after_landing, after-landing` | Use `off`, `before_landing`, or deprecated `before_pr` (older aliases `none`, `after_landing`, `after-landing`, `before-pr`, and `before-landing` also parse on load) |
 
 A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 
@@ -78,7 +78,7 @@ The behaviour they once selected is now fixed: the login-shell probe, the PATH p
 Config load and `orbit doctor --fix-retired-config-keys` both refuse (per layer, before any backup or write) when a file still sets:
 
 - Boolean `machine.worker_containment` (`true`/`false`): set `machine.worker_containment = "off"`, `"warn"`, or `"strict"` explicitly.
-- `operation.review_policy = "before-pr"` or `review.before_pr = true` without `review.timing = "before_landing"` (recommended) or `"before_pr"` in the same file.
+- `operation.review_policy = "before-pr"` (or `"before_pr"`) or `review.before_pr = true` without `review.timing = "before_landing"` (recommended) or `"before_pr"` in the same file.
 - `review.before_landing = true` without `review.timing = "before_landing"` in the same file.
 
 `orbit doctor --fix-retired-config-keys` also refuses blind deletion of `machine.worker_containment_strict = true` unless `machine.worker_containment = "strict"` is explicitly set in the same file (config load retains read-time compatibility for `machine.worker_containment_strict` with a deprecation warning).
@@ -131,7 +131,7 @@ These keys load with a removed-key warning and have no effect. `orbit config get
 
 All other earlier compatibility shims (`workflow.system_crew`, `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`, `workflow.final_recovery_crews`, `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`, `review.before_pr`, `review.before_landing`, boolean `machine.worker_containment`, `[workflow.agent_corpus]`, `[consensus]`, `[runtime] backend`, `crews.*.backend`, and the retired backend environment override) have been removed.
 
-Disabled or already-migrated retired keys are ordinary unknown settings, while boolean `machine.worker_containment`, unmigrated enabled review-gate keys (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`), and `agent-invoke` in `machine.mcp.toolsets` fail closed on load. `orbit doctor --fix-retired-config-keys` removes inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys.
+Disabled or already-migrated retired keys are ordinary unknown settings, while boolean `machine.worker_containment`, unmigrated enabled review-gate keys (`operation.review_policy = "before-pr"` or `"before_pr"`, `review.before_pr = true`, `review.before_landing = true`), and `agent-invoke` in `machine.mcp.toolsets` fail closed on load. `orbit doctor --fix-retired-config-keys` removes inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys.
 
 Note: `orbit doctor --fix-retired-config-keys` still refuses automatically removing `operation.review_policy = "after-landing"` so the operator chooses `orbit auto-task enable|disable delivery-code-review` explicitly first.
 

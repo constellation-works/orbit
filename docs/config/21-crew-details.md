@@ -399,26 +399,28 @@ The recorded draw names its source as `purpose:pilot_warning_triage`, or as
 
 ### Old pool keys
 
-Some keys were renamed. Each still loads, with a deprecation warning.
+The config-file aliases for these renamed keys were removed. In `config.toml`, each old
+key now warns as an unknown config key and is ignored on load (not translated);
+`orbit config set` refuses it, and `orbit doctor --fix-retired-config-keys` removes it.
 
-| Old key | Loads into |
+| Retired config key | Replacement key |
 |---|---|
 | `workflow.final_recovery_crews` | `workflow.purpose_crews.final_recovery` |
 | `operation.review_crew` | `workflow.purpose_crews.review` |
-| The `ci_failure_sweep`, `dependabot` and `merged_head_repair` purpose pools | `workflow.purpose_crews.sweep_tasks` |
+| `workflow.purpose_crews.ci_failure_sweep`, `dependabot`, `merged_head_repair` | `workflow.purpose_crews.sweep_tasks` |
 
-- A file that also sets the replacement keeps the replacement.
-- A file whose old sweep pools name different pools fails to load. Merge them into
-  `sweep_tasks`, because every task a sweep files now draws from one pool.
-- Tasks and runs recorded under the old purposes keep resolving. A `crew_source` of
+Persisted references and activity bindings remain separate from `config.toml` keys:
+
+- Tasks and runs recorded under the old sweep purposes keep resolving. A `crew_source` of
   `purpose:ci_failure_sweep`, `purpose:dependabot` or `purpose:merged_head_repair`, and a
   `crew-purpose:` tag naming one, read as `sweep_tasks`.
 - The final-recovery activity's `crew_config_key` binding keeps the old
-  `workflow.final_recovery_crews` name. So the draws earlier runs froze under it resume.
+  `workflow.final_recovery_crews` name, so draws earlier runs froze under it resume.
 
-`workflow.system_crew` still loads for one release but is ignored, with a deprecation
-warning naming the pools. Orbit no longer defines a built-in `system` crew, or aliases it
-to `[crews.qa]`.
+`workflow.system_crew` is also an ordinary unknown config key: loading warns and ignores
+it, and `orbit doctor --fix-retired-config-keys` removes it (there is no single
+replacement key; system work routes through the complexity pools). Orbit no longer defines
+a built-in `system` crew, or aliases it to `[crews.qa]`.
 
 A template, job or activity that still names `crew: system`, or
 `crew_config_key: workflow.system_crew`, resolves through the pools with a warning. A
