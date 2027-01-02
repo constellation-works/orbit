@@ -68,9 +68,11 @@ impl PluginBackendSpec {
         workspace_root: Option<&Path>,
     ) -> Result<Vec<PathBuf>, OrbitError> {
         let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
-        Ok(render_fs_roots(self, &vars)
-            .map_err(plugin_refusal)?
-            .write_files)
+        Ok(
+            render_fs_roots(&self.permissions.fs, &self.plugin_root, &vars)
+                .map_err(plugin_refusal)?
+                .write_files,
+        )
     }
 
     /// The filesystem and network boundary for a call made from
@@ -124,7 +126,8 @@ impl PluginBackendSpec {
         workspace_root: Option<&Path>,
     ) -> Result<PluginSandboxProfile, OrbitError> {
         let vars = self.template_vars(workspace_root).map_err(plugin_refusal)?;
-        let roots = render_fs_roots(self, &vars).map_err(plugin_refusal)?;
+        let roots = render_fs_roots(&self.permissions.fs, &self.plugin_root, &vars)
+            .map_err(plugin_refusal)?;
         // The operator's roots, rendered under the manifest's own rule. They
         // narrow both lists: one `--grant fs=<roots>` scopes reads and writes
         // together, because a root a plugin may read is the same kind of
@@ -511,7 +514,7 @@ impl PluginBackendSpec {
             return Vec::new();
         };
         let (Ok(roots), Ok(granted)) = (
-            render_fs_roots(self, &vars),
+            render_fs_roots(&self.permissions.fs, &self.plugin_root, &vars),
             render_root_list(declared, &vars, &self.plugin_root, "--grant fs"),
         ) else {
             return Vec::new();

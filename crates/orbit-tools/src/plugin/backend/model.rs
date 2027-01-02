@@ -1,3 +1,5 @@
+use orbit_types::plugin::PluginFsPermissions;
+
 use super::*;
 use crate::github_run_log_cache::GITHUB_RUN_LOG_CACHE_DIR;
 
@@ -442,26 +444,27 @@ pub(crate) fn plugin_program_links_relative(plugin: &str) -> PathBuf {
 /// resolves them against `plugin_root`; they must never inherit the host
 /// process's current working directory.
 pub fn render_fs_roots(
-    spec: &PluginBackendSpec,
+    permissions: &PluginFsPermissions,
+    plugin_root: &Path,
     vars: &PluginTemplateVars,
 ) -> Result<RenderedFsRoots, PluginManifestError> {
     Ok(RenderedFsRoots {
         read: render_root_list(
-            &spec.permissions.fs.read,
+            &permissions.read,
             vars,
-            &spec.plugin_root,
+            plugin_root,
             "spec.permissions.fs.read",
         )?,
         write: render_root_list(
-            &spec.permissions.fs.write,
+            &permissions.write,
             vars,
-            &spec.plugin_root,
+            plugin_root,
             "spec.permissions.fs.write",
         )?,
         write_files: render_root_list(
-            &spec.permissions.fs.write_files,
+            &permissions.write_files,
             vars,
-            &spec.plugin_root,
+            plugin_root,
             "spec.permissions.fs.write_files",
         )?,
     })
