@@ -581,13 +581,6 @@
       "path": null,
       "shadowed_by": []
     },
-    "tasks.id_start": {
-      "scope": "built-in",
-      "state": "unset",
-      "tier": "standard",
-      "path": null,
-      "shadowed_by": []
-    },
     "workflow.activity_timeouts": {
       "scope": "built-in",
       "state": "default",
