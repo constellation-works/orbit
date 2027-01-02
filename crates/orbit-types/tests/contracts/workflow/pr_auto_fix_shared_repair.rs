@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT,
-    PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PR_AUTO_FIX_PUSHED_EVENT,
-    PR_AUTO_FIX_READ_DEFERRED_EVENT, PR_AUTO_FIX_SHARED_REPAIR_EVENT,
+    PR_AUTO_FIX_BASE_REFRESH_EVENT, PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+    PR_AUTO_FIX_PUSHED_EVENT, PR_AUTO_FIX_READ_DEFERRED_EVENT, PR_AUTO_FIX_SHARED_REPAIR_EVENT,
     PR_BASE_UPDATE_RESERVED_EVENT, PrAutoFixFailedCheck, PrAutoFixHeadFailure, PrAutoFixLeadState,
     PrAutoFixSharedRepair, PrAutoFixSharedRepairHold, decide_shared_repair, pr_auto_fix_leads,
 };
@@ -141,7 +141,7 @@ fn observation_events_keep_standing_hold_and_repair_events_end_it() {
     for event in [
         PR_AUTO_FIX_ADMITTED_EVENT,
         PR_AUTO_FIX_PUSHED_EVENT,
-        "pr_auto_fix_base_refresh",
+        PR_AUTO_FIX_BASE_REFRESH_EVENT,
         PR_BASE_UPDATE_RESERVED_EVENT,
     ] {
         let history = vec![
