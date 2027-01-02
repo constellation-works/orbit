@@ -2,7 +2,7 @@
 title: Routines — Design
 owner: claude
 created_date: 2026-07-03
-updated_date: 2026-12-28
+updated_date: 2027-01-02
 last_validated: 2026-11-25
 status: Implemented
 feature: routines
@@ -188,7 +188,11 @@ abstraction. The browser never supplies paths, programs, arguments, or shell tex
 Both mutation families require an operator capability and write an audit event with the
 selected workspace, concrete host, target, typed arguments, and authorization
 provenance. Aggregate workspace views are read-only; stale expected state returns a
-conflict so delayed or duplicate submissions cannot overwrite newer state.
+conflict so delayed or duplicate submissions cannot overwrite newer state. Routine
+definition edits (toggles and trigger edits) and the writing modes of `workspace sync`'s
+routine reconcile hold one per-workspace advisory file lock (`.routines.lock` beside
+`.orbit/routines/`) from before the read until after the write, so overlapping edits
+serialize instead of overwriting each other's fields. Check mode takes no lock.
 
 ---
 
