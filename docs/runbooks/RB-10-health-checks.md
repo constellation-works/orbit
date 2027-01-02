@@ -416,7 +416,7 @@ Run `orbit doctor --fix-stale-locks` to acquire the advisory lock, recheck that 
 
 ### Remove retired config keys
 
-`retired-config-keys` warns for keys load accepts only for compatibility, such as `workflow.system_crew` (deprecated, ignored). It also warns for unknown tables with no open recognition window, such as `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
+`retired-config-keys` warns for keys load still recognizes for compatibility, such as `machine.worker_containment_strict` (deprecated, translated on load when `machine.worker_containment` is unset) or removed keys such as `tasks.id_start` and `pr.publish_held_task_text` (removed, ignored). It also warns for unknown keys and tables with no open recognition window, such as `workflow.system_crew`, `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
 
 The repair backs up each edited file to `config.toml.bak` (or `config.toml.bak.N` when taken) before rewriting:
 

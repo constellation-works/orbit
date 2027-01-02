@@ -18,11 +18,33 @@
 | `[[review.host_evidence]]` | Default `[]`; owner policy for checks owed on claimed reviews when changed paths or listed task tags match. This TOML array replaces the whole global list at workspace scope; see [review baseline commands and owed host evidence](#review-baseline-commands-and-owed-host-evidence). |
 | `workflow.purpose_crews.review` | Crew or pool for after-landing review tasks the `delivery-code-review` auto-task mints. Before-PR and before-landing review use `workflow.purpose_crews.pre_landing_review` when non-empty, else this pool. A pool such as `["sol", "grok"]` (or weighted `["sol:3", "grok:1"]`) draws one crew per review, skipping disabled or provider-limited crews and preferring one that did not implement the work. |
 
-`operation.review_policy` and `operation.review_minutes` are deprecated: they
-still load, translated with a warning (`before-pr` → `review.timing = "before_pr"`;
-`after-landing` no longer enables `delivery-code-review` (its own `enabled` flag decides);
-`none` → `review.timing = "off"`), and a later release makes them errors. Move
-them to `[review]` and the auto-task flag.
+`operation.review_policy`, `operation.review_minutes`, `operation.review_crew`,
+`review.before_pr`, and `review.before_landing` are no longer translated on load
+or inherited across config layers.
+
+- Enabled retired gates refuse both config load and
+  `orbit doctor --fix-retired-config-keys` until the same file sets the
+  canonical `review.timing`: `operation.review_policy = "before-pr"` (or
+  `"before_pr"`) and `review.before_pr = true` require `review.timing =
+  "before_landing"` (recommended) or `"before_pr"` (deprecated; preserves
+  before-PR order); `review.before_landing = true` requires `review.timing =
+  "before_landing"`.
+- `operation.review_policy = "after-landing"` no longer enables
+  `delivery-code-review` (its own `enabled` flag decides). It warns as unknown
+  on load, and `orbit doctor --fix-retired-config-keys` refuses to remove it
+  automatically until you run `orbit auto-task enable delivery-code-review` (or
+  `disable`), set `review.timing` and `review.minutes` explicitly as needed,
+  and delete `operation.review_policy` manually.
+- Disabled or other values (`operation.review_policy = "none"`,
+  `review.before_pr = false`, `review.before_landing = false`,
+  `operation.review_minutes`, `operation.review_crew`) are ordinary unknown
+  settings that warn and are ignored, and `orbit doctor --fix-retired-config-keys`
+  removes them.
+
+By contrast, `review.timing` remains supported (`off`, `before_landing`, and
+deprecated `before_pr`, which still keeps before-PR behavior with a bounded
+warning; older spellings `none`, `after_landing`, `after-landing`, `before-pr`,
+and `before-landing` still parse on load).
 
 `operation.review_reviewer_starts` and `operation.review_repair_cycles` are
 unknown settings, ignored with the generic unknown-key warning; delete them.
