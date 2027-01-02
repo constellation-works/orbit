@@ -19,7 +19,7 @@ use super::limit as limits;
 use super::resident_port::NoticeResidentPort;
 use crate::app::port::NoticeResident;
 use crate::app::task;
-use crate::runtime::Run;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::runtime::authorization::resolved_caller_capabilities;
 use crate::runtime::plugin::sandbox_mask::plugin_trees_masked;
@@ -168,8 +168,8 @@ pub(crate) struct ResidentNoticePoster {
     pub(crate) status_line_ttl: Duration,
 }
 
-/// Resolves mandate-scoped notice posters using a borrowed `Run`.
-pub(super) struct MandateNoticePoster<'a>(pub(super) &'a Run);
+/// Resolves mandate-scoped notice posters using a borrowed `Host`.
+pub(super) struct MandateNoticePoster<'a>(pub(super) &'a Host);
 
 impl MandateNoticePoster<'_> {
     pub(super) fn shortfall_warn_poster(
@@ -249,7 +249,7 @@ pub(crate) fn resident_cycle_mandate_of_run(
 /// The notice terms of the mandate on `task_id`: its status line lapses
 /// after twice the heartbeat, the same silence the stall check uses. A
 /// mandate that cannot be read falls back to the agent expiry.
-fn resident_notice_poster(rt: &Run, task_id: &str) -> ResidentNoticePoster {
+fn resident_notice_poster(rt: &Host, task_id: &str) -> ResidentNoticePoster {
     let status_line_ttl = match NoticeResident(rt).heartbeat_minutes(task_id) {
         Some(minutes) => Duration::minutes(2 * i64::from(minutes)),
         None => Duration::hours(i64::from(limits::MAX_EXPIRY_HOURS_AGENT)),
@@ -265,7 +265,7 @@ fn resident_notice_poster(rt: &Run, task_id: &str) -> ResidentNoticePoster {
 /// again lapses like a cycle's own line, so a mandate that never does
 /// reads as silent.
 pub(super) fn resident_control_line_poster(
-    rt: &Run,
+    rt: &Host,
     task_id: &str,
     lasting: bool,
 ) -> Result<NoticePoster, OrbitError> {
@@ -276,7 +276,7 @@ pub(super) fn resident_control_line_poster(
 /// a managed-run binding, then orchestrator attribution naming a
 /// configured crew. Anything else is refused.
 pub(super) fn resolve_notice_poster(
-    rt: &Run,
+    rt: &Host,
     caller: &NoticeCaller,
 ) -> Result<NoticePoster, OrbitError> {
     let capabilities = resolved_caller_capabilities(rt.base().env(), &caller.session);
@@ -427,7 +427,6 @@ pub(super) fn resolve_notice_poster(
         && let Some(orchestrator) = non_empty(caller.orchestrator.as_deref())
     {
         let crew = rt
-            .host()
             .canonical_crew_name(Some(&orchestrator))
             .ok()
             .flatten()

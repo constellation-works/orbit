@@ -279,7 +279,7 @@ impl App for NoticeApp {
             Command::List(filter) => Outcome::Listed(read::list_notices(core.stored()?, &filter)?),
             Command::Post { caller, fields } => {
                 let request = NoticePostRequest::parse_raw(fields)?;
-                Outcome::Posted(post::post_notice(core.run()?, &caller, request)?)
+                Outcome::Posted(post::post_notice(core.host()?, &caller, request)?)
             }
             Command::Close { caller, id, reason } => Outcome::Closed(close::close_notice(
                 core.run()?,

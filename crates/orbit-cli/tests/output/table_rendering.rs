@@ -1796,7 +1796,7 @@ fn notice_list_truncation_at_max_limit_guides_filtering() {
                 expires_in_hours: None,
                 expires_at: None,
             };
-            post_notice(&runtime, &caller, request).expect("seed notice")
+            post_notice(runtime.host(), &caller, request).expect("seed notice")
         };
         for index in 0..NOTICE_LIST_MAX_LIMIT {
             let posted = post(

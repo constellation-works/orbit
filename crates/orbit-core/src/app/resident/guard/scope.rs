@@ -95,7 +95,7 @@ impl ResidentWriteDestination {
 /// Checks the home grant, the right and the mandate's coverage; a selector
 /// that resolves to no single covered owner on this host is refused.
 pub(crate) fn resolve_resident_write_destination(
-    rt: &Run,
+    rt: &Stored,
     run_id: &str,
     tool: &str,
     right: ResidentRight,
@@ -105,11 +105,11 @@ pub(crate) fn resolve_resident_write_destination(
     else {
         return Ok(None);
     };
-    let (home_ids, grant) = live_cycle_home_grant_local(rt.stored(), run_id)
+    let (home_ids, grant) = live_cycle_home_grant_local(rt, run_id)
         .ok_or_else(|| refused("resident_cycle_stale", "no live resident cycle"))?;
-    let in_home = !resident_workspace_ids(rt.stored(), &selector).is_disjoint(&home_ids);
-    let allowed = covered_workspaces_from_grant(rt.stored(), home_ids, &grant);
-    ensure_named_workspaces_in_scope(rt.stored(), &allowed, input)?;
+    let in_home = !resident_workspace_ids(rt, &selector)?.is_disjoint(&home_ids);
+    let allowed = covered_workspaces_from_grant(rt, home_ids, &grant)?;
+    ensure_named_workspaces_in_scope(rt, &allowed, input)?;
     refuse_act_routed_job(tool, input)?;
     require_right(&grant, tool, right)?;
     if in_home {
@@ -119,7 +119,6 @@ pub(crate) fn resolve_resident_write_destination(
         }));
     }
     let catalog = rt
-        .stored()
         .workspace_catalog()
         .ok_or_else(|| refused("resident_scope_refused", "no registered workspace catalog"))?;
     let targets = catalog.resolve_scope(&WorkspaceScope::Selectors(vec![selector.clone()]))?;
@@ -152,7 +151,7 @@ pub(crate) fn open_resident_write_destination(
     input: &Value,
     reserved: Option<&str>,
 ) -> Result<Run, OrbitError> {
-    let destination = resolve_resident_write_destination(rt, run_id, tool, right, input)?;
+    let destination = resolve_resident_write_destination(rt.stored(), run_id, tool, right, input)?;
     let resolved = destination
         .as_ref()
         .map(ResidentWriteDestination::workspace_id);
@@ -217,25 +216,30 @@ pub(in crate::app::resident) fn canonical_workspace_ids(
 #[cfg(unix)]
 pub(crate) fn resident_workspace_is_local(rt: &Stored, selector: &str) -> bool {
     canonical_workspace_ids(rt.base())
-        .is_ok_and(|ids| !ids.is_disjoint(&resident_workspace_ids(rt, selector)))
+        .and_then(|ids| Ok(!ids.is_disjoint(&resident_workspace_ids(rt, selector)?)))
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, selector, "could not resolve a resident call's workspace");
+            false
+        })
 }
 
 /// Canonical workspace IDs that `selector` resolves to: this runtime's
 /// canonical IDs when `selector` names one of them, otherwise the
 /// canonical workspace ID resolved by the catalog. Checkout directory
 /// labels and registered names are never included as IDs, and unknown or
-/// ambiguous selectors return an empty set.
+/// ambiguous selectors return an empty set. Unreadable IDs of this runtime are
+/// an error: a scope check must not run without them.
 pub(in crate::app::resident) fn resident_workspace_ids(
     rt: &Stored,
     selector: &str,
-) -> BTreeSet<String> {
+) -> Result<BTreeSet<String>, OrbitError> {
     let selector = selector.trim();
     if selector.is_empty() {
-        return BTreeSet::new();
+        return Ok(BTreeSet::new());
     }
-    let own_ids = canonical_workspace_ids(rt.base()).unwrap_or_default();
+    let own_ids = canonical_workspace_ids(rt.base())?;
     if own_ids.contains(selector) {
-        return own_ids;
+        return Ok(own_ids);
     }
     let mut ids = BTreeSet::new();
     if let Some(catalog) = rt.workspace_catalog()
@@ -250,7 +254,7 @@ pub(in crate::app::resident) fn resident_workspace_ids(
             ids.insert(target.workspace_id.clone());
         }
     }
-    ids
+    Ok(ids)
 }
 
 pub(in crate::app::resident) fn live_cycle_home_grant_local(
@@ -300,12 +304,12 @@ pub(super) fn covered_workspaces_from_grant(
     rt: &Stored,
     home_ids: BTreeSet<String>,
     grant: &ResidentCycleGrant,
-) -> BTreeSet<String> {
+) -> Result<BTreeSet<String>, OrbitError> {
     let mut covered = home_ids;
     for selector in &grant.workspaces {
-        covered.extend(resident_workspace_ids(rt, selector));
+        covered.extend(resident_workspace_ids(rt, selector)?);
     }
-    covered
+    Ok(covered)
 }
 
 /// Whether the cycle's grant covers the current workspace: one of the
@@ -315,11 +319,7 @@ pub(in crate::app::resident) fn grant_covers_workspace(
     rt: &Stored,
     grant: &ResidentCycleGrant,
 ) -> Result<bool, OrbitError> {
-    let covered = grant
-        .workspaces
-        .iter()
-        .flat_map(|selector| resident_workspace_ids(rt, selector))
-        .collect::<BTreeSet<_>>();
+    let covered = covered_workspaces_from_grant(rt, BTreeSet::new(), grant)?;
     Ok(!canonical_workspace_ids(rt.base())?.is_disjoint(&covered))
 }
 
@@ -343,7 +343,7 @@ pub(crate) fn resident_cycle_drain_status_allowed(
     let Some((home_ids, grant)) = live_cycle_home_grant(rt, run_id) else {
         return Ok(false);
     };
-    let covered = covered_workspaces_from_grant(rt, home_ids, &grant);
+    let covered = covered_workspaces_from_grant(rt, home_ids, &grant)?;
     let current_ids = canonical_workspace_ids(rt.base())?;
     if current_ids.is_disjoint(&covered) {
         return Err(refused(
@@ -374,7 +374,15 @@ pub(crate) fn resident_cycle_attention_scope(
     let run_id = run_id.map(str::trim).filter(|id| !id.is_empty())?;
     let (home_ids, grant) = live_cycle_home_grant_local(rt, run_id)?;
     Some(ResidentAttentionScope {
-        workspaces: covered_workspaces_from_grant(rt, home_ids, &grant),
+        workspaces: covered_workspaces_from_grant(rt, home_ids, &grant)
+            .inspect_err(|error| {
+                tracing::warn!(
+                    %error,
+                    run_id,
+                    "could not resolve a resident cycle's attention scope"
+                );
+            })
+            .ok()?,
         reads_claims: grant.rights.contains(&ResidentRight::Recover),
     })
 }

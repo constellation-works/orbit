@@ -44,15 +44,14 @@ pub fn create_resident_mandate(
     rt.stored().ensure_coordination_task_write_permitted()?;
     let bytes = serde_json::to_vec(&params.mandate)
         .map_err(|error| OrbitError::InvalidInput(format!("mandate: {error}")))?;
-    let mandate =
-        super::read::check_resident_mandate(rt, &bytes).map_err(OrbitError::InvalidInput)?;
+    let mandate = super::read::check_resident_mandate(rt.host(), &bytes)?
+        .map_err(OrbitError::InvalidInput)?;
     params.complexity.require_assessed()?;
     let content = serde_json::to_vec_pretty(&mandate)
         .map_err(|error| OrbitError::Execution(format!("serialize mandate: {error}")))?;
     // A seat's one-live-mandate check and the publication it guards share
     // one admission boundary with the shift keeper, so neither can slip a
     // second live mandate in between.
-    let seats = super::seat::ResidentSeats(rt);
     // Add the assignment, attach its mandate and activate it.
     let publish = || -> Result<_, OrbitError> {
         let task = task::add_task(
@@ -95,8 +94,8 @@ pub fn create_resident_mandate(
         Ok((task, activated, attachment))
     };
     let (task, activated, attachment) = if let Some(seat) = mandate.seat.as_deref() {
-        seats.hold_seat_admission(|| {
-            seats.ensure_seat_available(seat, None)?;
+        super::seat::SeatStateStore(rt.base()).hold_seat_admission(|| {
+            super::seat::ResidentSeats(rt).ensure_seat_available(seat, None)?;
             publish()
         })?
     } else {

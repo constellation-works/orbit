@@ -214,7 +214,7 @@ fn close_notice_unaudited(
     audit: &mut NoticeAudit,
 ) -> Result<NoticeCloseResult, OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
-    let poster = resolve_notice_poster(rt, caller)?;
+    let poster = resolve_notice_poster(rt.host(), caller)?;
     audit.poster = Some(poster.class);
     let reason = reason.trim();
     if reason.is_empty()

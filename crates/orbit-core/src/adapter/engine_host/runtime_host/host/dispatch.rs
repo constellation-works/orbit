@@ -217,7 +217,7 @@ impl Dispatch for EngineHost<'_> {
         reason: &str,
     ) -> Result<(), OrbitError> {
         resident::record_resident_cycle_event_for_run(
-            self.runtime,
+            self.runtime.host(),
             run_id,
             resident::ResidentCycleEvent::ContinuityRebuilt {
                 reason: reason.to_string(),
@@ -231,7 +231,7 @@ impl Dispatch for EngineHost<'_> {
         reference: &str,
     ) -> Result<(), OrbitError> {
         resident::record_resident_cycle_event_for_run(
-            self.runtime,
+            self.runtime.host(),
             run_id,
             resident::ResidentCycleEvent::ConversationCaptured {
                 reference: reference.to_string(),

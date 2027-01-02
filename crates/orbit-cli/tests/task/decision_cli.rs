@@ -1707,7 +1707,7 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
         let opened = chrono::Utc::now() - chrono::Duration::hours(3);
         with_notice_post_time(opened, || {
             post_notice(
-                &runtime,
+                runtime.host(),
                 &caller,
                 NoticePostRequest {
                     kind: NoticeKind::Warn,

@@ -70,7 +70,7 @@ impl ShiftHandoffs<'_> {
             (right.created_at, &right.id).cmp(&(left.created_at, &left.id))
         });
         for task in earlier {
-            let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt, &task.id) else {
+            let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt.host(), &task.id) else {
                 continue;
             };
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {

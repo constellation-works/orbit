@@ -48,7 +48,7 @@ pub(super) fn dispatch(
     };
     match verb {
         NoticeVerb::Post => to_json(&post::post_notice(
-            runtime,
+            runtime.host(),
             &notice_caller()?,
             post_request(input)?,
         )?),

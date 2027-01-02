@@ -268,7 +268,7 @@ fn measure_task(
         &references,
         span_start,
         span_end,
-    );
+    )?;
     let (
         crashed,
         recovery_seconds,
@@ -515,7 +515,7 @@ fn measure_reversals(
     references: &BTreeMap<String, MetricsReference>,
     span_start: DateTime<Utc>,
     span_end: DateTime<Utc>,
-) -> (usize, usize, Vec<String>) {
+) -> Result<(usize, usize, Vec<String>), OrbitError> {
     // --- Reversal rate --------------------------------------------
     let answers: Vec<(DateTime<Utc>, String)> = comments
         .iter()
@@ -537,9 +537,7 @@ fn measure_reversals(
                 let history = match references.get(&action.subject) {
                     Some(MetricsReference::Foreign { history, .. }) => history.clone(),
                     Some(MetricsReference::Unreachable { .. }) => Vec::new(),
-                    None | Some(MetricsReference::Local) => {
-                        task::get_task_history(rt, &action.subject).unwrap_or_default()
-                    }
+                    None | Some(MetricsReference::Local) => subject_history(rt, &action.subject)?,
                 };
                 slot.insert(history);
             }
@@ -596,7 +594,23 @@ fn measure_reversals(
         }
     }
 
-    (reversed, reversal_total, reversed_subjects)
+    Ok((reversed, reversal_total, reversed_subjects))
+}
+
+/// The history of an action's subject, empty when the subject names no task
+/// (a notice, a warn's dedupe key, a run). Any other read failure is an error,
+/// so it is never counted as no human reversal.
+fn subject_history(rt: &Stored, subject: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
+    match task::get_task_history(rt, subject) {
+        Err(
+            OrbitError::NotFound {
+                kind: NotFoundKind::Task,
+                ..
+            }
+            | OrbitError::InvalidInput(_),
+        ) => Ok(Vec::new()),
+        history => history,
+    }
 }
 
 fn measure_recovery(

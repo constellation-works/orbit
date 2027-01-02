@@ -4,8 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::record::Notice;
 use orbit_types::task::{DecisionRequestState, Task, TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
-    RESIDENT_CYCLE_GRANTED_EVENT, RESIDENT_TAG, ResidentAuthority, ResidentComment,
-    ResidentCycleGrant, ResidentMandate, ResidentRight,
+    RESIDENT_TAG, ResidentAuthority, ResidentComment, ResidentMandate, ResidentRight,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +19,7 @@ use crate::app::notice::resident_status_lines;
 use crate::app::port::ResidentRoutineStatus;
 use crate::app::task;
 use crate::app::task::decision_request_json;
-use crate::runtime::Base;
+use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
@@ -29,25 +28,33 @@ use crate::runtime::Stored;
 /// mandate, that `rt` is the seat's own workspace (the seat's name is its
 /// workspace, so its one-live-mandate rule is judged there). The error is
 /// the message `orbit resident show` reports as `mandate_error`, so a
-/// form that checks a draft here refuses it with the server's words.
-pub fn check_resident_mandate(rt: &Run, bytes: &[u8]) -> Result<ResidentMandate, String> {
-    let mandate = ResidentMandate::parse(bytes).map_err(|error| error.to_string())?;
-    if rt
-        .host()
-        .canonical_crew_name(Some(&mandate.crew))
-        .ok()
-        .flatten()
-        .is_none()
-    {
-        return Err(format!(
+/// form that checks a draft here refuses it with the server's words. A crew
+/// lookup that fails for any reason but the crew itself is the outer error.
+pub fn check_resident_mandate(
+    rt: &Host,
+    bytes: &[u8],
+) -> Result<Result<ResidentMandate, String>, OrbitError> {
+    let mandate = match ResidentMandate::parse(bytes) {
+        Ok(mandate) => mandate,
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let configured = match rt.canonical_crew_name(Some(&mandate.crew)) {
+        Ok(name) => name.is_some(),
+        Err(OrbitError::InvalidInput(_) | OrbitError::InvalidInputDiagnostic { .. }) => false,
+        Err(error) => return Err(error),
+    };
+    if !configured {
+        return Ok(Err(format!(
             "mandate crew `{}` is not a configured crew",
             mandate.crew
-        ));
+        )));
     }
-    if let Some(seat) = mandate.seat.as_deref() {
-        super::seat::ResidentSeats(rt).ensure_seat_is_this_workspace(seat)?;
+    if let Some(seat) = mandate.seat.as_deref()
+        && let Err(reason) = super::seat::ensure_seat_is_this_workspace(rt.base(), seat)
+    {
+        return Ok(Err(reason));
     }
-    Ok(mandate)
+    Ok(Ok(mandate))
 }
 
 /// The name of this workspace's resident cycle routine when it is
@@ -79,7 +86,6 @@ pub(crate) fn resident_stall_of(
     }
     let comments = task::get_task_comments(rt, &view.task.id)?;
     Ok(resident_stall_in(
-        rt.base(),
         view,
         &comments,
         now,
@@ -92,7 +98,7 @@ pub(crate) fn resident_view(
     task: Task,
     history: &[TaskHistoryEntry],
 ) -> Result<ResidentView, OrbitError> {
-    let mandate = resident_mandate_from_artifact(rt, &task.id)?;
+    let mandate = resident_mandate_from_artifact(rt.host(), &task.id)?;
     let authority = ResidentAuthority::from_history(history);
     let open_requests = view::open_grant_requests(task::get_task_decision_requests(rt, &task.id)?);
     let control = control::resident_control_from_history(history);
@@ -114,7 +120,7 @@ pub(crate) fn resident_view_in(
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(ResidentView, Vec<orbit_types::task::DecisionRequest>), OrbitError> {
-    let mandate = resident_mandate_from_artifact(rt, &task.id)?;
+    let mandate = resident_mandate_from_artifact(rt.host(), &task.id)?;
     let authority = ResidentAuthority::from_history(history);
     let requests = task::task_decision_requests_in(rt, &task, history, comments, now)?;
     let open_requests = view::open_grant_requests(requests.clone());
@@ -132,7 +138,6 @@ pub(crate) fn resident_view_in(
 }
 
 pub(crate) fn resident_stall_in(
-    _rt: &Base,
     view: &ResidentView,
     comments: &[TaskComment],
     now: chrono::DateTime<chrono::Utc>,
@@ -207,13 +212,7 @@ pub fn show_resident_mandate(rt: &Run, task_id: &str) -> Result<Value, OrbitErro
     };
     let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
     let cycle_routine_disabled = resident_cycle_routine_disabled(rt);
-    let stall = resident_stall_in(
-        rt.base(),
-        &view,
-        &row.comments,
-        now,
-        cycle_routine_disabled.as_deref(),
-    );
+    let stall = resident_stall_in(&view, &row.comments, now, cycle_routine_disabled.as_deref());
     let status_line = resident_status_line_json(rt.stored(), &view.task.id);
     let mut shown = resident_show_json(
         &view,
@@ -297,13 +296,7 @@ pub fn list_resident_mandate_cards(
         if view.mandate.is_err() {
             continue;
         }
-        let stall = resident_stall_in(
-            rt.base(),
-            &view,
-            &row.comments,
-            now,
-            cycle_routine_disabled.as_deref(),
-        );
+        let stall = resident_stall_in(&view, &row.comments, now, cycle_routine_disabled.as_deref());
         let status_line = status_lines
             .get(&task_id)
             .map_or(Value::Null, status_line_notice_json);
@@ -457,19 +450,23 @@ pub fn list_resident_mandates(rt: &Run, include_ended: bool) -> Result<Value, Or
         if !include_ended && resident_mandate_ended(task.status) {
             continue;
         }
-        let row = task::get_task_row(rt.stored(), &task.id)?;
+        let row = match task::get_task_row(rt.stored(), &task.id) {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    task_id = %task.id,
+                    "resident list skipped an unreadable mandate"
+                );
+                continue;
+            }
+        };
         let (view, _requests) = resident_view_in(rt, row.task, &row.history, &row.comments, now)?;
         if view.mandate.is_err() {
             continue;
         }
         let (state, reason) = view.state();
-        let stall = resident_stall_in(
-            rt.base(),
-            &view,
-            &row.comments,
-            now,
-            cycle_routine_disabled.as_deref(),
-        );
+        let stall = resident_stall_in(&view, &row.comments, now, cycle_routine_disabled.as_deref());
         let effective = view.effective();
         let mandate = view.mandate.as_ref().ok();
         rows.push(json!({
@@ -740,13 +737,7 @@ fn cycle_authority_json_for(shown: &Value, history: &[TaskHistoryEntry]) -> Valu
     let Some((target, live)) = card_cycle_target(shown) else {
         return Value::Null;
     };
-    if let Some(grant) = history.iter().rev().find_map(|entry| {
-        if entry.event != RESIDENT_CYCLE_GRANTED_EVENT {
-            return None;
-        }
-        let grant = serde_json::from_str::<ResidentCycleGrant>(entry.note.as_deref()?).ok()?;
-        (grant.cycle == target).then_some(grant)
-    }) {
+    if let Some(grant) = due::cycle_grant(history, &target) {
         let rights: Vec<&str> = grant
             .rights
             .iter()

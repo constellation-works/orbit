@@ -4,17 +4,15 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_store::TaskCommitBoundary;
-use orbit_types::task::TaskArtifact;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use super::keeper;
-use super::model::{ResidentSeats, SeatControlRecord, SeatStateDocument};
+use super::model::{SeatControlRecord, SeatStateDocument};
 #[cfg(feature = "test-support")]
 use super::test_hook::{ADMISSION_PROBE, SEAT_CONTROL_GAP_HOOK, notify_admission_arrival};
 use super::{SEAT_STATE_FILE, SEAT_STATE_SCHEMA};
 use crate::app::resident::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
-use crate::app::task;
+use crate::runtime::Base;
 
 thread_local! {
     /// Seat state files this thread holds the admission lock on.
@@ -40,13 +38,13 @@ impl Drop for HeldSeatLock {
     }
 }
 
-impl ResidentSeats<'_> {
+/// The seat records of one workspace: the state file, its admission lock and
+/// the pending seat-control decision beside it.
+pub(crate) struct SeatStateStore<'a>(pub(crate) &'a Base);
+
+impl SeatStateStore<'_> {
     pub(super) fn state_path(&self) -> PathBuf {
-        self.0
-            .base()
-            .shared_root()
-            .join("state")
-            .join(SEAT_STATE_FILE)
+        self.0.shared_root().join("state").join(SEAT_STATE_FILE)
     }
 
     /// Run `op` as the one admission boundary for live mandates of this
@@ -129,6 +127,12 @@ impl ResidentSeats<'_> {
         Ok(doc.seats.get(seat).cloned().unwrap_or_default())
     }
 
+    /// Whether `seat` is paused, or `None` when it has no record yet.
+    pub(super) fn recorded_pause(&self, seat: &str) -> Result<Option<bool>, OrbitError> {
+        let doc = self.load_state_doc()?;
+        Ok(doc.seats.get(seat).map(|record| record.paused))
+    }
+
     pub(super) fn load_state_doc(&self) -> Result<SeatStateDocument, OrbitError> {
         read_state_doc(&self.state_path())
     }
@@ -139,26 +143,21 @@ impl ResidentSeats<'_> {
         write_pretty_json(&self.state_path(), "resident seats", &to_save)
     }
 
-    /// Whether the shift keeper opened this mandate. The mandate row carries
-    /// the keeper until a deadline narrowing rewrites it under that writer,
-    /// so the opening row the keeper wrote alongside it is read too.
-    pub(super) fn keeper_opened(
-        &self,
-        task_id: &str,
-        mandate: &TaskArtifact,
-    ) -> Result<bool, OrbitError> {
-        let by_keeper = |artifact: &TaskArtifact| {
-            artifact.created_by.as_deref() == Some(keeper::RESIDENT_SHIFT_KEEPER)
-        };
-        Ok(by_keeper(mandate)
-            || matches!(
-                task::get_task_artifact(
-                    self.0.stored(),
-                    task_id,
-                    keeper::RESIDENT_KEEPER_OPENING_ARTIFACT,
-                )?,
-                Some(opening) if by_keeper(&opening)
-            ))
+    /// Clear any recorded fill failure for `seat` (best effort, e.g. on human stop).
+    pub(crate) fn clear_fill_error(&self, seat: &str) {
+        let result = self.lock_seat_state(|| {
+            let mut doc = self.load_state_doc()?;
+            if let Some(record) = doc.seats.get_mut(seat)
+                && record.last_fill_error.is_some()
+            {
+                record.last_fill_error = None;
+                self.save_state_doc(&doc)?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            tracing::warn!(seat, %error, "failed to clear resident seat fill error");
+        }
     }
 }
 

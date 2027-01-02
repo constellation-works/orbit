@@ -3,11 +3,11 @@ use super::Run;
 use super::{
     ConditionalEdit, ConditionalWrite, ConfigRoots, ConfigScope, ConfigStore,
     ConfigValueSourceKind, Core, DecisionRequest, DefaultRightsEditArgs, FallbackLock, JsonValue,
-    OrbitError, PathBuf, RESIDENT_SEATS_KEY, ResidentGrantCaller, ResidentSeats, WorkspaceInitMode,
+    OrbitError, PathBuf, RESIDENT_SEATS_KEY, ResidentGrantCaller, WorkspaceInitMode,
     admit_config_key, config_roots, default_rights_fallback_lock, default_rights_layer_before,
     effective_value, fallback_preserves_effective, finish_default_rights_edit,
     raise_default_rights_grant_request, scope_config_path, sync_default_rights_holder_after_commit,
-    validate_store, write_outcome, write_store_conditional,
+    validate_owned_seats, validate_store, write_outcome, write_store_conditional,
 };
 
 /// The setting that lets an agent session link a pull request to a task.
@@ -222,7 +222,7 @@ fn set_key_literal_bound_for_caller(
                     })?
                     .unwrap_or_default(),
             };
-            ResidentSeats(core.run()?).validate_owned_seats(&staged_seats)?;
+            validate_owned_seats(core.stored()?, &staged_seats)?;
         }
         Ok(())
     })

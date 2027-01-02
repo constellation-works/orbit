@@ -93,7 +93,7 @@ pub(crate) trait TaskResidentPort {
     fn resident_mandate_error(&self, task_id: &str) -> Result<Option<String>, OrbitError>;
 
     /// The crew of a valid supplied mandate, if the contents pass resident validation.
-    fn resident_crew_from_mandate(&self, content: &[u8]) -> Option<String>;
+    fn resident_crew_from_mandate(&self, content: &[u8]) -> Result<Option<String>, OrbitError>;
 
     /// Run `op` under the seat admission boundary every live-mandate
     /// publication takes before any task lock, so the seat check made under
@@ -142,7 +142,7 @@ pub(crate) trait TaskResidentTicket {
     /// held approval, whose cited pilot assessment `assess_held` reads.
     fn task_update_audit(
         &self,
-        rt: &crate::runtime::Stored,
+        rt: &crate::runtime::Base,
         task: &Task,
         status: Option<TaskStatus>,
         tags: Option<&[String]>,

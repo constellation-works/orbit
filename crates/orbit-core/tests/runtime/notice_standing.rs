@@ -232,7 +232,7 @@ fn post_at(fx: &Fixture, caller: &NoticeCaller, posted: Posted) -> Notice {
     let opened = Utc::now() - Duration::minutes(posted.opened_minutes_ago);
     with_notice_post_time(opened, || {
         post_notice(
-            &fx.runtime,
+            fx.runtime.host(),
             caller,
             NoticePostRequest {
                 kind: posted.kind,
@@ -850,7 +850,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
 
     let reposted = with_notice_post_time(Utc::now(), || {
         post_notice(
-            &fx.runtime,
+            fx.runtime.host(),
             &orchestrator(),
             NoticePostRequest {
                 kind: NoticeKind::Warn,
@@ -877,7 +877,7 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     // not a corroboration. Either way the id and opened_at stay, which is
     // what keeps the assessed member from firing again.
     let edited = post_notice(
-        &fx.runtime,
+        fx.runtime.host(),
         &operator(),
         NoticePostRequest {
             kind: NoticeKind::Warn,

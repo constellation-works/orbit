@@ -3,12 +3,13 @@
 use chrono::{DateTime, TimeZone, Utc};
 use orbit_common::OrbitError;
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::ResidentKeeperDecision;
 use super::SEAT_STATE_FILE;
 use super::model::ResidentSeats;
+use super::state::SeatStateStore;
+use super::workspace::seat_for_workspace;
 
 /// Where a test learns that a writer reached this workspace's seat admission
 /// boundary and is about to wait for it, keyed by the seat state file.
@@ -57,21 +58,13 @@ pub fn resident_seat_status_in_tz_for_test<Tz: TimeZone>(
 ) -> Result<Option<Value>, OrbitError> {
     let seats = ResidentSeats(core.run()?);
     let settings = core.host()?.current_resident_seats();
-    let Some(seat) = seats.seat_for_workspace(&settings)? else {
+    let Some(seat) = seat_for_workspace(core.base(), &settings)? else {
         return Ok(None);
     };
     let status = seats.seat_status_at(&seat, settings.keeper_enabled, tz, now)?;
     serde_json::to_value(status)
         .map(Some)
         .map_err(|error| OrbitError::Execution(format!("serialize seat status: {error}")))
-}
-
-#[doc(hidden)]
-pub fn validate_resident_seats_owned_for_test(
-    core: &crate::Core,
-    seats: &BTreeMap<String, String>,
-) -> Result<(), OrbitError> {
-    ResidentSeats(core.run()?).validate_owned_seats(seats)
 }
 
 /// Run `op` under the seat admission boundary, as a keeper tick mid-opening
@@ -81,7 +74,7 @@ pub fn with_seat_admission_for_test<T>(
     core: &crate::Core,
     op: impl FnOnce() -> Result<T, OrbitError>,
 ) -> Result<T, OrbitError> {
-    ResidentSeats(core.run()?).hold_seat_admission(op)
+    SeatStateStore(core.base()).hold_seat_admission(op)
 }
 
 pub(super) fn notify_admission_arrival(state_path: &Path) {

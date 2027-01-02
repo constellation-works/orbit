@@ -204,12 +204,12 @@ pub(super) fn settle_resident_handoff(
 ) -> Result<Option<SettledResidentHandoff>, OrbitError> {
     let history = task::get_task_history(rt.stored(), task_id)?;
     let deadline_stop = super::control::resident_control_from_history(&history)
-        .ok()
-        .and_then(|control| control.last)
+        .map_err(OrbitError::Execution)?
+        .last
         .is_some_and(|(entry, _)| super::seat::is_deadline_stop(&entry));
     // A cycle can reach the deadline before the owner sweep records expiry.
     // Use the same stop and settlement path in that case.
-    if super::resident_mandate_from_artifact(rt, task_id)?.is_ok_and(|mandate| {
+    if super::resident_mandate_from_artifact(rt.host(), task_id)?.is_ok_and(|mandate| {
         mandate.seat.is_some()
             && (deadline_stop || mandate.deadline.is_some_and(|deadline| deadline <= now))
     }) {

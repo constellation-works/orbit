@@ -38,7 +38,7 @@ impl EngineHost<'_> {
 
 impl RunLifecycle for EngineHost<'_> {
     fn record_resident_model_launch(&self, run_id: &str) -> Result<(), OrbitError> {
-        record_resident_cycle_event_for_run(self.runtime, run_id, ModelLaunched)
+        record_resident_cycle_event_for_run(self.runtime.host(), run_id, ModelLaunched)
     }
 
     fn start_plugin_broker(

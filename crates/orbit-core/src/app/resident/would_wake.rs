@@ -216,9 +216,16 @@ impl ResidentWouldWake<'_> {
         &self,
         effective: &ResidentEffectiveAuthority,
     ) -> (BTreeSet<String>, Vec<String>, bool) {
-        let mut covered = super::guard::canonical_workspace_ids(self.0.base()).unwrap_or_default();
-        let mut selectors = Vec::new();
         let mut unresolved = false;
+        let mut covered = match super::guard::canonical_workspace_ids(self.0.base()) {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(%error, "could not read a resident's own workspace ids");
+                unresolved = true;
+                BTreeSet::new()
+            }
+        };
+        let mut selectors = Vec::new();
         let home = self
             .0
             .base()
@@ -229,12 +236,14 @@ impl ResidentWouldWake<'_> {
             selectors.push(home);
         }
         for selector in &effective.workspaces {
-            let resolved = super::guard::resident_workspace_ids(self.0.stored(), selector);
-            if resolved.is_empty() {
-                unresolved = true;
-                continue;
+            // An error here is the id read already reported above.
+            match super::guard::resident_workspace_ids(self.0.stored(), selector) {
+                Ok(resolved) if !resolved.is_empty() => covered.extend(resolved),
+                Ok(_) | Err(_) => {
+                    unresolved = true;
+                    continue;
+                }
             }
-            covered.extend(resolved);
             if !selectors.iter().any(|existing| existing == selector) {
                 selectors.push(selector.clone());
             }

@@ -17,7 +17,7 @@ use crate::app::notice::authority::{
 use crate::app::notice::test_support::notice_post_time;
 use crate::app::notice::{NoticeAudit, limit as limits, parse_notice_row, read, refuse};
 use crate::app::port::NoticeResident;
-use crate::runtime::Run;
+use crate::runtime::Host;
 
 /// What a post did, and the notice it left.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -31,8 +31,8 @@ pub struct NoticePostResult {
     pub narrowed: bool,
 }
 
-/// Mandate-scoped notice writer bound to a [`Run`].
-pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a Run);
+/// Mandate-scoped notice writer bound to a [`Host`].
+pub(crate) struct ResidentNoticeClient<'a>(pub(crate) &'a Host);
 
 impl ResidentNoticeClient<'_> {
     /// Post one warn notice on behalf of a resident mandate after repeated
@@ -108,7 +108,7 @@ impl ResidentNoticeClient<'_> {
 /// Post a notice for `caller`, recording an audit row for the write or
 /// the refusal.
 pub fn post_notice(
-    rt: &Run,
+    rt: &Host,
     caller: &NoticeCaller,
     request: NoticePostRequest,
 ) -> Result<NoticePostResult, OrbitError> {
@@ -130,7 +130,7 @@ pub fn post_notice(
 }
 
 fn post_notice_unaudited(
-    rt: &Run,
+    rt: &Host,
     caller: &NoticeCaller,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
@@ -181,7 +181,7 @@ fn single_line(text: &str, max_chars: usize) -> String {
 /// It is written as the mandate's own assignment: the next cycle's line
 /// replaces it in place once manager control permits cycling again.
 pub(crate) fn post_resident_control_line(
-    rt: &Run,
+    rt: &Host,
     task_id: &str,
     title: &str,
     body: &str,
@@ -211,7 +211,7 @@ pub(crate) fn post_resident_control_line(
 }
 
 fn post_notice_as(
-    rt: &Run,
+    rt: &Host,
     poster: &NoticePoster,
     request: NoticePostRequest,
     audit: &mut NoticeAudit,
