@@ -197,14 +197,12 @@ fn refuse_auto_task_steps(job: &JobV2) -> Result<(), DispatchError> {
                     step.id
                 )));
             }
-            match &step.body {
-                JobV2StepBody::Parallel { parallel } => walk(&parallel.branches, repeated)?,
-                JobV2StepBody::FanOut { fan_out, .. } => {
-                    walk(std::slice::from_ref(&*fan_out.worker), true)?;
-                }
-                JobV2StepBody::Loop { loop_ } => walk(&loop_.steps, true)?,
-                JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
-            }
+            let repeated = repeated
+                || matches!(
+                    step.body,
+                    JobV2StepBody::Loop { .. } | JobV2StepBody::FanOut { .. }
+                );
+            walk(step.children(), repeated)?;
         }
         Ok(())
     }
@@ -323,21 +321,8 @@ fn record_step_guards(
         .entry(step.id.clone())
         .or_default()
         .push(output_guards);
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                record_step_guards(branch, &chain, guards, step_ids)?;
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            record_step_guards(&fan_out.worker, &chain, guards, step_ids)?;
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for body in &loop_.steps {
-                record_step_guards(body, &chain, guards, step_ids)?;
-            }
-        }
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    for child in step.children() {
+        record_step_guards(child, &chain, guards, step_ids)?;
     }
     Ok(())
 }
@@ -355,28 +340,14 @@ fn check_step_output_refs(
         // skip the reader together with the referenced step.
         check_expr_output_refs(&step.id, expr, inherited, guards)?;
     }
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                check_step_output_refs(branch, &chain, guards)?;
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            check_step_output_refs(&fan_out.worker, &chain, guards)?;
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            if let Some(expr) = &loop_.break_when {
-                // `break_when` is evaluated after the loop body
-                // (`loop_block.rs`), so nested body outputs exist whenever
-                // the loop itself ran. The loop's own `when:` is a covering
-                // guard here — unlike the pre-body `when:` check above.
-                check_expr_output_refs(&step.id, expr, &chain, guards)?;
-            }
-            for body in &loop_.steps {
-                check_step_output_refs(body, &chain, guards)?;
-            }
-        }
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    if let JobV2StepBody::Loop { loop_ } = &step.body
+        && let Some(expr) = &loop_.break_when
+    {
+        // break_when runs after the body, under the loop's own guard.
+        check_expr_output_refs(&step.id, expr, &chain, guards)?;
+    }
+    for child in step.children() {
+        check_step_output_refs(child, &chain, guards)?;
     }
     Ok(())
 }
@@ -513,23 +484,16 @@ fn validate_step_deterministic_actions(
             || activity_label(target.activity_name.as_deref(), &step.id),
             host,
         )?,
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                validate_step_deterministic_actions(branch, host)?;
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            validate_step_deterministic_actions(&fan_out.worker, host)?;
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for body in &loop_.steps {
-                validate_step_deterministic_actions(body, host)?;
-            }
-        }
+        JobV2StepBody::Parallel { .. }
+        | JobV2StepBody::FanOut { .. }
+        | JobV2StepBody::Loop { .. } => {}
         JobV2StepBody::TargetRef(_) => {
             // Unresolved refs are already a structural error in `run_step_body`;
             // there is no spec here to read an action from.
         }
+    }
+    for child in step.children() {
+        validate_step_deterministic_actions(child, host)?;
     }
     Ok(())
 }
@@ -585,9 +549,6 @@ pub(super) fn validate_step(step: &JobV2Step) -> Result<(), DispatchError> {
                     parallel.branches.len()
                 )));
             }
-            for branch in &parallel.branches {
-                validate_step(branch)?;
-            }
         }
         JobV2StepBody::FanOut { fan_out, fan_in } => {
             if let Some(errors) = &fan_in.errors
@@ -616,14 +577,12 @@ pub(super) fn validate_step(step: &JobV2Step) -> Result<(), DispatchError> {
                     step.id
                 )));
             }
-            validate_step(&fan_out.worker)?;
         }
-        JobV2StepBody::Loop { loop_ } => {
-            for body in &loop_.steps {
-                validate_step(body)?;
-            }
-        }
+        JobV2StepBody::Loop { .. } => {}
         JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    }
+    for child in step.children() {
+        validate_step(child)?;
     }
     Ok(())
 }
@@ -631,12 +590,8 @@ pub(super) fn validate_step(step: &JobV2Step) -> Result<(), DispatchError> {
 /// Whether `step`, or any step nested in its parallel branches or loop body,
 /// is a fan-out.
 fn contains_fan_out(step: &JobV2Step) -> bool {
-    match &step.body {
-        JobV2StepBody::FanOut { .. } => true,
-        JobV2StepBody::Parallel { parallel } => parallel.branches.iter().any(contains_fan_out),
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(contains_fan_out),
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => false,
-    }
+    matches!(step.body, JobV2StepBody::FanOut { .. })
+        || step.children().iter().any(contains_fan_out)
 }
 
 /// Enforce `retry:` block invariants before any step executes (ORB-10006).

@@ -469,35 +469,9 @@ fn first_step_forwarding_task_ids_to_pilot(
             continue;
         }
         match &step.body {
-            JobV2StepBody::Parallel { parallel } => {
-                if let Some(hit) = first_step_forwarding_task_ids_to_pilot(
-                    rt,
-                    spec,
-                    &parallel.branches,
-                    input,
-                    catalog,
-                )? {
-                    return Ok(Some(hit));
-                }
-            }
-            JobV2StepBody::FanOut { fan_out, .. } => {
-                if let Some(hit) = first_step_forwarding_task_ids_to_pilot(
-                    rt,
-                    spec,
-                    std::slice::from_ref(fan_out.worker.as_ref()),
-                    input,
-                    catalog,
-                )? {
-                    return Ok(Some(hit));
-                }
-            }
-            JobV2StepBody::Loop { loop_ } => {
-                if let Some(hit) =
-                    first_step_forwarding_task_ids_to_pilot(rt, spec, &loop_.steps, input, catalog)?
-                {
-                    return Ok(Some(hit));
-                }
-            }
+            JobV2StepBody::Parallel { .. }
+            | JobV2StepBody::FanOut { .. }
+            | JobV2StepBody::Loop { .. } => {}
             JobV2StepBody::Target(target) => {
                 if is_prepare_task_pilot_spec(&target.spec)
                     && default_input_renders_invalid_pilot_task_ids(
@@ -562,6 +536,11 @@ fn first_step_forwarding_task_ids_to_pilot(
                     )));
                 }
             }
+        }
+        if let Some(hit) =
+            first_step_forwarding_task_ids_to_pilot(rt, spec, step.children(), input, catalog)?
+        {
+            return Ok(Some(hit));
         }
     }
     Ok(None)

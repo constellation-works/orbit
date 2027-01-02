@@ -476,19 +476,8 @@ fn walk<'a>(steps: &'a [JobV2Step], context: WalkContext<'a>, sites: &mut Vec<St
 /// `step` and every step nested in it.
 fn collect_ids<'a>(step: &'a JobV2Step, ids: &mut BTreeSet<&'a str>) {
     ids.insert(&step.id);
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_ids(branch, ids);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_ids(&fan_out.worker, ids),
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_ids(nested, ids);
-            }
-        }
-        JobV2StepBody::TargetRef(_) | JobV2StepBody::Target(_) => {}
+    for child in step.children() {
+        collect_ids(child, ids);
     }
 }
 

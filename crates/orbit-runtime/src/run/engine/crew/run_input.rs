@@ -256,13 +256,14 @@ fn step_dispatches_agent(step: &JobV2Step) -> bool {
     ) {
         return true;
     }
-    match &step.body {
+    let own = match &step.body {
         JobV2StepBody::Target(target) => matches!(target.spec, ActivityV2Spec::AgentLoop(_)),
         JobV2StepBody::TargetRef(_) => true,
-        JobV2StepBody::Parallel { parallel } => parallel.branches.iter().any(step_dispatches_agent),
-        JobV2StepBody::FanOut { fan_out, .. } => step_dispatches_agent(&fan_out.worker),
-        JobV2StepBody::Loop { loop_ } => loop_.steps.iter().any(step_dispatches_agent),
-    }
+        JobV2StepBody::Parallel { .. }
+        | JobV2StepBody::FanOut { .. }
+        | JobV2StepBody::Loop { .. } => false,
+    };
+    own || step.children().iter().any(step_dispatches_agent)
 }
 
 fn hook_dispatches_agent(name: Option<&str>, resolved: Option<&ActivityV2>) -> bool {

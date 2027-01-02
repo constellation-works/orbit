@@ -475,22 +475,23 @@ fn any_target(
     steps: &[JobV2Step],
     predicate: &impl Fn(&str, Option<&serde_json::Value>) -> bool,
 ) -> bool {
-    steps.iter().any(|step| match &step.body {
-        JobV2StepBody::TargetRef(target) => target
-            .target
-            .strip_prefix("activity:")
-            .is_some_and(|action| predicate(action, target.default_input.as_ref())),
-        JobV2StepBody::Target(target) => match &target.spec {
-            ActivityV2Spec::Deterministic(spec) => {
-                predicate(&spec.action, target.default_input.as_ref())
-            }
-            ActivityV2Spec::AgentLoop(_) => false,
-        },
-        JobV2StepBody::Parallel { parallel } => any_target(&parallel.branches, predicate),
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            any_target(std::slice::from_ref(fan_out.worker.as_ref()), predicate)
-        }
-        JobV2StepBody::Loop { loop_ } => any_target(&loop_.steps, predicate),
+    steps.iter().any(|step| {
+        let own = match &step.body {
+            JobV2StepBody::TargetRef(target) => target
+                .target
+                .strip_prefix("activity:")
+                .is_some_and(|action| predicate(action, target.default_input.as_ref())),
+            JobV2StepBody::Target(target) => match &target.spec {
+                ActivityV2Spec::Deterministic(spec) => {
+                    predicate(&spec.action, target.default_input.as_ref())
+                }
+                ActivityV2Spec::AgentLoop(_) => false,
+            },
+            JobV2StepBody::Parallel { .. }
+            | JobV2StepBody::FanOut { .. }
+            | JobV2StepBody::Loop { .. } => false,
+        };
+        own || any_target(step.children(), predicate)
     })
 }
 
