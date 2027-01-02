@@ -262,12 +262,16 @@ pub(super) fn worktree_setup_timeout_over_limit_inventory_is_inconclusive() {
     let bin = fixture.root.path().join("git-timeout-stub");
     fs::create_dir_all(&bin).unwrap();
     let mode_file = fixture.root.path().join("git-stub-mode");
+    let target_file = fixture.root.path().join("git-stub-symlink-target");
+    let list_log = fixture.root.path().join("git-worktree-list.log");
     let outside_dir = fixture.root.path().join("outside-symlink-target");
     fs::create_dir_all(&outside_dir).unwrap();
     fs::write(outside_dir.join("keep.txt"), "keep\n").unwrap();
     let script = format!(
         r#"#!/bin/sh
 mode_file="{mode_file}"
+target_file="{target_file}"
+list_log="{list_log}"
 mode="registered"
 if [ -f "$mode_file" ]; then
   mode="$(cat "$mode_file")"
@@ -287,6 +291,9 @@ set_wt_path() {{
   return 1
 }}
 case " $* " in
+  *' worktree list '*)
+    printf '%s\n' "$*" >> "$list_log"
+    ;;
   *' worktree add '*)
     case "$mode" in
       real)
@@ -311,6 +318,12 @@ case " $* " in
         ln -s "{outside_dir}" "$wt_path"
         exec sleep 30
         ;;
+      target-symlink-after-timeout)
+        set_wt_path "$@" || exit 99
+        target="$(cat "$target_file")"
+        ln -s "$target" "$wt_path"
+        exec sleep 30
+        ;;
       *)
         "{real_git}" "$@"
         exec sleep 30
@@ -321,6 +334,8 @@ esac
 exec "{real_git}" "$@"
 "#,
         mode_file = mode_file.display(),
+        target_file = target_file.display(),
+        list_log = list_log.display(),
         real_git = real_git.display(),
         outside_dir = outside_dir.display(),
     );
@@ -734,6 +749,193 @@ exec "{real_git}" "$@"
         }
         assert_eq!(read(outside_dir.join("keep.txt")), "keep\n");
         assert_eq!(host.admitted(), admitted_after_quarantine);
+
+        // Final-component symlinks pointing to registered checkouts (primary
+        // repo_root and a registered linked worktree) must be refused before
+        // registration lookup in both `ensure_worktree` and
+        // `recover_worktree_add_timeout`, leaving symlinks and targets intact.
+        let linked_target = fixture.root.path().join("registered-linked-target");
+        let linked_target_branch = "orbit/registered-linked-target";
+        git(
+            &fixture.repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                linked_target_branch,
+                path_str(&linked_target),
+                BASE,
+            ],
+        );
+        let primary_head = head(&fixture.repo);
+        let primary_status = status(&fixture.repo);
+        let linked_head = head(&linked_target);
+        fs::write(linked_target.join("linked-keep.txt"), "linked\n").unwrap();
+        let linked_status = status(&linked_target);
+        let registered_before = registered_worktrees(&fixture.repo);
+        let read_list_log = || fs::read_to_string(&list_log).unwrap_or_default();
+
+        for (case, task_id, run_id, target) in [
+            (
+                "primary",
+                "T-PREEXISTING-SYMLINK-PRIMARY",
+                "jrun-preexisting-symlink-primary",
+                fixture.repo.clone(),
+            ),
+            (
+                "linked",
+                "T-PREEXISTING-SYMLINK-LINKED",
+                "jrun-preexisting-symlink-linked",
+                linked_target.clone(),
+            ),
+        ] {
+            let _ = fs::remove_file(&list_log);
+            host.add_task(task_id, TaskStatus::Backlog);
+            let link = worktrees_dir.join(format!("orbit-{run_id}"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let error = action(&host, "worktree_setup", &setup_input(&[task_id], run_id))
+                .expect_err("symlink pointing to a registered worktree must be refused");
+            let message = error.to_string();
+            assert!(
+                matches!(error, OrbitError::Execution(_))
+                    && message.contains("exists but is not a worktree of this repository"),
+                "unexpected registered-target symlink refusal ({case}): {message}"
+            );
+            assert!(
+                read_list_log().is_empty(),
+                "ensure_worktree must not call git worktree list for symlink ({case}): {}",
+                read_list_log()
+            );
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "symlink must stay untouched ({case})"
+            );
+            assert_eq!(fs::read_link(&link).unwrap(), target, "{case}");
+        }
+
+        fs::write(&mode_file, "target-symlink-after-timeout").unwrap();
+        for (case, task_id, run_id, target) in [
+            (
+                "primary",
+                "T-TIMEOUT-SYMLINK-PRIMARY",
+                "jrun-timeout-symlink-primary",
+                fixture.repo.clone(),
+            ),
+            (
+                "linked",
+                "T-TIMEOUT-SYMLINK-LINKED",
+                "jrun-timeout-symlink-linked",
+                linked_target.clone(),
+            ),
+        ] {
+            let _ = fs::remove_file(&list_log);
+            fs::write(&target_file, path_str(&target)).unwrap();
+            host.add_task(task_id, TaskStatus::Backlog);
+            let link = worktrees_dir.join(format!("orbit-{run_id}"));
+            let error = action(
+                &host,
+                "worktree_setup",
+                &timeout_input_ms(task_id, run_id, 300),
+            )
+            .expect_err("timed-out add leaving a symlink to a registered worktree must fail");
+            let message = error.to_string();
+            assert!(
+                matches!(
+                    error,
+                    OrbitError::ExecutionTimeout {
+                        timeout_ms: 300,
+                        ..
+                    }
+                ),
+                "typed timeout survives registered-target symlink refusal ({case}): {error:?}"
+            );
+            assert!(
+                message.contains("leaving checkout")
+                    && message.contains("not a directory")
+                    && !message.contains("removed")
+                    && !message.contains("registered=false")
+                    && !message.contains("inconclusive"),
+                "timeout symlink refusal must not act on registration ({case}): {message}"
+            );
+            assert!(
+                read_list_log().is_empty(),
+                "recover_worktree_add_timeout must not call git worktree list for symlink ({case}): {}",
+                read_list_log()
+            );
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "timed-out symlink must stay in place ({case})"
+            );
+            assert_eq!(fs::read_link(&link).unwrap(), target, "{case}");
+        }
+        assert_eq!(head(&fixture.repo), primary_head);
+        assert_eq!(status(&fixture.repo), primary_status);
+        assert_eq!(head(&linked_target), linked_head);
+        assert_eq!(status(&linked_target), linked_status);
+        assert_eq!(read(linked_target.join("linked-keep.txt")), "linked\n");
+        assert_eq!(registered_worktrees(&fixture.repo), registered_before);
+        assert_eq!(host.admitted(), admitted_after_quarantine);
+
+        // Symlinked ancestor directories (like macOS `/var` -> `/private/var`)
+        // continue to match and reuse registered worktrees.
+        fs::write(&mode_file, "real").unwrap();
+        let real_wt_root = fixture.root.path().join("real-wt-root");
+        let alias_wt_root = fixture.root.path().join("alias-wt-root");
+        fs::create_dir_all(&real_wt_root).unwrap();
+        std::os::unix::fs::symlink(&real_wt_root, &alias_wt_root).unwrap();
+        let repo_name = fixture.repo.file_name().unwrap();
+        let ancestor_task = "T-SYMLINK-ANCESTOR";
+        let ancestor_run = "jrun-symlink-ancestor";
+        host.add_task(ancestor_task, TaskStatus::Backlog);
+        let first_via_real = {
+            let _root = orbit_common::test_env::scoped([(
+                orbit_common::env_vars::ORBIT_WORKTREE_ROOT,
+                Some(path_str(&real_wt_root)),
+            )]);
+            action(
+                &host,
+                "worktree_setup",
+                &setup_input(&[ancestor_task], ancestor_run),
+            )
+            .expect("create registered worktree under real ancestor")
+        };
+        let real_checkout = Checkout::from_setup(&first_via_real);
+        let _ = fs::remove_file(&list_log);
+        let reused_via_alias = {
+            let _root = orbit_common::test_env::scoped([(
+                orbit_common::env_vars::ORBIT_WORKTREE_ROOT,
+                Some(path_str(&alias_wt_root)),
+            )]);
+            action(
+                &host,
+                "worktree_setup",
+                &setup_input(&[ancestor_task], ancestor_run),
+            )
+            .expect("reuse registered worktree through symlinked ancestor")
+        };
+        let alias_checkout = Checkout::from_setup(&reused_via_alias);
+        assert_eq!(alias_checkout.branch, real_checkout.branch);
+        assert_eq!(
+            alias_checkout.path,
+            alias_wt_root
+                .join(repo_name)
+                .join(format!("orbit-{ancestor_run}"))
+        );
+        assert_eq!(
+            fs::canonicalize(&alias_checkout.path).unwrap(),
+            fs::canonicalize(&real_checkout.path).unwrap()
+        );
+        assert_eq!(head(&alias_checkout.path), head(&fixture.repo));
+        assert!(
+            !read_list_log().is_empty(),
+            "real directory under symlinked ancestor should still check registration"
+        );
     }
 }
 

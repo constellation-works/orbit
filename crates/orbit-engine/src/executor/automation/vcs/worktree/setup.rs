@@ -146,7 +146,21 @@ pub(super) fn ensure_worktree(
 ) -> Result<String, OrbitError> {
     let target = commit_sha(process_env, repo_root, start_point)?;
 
-    if path_exists_without_following(worktree_path)? {
+    if let Some(metadata) = symlink_metadata_if_present(worktree_path)? {
+        // Inspect the final path component without following symlinks before
+        // registration lookup, which canonicalizes across symlinks for
+        // ancestor-directory tolerance (e.g. `/var` -> `/private/var`).
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            let detail = if metadata.file_type().is_symlink() {
+                " (final path component is a symlink)"
+            } else {
+                ""
+            };
+            return Err(OrbitError::Execution(format!(
+                "worktree path '{}' exists but is not a worktree of this repository{detail}; move it aside or remove it before retrying",
+                worktree_path.display()
+            )));
+        }
         // Only a worktree this repository registered is ours to reuse or
         // remove. "Is some git work tree" would also match an unrelated
         // checkout that happens to sit at the resolved path.
@@ -502,6 +516,23 @@ fn recover_worktree_add_timeout(
         path_absent_before_add,
     } = *attempt;
     let timeout = git_timeout_error(repo_root, args, outcome.timeout_ms, &outcome.stderr);
+    // Inspect the final path component before registration lookup so a symlink
+    // targeting a registered worktree cannot bypass the `!registered` guard
+    // via `path_is_registered`'s canonicalize fallback. Ancestor symlinks are
+    // still followed by `symlink_metadata`.
+    let path_metadata = std::fs::symlink_metadata(worktree_path);
+    if let Ok(metadata) = &path_metadata
+        && (!metadata.is_dir() || metadata.file_type().is_symlink())
+    {
+        return timeout_recovery_error(
+            outcome.timeout_ms,
+            format!(
+                "{timeout}; leaving checkout '{}' in place (path={}, not a directory). Retry will not admit an incomplete checkout. This is timeout recovery, not conflict or failure-handoff recovery.",
+                worktree_path.display(),
+                worktree_path.display()
+            ),
+        );
+    }
     // A registration lookup that fails (notably the bounded `git worktree
     // list` capture-limit inconclusive error) verifies neither presence nor
     // absence: fail closed with the inventory cause instead of reporting a
@@ -520,7 +551,7 @@ fn recover_worktree_add_timeout(
         }
     };
     let path_metadata = if !registered {
-        match std::fs::symlink_metadata(worktree_path) {
+        match path_metadata {
             Ok(metadata) => Some(metadata),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return timeout_recovery_error(
@@ -614,15 +645,7 @@ fn recover_worktree_add_timeout(
         Some(RegisteredWorktree::Usable { branch, head }) => {
             format!("usable attached branch '{branch}' at {head}")
         }
-        None => match &path_metadata {
-            Some(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-                format!(
-                    "registered={registered}, path={}, not a directory",
-                    worktree_path.display()
-                )
-            }
-            _ => format!("registered={registered}, path={}", worktree_path.display()),
-        },
+        None => format!("registered={registered}, path={}", worktree_path.display()),
     };
     timeout_recovery_error(
         outcome.timeout_ms,
@@ -633,15 +656,19 @@ fn recover_worktree_add_timeout(
     )
 }
 
-fn path_exists_without_following(path: &Path) -> Result<bool, OrbitError> {
+fn symlink_metadata_if_present(path: &Path) -> Result<Option<std::fs::Metadata>, OrbitError> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(OrbitError::Execution(format!(
             "failed to inspect worktree path '{}': {error}",
             path.display()
         ))),
     }
+}
+
+fn path_exists_without_following(path: &Path) -> Result<bool, OrbitError> {
+    Ok(symlink_metadata_if_present(path)?.is_some())
 }
 
 fn is_empty_dir(path: &Path) -> Result<bool, OrbitError> {
