@@ -146,7 +146,7 @@ fn accepted_heads_with_history(
 
 /// Whether the pull request's current head is one of the `accepted` ones, with
 /// its required checks passed and no conflict, and no approval covers it on the
-/// base branch it targets now.
+/// base branch those checks judged.
 fn read_awaited_approval(
     rt: &Run,
     accepted: &AcceptedHeads,
@@ -167,11 +167,12 @@ fn read_awaited_approval(
         .approved
         .as_ref()
         .filter(|pin| pin.head == checks.head_sha)
+        && checks
+            .merge_base
+            .as_ref()
+            .is_none_or(|base| base.base_branch == pin.base_branch)
     {
-        let pull = forge.pull_request_identity(repo_root, accepted.pull_request)?;
-        if pull.is_none_or(|pull| pull.base_branch == pin.base_branch) {
-            return Ok(None);
-        }
+        return Ok(None);
     }
     Ok(Some(AwaitedApproval {
         pull_request: accepted.pull_request,

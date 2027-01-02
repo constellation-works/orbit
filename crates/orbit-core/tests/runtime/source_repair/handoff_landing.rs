@@ -80,6 +80,7 @@ impl Forge {
             merge_base_modified: false,
             merge_not_sent: None,
             advance_base_on_blocker_read: None,
+            after_blocker_read: None,
             blocker_reads: 0,
             sends: 0,
             merge_refusal: None,
@@ -246,7 +247,11 @@ impl TaskPrForge for Forge {
             base.base_sha = next_sha;
             state.advance_base_on_blocker_read = None;
         }
-        Ok(state.pull.as_ref().map(|pull| pull.blockers.clone()))
+        let blockers = state.pull.as_ref().map(|pull| pull.blockers.clone());
+        if let Some(change) = state.after_blocker_read.take() {
+            change(&mut state);
+        }
+        Ok(blockers)
     }
 
     fn merge_pull_request(
@@ -321,6 +326,8 @@ impl TaskPrForge for Forge {
 /// Turns the merged pull request the forge reports into another case.
 type ForgeChange = fn(&mut ForgeState);
 
+type BlockerReadHook = Box<dyn FnOnce(&mut ForgeState) + Send>;
+
 struct ForgeState {
     pull: Option<HandoffLandingPullRequest>,
     merged: Option<MergedPullRequest>,
@@ -334,6 +341,7 @@ struct ForgeState {
     merge_base_modified: bool,
     merge_not_sent: Option<String>,
     advance_base_on_blocker_read: Option<(usize, String)>,
+    after_blocker_read: Option<BlockerReadHook>,
     blocker_reads: usize,
     sends: usize,
     merge_refusal: Option<String>,
