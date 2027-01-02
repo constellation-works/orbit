@@ -107,12 +107,12 @@ Rows combine existing registry and doctor checks with report-specific probes:
 | Row | What it checks |
 |---|---|
 | `registered` | The registry names this checkout as a replica and records its owner. |
-| `owner-host` | The `hosts` check from `orbit doctor`, scoped to the selected owner's host entry. The full `hosts` row judges every registered host, so the results can differ. |
+| `owner-host` | The `hosts` check from `orbit workspace readiness`, scoped to the selected owner's host entry. `orbit doctor --check hosts` judges every registered host, so the results can differ. |
 | `owner-probe` | The owner preflight check run by `orbit run auto --pull` (step 6): the owner admits this replica. |
-| `forge` | The `forge-remote` row from `orbit doctor`. |
-| `providers` | The `provider-auth` rows from `orbit doctor`. |
-| `clock` | The `clock-unit` row from `orbit doctor`. |
-| `pull` | The `pull-gates`, `pull-protocol` and `pull-settlements` rows from `orbit doctor`. |
+| `forge` | The `forge-remote` row from `orbit doctor --all`. |
+| `providers` | The `provider-auth` rows from `orbit doctor --all`. |
+| `clock` | The `clock-unit` row from `orbit doctor --all`. |
+| `pull` | The `pull-gates`, `pull-protocol` and `pull-settlements` rows from `orbit doctor --all`. |
 | `drain` | Live pull-window status, read from the durable running pull-drain records. It ignores workers whose recorded PIDs have exited. |
 
 The owner preflight has one five-second budget for SSH, discovery and both protocol probes. If it times out, check the owner's SSH route and drain service and retry readiness.

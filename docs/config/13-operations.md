@@ -457,7 +457,7 @@ These housekeeping bounds are fixed. Their former keys warn as unknown settings 
 | Operational log (`orbit.jsonl`) | 100 MiB active, 500 MiB archives, 7-day archive age | — |
 | Agent relay log (`orbit-agent.jsonl`) | 50 MiB active, 200 MiB archives, 7-day archive age | — |
 | Commit journal (`orbit gc journal`) | 14 days after a task commit is applied | `retention.journal_days` |
-| Host store size warning (`orbit doctor`) | 1 GiB without an enabled `store-gc` routine | — |
+| Host store size warning (`orbit doctor --check store-retention`) | 1 GiB, whether or not `store-gc` is enabled | — |
 | Parked worktrees (`someday`) | 336 hours (14 days) after parking | `worktree.parked_reclaim_after_hours` |
 
 ### CI failure suppression
@@ -490,7 +490,7 @@ Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) us
 - Recovery replays only prepared and committed rows. Prepared, committed, aborted and each task's newest applied row stay.
 - Older raw transition diagnostics are lost, while published task history, Codebase rankings, friction stats, Cost, auto-concurrency profiles and forecast accuracy keep working.
 - `orbit gc journal --confirm` applies immediately. When enabled, the daily `store-gc` routine runs the same 14-day sweep.
-- `orbit doctor` warns when the host store file exceeds 1 GiB and this workspace has no enabled `store-gc` routine. The check stays ok under 1 GiB or while the routine is enabled.
+- `orbit doctor --check store-retention` warns when the host store file exceeds 1 GiB, whether or not this workspace has an enabled `store-gc` routine. The routine changes remediation, not the warning.
 
 ### Parked worktrees
 
