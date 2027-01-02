@@ -10,6 +10,7 @@ pub mod browser_kit {
     pub use orbit_exec::browser_kit::*;
 }
 
+mod defaults_reset;
 pub(crate) mod global_defaults;
 pub mod init;
 pub(crate) mod installed_binary;

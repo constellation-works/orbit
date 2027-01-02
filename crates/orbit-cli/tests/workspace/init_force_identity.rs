@@ -1,11 +1,13 @@
 //! Forced init must validate its replacement identity before deleting the root.
 
 use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::security::release::sha256_hex;
 use orbit_common::{Env, OrbitError, test_env};
 use orbit_core::app::workspace::{InitOptions, init_global_tx, init_workspace_at_root};
 use orbit_registry::load_machine_identity;
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
@@ -295,6 +297,176 @@ fn force_resets_defaults_while_preserving_bin_tasks_hosts_workspaces_and_identit
         "defaults reset must replace customized default policy"
     );
     assert!(root.join("resources/executors").is_dir());
+}
+
+/// Every path under `root` with its bytes, a symlink's target standing in for
+/// its bytes. Directories map to `None`.
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut entries = BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).expect("read snapshot directory") {
+            let path = entry.expect("snapshot entry").path();
+            let file_type = fs::symlink_metadata(&path).expect("metadata").file_type();
+            let bytes = if file_type.is_symlink() {
+                let target = fs::read_link(&path).expect("link target");
+                Some(target.to_string_lossy().into_owned().into_bytes())
+            } else if file_type.is_dir() {
+                pending.push(path.clone());
+                None
+            } else {
+                Some(fs::read(&path).expect("read snapshot file"))
+            };
+            entries.insert(path, bytes);
+        }
+    }
+    entries
+}
+
+/// Plant a job an earlier release shipped: recorded in the managed-asset
+/// manifest under the digest of `recorded`, holding `content`.
+fn plant_retired_job(root: &Path, name: &str, recorded: &str, content: &str) {
+    let jobs = root.join("resources/jobs");
+    let manifest_path = jobs.join(".orbit-managed-assets.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest_path).expect("job manifest"))
+            .expect("parse job manifest");
+    manifest["assets"][name] = sha256_hex(recorded.as_bytes()).into();
+    fs::write(&manifest_path, manifest.to_string()).expect("write job manifest");
+    fs::write(jobs.join(format!("{name}.yaml")), content).expect("write retired job");
+}
+
+fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let first_yaml = |dir: &str| {
+        let mut files: Vec<_> = fs::read_dir(root.join(dir))
+            .expect("shipped catalog")
+            .map(|entry| entry.expect("catalog entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "yaml"))
+            .collect();
+        files.sort();
+        files.swap_remove(0)
+    };
+    let customized = [
+        root.join("skills/orbit/SKILL.md"),
+        first_yaml("resources/activities"),
+        first_yaml("resources/jobs"),
+        root.join("resources/executors/claude.yaml"),
+        root.join("resources/policies/default.yaml"),
+    ];
+    let pristine = customized
+        .each_ref()
+        .map(|path| fs::read(path).expect("shipped content"));
+
+    // Invalid YAML on purpose: the reset must not parse or rewrite these.
+    let added = [
+        "skills/my-skill/SKILL.md",
+        "skills/orbit/references/my-notes.md",
+        "resources/activities/mine.yaml",
+        "resources/jobs/my-job.yaml.probe",
+        "resources/jobs/nested/my-job.yaml",
+        "resources/executors/mine.yaml",
+        "resources/policies/mine.yaml",
+    ]
+    .map(|path| root.join(path));
+    for (index, path) in added.iter().enumerate() {
+        fs::create_dir_all(path.parent().expect("parent")).expect("operator directory");
+        fs::write(path, format!("operator: [{index}\r\n")).expect("operator file");
+    }
+    #[cfg(unix)]
+    let linked_skill = {
+        let link = root.join("skills/linked-skill");
+        std::os::unix::fs::symlink("my-skill", &link).expect("operator skill link");
+        link
+    };
+    for path in &customized {
+        let mut content = fs::read(path).expect("shipped content");
+        content.extend_from_slice(b"\n# operator-custom-marker\n");
+        fs::write(path, content).expect("customize shipped file");
+    }
+    plant_retired_job(&root, "retired-clean", "shipped\n", "shipped\n");
+    plant_retired_job(&root, "retired-edited", "shipped\n", "edited\n");
+
+    // A file where the client skill links belong fails the reset after every
+    // default was already swapped in, so the whole swap must roll back.
+    let claude_dir = fixture.home.join(".claude");
+    let claude_aside = fixture.home.join("claude-aside");
+    fs::rename(&claude_dir, &claude_aside).expect("move client directory aside");
+    fs::write(&claude_dir, b"not a directory").expect("block skill links");
+    let before = snapshot(&root);
+    let failed = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!failed.status.success(), "blocked links: {failed:?}");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert!(stderr.contains("previous state restored"), "{stderr}");
+    assert!(
+        snapshot(&root) == before,
+        "a failed reset must leave the root unchanged"
+    );
+    fs::remove_file(&claude_dir).expect("unblock skill links");
+    fs::rename(&claude_aside, &claude_dir).expect("restore client directory");
+
+    // A directory at a shipped file's path may hold operator files, so the
+    // reset refuses before it changes anything.
+    fs::rename(&customized[3], root.join("claude-aside.yaml")).expect("move executor aside");
+    fs::create_dir(&customized[3]).expect("directory at a shipped path");
+    let before = snapshot(&root);
+    let refused = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!refused.status.success(), "occupied path: {refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("claude.yaml"), "{stderr}");
+    assert!(snapshot(&root) == before, "a refusal must change nothing");
+    fs::remove_dir(&customized[3]).expect("clear shipped path");
+    fs::rename(root.join("claude-aside.yaml"), &customized[3]).expect("restore executor");
+
+    let output = fixture.run(&["--force", "--non-interactive"]);
+    assert!(output.status.success(), "defaults reset: {output:?}");
+    for (index, path) in added.iter().enumerate() {
+        assert_eq!(
+            fs::read(path).unwrap_or_else(|error| panic!("{} lost: {error}", path.display())),
+            format!("operator: [{index}\r\n").into_bytes(),
+            "{} must keep its bytes",
+            path.display()
+        );
+    }
+    #[cfg(unix)]
+    assert_eq!(
+        fs::read_link(&linked_skill).expect("operator link survives"),
+        PathBuf::from("my-skill")
+    );
+    for (path, pristine) in customized.iter().zip(&pristine) {
+        let restored = fs::read_to_string(path).expect("restored shipped file");
+        assert!(
+            !restored.contains("operator-custom-marker"),
+            "{} must be reset",
+            path.display()
+        );
+        // Executors and policies carry seed timestamps; the rest is verbatim.
+        if !restored.contains("created_at") && !restored.contains("createdAt") {
+            assert_eq!(restored.as_bytes(), pristine, "{}", path.display());
+        }
+    }
+
+    // Files an earlier release shipped are not operator-added: they leave the
+    // catalog, and an edited one is set aside.
+    let jobs = root.join("resources/jobs");
+    assert!(!jobs.join("retired-clean.yaml").exists());
+    assert!(!jobs.join("retired-edited.yaml").exists());
+    assert_eq!(
+        fs::read(root.join("resources/.retired-managed/jobs/retired-edited.yaml"))
+            .expect("edited retired job set aside"),
+        b"edited\n"
+    );
+    assert!(
+        fs::read_dir(&root)
+            .expect("root entries")
+            .all(|entry| !entry
+                .expect("root entry")
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".reset-")),
+        "a committed reset leaves no staging or backup directory"
+    );
 }
 
 #[cfg(unix)]
@@ -681,6 +853,10 @@ fn init_identity_contracts() {
             "force_resets_defaults_while_preserving_bin_tasks_hosts_workspaces_and_identity",
             force_resets_defaults_while_preserving_bin_tasks_hosts_workspaces_and_identity
                 as fn(),
+        ),
+        (
+            "force_keeps_operator_added_definitions_and_restores_shipped_ones",
+            force_keeps_operator_added_definitions_and_restores_shipped_ones as fn(),
         ),
         #[cfg(unix)]
         (

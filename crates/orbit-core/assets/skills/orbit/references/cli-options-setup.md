@@ -76,7 +76,8 @@ a task history event.
 ## `orbit init`
 
 - `--force`: Reset shipped defaults atomically: config.toml outside `[machine]`, skills, activities, jobs, executors
-  (including sandbox settings) and policies. Preserves bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins
+  (including sandbox settings) and policies. Replaces customized shipped files and keeps operator-added definitions.
+  Preserves bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins
   and the `[machine]` identity. Cannot be combined with --wipe-all.
 - `--wipe-all`: Delete all state in the global Orbit root (~/.orbit/), including the machine identity, then seed
   defaults with a new machine ID. Reads no stdin and always requires --confirm, --machine-name and --task-prefix;
