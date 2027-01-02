@@ -15,8 +15,8 @@ use crate::app::run::RunBindingView;
 use crate::app::run::activity_invocation_evidence;
 use crate::app::run::catalog_reference_layers;
 use crate::app::run::delivery_hold;
-use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_state;
+use crate::app::run::resolve_run_definition;
 use crate::app::run::run_binding_view;
 use crate::app::run::run_failure_context;
 use crate::app::run::show_job_run_observed;
@@ -223,7 +223,7 @@ fn inspect_run(
         })
         .collect();
     let resumable_leaf = resume_leaf(runtime, &run, &root_causes, read);
-    let agent_activity_ids = agent_activity_ids_for_job(runtime.host(), &run.job_id);
+    let agent_activity_ids = agent_activity_ids_for_job(runtime.host(), &run);
     let waiting_tasks = if let Some(summary) = &drain_summary {
         WaitingTasks::read(runtime.host(), summary.host_os_waiting_task_ids())
     } else if state
@@ -314,11 +314,16 @@ pub(super) fn collect_delivery_holds(
 
 /// Activity step ids whose workflow definition invokes an agent. This only
 /// affects human rendering; `activity_provenance` stays complete in JSON.
-fn agent_activity_ids_for_job(runtime: &Host, job_id: &str) -> HashSet<String> {
-    let job = match load_v2_job_asset_by_name(runtime, job_id) {
+fn agent_activity_ids_for_job(runtime: &Host, run: &JobRun) -> HashSet<String> {
+    let job = match resolve_run_definition(runtime, run) {
         Ok((_, spec)) => spec,
         Err(error) => {
-            tracing::debug!(%job_id, %error, "run show cannot resolve activity provenance definitions");
+            tracing::debug!(
+                run_id = %run.run_id,
+                job_id = %run.job_id,
+                %error,
+                "run show cannot resolve activity provenance definitions"
+            );
             return HashSet::new();
         }
     };
