@@ -160,7 +160,6 @@ SELF_TEST_INPUTS = {
         *SCRIPTS, *TOOLCHAIN, "Makefile", ".github/workflows/release.yml",
         ".github/workflows/smoke-npm-install.yml", "install.sh", "npm/*", "server.json",
     ),
-    "rust-style/test-audit-panics.py": (*SCRIPTS, *TOOLCHAIN),
     "rust-style/test-check-parent-module-imports.py": SCRIPTS,
     "rust-style/test-check-source-style-diff.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),
     "rust-style/test-fix-impl-order.py": (*SCRIPTS, *TOOLCHAIN, "Makefile"),

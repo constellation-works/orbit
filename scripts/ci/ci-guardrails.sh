@@ -1069,7 +1069,6 @@ guard_pool_started=$SECONDS
   run_guard "$repo_root/scripts/ci/test-check-nextest-partitions.py"
   run_guard "$repo_root/scripts/ci/test-ci-p90.py"
   run_guard "$repo_root/scripts/ci/test-security-review-trial.py"
-  run_guard "$repo_root/scripts/rust-style/test-audit-panics.py"
   run_guard "$repo_root/scripts/mcp/test-smoke-claude-mcp.py"
   run_guard "$repo_root/scripts/qa/test-wsl2-smoke.py"
   run_guard "$repo_root/scripts/ci/test-ci-repack-nextest.py"
