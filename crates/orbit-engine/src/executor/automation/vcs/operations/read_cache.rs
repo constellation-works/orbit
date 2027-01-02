@@ -57,7 +57,7 @@ pub(super) fn repository_identity(
     {
         return Ok(identity.clone());
     }
-    let repo = super::prerequisite::api(process_env, deadline, workspace, "repos/{owner}/{repo}")?;
+    let repo = super::workflow_api::api(process_env, deadline, workspace, "repos/{owner}/{repo}")?;
     let identity = json!({"id":repo["id"],"full_name":repo["full_name"],"url":repo["url"]});
     if let Ok(mut cached) = identities().lock() {
         cached.retain(|_, (at, _)| at.elapsed() < IDENTITY_TTL);
@@ -80,7 +80,7 @@ pub(super) fn forget_repository_identity(workspace: &Path) {
 pub(super) fn contents_endpoint(path: &str, commit: &str) -> String {
     let path = path
         .split('/')
-        .map(super::prerequisite::encoded)
+        .map(super::workflow_api::encoded)
         .collect::<Vec<_>>()
         .join("/");
     format!("repos/{{owner}}/{{repo}}/contents/{path}?ref={commit}")
@@ -97,7 +97,7 @@ pub(super) fn contents_at_commit(
 ) -> Result<Value, OrbitError> {
     let endpoint = contents_endpoint(path, commit);
     if !super::input::valid_expected_remote_sha(Some(commit)) {
-        return super::prerequisite::api(process_env, deadline, workspace, &endpoint);
+        return super::workflow_api::api(process_env, deadline, workspace, &endpoint);
     }
     let key = (workspace.to_path_buf(), endpoint);
     if let Ok(cached) = pinned_reads().lock()
@@ -105,7 +105,7 @@ pub(super) fn contents_at_commit(
     {
         return Ok(contents.clone());
     }
-    let contents = super::prerequisite::api(process_env, deadline, workspace, &key.1)?;
+    let contents = super::workflow_api::api(process_env, deadline, workspace, &key.1)?;
     if let Ok(mut cached) = pinned_reads().lock() {
         if cached.len() >= MAX_CACHED_READS {
             cached.clear();

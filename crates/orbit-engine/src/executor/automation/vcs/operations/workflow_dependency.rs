@@ -5,7 +5,7 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::prerequisite::unreadable;
+use super::workflow_api::unreadable;
 use crate::executor::automation::vcs::operations::completion_deadline::probe;
 
 pub(super) struct Dependency {

@@ -2,14 +2,15 @@
 //! dependency record take the class of the jobs they name.
 
 use orbit_types::workflow::CiDependencyEvidenceRecord;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::context::{HandoffLandingContext, HostEnvironment};
 use crate::executor::automation::vcs::checks::failure::{CheckFailureClass, FailedJob};
 use crate::executor::automation::vcs::checks::jobs;
-use crate::executor::automation::vcs::checks::rerun_request::RerunPlanRequest;
-use crate::executor::automation::vcs::operations::{self, CiCommitJobEvidence};
+use crate::executor::automation::vcs::checks::rerun_request::{
+    RerunPlanRequest, authenticated_dependency_plan,
+};
+use crate::executor::automation::vcs::operations::CiCommitJobEvidence;
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and
@@ -222,17 +223,8 @@ fn authenticated_dependency_ids<H: HostEnvironment + ?Sized>(
         roots: &roots,
         deadline_ms,
     };
-    let answer = host
-        .run_private_vcs_operation(operations::CI_RERUN_PLAN, request.to_input())
-        .ok()?;
-    let dependencies = answer["plan"]["authentication"]["dependencies"].as_array()?;
-    let record = dependencies
-        .iter()
-        .find(|record| record["job_id"].as_u64() == Some(waiter_id))?;
-    let ids: Vec<u64> = record["dependency_ids"]
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_u64)
-        .collect();
-    (!ids.is_empty()).then_some(ids)
+    let authenticated = authenticated_dependency_plan(host, &request).ok()?.ok()?;
+    authenticated
+        .dependency_ids_for(waiter_id)
+        .map(ToOwned::to_owned)
 }

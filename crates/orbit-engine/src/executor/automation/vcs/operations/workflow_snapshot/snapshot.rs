@@ -3,12 +3,12 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::support::{api, encoded, unreadable};
 use crate::context::VcsEnvironment;
 use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
 use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
+use crate::executor::automation::vcs::operations::workflow_api::{api, encoded, unreadable};
 use crate::executor::automation::vcs::operations::{input, read_cache, read_reset};
 
 /// First wait between reads of unreadable-but-possibly-transient evidence.
@@ -222,7 +222,14 @@ fn snapshot_once_classified(
     same(&pull["base"]["ref"], &json!(base), "base", unreadable)?;
     // GraphQL supplies the effective classic rule for this exact base. The
     // active branch-rules endpoint adds organization/repository rulesets.
-    let query = "query($pr:Int!,$owner:String!,$repo:String!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){headRefOid baseRefName reviewDecision baseRef{branchProtectionRule{id requiredStatusChecks{context app{databaseId slug}}}}}}}";
+    let query = concat!(
+        "query($pr:Int!,$owner:String!,$repo:String!){",
+        "repository(owner:$owner,name:$repo){",
+        "pullRequest(number:$pr){",
+        "headRefOid baseRefName reviewDecision ",
+        "baseRef{branchProtectionRule{id requiredStatusChecks{context app{databaseId slug}}}}",
+        "}}}",
+    );
     let response = deadline.execute(
         process_env,
         "gh",

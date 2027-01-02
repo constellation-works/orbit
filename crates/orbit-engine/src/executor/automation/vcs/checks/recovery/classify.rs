@@ -24,7 +24,7 @@ use crate::executor::automation::vcs::checks::jobs::{
 use crate::executor::automation::vcs::checks::log::job_log;
 use crate::executor::automation::vcs::checks::read_wait::ThrottledRead;
 use crate::executor::automation::vcs::checks::{failure_ledger, jobs, rerun, suspect};
-use crate::executor::automation::vcs::operations::{CiCommitJobEvidence, CiJobEvent};
+use crate::executor::automation::vcs::operations::CiCommitJobEvidence;
 
 /// The failed jobs the first phase classified, for the second phase to act on.
 pub(super) struct ClassifiedFailures<'a> {
@@ -284,12 +284,7 @@ pub(super) fn classify_failed_checks<
             );
         }
         if class == CheckFailureClass::Flaky
-            && !(job.event.value() == Some(&CiJobEvent::PullRequest)
-                && job.head_sha.text().is_none_or(|sha| sha == head)
-                && {
-                    let numbers = &job.association.numbers;
-                    numbers.is_empty() || numbers.contains(&pr)
-                })
+            && !suspect::is_verified_pull_request_job(job, Some(pr), head)
         {
             // A push or workflow_dispatch job on the head is not the pull
             // request's run: rerunning it would not be a PR rerun, and its

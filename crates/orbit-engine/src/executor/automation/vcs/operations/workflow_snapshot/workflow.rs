@@ -3,10 +3,10 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::support::{api, unreadable};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, same, text};
+use crate::executor::automation::vcs::operations::workflow_api::{api, unreadable};
 use crate::executor::automation::vcs::operations::{MAX_WORKFLOW_SOURCE_BYTES, input, read_cache};
 
 pub(in crate::executor::automation::vcs::operations) fn workflow(

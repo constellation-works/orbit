@@ -8,7 +8,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::input::{number, same, text};
-use super::prerequisite::{self, Snapshot, api, complete_list, unreadable};
+use super::workflow_api::{
+    CheckSuiteBinding, api, complete_list, unreadable, verified_github_actions_check_suite,
+    workflow_run_superseded,
+};
+use super::workflow_snapshot::{self, Snapshot};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 
@@ -117,7 +121,7 @@ pub(super) fn failed_workflow_evidence(
     let missing: Vec<_> = snapshot
         .required
         .iter()
-        .filter(|gate| !prerequisite::gate_present(gate, checks, statuses))
+        .filter(|gate| !workflow_snapshot::gate_present(gate, checks, statuses))
         .collect();
     if missing.is_empty() {
         return Ok(vec![]);
@@ -129,14 +133,14 @@ pub(super) fn failed_workflow_evidence(
             || !listed["conclusion"]
                 .as_str()
                 .is_some_and(|c| !c.is_empty() && c != "success")
-            || runs.iter().any(|other| {
-                other["workflow_id"] == listed["workflow_id"]
-                    && other["id"].as_u64() > listed["id"].as_u64()
-            })
         {
             continue;
         }
         let run_id = number(listed, "id", unreadable)?;
+        let listed_workflow_id = number(listed, "workflow_id", unreadable)?;
+        if workflow_run_superseded(runs, listed_workflow_id, run_id) {
+            continue;
+        }
         let attempt = number(listed, "run_attempt", unreadable)?;
         let jobs = api(
             process_env,
@@ -210,38 +214,17 @@ pub(super) fn failed_workflow_evidence(
             .filter_map(|(id, job)| super::workflow_dependency::job_names(id, job).ok())
             .flatten()
             .collect();
-        let suite_id = number(&run, "check_suite_id", unreadable)?;
-        let suite = api(
+        let (suite, app_id) = verified_github_actions_check_suite(
             process_env,
             deadline,
             workspace,
-            &format!("repos/{{owner}}/{{repo}}/check-suites/{suite_id}"),
+            &run,
+            CheckSuiteBinding {
+                head,
+                repository_id: snapshot.repository_id,
+                label_prefix: "failed workflow",
+            },
         )?;
-        same(
-            &suite["id"],
-            &json!(suite_id),
-            "failed workflow suite",
-            unreadable,
-        )?;
-        same(
-            &suite["head_sha"],
-            &json!(head),
-            "failed workflow suite head",
-            unreadable,
-        )?;
-        same(
-            &suite["repository"]["id"],
-            &json!(snapshot.repository_id),
-            "failed workflow suite repository",
-            unreadable,
-        )?;
-        same(
-            &suite["app"]["slug"],
-            &json!("github-actions"),
-            "failed workflow integration",
-            unreadable,
-        )?;
-        let app_id = number(&suite["app"], "id", unreadable)?;
         let Some(gate) = missing.iter().find(|gate| {
             gate.app_id.is_none_or(|app| app == app_id)
                 && names.iter().any(|name| {
@@ -302,11 +285,11 @@ pub(super) fn observe_failed_workflow(
     poll_interval_ms: u64,
     pass: &super::read_reset::SnapshotWaits,
 ) -> Result<Value, OrbitError> {
-    let snapshot = prerequisite::snapshot(
+    let snapshot = workflow_snapshot::snapshot(
         process_env,
         deadline,
         workspace,
-        prerequisite::PullRequestSelector {
+        workflow_snapshot::PullRequestSelector {
             pr: &evidence.pr_number,
             head: &evidence.head_sha,
             branch: &evidence.head_branch,
@@ -326,10 +309,7 @@ pub(super) fn observe_failed_workflow(
         ));
     }
     let runs = complete_list(&snapshot.runs, "workflow_runs")?;
-    if runs.iter().any(|run| {
-        run["workflow_id"].as_u64() == Some(evidence.workflow_id)
-            && run["id"].as_u64().is_none_or(|id| id > evidence.run_id)
-    }) {
+    if workflow_run_superseded(runs, evidence.workflow_id, evidence.run_id) {
         return Err(unreadable("failed workflow reservation superseded"));
     }
     let listed = runs
@@ -353,7 +333,7 @@ pub(super) fn observe_failed_workflow(
     let passed = snapshot
         .required
         .iter()
-        .all(|gate| prerequisite::gate_passed(gate, checks, statuses));
+        .all(|gate| workflow_snapshot::gate_passed(gate, checks, statuses));
     if attempt > original
         && run["status"] == "completed"
         && (run["conclusion"] != "success" || !passed)

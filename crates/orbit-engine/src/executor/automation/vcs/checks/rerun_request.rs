@@ -57,6 +57,29 @@ pub(super) enum PlanError {
     Unreadable(OrbitError),
 }
 
+/// One waiter's authenticated dependency closure from `plan.authentication.dependencies`.
+pub(super) struct AuthenticatedDependency {
+    pub(super) job_id: u64,
+    pub(super) dependency_ids: Vec<u64>,
+}
+
+/// A [`CiRerunPlan`] verified against all [`RerunPlanRequest`] binding fields,
+/// paired with its fail-closed decoded dependency records.
+pub(super) struct AuthenticatedDependencyPlan {
+    pub(super) plan: CiRerunPlan,
+    pub(super) dependencies: Vec<AuthenticatedDependency>,
+}
+
+impl AuthenticatedDependencyPlan {
+    /// Authenticated non-empty dependency job IDs for `waiter_id`.
+    pub(super) fn dependency_ids_for(&self, waiter_id: u64) -> Option<&[u64]> {
+        self.dependencies
+            .iter()
+            .find(|record| record.job_id == waiter_id)
+            .map(|record| record.dependency_ids.as_slice())
+    }
+}
+
 pub(super) fn authenticated_plan<H: HostEnvironment + ?Sized>(
     host: &H,
     request: &RerunPlanRequest<'_>,
@@ -75,4 +98,44 @@ pub(super) fn authenticated_plan<H: HostEnvironment + ?Sized>(
     } else {
         Err(PlanError::Mismatch)
     })
+}
+
+/// Authenticate a `ci.rerun_plan` response against all request binding fields
+/// and decode `plan.authentication.dependencies` fail-closed.
+pub(super) fn authenticated_dependency_plan<H: HostEnvironment + ?Sized>(
+    host: &H,
+    request: &RerunPlanRequest<'_>,
+) -> Result<Result<AuthenticatedDependencyPlan, PlanError>, OrbitError> {
+    let plan = match authenticated_plan(host, request)? {
+        Ok(plan) => plan,
+        Err(error) => return Ok(Err(error)),
+    };
+    let Some(dependencies) = decode_dependencies(&plan.authentication) else {
+        return Ok(Err(PlanError::Unreadable(OrbitError::Execution(
+            NO_AUTHENTICATED_PLAN.into(),
+        ))));
+    };
+    Ok(Ok(AuthenticatedDependencyPlan { plan, dependencies }))
+}
+
+fn decode_dependencies(authentication: &Value) -> Option<Vec<AuthenticatedDependency>> {
+    let records = authentication.get("dependencies")?.as_array()?;
+    let mut decoded = Vec::with_capacity(records.len());
+    for record in records {
+        let job_id = record.get("job_id")?.as_u64()?;
+        let dependency_ids = record
+            .get("dependency_ids")?
+            .as_array()?
+            .iter()
+            .map(Value::as_u64)
+            .collect::<Option<Vec<u64>>>()?;
+        if dependency_ids.is_empty() {
+            return None;
+        }
+        decoded.push(AuthenticatedDependency {
+            job_id,
+            dependency_ids,
+        });
+    }
+    Some(decoded)
 }
