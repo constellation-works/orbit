@@ -60,6 +60,10 @@ spec:
         type: string
       base_ref:
         type: string
+      # The base commit the run's sync pinned. `landing_push` re-evaluates a
+      # source repair's completion hold against it, and keeps the hold without it.
+      base_sha:
+        type: string
       completed_task_ids:
         type: array
         items:

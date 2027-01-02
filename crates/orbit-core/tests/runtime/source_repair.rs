@@ -13,6 +13,8 @@ mod association;
 mod base_only_merge;
 #[path = "source_repair/board_decision.rs"]
 mod board_decision;
+#[path = "source_repair/carried_hold_evidence.rs"]
+mod carried_hold_evidence;
 #[path = "source_repair/completion.rs"]
 mod completion;
 #[path = "source_repair/completion_hold_continuity.rs"]

@@ -327,42 +327,6 @@ fn authenticate_pre_worktree_source_repair_stop_inner(
     })
 }
 
-/// Re-evaluate an unresolved completion hold for an unchanged published
-/// candidate `(base_branch, head_sha)` under current workspace
-/// `completion.hold` rules, failing closed to `prior_hold` when rules are
-/// unloaded or the candidate diff proof is unavailable.
-pub(crate) fn reassess_unchanged_candidate_completion_hold(
-    rt: &Run,
-    task: &Task,
-    base_branch: &str,
-    head_sha: &str,
-    source_run_id: &str,
-    prior_hold: &CompletionHold,
-) -> Result<Option<CompletionHold>, OrbitError> {
-    let rules = rt.base().completion_hold_rules();
-    if rules.is_empty() {
-        return Ok(Some(prior_hold.clone()));
-    }
-    match orbit_engine::candidate_completion_hold(
-        rt.base().env(),
-        rules,
-        task,
-        &rt.base().paths().repo_root,
-        base_branch,
-        head_sha,
-        source_run_id,
-    )? {
-        Some(hold) => {
-            if hold.matched.starts_with("changed files unreadable") {
-                Ok(Some(prior_hold.clone()))
-            } else {
-                Ok(Some(hold))
-            }
-        }
-        None => Ok(None),
-    }
-}
-
 /// Authenticate a conclusively stopped `source_repair` run for `source_run_id`
 /// for explicit `recover`: either an authenticated pre-worktree stop, or a
 /// post-worktree stopped (`failed`/`timeout`/`cancelled`/`interrupted`) repair

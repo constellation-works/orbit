@@ -13,6 +13,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
+use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
@@ -393,7 +394,17 @@ pub(crate) fn reassess_source_repair_completion_hold(
             run_id: run_id.to_string(),
         }));
     }
-    Ok(None)
+    // No match drops the hold only as an answer about files that were read.
+    Ok((!matches!(changed, ChangedPaths::Read(_))).then(|| prior_hold.clone()))
+}
+
+/// The base commit this run's sync fetched and pinned. A base branch name, and
+/// the local or tracking ref behind it, is never one.
+pub(super) fn pinned_base_commit(input: &Value) -> Option<String> {
+    if input_string_field(input, "base_sync").as_deref() == Some("local") {
+        return None;
+    }
+    input_string_field(input, "base_sha").filter(|sha| is_sha1_commit_id(sha))
 }
 
 fn source_repair_review_prior_hold(history: &[TaskHistoryEntry]) -> Option<CompletionHold> {
@@ -573,10 +584,14 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
              for PR #{pr_number} ({lease} -> {local_sha}, run {run_id})"
         )));
     }
+    // Without the pinned base nothing says which files the pushed head
+    // changes, so the pending gate or prior hold stays as it is.
+    let Some(base_sha) = pinned_base_commit(input) else {
+        return Ok(());
+    };
     let settings = host.run_settings();
     let checkout = Checkout::local(&settings.execution.delivery, &context.workspace_path);
-    let base = input_string_field(input, "base");
-    let base_sync_local = input_string_field(input, "base_sync").as_deref() == Some("local");
+    let changed = candidate_commit_changed_paths(&checkout, &base_sha, local_sha);
     for task in &context.tasks {
         if task.status != TaskStatus::Review {
             continue;
@@ -593,12 +608,6 @@ pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnviro
         let Some(prior_hold) = prior_hold else {
             continue;
         };
-        let changed = pull_request_changed_paths(
-            &checkout,
-            base.as_deref(),
-            base_sync_local,
-            Some(local_sha),
-        );
         if let Some(evaluated) = reassess_source_repair_completion_hold(
             &settings.completion_hold_rules,
             task,

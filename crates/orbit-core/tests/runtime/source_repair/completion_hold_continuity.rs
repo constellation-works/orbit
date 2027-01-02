@@ -161,7 +161,7 @@ fn commit_candidate_branch(f: &Fixture, branch: &str, edits: &[(&str, Option<&st
     git(&f.repo, &["rev-parse", "HEAD"])
 }
 
-fn run_pr_promote(
+pub(super) fn run_pr_promote(
     f: &Fixture,
     repair_run_id: &str,
     head_branch: &str,
@@ -183,7 +183,7 @@ fn run_pr_promote(
         "completed_task_ids": [f.task],
         "workspace_path": f.repo,
         "head": head_branch,
-        "base_sync": "local",
+        "base_sync": "remote",
         "pr_number": "17",
         "pr_url": "https://github.com/owner/repository/pull/17",
     });
@@ -447,7 +447,7 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
         );
     }
 
-    // Subcase C: Proof unavailable (missing base / unreadable candidate) -> FAIL CLOSED!
+    // Subcase C: No pinned base to answer from -> the prior hold stays as it was.
     {
         let (mut f, _, _) = supported_incident();
         configure_completion_hold_rules(
@@ -476,13 +476,11 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
             Some("0000000000000000000000000000000000000000"),
         );
         let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-        let hold = current_completion_hold(TaskStatus::Review, &history)
-            .expect("unreadable diff proof must fail closed with an active completion_hold");
-        assert!(
-            hold.matched.contains("changed files unreadable"),
-            "expected unreadable fail-closed hold, got: {hold:?}"
+        assert_eq!(
+            current_completion_hold(TaskStatus::Review, &history),
+            Some(&original_hold),
+            "without a pinned pair the prior hold must stay as it was"
         );
-        assert_eq!(hold.run_id, repair_run_id);
     }
 }
 
@@ -762,14 +760,14 @@ fn unheld_review_task_source_repair_stays_unaffected() {
     );
 }
 
-fn branch_worktree(f: &Fixture) -> std::path::PathBuf {
+pub(super) fn branch_worktree(f: &Fixture) -> std::path::PathBuf {
     let raw = f.state.pipeline["worktree"]["workspace_path"]
         .as_str()
         .unwrap_or_else(|| f.repo.to_str().unwrap());
     std::path::PathBuf::from(raw)
 }
 
-fn commit_in_dir(
+pub(super) fn commit_in_dir(
     dir: &Path,
     branch: &str,
     edits: &[(&str, Option<&str>)],
@@ -797,7 +795,11 @@ fn commit_in_dir(
     git(dir, &["rev-parse", "HEAD"])
 }
 
-fn commit_on_head_in_dir(dir: &Path, edits: &[(&str, Option<&str>)], message: &str) -> String {
+pub(super) fn commit_on_head_in_dir(
+    dir: &Path,
+    edits: &[(&str, Option<&str>)],
+    message: &str,
+) -> String {
     for (rel, content) in edits {
         let full = dir.join(rel);
         match content {
@@ -819,7 +821,7 @@ fn commit_on_head_in_dir(dir: &Path, edits: &[(&str, Option<&str>)], message: &s
     git(dir, &["rev-parse", "HEAD"])
 }
 
-fn landing_push_input(
+pub(super) fn landing_push_input(
     f: &Fixture,
     workspace: &Path,
     repair_run_id: &str,
@@ -835,7 +837,8 @@ fn landing_push_input(
         "branch": branch,
         "base": "main",
         "base_ref": "main",
-        "base_sync": "local",
+        "base_sha": git(&f.repo, &["rev-parse", "main"]),
+        "base_sync": "remote",
         "lease_remote_sha": lease_remote_sha,
         "pr_number": "17",
     });
@@ -851,13 +854,18 @@ fn set_live_pr_base(f: &Fixture, base_branch: &str) {
     std::fs::write(&f.answer, answer.to_string()).unwrap();
 }
 
-fn set_live_pr_head(f: &Fixture, head_sha: &str) {
+pub(super) fn set_live_pr_head(f: &Fixture, head_sha: &str) {
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(head_sha);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
 }
 
-fn record_run_push_checkpoint(f: &Fixture, repair_run_id: &str, branch: &str, local_sha: &str) {
+pub(super) fn record_run_push_checkpoint(
+    f: &Fixture,
+    repair_run_id: &str,
+    branch: &str,
+    local_sha: &str,
+) {
     let path = f
         ._root
         .path()
@@ -2564,13 +2572,18 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
     // Subcase D: Cancelled post-worktree source_repair with observed merged replacement
     // delivery (`block_on_run_failure.rs`) fetches remote diff evidence OUTSIDE the task
     // write lock (verified via OS flock check inside remote.origin.uploadpack) and
-    // evaluates the observed merged commit under repair_run_id.
-    {
+    // evaluates the observed merged commit under repair_run_id. Rules that read no
+    // changed files give no such answer, so the prior hold stays.
+    for reads_files in [true, false] {
         let (mut f, _, _) = supported_incident();
         configure_completion_hold_rules(
             &mut f,
-            "[[completion.hold]]\nname = \"canon-security-paths\"\n\
-             paths = [\"docs/standards/**\"]\n",
+            if reads_files {
+                "[[completion.hold]]\nname = \"canon-security-paths\"\n\
+                 paths = [\"docs/standards/**\"]\n"
+            } else {
+                "[[completion.hold]]\nname = \"tagged\"\ntags = [\"never-tagged\"]\n"
+            },
         );
         let original_hold = CompletionHold {
             rule: "canon-security-paths".into(),
@@ -2757,17 +2770,23 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         )
         .unwrap();
 
-        let probe_output = std::fs::read_to_string(&probe_log)
-            .expect("pre-lock fetch must have invoked uploadpack");
-        assert!(
-            probe_output.contains("uploadpack_unlocked"),
-            "git fetch must run outside the task write lock: {probe_output}"
-        );
+        if reads_files {
+            let probe_output = std::fs::read_to_string(&probe_log)
+                .expect("pre-lock fetch must have invoked uploadpack");
+            assert!(
+                probe_output.contains("uploadpack_unlocked"),
+                "git fetch must run outside the task write lock: {probe_output}"
+            );
+        }
         let task = get_task(&f, &f.task);
         assert_eq!(task.status, TaskStatus::Review);
         let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
         let hold = current_completion_hold(task.status, &history)
             .expect("cancelled repair with merged protected delivery must hold on observed diff");
+        if !reads_files {
+            assert_eq!(hold, &original_hold);
+            continue;
+        }
         assert_eq!(hold.rule, "canon-security-paths");
         assert_eq!(hold.matched, "docs/standards/STD-02.md");
         assert_eq!(hold.run_id, repair_run_id);

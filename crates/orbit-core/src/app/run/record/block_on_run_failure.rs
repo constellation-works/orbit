@@ -1068,7 +1068,7 @@ fn reassess_cancelled_landing_completion_hold(
             head_sha: Some(head_sha),
             merge_commit: Some(merge_commit),
             ..
-        } => orbit_engine::merged_pull_completion_hold_local(
+        } => Ok(orbit_engine::merged_pull_completion_hold_local(
             rt.base().env(),
             rules,
             task,
@@ -1082,7 +1082,15 @@ fn reassess_cancelled_landing_completion_hold(
             },
             prepared.merged_fetch.as_ref(),
             &run.run_id,
-        ),
+        )?
+        .or_else(|| {
+            // Rules that read no changed files answer before the merged diff is
+            // read, and so cannot drop the hold.
+            rules
+                .iter()
+                .all(|rule| rule.paths.is_empty())
+                .then(|| prior_hold.clone())
+        })),
         CancelledTaskLanding::LocalFastForward {
             landed_commit: Some(landed_commit),
         } => {

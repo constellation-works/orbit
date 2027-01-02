@@ -1,11 +1,12 @@
 use orbit_common::OrbitError;
+use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{ExternalRef, NO_DIFF_EXPECTED_TAG, TaskStatus};
 use orbit_types::workflow::pending_source_repair_completion_hold;
 use serde_json::{Value, json};
 
 use super::attribution::pr_review_attribution;
 use super::completion_hold::{
-    ChangedPaths, completion_hold_entry_and_comment, pull_request_changed_paths,
+    candidate_commit_changed_paths, completion_hold_entry_and_comment, pinned_base_commit,
     reassess_source_repair_completion_hold,
 };
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
@@ -100,31 +101,31 @@ pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironm
                 pending_source_repair_completion_hold(task.status, &history).cloned()
             {
                 let settings = host.run_settings();
-                let changed = if no_diff_expected {
-                    ChangedPaths::NoDiff
-                } else {
-                    let process_env = &settings.execution.delivery;
-                    let candidate_sha =
-                        input_string_field(input, "published_head_sha").or_else(|| {
-                            input_string_field(input, "head").and_then(|head| {
-                                commit_at(process_env, &context.workspace_path, &head).ok()
-                            })
-                        });
-                    let checkout = Checkout::local(process_env, &context.workspace_path);
-                    pull_request_changed_paths(
-                        &checkout,
-                        input_string_field(input, "base").as_deref(),
-                        input_string_field(input, "base_sync").as_deref() == Some("local"),
-                        candidate_sha.as_deref(),
+                // The rules answer only from the pinned base and the published
+                // head. Without that pair the prior hold stays as it was.
+                let pair = pinned_base_commit(input)
+                    .zip(
+                        input_string_field(input, "published_head_sha")
+                            .filter(|sha| is_sha1_commit_id(sha)),
                     )
+                    .filter(|_| !no_diff_expected);
+                let evaluated = match pair {
+                    Some((base_sha, head_sha)) => {
+                        let checkout =
+                            Checkout::local(&settings.execution.delivery, &context.workspace_path);
+                        let changed =
+                            candidate_commit_changed_paths(&checkout, &base_sha, &head_sha);
+                        reassess_source_repair_completion_hold(
+                            &settings.completion_hold_rules,
+                            task,
+                            &changed,
+                            &context.batch_id,
+                            &prior_hold,
+                        )?
+                    }
+                    None => Some(prior_hold),
                 };
-                if let Some(evaluated) = reassess_source_repair_completion_hold(
-                    &settings.completion_hold_rules,
-                    task,
-                    &changed,
-                    &context.batch_id,
-                    &prior_hold,
-                )? {
+                if let Some(evaluated) = evaluated {
                     let (_record, comment, entry) =
                         completion_hold_entry_and_comment(&task.id, &evaluated);
                     append_comments.push(comment);

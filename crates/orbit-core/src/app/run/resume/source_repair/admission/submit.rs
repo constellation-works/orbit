@@ -877,6 +877,8 @@ fn recover_pre_worktree_source_repair(
     } else {
         None
     };
+    // Restored below as it was: the repair resolved nothing, and evaluating
+    // the rules here would take the base from a local ref.
     let prior_hold = match unresolved_source_repair_completion_hold(task.status, &task_history)
         .cloned()
     {
@@ -885,18 +887,6 @@ fn recover_pre_worktree_source_repair(
             prior_completion_hold_across_pre_worktree_repairs(rt, &task, source_id, &task_history)?
         }
     };
-    let evaluated_hold = match prior_hold.as_ref() {
-        Some(hold) => reassess_unchanged_candidate_completion_hold(
-            rt,
-            &task,
-            &binding.base_branch,
-            &binding.head_sha,
-            source_id,
-            hold,
-        )?,
-        None => None,
-    };
-
     let mut status_restored = false;
     let mut completion_hold_restored = false;
     let mut final_status = task.status;
@@ -918,7 +908,7 @@ fn recover_pre_worktree_source_repair(
         };
         let mut append_history = Vec::new();
         if target_status == TaskStatus::Review
-            && let Some(hold) = evaluated_hold.clone()
+            && let Some(hold) = prior_hold.clone()
         {
             append_history.push(
                 TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
@@ -951,7 +941,7 @@ fn recover_pre_worktree_source_repair(
         final_status = target_status;
     } else if task.status == TaskStatus::Blocked && prior_hold.is_some() {
         let mut append_history = Vec::new();
-        if let Some(hold) = evaluated_hold.clone() {
+        if let Some(hold) = prior_hold.clone() {
             append_history.push(
                 TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
                     .with_note(Some(format!(
@@ -983,7 +973,7 @@ fn recover_pre_worktree_source_repair(
         final_status = TaskStatus::Review;
     } else if task.status == TaskStatus::Review
         && active_review_hold.is_none()
-        && let Some(hold) = evaluated_hold.clone()
+        && let Some(hold) = prior_hold.clone()
     {
         rt.engine_host().apply_task_automation_update(
             task_id,

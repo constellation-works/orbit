@@ -72,7 +72,7 @@ fn snapshot(f: &Fixture) -> Value {
     })
 }
 
-fn canon_security_hold(run_id: &str) -> CompletionHold {
+pub(super) fn canon_security_hold(run_id: &str) -> CompletionHold {
     CompletionHold {
         rule: "canon-security-paths".into(),
         field: CompletionHoldField::Paths,
@@ -83,7 +83,7 @@ fn canon_security_hold(run_id: &str) -> CompletionHold {
     }
 }
 
-fn seed_completion_hold_and_explicit_hold(f: &Fixture, hold: &CompletionHold) {
+pub(super) fn seed_completion_hold_and_explicit_hold(f: &Fixture, hold: &CompletionHold) {
     let at = Utc::now();
     let entry = TaskHistoryEntry::new(at, "system", COMPLETION_HELD_EVENT)
         .with_note(Some(hold.summary()))
@@ -560,7 +560,7 @@ fn assert_pre_worktree_stop_restores_review(state: JobRunState, base_moved: bool
 /// so `action: "recover"` can be tested on both the `#914` returned-to-review
 /// state (`returned_to_review = true`) and the stranded `in-progress` state
 /// (`returned_to_review = false`).
-fn seed_legacy_pre_worktree_failed_repair(
+pub(super) fn seed_legacy_pre_worktree_failed_repair(
     f: &Fixture,
     request_key: &str,
     attempt: u32,

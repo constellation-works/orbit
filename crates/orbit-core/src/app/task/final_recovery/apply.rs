@@ -3,9 +3,15 @@
 //! side effects of a terminal transition. Planning and persistence live in the
 //! sibling modules.
 
+use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_types::task::{FINAL_RECOVERY_COMPLETED_EVENT, Task, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, TransientInfraBlock};
+use orbit_types::task::{
+    FINAL_RECOVERY_COMPLETED_EVENT, Task, TaskDecision, TaskHistoryEntry, TaskStatus,
+};
+use orbit_types::workflow::{
+    COMPLETION_HELD_EVENT, FaultAttribution, FinalRecoveryDecision, TransientInfraBlock,
+    unresolved_source_repair_completion_hold,
+};
 use serde_json::Value;
 
 use super::persist::write_plan;
@@ -141,6 +147,9 @@ pub(crate) fn apply_classified_final_recovery(
                 ensure_completion_gates(rt.stored(), &task)?;
                 ensure_completion_run_stopped(rt, &task, None, Some(&request.run_id))?;
             }
+            if plan.status == TaskStatus::Review && task.status != TaskStatus::Review {
+                keep_carried_completion_hold(rt.stored(), &task, request, &mut plan)?;
+            }
             write_plan(rt, &task, request, &decision, &fault, &plan)?;
             let transition = Some((task.status, plan.status, plan.note.clone()));
             Ok((plan.outcome, false, transition))
@@ -165,6 +174,30 @@ pub(crate) fn apply_classified_final_recovery(
         task::close_task_prs_after_transition(rt.host(), previous_status, &task, Some(&note));
     }
     Ok(outcome)
+}
+
+/// Record again the completion hold a source repair carries on `task`. Final
+/// recovery reads no changed files, so it cannot drop the hold by returning the
+/// task to `review`.
+fn keep_carried_completion_hold(
+    rt: &Stored,
+    task: &Task,
+    request: &FinalRecoveryRequest,
+    plan: &mut Plan,
+) -> Result<(), OrbitError> {
+    let history = task::get_task_history(rt, &task.id)?;
+    if let Some(hold) = unresolved_source_repair_completion_hold(task.status, &history) {
+        plan.history.push(
+            TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_note(Some(format!(
+                    "preserved across final recovery (run_id={}): {}",
+                    request.run_id,
+                    hold.summary()
+                )))
+                .with_decision(Some(TaskDecision::CompletionHeld(hold.clone()))),
+        );
+    }
+    Ok(())
 }
 
 /// The revision `task` is at now, for a later [`apply_final_recovery`]
