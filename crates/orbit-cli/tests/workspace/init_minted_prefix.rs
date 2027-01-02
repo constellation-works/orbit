@@ -549,6 +549,35 @@ fn a_store_with_existing_ids_and_no_identity_still_adds_tasks() {
         warning.contains("cannot give it an identity") && !warning.contains("run `orbit init`"),
         "the warning must not send a fixed-prefix store to orbit init: {warning}"
     );
+
+    // A lost registry had issued ids, and reserving is the documented recovery.
+    for suffix in ["", "-wal", "-shm"] {
+        let path = home
+            .join(".orbit/tasks")
+            .join(format!("index.sqlite{suffix}"));
+        if path.exists() {
+            fs::remove_file(&path).expect("lose the task registry");
+        }
+    }
+    let recovered = run(
+        &work,
+        &home,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "legacy",
+            "--force",
+            "--task-id-start",
+            "50",
+        ],
+    );
+    assert!(recovered.status.success(), "recovery seed: {recovered:?}");
+    let next = add_through_the_tool(&work, &home);
+    assert!(
+        next.status.success() && String::from_utf8_lossy(&next.stdout).contains("ORB-00050"),
+        "allocation resumes above the mark: {next:?}"
+    );
 }
 
 #[test]

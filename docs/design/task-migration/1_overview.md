@@ -181,7 +181,7 @@ orbit workspace init --task-id-start 10000     # or [tasks] id_start in config.t
 
 The counter only moves forward — a lower `--task-id-start` is refused; the
 config form (see [configuration reference](../../config/README.md)) is applied as a forward-only
-floor on every runtime build. On a machine with no identity and no issued ids,
+floor on every writable runtime build. On a machine with no identity and no issued ids,
 the flag is refused and the configured floor waits for `orbit init`, because
 either would fix the historical `ORB` prefix. An exhausted allocator reports exhaustion during
 this maintenance step as well as during allocation.

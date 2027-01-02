@@ -14,5 +14,9 @@ pub fn first_task_id_needs_identity(global_root: &Path) -> Result<bool, OrbitErr
         return Ok(false);
     }
     let registry = task_registry_path(global_root);
-    Ok(!registry.exists() || TaskRegistryStore::open_read_only(&registry)?.is_unused()?)
+    if !registry.exists() {
+        // A lost registry had issued ids, and reserving is how it recovers.
+        return Ok(TaskRegistryStore::refuse_lost(&registry).is_ok());
+    }
+    TaskRegistryStore::open_read_only(&registry)?.is_unused()
 }
