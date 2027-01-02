@@ -1,6 +1,8 @@
+use orbit_core::app::drain::ReadinessTask;
 use orbit_core::app::run::CatalogReferenceLayer;
 use orbit_core::app::run::RunFailureCause;
 use orbit_core::app::run::RunProviderProcess;
+use orbit_core::app::run::WaitingTask;
 use orbit_types::plugin::escape_terminal_control;
 use orbit_types::task::{TaskStatus, is_valid_orb_task_id};
 use orbit_types::workflow::{
@@ -13,6 +15,53 @@ use crate::output::common::timestamp::short_utc;
 
 /// `CatalogReferenceLayer::layer` for a definition this binary ships.
 const SHIPPED_CATALOG_LAYER: &str = "shipped";
+
+/// Which view lists a waiting task. Both print the same reason codes, but a
+/// few details are short enough for one line in only one of them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WaitView {
+    /// `run readiness`: the workspace's own backlog now.
+    Readiness,
+    /// `run show` on a drain: its last admission pass and approval holds.
+    DrainPass,
+}
+
+/// What one task waits on, from a readiness row or a recorded drain wait.
+#[derive(Default)]
+pub(crate) struct TaskBlockers<'a> {
+    reason: &'a str,
+    /// Unfinished dependencies, as ID and status.
+    dependencies: Vec<(&'a str, &'a str)>,
+    /// Held locks, as the holding task and the file requested.
+    lock_conflicts: Vec<(&'a str, &'a str)>,
+    /// Blocking tasks named without a file.
+    task_ids: &'a [String],
+}
+
+impl<'a> From<&'a ReadinessTask> for TaskBlockers<'a> {
+    fn from(task: &'a ReadinessTask) -> Self {
+        Self {
+            reason: &task.reason,
+            dependencies: task
+                .dependencies
+                .iter()
+                .map(|dependency| (dependency.task_id.as_str(), dependency.status.as_str()))
+                .collect(),
+            lock_conflicts: task.lock_conflicts().collect(),
+            task_ids: task.blocking_task_ids(),
+        }
+    }
+}
+
+impl<'a> From<&'a WaitingTask> for TaskBlockers<'a> {
+    fn from(task: &'a WaitingTask) -> Self {
+        Self {
+            reason: task.reason.as_deref().unwrap_or_default(),
+            task_ids: &task.blocked_by,
+            ..Self::default()
+        }
+    }
+}
 
 /// Text-only blocker details. Statuses are read once per command; older
 /// checkpoints and unavailable tasks still render the IDs they recorded.
@@ -54,51 +103,27 @@ impl WaitingTaskFormatter {
         }
     }
 
-    fn task_label(&self, id: &str, status: Option<&str>) -> String {
-        let status = status
-            .map(str::to_string)
-            .or_else(|| self.statuses.get(id).map(ToString::to_string));
-        match status {
-            Some(status) => format!("{id} ({status})"),
-            None => id.to_string(),
-        }
-    }
-
     /// Readiness has conflicts and dependencies; drain checkpoints have only
     /// `blocked_by`. Prefer the richer snapshot without repeating its IDs.
-    pub(crate) fn blockers(&self, task: &Value) -> String {
-        let reason = waiting_reason(task["reason"].as_str().unwrap_or("unknown"));
-        let dependencies = task["dependencies"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|dependency| {
-                let id = dependency["task_id"].as_str()?;
-                Some(self.task_label(id, dependency["status"].as_str()))
-            })
-            .collect::<Vec<_>>();
-        if !dependencies.is_empty() {
+    pub(crate) fn blockers<'a>(&self, blockers: impl Into<TaskBlockers<'a>>) -> String {
+        let blockers = blockers.into();
+        if !blockers.dependencies.is_empty() {
+            let dependencies = blockers
+                .dependencies
+                .iter()
+                .map(|(id, status)| self.task_label(id, Some(status)))
+                .collect::<Vec<_>>();
             return format!(" waits-on {}", dependencies.join(", "));
         }
 
         // Preserve payload order, group files by holder, and count additional
         // distinct files per holder rather than hiding other blocking tasks.
         let mut holders: Vec<(&str, Vec<&str>)> = Vec::new();
-        for conflict in task["conflicts"].as_array().into_iter().flatten() {
-            let Some(id) = conflict["locking_task_id"].as_str() else {
-                continue;
-            };
-            let index = match holders.iter().position(|(holder, _)| *holder == id) {
-                Some(index) => index,
-                None => {
-                    holders.push((id, Vec::new()));
-                    holders.len() - 1
-                }
-            };
-            if let Some(file) = conflict["requested_file"].as_str()
-                && !holders[index].1.contains(&file)
-            {
-                holders[index].1.push(file);
+        for (id, file) in blockers.lock_conflicts {
+            match holders.iter_mut().find(|(holder, _)| *holder == id) {
+                Some((_, files)) if files.contains(&file) => {}
+                Some((_, files)) => files.push(file),
+                None => holders.push((id, vec![file])),
             }
         }
         let mut labels = holders
@@ -114,23 +139,27 @@ impl WaitingTaskFormatter {
                 label
             })
             .collect::<Vec<_>>();
-        for id in task["blocking_task_ids"]
-            .as_array()
-            .or_else(|| task["blocked_by"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
+        for id in blockers.task_ids {
             if !holders.iter().any(|(holder, _)| *holder == id) {
                 labels.push(self.task_label(id, None));
             }
         }
         if labels.is_empty() {
             String::new()
-        } else if reason == "unmet_dependency" {
+        } else if waiting_reason(blockers.reason) == "unmet_dependency" {
             format!(" waits-on {}", labels.join(", "))
         } else {
             format!(" blocked-by={}", labels.join(", "))
+        }
+    }
+
+    fn task_label(&self, id: &str, status: Option<&str>) -> String {
+        let status = status
+            .map(str::to_string)
+            .or_else(|| self.statuses.get(id).map(ToString::to_string));
+        match status {
+            Some(status) => format!("{id} ({status})"),
+            None => id.to_string(),
         }
     }
 }
@@ -144,6 +173,41 @@ pub(crate) fn waiting_reason(reason: &str) -> &str {
     match reason {
         "dependency_not_done" => "unmet_dependency",
         other => other,
+    }
+}
+
+/// Whether `view` prints `reason`'s recorded detail on the task's own line.
+///
+/// A host-OS wait names the host it waits for, a provider limit the reading,
+/// its reset and the skipped crews, a browser-kit wait the install command, a
+/// native-OS requirement the tag to add, a local-route review hold the remedy
+/// and an unverified review finding the verification job to run. A drain pass
+/// also shows a scheduled task's time and a verified-no-diff hold's evidence
+/// with the commits it cites. Readiness also shows what a task with no
+/// footprint waits for [ORB-15191], and the status and next step of a task
+/// outside the backlog. Other details (long repair instructions) stay in
+/// `--json`.
+pub(crate) fn shows_detail_inline(reason: &str, view: WaitView) -> bool {
+    match reason {
+        "host_os_mismatch"
+        | "host_labels_missing"
+        | "browser_kit_missing"
+        | "native_os_required"
+        | "local_route_before_pr"
+        | "local_route_before_landing"
+        | "provider_limit"
+        | "unverified_review_finding" => true,
+        "crew_unavailable"
+        | "owner_hold"
+        | "scheduled"
+        | "invalid_candidate"
+        | "pilot_verified_no_diff" => view == WaitView::DrainPass,
+        "not_backlog"
+        | "awaiting_footprint"
+        | "awaiting_exclusive_slot"
+        | "perf_lane_busy"
+        | "dependency_not_delivered" => view == WaitView::Readiness,
+        _ => false,
     }
 }
 

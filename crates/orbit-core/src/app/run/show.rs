@@ -286,7 +286,7 @@ pub(super) fn collect_delivery_holds(
         }
         if orbit_types::workflow::DELIVERY_LEAF_JOBS.contains(&run.job_id.as_str()) {
             if let Some(hold) = delivery_hold(rt, &run) {
-                holds.push(hold);
+                holds.push(serde_json::json!(hold));
             }
             continue;
         }

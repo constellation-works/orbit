@@ -3,7 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_common::process::build_budget::BuildBudgetCapacity;
 use orbit_store::contract::JobRunQuery;
-use serde_json::{Value, json};
+use serde::Serialize;
+use std::path::PathBuf;
 
 use crate::runtime::Host;
 
@@ -11,10 +12,22 @@ use crate::runtime::Host;
 /// checkout without it never waits, so a slot limit governs none of its builds.
 const ADMISSION_WRAPPER: &str = "scripts/build-budget.py";
 
+/// A running drain whose worker ceiling exceeds this host's build slots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildBudgetWarning {
+    pub run_id: String,
+    pub concurrency: u32,
+    pub build_slots: u32,
+    pub settings_file: PathBuf,
+    pub message: String,
+}
+
 /// Compare each running drain's effective worker ceiling with host build
 /// slots, for a checkout that ships the admission wrapper. This observation
 /// never reconciles, resizes, or reserves work.
-pub(crate) fn build_budget_capacity_warnings(rt: &Host) -> Result<Vec<Value>, OrbitError> {
+pub(crate) fn build_budget_capacity_warnings(
+    rt: &Host,
+) -> Result<Vec<BuildBudgetWarning>, OrbitError> {
     // Read settings before the participation check, so an invalid setting
     // is still reported as an advisory error in every checkout.
     let budget = BuildBudgetCapacity::read(&orbit_common::Env::capture())?;
@@ -56,11 +69,13 @@ pub(crate) fn build_budget_capacity_warnings(rt: &Host) -> Result<Vec<Value>, Or
                     state.effective_max_active_leaf_runs(submitted)
                 });
             if let Some(message) = budget.warning(u64::from(concurrency)) {
-                warnings.push(json!({
-                    "run_id": run.run_id, "concurrency": concurrency,
-                    "build_slots": budget.slots, "settings_file": budget.settings_file,
-                    "message": message,
-                }));
+                warnings.push(BuildBudgetWarning {
+                    run_id: run.run_id,
+                    concurrency,
+                    build_slots: budget.slots,
+                    settings_file: budget.settings_file.clone(),
+                    message,
+                });
             }
         }
     }

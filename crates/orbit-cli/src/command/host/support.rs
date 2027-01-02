@@ -1,5 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_core::app::host::{self, Command, HostChange, HostRow, HostWorkspace, Outcome};
+use orbit_types::identity::AcknowledgedHost;
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -107,17 +108,16 @@ pub(super) fn reachability(host: &HostRow) -> &'static str {
     }
 }
 
-/// Render the shared acknowledgement rows from an observational payload.
-pub(crate) fn acknowledged_host_lines(payload: &Value) -> impl Iterator<Item = String> {
-    payload["acknowledged"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|host| {
-            let name = host["name"].as_str()?;
-            let reason = host["reason"].as_str()?;
-            Some(format!("{name} acknowledged offline: {reason}"))
-        })
+/// Render the shared acknowledgement rows of an observational report.
+pub(crate) fn acknowledged_host_lines(
+    hosts: &[AcknowledgedHost],
+) -> impl Iterator<Item = String> + '_ {
+    hosts.iter().map(|host| {
+        format!(
+            "{} acknowledged offline: {}",
+            host.name, host.offline.reason
+        )
+    })
 }
 
 pub(super) fn workspace_role(workspace: &HostWorkspace) -> String {

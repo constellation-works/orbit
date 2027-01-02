@@ -3,7 +3,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{ExecutionClaimPhase, JobRunQuery};
 use orbit_types::task::{TaskStatus, is_valid_orb_task_id};
 use orbit_types::workflow::{self, JobRun, JobRunState};
-use serde_json::Value;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,6 +38,29 @@ const MAX_TRACKED_REVIEW_READS: usize = 1024;
 /// deadline.
 pub(crate) type ReviewDeliveryReader<'a> =
     &'a (dyn Fn(&Path, u64, Instant) -> Result<Option<ReviewDelivery>, OrbitError> + Sync);
+
+/// The hold a task's latest delivery stopped on, and the next step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeliveryHold {
+    pub run_id: String,
+    pub code: String,
+    pub step: Option<String>,
+    pub message: Option<String>,
+    pub next: String,
+    pub task_ids: Vec<String>,
+}
+
+/// Why a task's latest delivery hold could not be read. Names the delivery
+/// job when its runs were unreadable, or the held run when that run's base was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeliveryHoldReadError {
+    pub task_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    pub error: String,
+}
 
 /// How a stalled-review read obtains each pull request's forge observation.
 #[derive(Clone, Copy)]
@@ -103,7 +126,10 @@ impl ReviewReadOrder {
 pub(crate) fn latest_delivery_holds(
     rt: &Stored,
     ids: &[String],
-) -> (BTreeMap<String, Value>, BTreeMap<String, Value>) {
+) -> (
+    BTreeMap<String, DeliveryHold>,
+    BTreeMap<String, DeliveryHoldReadError>,
+) {
     let mut latest: BTreeMap<String, JobRun> = BTreeMap::new();
     let mut errors = BTreeMap::new();
     for job in workflow::DELIVERY_LEAF_JOBS {
@@ -119,9 +145,12 @@ pub(crate) fn latest_delivery_holds(
                         Err(error) => {
                             errors.insert(
                                 id.clone(),
-                                serde_json::json!({
-                                    "task_id": id, "job_id": job, "error": error.to_string(),
-                                }),
+                                DeliveryHoldReadError {
+                                    task_id: id.clone(),
+                                    job_id: Some(job),
+                                    run_id: None,
+                                    error: error.to_string(),
+                                },
                             );
                         }
                     }
@@ -146,16 +175,19 @@ pub(crate) fn latest_delivery_holds(
             continue;
         }
         if let Some(hold) = delivery_hold(rt, &run) {
-            if hold["code"] == "delivery_stale_branch" {
+            if hold.code == "delivery_stale_branch" {
                 match stale_owner_base_cleared(rt, &run) {
                     Ok(true) => continue,
                     Ok(false) => {}
                     Err(error) => {
                         errors.insert(
                             id.clone(),
-                            serde_json::json!({
-                                "task_id": id, "run_id": run.run_id, "error": error.to_string(),
-                            }),
+                            DeliveryHoldReadError {
+                                task_id: id,
+                                job_id: None,
+                                run_id: Some(run.run_id),
+                                error: error.to_string(),
+                            },
                         );
                         continue;
                     }
@@ -167,7 +199,7 @@ pub(crate) fn latest_delivery_holds(
     (holds, errors)
 }
 
-pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<Value> {
+pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<DeliveryHold> {
     if run.state != JobRunState::Held {
         return None;
     }
@@ -214,11 +246,14 @@ pub(crate) fn delivery_hold(rt: &Stored, run: &JobRun) -> Option<Value> {
                 )
             })
     };
-    Some(serde_json::json!({
-        "run_id": run.run_id, "code": code, "step": step.map(|step| &step.target_id),
-        "message": message, "next": next,
-        "task_ids": app::run::job_run_task_ids(run),
-    }))
+    Some(DeliveryHold {
+        run_id: run.run_id.clone(),
+        code: code.to_string(),
+        step: step.map(|step| step.target_id.clone()),
+        message: message.map(str::to_string),
+        next,
+        task_ids: app::run::job_run_task_ids(run),
+    })
 }
 
 /// True while the task a source-repair run carries is still `in-progress`: the

@@ -21,6 +21,7 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::overlaps;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,11 +152,26 @@ struct ResolvedPhase {
     unknown_reason: Option<&'static str>,
 }
 
-/// Project the occupied slots into the readiness payload's `occupancy` block.
+/// The occupied leaf slots, by what each is doing.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeafOccupancyReport {
+    pub active_leaf_runs: usize,
+    pub free_slots: usize,
+    /// Slots per phase; every phase is present, including those at zero.
+    pub phases: BTreeMap<&'static str, usize>,
+    pub task_ids: BTreeSet<String>,
+    /// One entry per occupied slot, with its lineage and lock wait.
+    pub(crate) runs: Vec<Value>,
+}
+
+/// Project the occupied slots into the readiness report's `occupancy` block.
 ///
 /// `free_slots` is passed through rather than recomputed so the block cannot
 /// disagree with the capacity figures beside it.
-pub(crate) fn occupancy_json(runs: &[LeafRunOccupancy], free_slots: usize) -> Value {
+pub(crate) fn leaf_occupancy_report(
+    runs: &[LeafRunOccupancy],
+    free_slots: usize,
+) -> LeafOccupancyReport {
     let mut phases: BTreeMap<&'static str, usize> = BTreeMap::from([
         ("lock_waiting", 0),
         ("implementing", 0),
@@ -167,15 +183,18 @@ pub(crate) fn occupancy_json(runs: &[LeafRunOccupancy], free_slots: usize) -> Va
     }
     // A task carried by two wrappers is one task but two occupied slots; the
     // per-run entries keep the slots and this roll-up keeps the tasks.
-    let task_ids: BTreeSet<&String> = runs.iter().flat_map(|run| run.task_ids.iter()).collect();
+    let task_ids = runs
+        .iter()
+        .flat_map(|run| run.task_ids.iter().cloned())
+        .collect();
 
-    json!({
-        "active_leaf_runs": runs.len(),
-        "free_slots": free_slots,
-        "phases": phases,
-        "task_ids": task_ids,
-        "runs": runs.iter().map(LeafRunOccupancy::to_json).collect::<Vec<_>>(),
-    })
+    LeafOccupancyReport {
+        active_leaf_runs: runs.len(),
+        free_slots,
+        phases,
+        task_ids,
+        runs: runs.iter().map(LeafRunOccupancy::to_json).collect(),
+    }
 }
 
 /// Resolve the phase of every live leaf wrapper from durable run state.

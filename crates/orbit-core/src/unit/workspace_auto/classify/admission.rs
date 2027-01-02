@@ -665,6 +665,6 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
         "resource_throttle": resource.throttle,
         "resource_telemetry_unknown": resource.unknown,
         // [ORB-14624] Light slots a CPU-only throttle still admits into.
-        "cpu_light_budget": light_budget.to_json(gate == ResourceGate::LightOnly),
+        "cpu_light_budget": light_budget.report(gate == ResourceGate::LightOnly),
     }))
 }

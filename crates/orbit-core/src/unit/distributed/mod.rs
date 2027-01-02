@@ -64,8 +64,8 @@ mod work_fit;
 
 pub(crate) use admission_port::DistributedAdmissionPort;
 pub(crate) use auth::{
-    active_pull_auth_exclusions, pilot_run_crew_from_draws, provider_auth_failures,
-    recover_pull_auth_exclusions,
+    ProviderAuthFailure, active_pull_auth_exclusions, pilot_run_crew_from_draws,
+    provider_auth_failures, recover_pull_auth_exclusions,
 };
 pub(crate) use auto_task_port::DistributedAutoTaskPort;
 pub(crate) use claimed_review::claimed_review_carry;

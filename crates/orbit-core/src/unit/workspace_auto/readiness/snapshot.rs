@@ -7,16 +7,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::api::FleetReadinessFacts;
 use super::drain_progress::{self, DrainProgress};
+use super::report::{
+    HandedBackAutoFix, ReadinessApprovals, ReadinessAutoFix, ReadinessCapacity, ReadinessForecast,
+    ReadinessReport, ReadinessSnapshotNote, ReadinessTask, SkippedAutoFix,
+};
 use super::{hosts, projection};
 use crate::app::run::{
     build_budget_capacity_warnings, job_default_input, live_out_of_run_auto_fixes, read_run_state,
 };
 use crate::app::task;
 use crate::runtime::Run;
-use crate::runtime::engine::crew::CrewAllowlist;
 use crate::unit::admission::{
     BacklogSnapshot, ClaimHolders, PassError, ResourceGate, backlog_snapshot_observed,
-    occupancy_json, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
+    leaf_occupancy_report, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
 };
 use crate::unit::crew_pool;
 use crate::unit::distributed::{admission_resource_throttle, provider_auth_failures};
@@ -50,18 +53,21 @@ pub(super) enum ReadinessDepth<'a> {
 /// workspace. Invalid selections stay on this path so a missing `also_task`
 /// cannot fail the bounded listing.
 pub(super) enum ReadinessDetail {
-    Tasks(Vec<Value>),
+    Tasks(Vec<ReadinessTask>),
     Unavailable { task_id: String },
 }
 
-pub(super) type ReadinessSnapshotDetail =
-    (Value, Option<ReadinessDetail>, BTreeMap<String, TaskStatus>);
+pub(super) type ReadinessSnapshotDetail = (
+    ReadinessReport,
+    Option<ReadinessDetail>,
+    BTreeMap<String, TaskStatus>,
+);
 
 struct ProjectedReadinessTasks {
-    tasks: Vec<Value>,
+    tasks: Vec<ReadinessTask>,
     total: usize,
-    forecast_view: Option<Value>,
-    last_forecast_view: Option<Value>,
+    forecast_view: Option<ReadinessForecast>,
+    last_forecast_view: Option<ReadinessForecast>,
 }
 
 /// Ids the readiness `tasks` array explains: the bounded backlog when `task_ids`
@@ -116,8 +122,8 @@ pub(super) fn readiness_snapshot(
     limit: usize,
     allowed_crews: &[String],
     depth: ReadinessDepth<'_>,
-) -> Result<(Value, BTreeMap<String, TaskStatus>), OrbitError> {
-    let (payload, _, statuses) = readiness_snapshot_with_detail(
+) -> Result<(ReadinessReport, BTreeMap<String, TaskStatus>), OrbitError> {
+    let (report, _, statuses) = readiness_snapshot_with_detail(
         runtime,
         task_ids,
         &[],
@@ -126,13 +132,13 @@ pub(super) fn readiness_snapshot(
         allowed_crews,
         depth,
     )?;
-    Ok((payload, statuses))
+    Ok((report, statuses))
 }
 
 /// One admission snapshot, projected for `task_ids`, and when `detail_task_ids`
 /// is non-empty a second projection of those ids from the same snapshot.
 ///
-/// The detail ids are loaded only after the primary payload is built. A task
+/// The detail ids are loaded only after the primary report is built. A task
 /// the bounded listing does not already hold — a closed task, or one this
 /// workspace does not have — therefore cannot change that listing, its totals
 /// or its forecast titles.
@@ -444,7 +450,7 @@ pub(super) fn readiness_snapshot_with_detail(
                 .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref())),
             &snapshot.task_lookup,
         )?,
-        ReadinessDepth::FleetRow(_) => Value::Null,
+        ReadinessDepth::FleetRow(_) => ReadinessApprovals::NotRead,
     };
 
     // [ORB-14880] Build budget inspection is advisory: an invalid setting or
@@ -467,174 +473,116 @@ pub(super) fn readiness_snapshot_with_detail(
     // the failure is on record.
     let provider_auth_failures = provider_auth_failures(runtime.stored(), now);
 
-    let mut payload = json!({
-        "crew_pool_warnings": status_state.as_ref().filter(|_| active_drain.is_some() || pull_drain.is_none()).or(pull_state.as_ref()).map(|state| state.pull_drain.pool_crew_exclusion_warnings()).unwrap_or_default(),
-        "auto_concurrency": auto_concurrency_view(
-            runtime.host(),
-            active_drain.as_ref().map(|drain| &drain.input)
-                .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref()))
-        )?,
-        "snapshot": {
-            "read_only": true,
-            "limitations": "Snapshot only: eligibility can change immediately and does not guarantee a task will start. No stale-run reconciliation, reservation, task mutation, or run submission was performed.",
-        },
-        "capacity": {
-            "build_budget_warnings": build_budget_warnings,
-            "build_budget_error": build_budget_error,
-            "max_active_leaf_runs": max_active_leaf_runs,
-            "default_max_active_leaf_runs": job_default_input(
-                runtime.host(), WORKSPACE_AUTO_PIPELINE_JOB,
-            )?.as_ref()
-                .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
-            "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))
-                .or_else(|| recent_drain.as_ref().map(|run| {
-                    let submitted = run.input.as_ref().and_then(|input| input.get("max_active_leaf_runs"))
-                        .and_then(json_u32).unwrap_or(5);
-                    u64::from(status_state.as_ref().map_or(submitted, |state| state.effective_max_active_leaf_runs(submitted)))
-                })),
-            "active_leaf_runs": shared_occupancy.occupied,
-            // [ORB-12617] The wrapper subset of that occupancy, and what the
-            // rest of it is: a legacy drain reporting no free slots with no
-            // wrapper running is saturated by claimed leaves, and the
-            // breakdown is the only thing that says so.
-            "wrapper_leaf_runs": live_leaves.len(),
-            "leaf_occupancy_by_pipeline": shared_occupancy.per_pipeline,
-            "free_slots": free_slots,
-            // [ORB-11973] The same occupancy, broken down by what each slot is
-            // doing. A drain with every slot parked in `task_gate_pipeline` is
-            // indistinguishable from a busy one by the counts above alone.
-            "occupancy": occupancy_json(&occupancy, free_slots),
-            "deferred_conflicts": selection.deferred_json(),
-            "candidate_pool_size": examined.len(),
-            "candidate_pool_truncated": candidate_pool_truncated,
-            "limit_source": limit_source,
-            // The crews this snapshot admits under: the requested
-            // `--allow-crew` set, else the live drain's; `null` when neither
-            // restricts them.
-            "allowed_crews": allowlist.as_ref().map(CrewAllowlist::names),
-            "drain_run_id": active_drain.as_ref().map(|drain| &drain.run_id),
-            "drain_status_run_id": if drain_phase == "idle" { None } else { status_run_id },
-            "drain_phase": drain_phase,
-            "ends_at": ends_at,
-            "admitted_workers": admitted_workers,
-            "running_admitted_workers": running_admitted_workers,
-            "queued_drains": queued_drains,
-            "worker_limit": active_drain.as_ref().and_then(|drain| drain.limit.clone()),
-            "admissions_stopped": admissions_stopped,
-            "admissions_stop": active_drain
-                .as_ref()
-                .and_then(|drain| drain.stop.clone()),
-            // A replica's live pull drain is a second coordinator the same
-            // stop control acts on; it is reported apart from `drain_run_id`
-            // because it admits leaves the owner assigned. When no local drain
-            // is live, `max_active_leaf_runs` above is this pull drain's own
-            // ceiling, not this workspace's auto default [ORB-16337].
-            "pull_drain_run_id": pull_drain.as_ref().map(|drain| &drain.run_id),
-            "pull_drain_admissions_stopped": pull_drain
-                .as_ref()
-                .is_some_and(|drain| drain.stop.is_some()),
-            "pull_drain_admissions_stop": pull_drain
-                .as_ref()
-                .and_then(|drain| drain.stop.clone()),
-            // [ORB-15637] Why the pull drain's last pass requested no claim
-            // although its window was open (`circuit_open`, ...). This host's
-            // own `resource_throttle` is reported apart; the owner's never
-            // holds a pull claim.
-            "pull_drain_refusal": pull_drain
-                .as_ref()
-                .and_then(|drain| drain.refusal.clone()),
-            // [ORB-12968] A pending host shutdown or reboot. `host_shutdown`
-            // names it however far away it is. `host_shutdown_holding` is
-            // true only inside the 180-minute hold, which is
-            // when drains, the sweep and routines start no new work. A missing
-            // flag on an older payload means holding.
-            "host_shutdown": host_shutdown,
-            "host_shutdown_holding": host_shutdown_holding.is_some(),
-            // [ORB-13901] Sustained host resource pressure holding every new
-            // admission, and readings that could not be used (which admit).
-            "resource_cpu_source": runtime.base().settings().resource_throttle().cpu_source,
-            "resource_throttle": resource.throttle,
-            "resource_telemetry_unknown": resource.unknown,
-            // [ORB-14624] Light slots a CPU-only throttle still admits into;
-            // `applies` is true while it is spending them.
-            "cpu_light_budget": light_budget.to_json(gate == ResourceGate::LightOnly),
-            // The open local drain's latest pass found no task pilot enabled
-            // on this machine, so its tasks that need an assessment wait for
-            // one that never comes. Names the workspace, machine and fix.
-            "task_pilot_warning": status_state
-                .as_ref()
-                .filter(|_| drain_phase == "draining")
-                .and_then(|state| state.pull_drain.drain_last_pass.as_ref())
-                .and_then(|pass| pass.task_pilot_warning.clone()),
-        },
-        "approvals": approvals,
-        "provider_limits": provider_limits.readings,
-        "provider_pressures": provider_limits.providers,
-        "crew_pressures": provider_limits.crew_pressures,
-        "provider_auth_failures": provider_auth_failures,
-        "total": total,
-        "tasks": tasks,
-    });
-    // The Auto-drain card visualizes coordinator task slots. Keep its scale
-    // and fill separate from workspace leaf-run occupancy, where one admitted
-    // task can hold several pipeline runs.
-    payload["capacity"]["drain_concurrency"] = json!(
-        active_drain
-            .as_ref()
-            .map(|drain| u64::from(drain.effective_max_active_leaf_runs()))
-    );
-    payload["capacity"]["drain_running_tasks"] =
-        json!(active_drain.as_ref().map(|_| running_admitted_workers));
-    // No block means the older/off response shape remains unchanged.
-    if let Some(forecast) = forecast_view {
-        payload["capacity"]["admission_forecast"] = forecast;
-    }
-    if let Some(forecast) = last_forecast_view {
-        payload["capacity"]["last_admission_forecast"] = forecast;
-    }
     // Keep the existing live-repair entries and add the latest completed
     // pass's refusals. This is recorded history, never a new forge scan.
-    let mut repairs = match live_out_of_run_auto_fixes(runtime.stored()) {
-        Ok(repairs) => repairs,
+    let mut out_of_run_auto_fix = match live_out_of_run_auto_fixes(runtime.stored()) {
+        Ok(repairs) => repairs.into_iter().map(ReadinessAutoFix::Live).collect(),
         Err(error) => {
             tracing::warn!("readiness shows no live out-of-run auto-fix: {error}");
             Vec::new()
         }
     };
-    if let Some(state) = &status_state
-        && let Some(pass) = state.pipeline.get("adopt_orphans")
+    if let Some(pass) = status_state
+        .as_ref()
+        .and_then(|state| state.pipeline.get("adopt_orphans"))
     {
-        for started in pass["auto_fix"]["started"].as_array().into_iter().flatten() {
-            if started["reason"] == "checks_green_after_hold" {
-                repairs.push(json!({
-                    "state": "handed_back", "reason": started["reason"],
-                    "task_ids": [started["task_id"]], "pr_number": started["pr_number"],
-                    "head_sha": started["head_sha"], "source_run_id": started["source_run_id"],
-                    "drain_run_id": status_run_id, "drain_live": active_drain.is_some(),
-                    "observed_at": pass["observed_at"],
-                }));
-            }
-        }
-        for skipped in pass["auto_fix"]["skipped"].as_array().into_iter().flatten() {
-            repairs.push(json!({
-                "state": "skipped",
-                "task_ids": [skipped["task_id"]],
-                "pr_number": skipped["pr_number"],
-                "blocker": skipped["blocker"],
-                "hold_code": skipped.get("hold_code").cloned().unwrap_or(Value::Null),
-                "reason": skipped["reason"],
-                "detail": skipped["detail"],
-                "source_run_id": skipped["source_run_id"],
-                "drain_run_id": status_run_id,
-                "drain_live": active_drain.is_some(),
-                "observed_at": pass["observed_at"],
-            }));
-        }
+        out_of_run_auto_fix.extend(recorded_auto_fixes(
+            pass,
+            status_run_id,
+            active_drain.is_some(),
+        ));
     }
-    if !repairs.is_empty() {
-        payload["out_of_run_auto_fix"] = json!(repairs);
-    }
-    // After the primary payload owns its forecast titles. Loading a closed
+    let crew_pool_warnings = status_state
+        .as_ref()
+        .filter(|_| active_drain.is_some() || pull_drain.is_none())
+        .or(pull_state.as_ref())
+        .map(|state| state.pull_drain.pool_crew_exclusion_warnings())
+        .unwrap_or_default();
+    let auto_concurrency = auto_concurrency_view(
+        runtime.host(),
+        active_drain
+            .as_ref()
+            .map(|drain| &drain.input)
+            .or_else(|| recent_drain.as_ref().and_then(|run| run.input.as_ref())),
+    )?;
+    let default_max_active_leaf_runs =
+        job_default_input(runtime.host(), WORKSPACE_AUTO_PIPELINE_JOB)?
+            .as_ref()
+            .and_then(|input| input.get("max_active_leaf_runs"))
+            .and_then(Value::as_u64)
+            .unwrap_or(5);
+    let drain_concurrency = active_drain
+        .as_ref()
+        .map(|drain| u64::from(drain.effective_max_active_leaf_runs()));
+    let last_drain_max_active_leaf_runs = drain_concurrency.or_else(|| {
+        recent_drain.as_ref().map(|run| {
+            let submitted = run
+                .input
+                .as_ref()
+                .and_then(|input| input.get("max_active_leaf_runs"))
+                .and_then(json_u32)
+                .unwrap_or(5);
+            u64::from(status_state.as_ref().map_or(submitted, |state| {
+                state.effective_max_active_leaf_runs(submitted)
+            }))
+        })
+    });
+    let capacity = ReadinessCapacity {
+        build_budget_warnings,
+        build_budget_error,
+        max_active_leaf_runs,
+        default_max_active_leaf_runs,
+        last_drain_max_active_leaf_runs,
+        active_leaf_runs: shared_occupancy.occupied,
+        wrapper_leaf_runs: live_leaves.len(),
+        leaf_occupancy_by_pipeline: shared_occupancy.per_pipeline,
+        free_slots,
+        occupancy: leaf_occupancy_report(&occupancy, free_slots),
+        deferred_conflicts: selection.deferred_json(),
+        candidate_pool_size: examined.len(),
+        candidate_pool_truncated,
+        limit_source,
+        allowed_crews: allowlist.as_ref().map(projection::allowed_crew_names),
+        drain_run_id: active_drain.as_ref().map(|drain| drain.run_id.clone()),
+        drain_status_run_id: status_run_id
+            .filter(|_| drain_phase != "idle")
+            .map(str::to_string),
+        drain_phase,
+        ends_at,
+        admitted_workers,
+        running_admitted_workers,
+        queued_drains,
+        worker_limit: active_drain.as_ref().and_then(|drain| drain.limit.clone()),
+        admissions_stopped,
+        admissions_stop: active_drain.as_ref().and_then(|drain| drain.stop.clone()),
+        pull_drain_run_id: pull_drain.as_ref().map(|drain| drain.run_id.clone()),
+        pull_drain_admissions_stopped: pull_drain
+            .as_ref()
+            .is_some_and(|drain| drain.stop.is_some()),
+        pull_drain_admissions_stop: pull_drain.as_ref().and_then(|drain| drain.stop.clone()),
+        pull_drain_refusal: pull_drain.as_ref().and_then(|drain| drain.refusal.clone()),
+        host_shutdown,
+        host_shutdown_holding: host_shutdown_holding.is_some(),
+        resource_cpu_source: runtime
+            .base()
+            .settings()
+            .resource_throttle()
+            .cpu_source
+            .clone(),
+        resource_throttle: resource.throttle.clone(),
+        resource_telemetry_unknown: resource.unknown.clone(),
+        cpu_light_budget: light_budget.report(gate == ResourceGate::LightOnly),
+        task_pilot_warning: status_state
+            .as_ref()
+            .filter(|_| drain_phase == "draining")
+            .and_then(|state| state.pull_drain.drain_last_pass.as_ref())
+            .and_then(|pass| pass.task_pilot_warning.clone()),
+        drain_concurrency,
+        drain_running_tasks: active_drain.as_ref().map(|_| running_admitted_workers),
+        admission_forecast: forecast_view,
+        last_admission_forecast: last_forecast_view,
+    };
+    // After the primary projection owns its forecast titles. Loading a closed
     // detail task into the lookup before this point would add its title.
     let detail = if let Some(task_id) = detail_task_ids.first() {
         snapshot.include_tasks(runtime.stored(), detail_task_ids, true)?;
@@ -648,22 +596,87 @@ pub(super) fn readiness_snapshot_with_detail(
     } else {
         None
     };
-    // Present only while no task pilot is enabled; with one, the payload is as
-    // it was. A replica checkout's owner orders and prepares its work, so the
-    // follower's own pilot state is not reported — the same pull-drain skip
-    // the drain-start notice makes.
-    if runtime.base().replica_owner_machine().is_none()
-        && let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit)
-    {
-        payload["task_pilot"] = block;
-    }
+    // Present only while no task pilot is enabled. A replica checkout's owner
+    // orders and prepares its work, so the follower's own pilot state is not
+    // reported — the same pull-drain skip the drain-start notice makes.
+    let task_pilot = runtime
+        .base()
+        .replica_owner_machine()
+        .is_none()
+        .then(|| super::task_pilot::task_pilot_block(&snapshot, limit))
+        .flatten();
     // The drain card's three live-agent figures. Omitted when the runs cannot
     // be read, so an older client and a failed observation both leave the row
     // off. Fleet rows do not report it.
-    if matches!(depth, ReadinessDepth::Full)
-        && let Some(counts) = live_agents::observe_live_agents(runtime.stored())
-    {
-        payload["live_agents"] = counts;
-    }
-    Ok((payload, detail, snapshot.status_by_id))
+    let live_agents = match depth {
+        ReadinessDepth::Full => live_agents::observe_live_agents(runtime.stored()),
+        ReadinessDepth::FleetRow(_) => None,
+    };
+    let report = ReadinessReport {
+        crew_pool_warnings,
+        auto_concurrency,
+        snapshot: ReadinessSnapshotNote::default(),
+        capacity,
+        approvals,
+        provider_limits: provider_limits.readings,
+        provider_pressures: provider_limits.providers,
+        crew_pressures: provider_limits.crew_pressures,
+        provider_auth_failures,
+        total,
+        tasks,
+        out_of_run_auto_fix,
+        task_pilot,
+        live_agents,
+        runtime: None,
+    };
+    Ok((report, detail, snapshot.status_by_id))
+}
+
+/// The hand-backs and refusals the status drain's latest completed pass
+/// recorded. Each fact comes from that record; one it lacks is absent.
+fn recorded_auto_fixes(
+    pass: &Value,
+    status_run_id: Option<&str>,
+    drain_live: bool,
+) -> Vec<ReadinessAutoFix> {
+    let recorded = |entry: &Value, field: &str| entry[field].as_str().map(str::to_string);
+    let entries = |list: &str| {
+        pass["auto_fix"][list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let handed_back = entries("started")
+        .into_iter()
+        .filter(|started| started["reason"] == "checks_green_after_hold")
+        .map(|started| {
+            ReadinessAutoFix::HandedBack(HandedBackAutoFix {
+                state: "handed_back",
+                reason: recorded(started, "reason"),
+                task_ids: [recorded(started, "task_id")],
+                pr_number: recorded(started, "pr_number"),
+                head_sha: recorded(started, "head_sha"),
+                source_run_id: recorded(started, "source_run_id"),
+                drain_run_id: status_run_id.map(str::to_string),
+                drain_live,
+                observed_at: recorded(pass, "observed_at"),
+            })
+        });
+    let skipped = entries("skipped").into_iter().map(|skipped| {
+        ReadinessAutoFix::Skipped(SkippedAutoFix {
+            state: "skipped",
+            task_ids: [recorded(skipped, "task_id")],
+            pr_number: recorded(skipped, "pr_number"),
+            blocker: recorded(skipped, "blocker"),
+            hold_code: recorded(skipped, "hold_code"),
+            reason: recorded(skipped, "reason"),
+            detail: recorded(skipped, "detail"),
+            source_run_id: recorded(skipped, "source_run_id"),
+            drain_run_id: status_run_id.map(str::to_string),
+            drain_live,
+            observed_at: recorded(pass, "observed_at"),
+        })
+    });
+    handed_back.chain(skipped).collect()
 }
