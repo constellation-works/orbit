@@ -127,15 +127,12 @@ impl Skip {
     }
 }
 
-/// Reads one pass shares across its candidates, so an unreachable forge or
-/// an unloadable activity catalog costs one attempt per pass, not one per
-/// run.
+/// Reads one pass shares across its candidates, so an unreachable forge
+/// costs one attempt per pass, not one per run.
 #[derive(Default)]
 struct PassReads {
     /// The first forge read failure of this pass.
     forge_error: Option<String>,
-    /// The activity catalog's load result, once read.
-    catalog: Option<Result<(), String>>,
     /// Runs bound to an execution claim, read once: resolving every claim is
     /// the costliest per-run read and the answer is the same for each run.
     claim_bound_runs: Option<Result<Vec<orbit_store::contract::ClaimRun>, String>>,
@@ -453,22 +450,6 @@ fn adoption_verdict(
             reads.forge_error = Some(error.clone());
             return skip(Skip::deferred("forge_unreadable", error));
         }
-    }
-    // Resume planning reports an unloadable activity catalog (an I/O
-    // error, or a workspace activity file caught mid-edit) as a
-    // validation refusal, which would read as final. Load it first so
-    // that case defers.
-    let catalog = reads.catalog.get_or_insert_with(|| {
-        rt.host()
-            .v2_activity_catalog()
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    });
-    if let Err(error) = catalog {
-        return skip(Skip::deferred(
-            "resume_unplannable",
-            format!("load the activity catalog: {error}"),
-        ));
     }
     match plan_job_run_resume(rt, &run.run_id) {
         Ok(_) => Verdict::Adopt(number),

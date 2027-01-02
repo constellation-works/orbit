@@ -13,4 +13,4 @@ pub(crate) use planning::{
 };
 
 #[cfg(feature = "test-support")]
-pub use planning::observe_job_run_resumable_for_test;
+pub use planning::{job_run_resumability_unavailable_for_test, observe_job_run_resumable_for_test};

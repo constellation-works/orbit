@@ -76,8 +76,6 @@ pub(in crate::app::run::resume::pr_repair) struct PassReads {
     pub(super) forge_error: Option<String>,
     /// The delivery identities, once read.
     pub(super) authors: Option<Result<Vec<String>, String>>,
-    /// The activity catalog's load result, once read.
-    pub(super) catalog: Option<Result<(), String>>,
     /// Each base branch's check answer, once read.
     pub(super) bases: std::collections::BTreeMap<String, Result<Option<BaseBranchChecks>, String>>,
     /// Each base branch's newest commits, once read.

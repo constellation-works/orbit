@@ -241,7 +241,7 @@ fn task_pr_auto_fix(
         observation,
         None,
     ) {
-        Verdict::Repair(repair) => plan_repair(rt, run, *repair, &mut reads),
+        Verdict::Repair(repair) => plan_repair(rt, run, *repair),
         verdict => verdict,
     };
     let started = match verdict {
