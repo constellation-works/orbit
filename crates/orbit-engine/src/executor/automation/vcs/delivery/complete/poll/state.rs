@@ -24,6 +24,7 @@ use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldC
 use crate::executor::automation::vcs::delivery::gate::UnreportedChecks;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
+use crate::executor::automation::vcs::delivery::poll_budget::charged_seconds;
 use crate::executor::automation::vcs::delivery::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
 };
@@ -136,7 +137,7 @@ impl WaitBudget {
     pub(in crate::executor::automation::vcs::delivery::complete) fn catch_up(
         &mut self,
     ) -> Result<(), OrbitError> {
-        let elapsed_seconds = now_ms()?.saturating_sub(self.started_ms) / 1000;
+        let elapsed_seconds = charged_seconds(now_ms()?.saturating_sub(self.started_ms));
         self.waited_seconds = self
             .waited_seconds
             .max(self.waited_before.saturating_add(elapsed_seconds));
@@ -165,7 +166,7 @@ impl WaitBudget {
         let remaining_ms = limit_ms.map_or(remaining_ms, |limit| remaining_ms.min(limit));
         let millis = self.cadence.sleep_ms(remaining_ms, seen);
         sleep(Duration::from_millis(millis));
-        self.waited_seconds = self.waited_seconds.saturating_add(millis / 1000);
+        self.waited_seconds = self.waited_seconds.saturating_add(charged_seconds(millis));
     }
 }
 

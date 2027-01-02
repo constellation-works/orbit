@@ -19,8 +19,9 @@ use crate::executor::automation::vcs::delivery::landing::observe::landing_tip;
 use crate::executor::automation::vcs::delivery::landing::record::{
     behind_base, describe, refuse_pr,
 };
-use crate::executor::automation::vcs::delivery::landing::run::{
-    completion_budget_expired, quota_failure, transport_failure,
+use crate::executor::automation::vcs::delivery::landing::run::{quota_failure, transport_failure};
+use crate::executor::automation::vcs::delivery::poll_budget::{
+    charged_seconds, completion_budget_expired,
 };
 use crate::executor::automation::vcs::delivery::{BlockedCheckWait, checked_pr_state};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
@@ -267,8 +268,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                         self.diagnostic["log_read_gap"] = note.clone();
                         host.record_handoff_landing_wait(&context.handoff_id, &note.to_string())?;
                         sleep(Duration::from_millis(delay_ms));
-                        self.waited_seconds =
-                            self.waited_seconds.saturating_add(delay_ms.div_ceil(1000));
+                        self.waited_seconds = self
+                            .waited_seconds
+                            .saturating_add(charged_seconds(delay_ms));
                         return Ok(Step::Continue);
                     }
                     ReadWait::Hold(evidence) => {
@@ -293,8 +295,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                         self.diagnostic["read_deferral"] = note.clone();
                         host.record_handoff_landing_wait(&context.handoff_id, &note.to_string())?;
                         sleep(Duration::from_millis(delay_ms));
-                        self.waited_seconds =
-                            self.waited_seconds.saturating_add(delay_ms.div_ceil(1000));
+                        self.waited_seconds = self
+                            .waited_seconds
+                            .saturating_add(charged_seconds(delay_ms));
                         return Ok(Step::Continue);
                     }
                     ReadWait::Hold(evidence) => {

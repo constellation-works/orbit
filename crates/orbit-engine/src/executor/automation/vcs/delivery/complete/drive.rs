@@ -10,7 +10,6 @@ use super::poll::state::{
 };
 use super::reviewed::reviewed_head_sha;
 use crate::context::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
-use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::rerun_diagnostic;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
@@ -19,21 +18,11 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::completion_hold::CompletionHoldCheck;
 use crate::executor::automation::vcs::delivery::head_lag::HeadLag;
+use crate::executor::automation::vcs::delivery::poll_budget::PollBudget;
 use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollCadence;
 use crate::executor::automation::vcs::delivery::unmet_criteria::PreflightBubblewrap;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::{DeliveryEvidence, DeliveryPin};
-
-/// Default budget for waiting out required checks before giving up.
-const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
-
-const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
-
-const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
-
-const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
-
-const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// A merge this run is authorized to complete on, with the evidence that
 /// established it.
@@ -118,19 +107,10 @@ where
         hold_check,
         exact_review_required,
     } = drive;
-    let max_wait_seconds = bounded_u64(
-        input,
-        "max_wait_seconds",
-        DEFAULT_MAX_WAIT_SECONDS,
-        MAX_WAIT_SECONDS,
-    )?;
-    let poll_interval_seconds = bounded_u64(
-        input,
-        "poll_interval_seconds",
-        DEFAULT_POLL_INTERVAL_SECONDS,
-        MAX_POLL_INTERVAL_SECONDS,
-    )?
-    .max(MIN_POLL_INTERVAL_SECONDS);
+    let PollBudget {
+        max_wait_seconds,
+        poll_interval_seconds,
+    } = PollBudget::from_input(input)?;
     // One sample sets the proposed deadline and the already-waited prefix.
     // A second read can cross a millisecond boundary and charge a second no
     // poll spent (one 5s poll recorded as 6s). A persisted deadline is still

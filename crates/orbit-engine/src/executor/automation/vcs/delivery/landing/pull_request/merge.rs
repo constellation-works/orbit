@@ -23,8 +23,9 @@ use crate::executor::automation::vcs::delivery::landing::record::{
     standing_hold_stop,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    completion_budget_expired, hold_forge_unavailable, quota_failure, transport_failure,
+    hold_forge_unavailable, quota_failure, transport_failure,
 };
+use crate::executor::automation::vcs::delivery::poll_budget::completion_budget_expired;
 use crate::executor::automation::vcs::delivery::unmet_criteria::{
     PreflightBubblewrap, landed_pull_request_evidence, landing_preflight_bubblewrap,
     require_bubblewrap_before_merge,

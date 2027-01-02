@@ -24,7 +24,6 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{
     HistoricalLandingChecksObservation, LANDING_CHECKS_OBSERVED_EVENT,
     LandingChecksObservationState as ObservedState, RecordedLandingChecksObservation,
@@ -39,13 +38,18 @@ use crate::context::retry_wait::fixed_wait;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
-use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::resolve_pr_base;
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };
 use crate::executor::automation::vcs::delivery::ReviewCiRetryStep;
+use crate::executor::automation::vcs::delivery::pending_check_poll::{
+    PendingCheckAnswer, PendingCheckPoll,
+};
+use crate::executor::automation::vcs::delivery::poll_budget::{
+    PollBudget, completion_budget_expired,
+};
 use crate::executor::automation::vcs::delivery::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
 };
@@ -55,20 +59,7 @@ use crate::executor::automation::vcs::pr::answer::{
     CheckState, PullRequestStatus, read_pr_status_before,
 };
 use crate::executor::automation::vcs::pr::read_view;
-use crate::executor::automation::vcs::pr::{
-    PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
-    read_commit_check_runs,
-};
-
-const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
-
-const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
-
-const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
-
-const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
-
-const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
+use crate::executor::automation::vcs::pr::{PendingCheckTarget, PrMergeState, classify_pr_state};
 
 /// Who the history entry names.
 const WATCH_ACTOR: &str = "owner-landing";
@@ -109,54 +100,24 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
         let host = self.host;
         let task_id = self.task_id;
         let pr_number = self.pr_number;
-        let workspace = self.workspace;
         let max_wait_seconds = self.max_wait_seconds;
         let deadline_ms = self.deadline_ms;
-        if let Some((target, last_status)) = self.pending_check_wait.clone() {
-            // Commit check runs cannot establish that this is still the PR's
-            // head, or that the PR is still open. Refresh those facts first.
-            match read_view(host).wait_identity(workspace, pr_number, deadline_ms) {
-                // [ORB-38356] Only the authoritative state ends the watch
-                // here. A merge timestamp on any other state disagrees with
-                // the provider's own state, so the full status read below
-                // records it as a blocked contradiction instead of ending as
-                // merged.
-                Ok(identity) if identity.state.as_deref() == Some("MERGED") => {
-                    return Ok(WatchStep::Completed(ended(task_id, pr_number, "merged")));
-                }
-                Ok(identity)
-                    if identity.state.as_deref() == Some("CLOSED")
-                        && identity.merged_at.is_none() =>
-                {
-                    return Ok(WatchStep::Completed(ended(task_id, pr_number, "closed")));
-                }
-                Ok(identity)
-                    if identity.state.as_deref() == Some("OPEN")
-                        && identity.merged_at.is_none()
-                        && identity.head_sha.as_deref() == Some(target.head_sha.as_str()) => {}
-                _ => {
-                    // The full reader handles changed or unreadable identity,
-                    // including its normal transient and deadline handling.
-                    self.pending_check_wait = None;
-                    return Ok(WatchStep::FallThrough(()));
-                }
-            }
-            match read_commit_check_runs(
-                &read_view(host),
-                workspace,
-                &target.head_sha,
-                Some(deadline_ms),
-            ) {
-                Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
-                    if max_wait_seconds == 0 || now_ms()? >= deadline_ms {
-                        return finish(
-                            host,
-                            task_id,
-                            pr_number,
-                            &pending_observation(&last_status, pr_number, max_wait_seconds),
-                        )
-                        .map(WatchStep::Completed);
-                    }
+        let Some((target, last_status)) = self.pending_check_wait.clone() else {
+            return Ok(WatchStep::FallThrough(()));
+        };
+        let answer = PendingCheckPoll {
+            pull_requests: &read_view(host),
+            workspace: self.workspace,
+            pr_number,
+            target: &target,
+            pin: None,
+            deadline_ms,
+        }
+        .read();
+        match answer {
+            PendingCheckAnswer::Pending { runs, .. } => {
+                let expired = max_wait_seconds == 0 || now_ms()? >= deadline_ms;
+                if !expired {
                     let observation =
                         PendingPollObservation::from_check_runs(&target.head_sha, &runs);
                     match await_next_poll(
@@ -169,176 +130,115 @@ impl<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> WatchState<'_, H> 
                     )? {
                         NextPoll::Continue => return Ok(WatchStep::Continue),
                         NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
-                        NextPoll::Expired => {
-                            return finish(
-                                host,
-                                task_id,
-                                pr_number,
-                                &pending_observation(&last_status, pr_number, max_wait_seconds),
-                            )
-                            .map(WatchStep::Completed);
-                        }
+                        NextPoll::Expired => {}
                     }
                 }
-                Ok(_) => {
-                    self.pending_check_wait = None;
-                }
-                Err(error) if transport_failure(&error) => {
-                    self.saw_transient_failure = true;
-                    tracing::warn!(
-                        pr_number,
-                        "the pull request check-runs read failed transiently; the watch keeps polling"
-                    );
-                    if max_wait_seconds == 0 {
-                        if !in_review(host, task_id)? {
-                            return Ok(WatchStep::Completed(ended(
-                                task_id,
-                                pr_number,
-                                "task_left_review",
-                            )));
-                        }
-                        return finish(
-                            host,
-                            task_id,
-                            pr_number,
-                            &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
-                        )
-                        .map(WatchStep::Completed);
-                    }
-                    match await_next_poll(
-                        host,
-                        &mut self.cadence,
-                        task_id,
-                        pr_number,
-                        deadline_ms,
-                        None,
-                    )? {
-                        NextPoll::Continue => return Ok(WatchStep::Continue),
-                        NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
-                        NextPoll::Expired => {
-                            return finish(
-                                host,
-                                task_id,
-                                pr_number,
-                                &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
-                            )
-                            .map(WatchStep::Completed);
-                        }
-                    }
-                }
-                Err(error) if deadline_expired(&error) => {
-                    if !in_review(host, task_id)? {
-                        return Ok(WatchStep::Completed(ended(
-                            task_id,
-                            pr_number,
-                            "task_left_review",
-                        )));
-                    }
-                    let hold_reason = if self.saw_transient_failure {
-                        TRANSIENT_OUTAGE_HOLD
-                    } else {
-                        DEADLINE_EXPIRED_HOLD
-                    };
-                    return finish(
-                        host,
-                        task_id,
-                        pr_number,
-                        &unreadable(pr_number, hold_reason),
-                    )
-                    .map(WatchStep::Completed);
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        pr_number,
-                        head = %target.head_sha,
-                        %error,
-                        "pr_checks_watch: pending check-runs read fell back to full PR status"
-                    );
-                    self.pending_check_wait = None;
-                }
-            }
-        }
-        Ok(WatchStep::FallThrough(()))
-    }
-
-    fn read_status(&mut self) -> Result<WatchStep<PullRequestStatus>, OrbitError> {
-        let host = self.host;
-        let task_id = self.task_id;
-        let pr_number = self.pr_number;
-        let workspace = self.workspace;
-        let max_wait_seconds = self.max_wait_seconds;
-        let deadline_ms = self.deadline_ms;
-        let status = match read_pr_status_before(host, workspace, pr_number, deadline_ms) {
-            Ok(status) => status,
-            // An unknown observation: nothing is classified and nothing is
-            // acted on until a read answers.
-            Err(error) if transport_failure(&error) => {
-                self.saw_transient_failure = true;
-                tracing::warn!(
-                    pr_number,
-                    "the pull request status read failed transiently; the watch keeps polling"
-                );
-                if max_wait_seconds == 0 {
-                    if !in_review(host, task_id)? {
-                        return Ok(WatchStep::Completed(ended(
-                            task_id,
-                            pr_number,
-                            "task_left_review",
-                        )));
-                    }
-                    return finish(
-                        host,
-                        task_id,
-                        pr_number,
-                        &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
-                    )
-                    .map(WatchStep::Completed);
-                }
-                match await_next_poll(
-                    host,
-                    &mut self.cadence,
-                    task_id,
-                    pr_number,
-                    deadline_ms,
-                    None,
-                )? {
-                    NextPoll::Continue => return Ok(WatchStep::Continue),
-                    NextPoll::TaskLeftReview(ended) => return Ok(WatchStep::Completed(ended)),
-                    NextPoll::Expired => {
-                        return finish(
-                            host,
-                            task_id,
-                            pr_number,
-                            &unreadable(pr_number, TRANSIENT_OUTAGE_HOLD),
-                        )
-                        .map(WatchStep::Completed);
-                    }
-                }
-            }
-            Err(error) if deadline_expired(&error) => {
-                if !in_review(host, task_id)? {
-                    return Ok(WatchStep::Completed(ended(
-                        task_id,
-                        pr_number,
-                        "task_left_review",
-                    )));
-                }
-                let hold_reason = if self.saw_transient_failure {
-                    TRANSIENT_OUTAGE_HOLD
-                } else {
-                    DEADLINE_EXPIRED_HOLD
-                };
                 return finish(
                     host,
                     task_id,
                     pr_number,
-                    &unreadable(pr_number, hold_reason),
+                    &pending_observation(&last_status, pr_number, max_wait_seconds),
                 )
                 .map(WatchStep::Completed);
             }
-            Err(error) => return Err(error),
+            // [ORB-38356] Only the authoritative state ends the watch here. A
+            // merge timestamp on any other state disagrees with the provider's
+            // own state, so the full status read below records it as a blocked
+            // contradiction instead of ending as merged.
+            PendingCheckAnswer::Moved(identity) if identity.state.as_deref() == Some("MERGED") => {
+                return Ok(WatchStep::Completed(ended(task_id, pr_number, "merged")));
+            }
+            PendingCheckAnswer::Moved(identity)
+                if identity.state.as_deref() == Some("CLOSED") && identity.merged_at.is_none() =>
+            {
+                return Ok(WatchStep::Completed(ended(task_id, pr_number, "closed")));
+            }
+            // The full reader handles changed or unreadable identity, including
+            // its normal transient and deadline handling.
+            PendingCheckAnswer::Moved(_)
+            | PendingCheckAnswer::IdentityUnread(_)
+            | PendingCheckAnswer::Settled => {}
+            PendingCheckAnswer::RunsUnread(error) => {
+                if let Some(step) = self.unanswered_read(&error, "check-runs")? {
+                    return Ok(step);
+                }
+                tracing::warn!(
+                    pr_number,
+                    head = %target.head_sha,
+                    %error,
+                    "pr_checks_watch: pending check-runs read fell back to full PR status"
+                );
+            }
+        }
+        self.pending_check_wait = None;
+        Ok(WatchStep::FallThrough(()))
+    }
+
+    fn read_status(&mut self) -> Result<WatchStep<PullRequestStatus>, OrbitError> {
+        match read_pr_status_before(self.host, self.workspace, self.pr_number, self.deadline_ms) {
+            Ok(status) => Ok(WatchStep::FallThrough(status)),
+            Err(error) => self.unanswered_read(&error, "status")?.ok_or(error),
+        }
+    }
+
+    /// Handle a read lost to a transient provider failure or the watch's own
+    /// deadline. It is an unknown observation: nothing is classified and
+    /// nothing is acted on until a read answers, so the watch polls again, or
+    /// holds once its time is spent. `None` is any other failure, which the
+    /// caller decides.
+    fn unanswered_read<T>(
+        &mut self,
+        error: &OrbitError,
+        read: &str,
+    ) -> Result<Option<WatchStep<T>>, OrbitError> {
+        let host = self.host;
+        let task_id = self.task_id;
+        let pr_number = self.pr_number;
+        let transient = transport_failure(error);
+        if !transient && !completion_budget_expired(error) {
+            return Ok(None);
+        }
+        if transient {
+            self.saw_transient_failure = true;
+            tracing::warn!(
+                pr_number,
+                "the pull request {read} read failed transiently; the watch keeps polling"
+            );
+        }
+        if transient && self.max_wait_seconds > 0 {
+            match await_next_poll(
+                host,
+                &mut self.cadence,
+                task_id,
+                pr_number,
+                self.deadline_ms,
+                None,
+            )? {
+                NextPoll::Continue => return Ok(Some(WatchStep::Continue)),
+                NextPoll::TaskLeftReview(ended) => {
+                    return Ok(Some(WatchStep::Completed(ended)));
+                }
+                NextPoll::Expired => {}
+            }
+        } else if !in_review(host, task_id)? {
+            return Ok(Some(WatchStep::Completed(ended(
+                task_id,
+                pr_number,
+                "task_left_review",
+            ))));
+        }
+        let hold_reason = if self.saw_transient_failure {
+            TRANSIENT_OUTAGE_HOLD
+        } else {
+            DEADLINE_EXPIRED_HOLD
         };
-        Ok(WatchStep::FallThrough(status))
+        finish(
+            host,
+            task_id,
+            pr_number,
+            &unreadable(pr_number, hold_reason),
+        )
+        .map(|value| Some(WatchStep::Completed(value)))
     }
 
     fn classify_status(
@@ -502,19 +402,10 @@ pub(in crate::executor::automation) fn pr_checks_watch<
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(host.run_settings().repo_root()?),
     };
-    let max_wait_seconds = bounded_u64(
-        input,
-        "max_wait_seconds",
-        DEFAULT_MAX_WAIT_SECONDS,
-        MAX_WAIT_SECONDS,
-    )?;
-    let poll_interval_seconds = bounded_u64(
-        input,
-        "poll_interval_seconds",
-        DEFAULT_POLL_INTERVAL_SECONDS,
-        MAX_POLL_INTERVAL_SECONDS,
-    )?
-    .max(MIN_POLL_INTERVAL_SECONDS);
+    let PollBudget {
+        max_wait_seconds,
+        poll_interval_seconds,
+    } = PollBudget::from_input(input)?;
     let deadline_ms = now_ms()?.saturating_add(max_wait_seconds.saturating_mul(1000).max(60_000));
     let mut watch = WatchState {
         host,
@@ -548,16 +439,6 @@ pub(in crate::executor::automation) fn pr_checks_watch<
             WatchStep::FallThrough(never) => match never {},
         }
     }
-}
-
-fn deadline_expired(error: &OrbitError) -> bool {
-    matches!(
-        error,
-        OrbitError::DeliveryRefused {
-            refusal: DeliveryRefusal::CompletionBudgetExpired,
-            ..
-        }
-    )
 }
 
 /// Choose this poll's wait, then sleep. `observation` backs off while pending
@@ -797,7 +678,13 @@ fn fork_point(
         .ok_or_else(|| "the pull request reported no head".to_string())?;
     let base = resolve_pr_base(process_env, workspace, input, &base_name, Some(head))
         .map_err(|error| error.to_string())?;
-    Ok((base.fork_point.unwrap_or_default(), base.branch, base.tip))
+    let fork_point = base.fork_point.ok_or_else(|| {
+        format!(
+            "the pull request's fork point from {} is unknown",
+            base.branch
+        )
+    })?;
+    Ok((fork_point, base.branch, base.tip))
 }
 
 /// Append the observation once: an entry with the same replay key (the

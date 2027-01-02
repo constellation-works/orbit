@@ -19,6 +19,8 @@ mod landing;
 mod local;
 mod merge;
 mod open;
+mod pending_check_poll;
+mod poll_budget;
 mod poll_cadence;
 mod promote;
 mod recovery;
