@@ -2,10 +2,14 @@ use clap::{Args, Subcommand};
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_common::security::operator_env::clock_env_file_path;
+use orbit_config::ConfigRoots;
 use orbit_core::app::routine::{
-    ClockHealth, ClockStatus, ClockUnitInspection, ClockUnitVerdict, clock_status,
-    inspect_clock_unit, set_clock_cadence, set_clock_enabled,
+    ClockEnvDiagnostics, ClockHealth, ClockLaunchReadiness, ClockLaunchReadinessState, ClockStatus,
+    ClockUnitInspection, ClockUnitVerdict, ServiceLaunchEnvDiagnostics, clock_launch_readiness,
+    clock_status, inspect_clock_unit, set_clock_cadence, set_clock_enabled,
 };
+use orbit_registry::workspace_registry;
 use serde_json::{Value, json};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -46,7 +50,9 @@ impl ClockCommand {
                 // A unit that cannot be inspected leaves the program fragment
                 // out rather than failing the status report.
                 let unit = inspect_clock_unit().ok();
-                Ok(clock_status_payload(&status, unit.as_ref()).into())
+                let launch_readiness =
+                    clock_launch_readiness_for_status(&global_root, workspace_selector, env)?;
+                Ok(clock_status_payload(&status, unit.as_ref(), Some(&launch_readiness)).into())
             }
             ClockSubcommand::Disable => {
                 let global_root = selected_global_root(root_override, env, resolved)?;
@@ -143,21 +149,27 @@ pub(crate) enum ClockSubcommand {
 }
 
 /// `orbit clock status` as a detail payload: one JSON object under
-/// `--format json`/`ndjson`, the one-line summary (plus a health line when
-/// the clock is unhealthy) on a terminal.
+/// `--format json`/`ndjson`, the one-line summary (plus scheduler health and
+/// launch-readiness lines when present) on a terminal.
 pub(super) fn clock_status_payload(
     status: &ClockStatus,
     unit: Option<&ClockUnitInspection>,
+    launch_readiness: Option<&ClockLaunchReadiness>,
 ) -> Payload {
     Payload::detail(
-        clock_status_doc(status, unit),
-        clock_status_text(status, unit),
+        clock_status_doc(status, unit, launch_readiness),
+        clock_status_text(status, unit, launch_readiness),
     )
 }
 
 /// The machine-readable record: every `ClockStatus` field, the derived
-/// `state`, and the installed unit's program facts when inspection succeeded.
-fn clock_status_doc(status: &ClockStatus, unit: Option<&ClockUnitInspection>) -> Value {
+/// `state`, the installed unit's program facts when inspection succeeded, and
+/// name-only service launch-env readiness diagnostics.
+fn clock_status_doc(
+    status: &ClockStatus,
+    unit: Option<&ClockUnitInspection>,
+    launch_readiness: Option<&ClockLaunchReadiness>,
+) -> Value {
     json!({
         "state": clock_state(status),
         "enabled": status.enabled,
@@ -171,11 +183,17 @@ fn clock_status_doc(status: &ClockStatus, unit: Option<&ClockUnitInspection>) ->
         "last_tick_at": status.last_tick_at,
         "next_tick_at": status.next_tick_at,
         "program": unit.map(clock_program_doc),
+        "launch_readiness": launch_readiness.map(clock_launch_readiness_doc),
     })
 }
 
-/// The human one-liner, followed by `clock health: …` when there is an issue.
-fn clock_status_text(status: &ClockStatus, unit: Option<&ClockUnitInspection>) -> String {
+/// The human one-liner, followed by `clock health: …` when the scheduler unit
+/// has an issue and `launch readiness: …` when launch-env diagnostics ran.
+fn clock_status_text(
+    status: &ClockStatus,
+    unit: Option<&ClockUnitInspection>,
+    launch_readiness: Option<&ClockLaunchReadiness>,
+) -> String {
     let mut text = format!(
         "clock: {} | configured cadence: {}s | effective cadence: {} | platform: {}{}",
         clock_state(status),
@@ -191,7 +209,103 @@ fn clock_status_text(status: &ClockStatus, unit: Option<&ClockUnitInspection>) -
     if let Some(issue) = &status.health_issue {
         text.push_str(&format!("\nclock health: {issue}"));
     }
+    if let Some(readiness) = launch_readiness {
+        match &readiness.summary {
+            Some(summary) => text.push_str(&format!(
+                "\nlaunch readiness: {} — {summary}",
+                readiness.status.as_str()
+            )),
+            None => text.push_str(&format!(
+                "\nlaunch readiness: {}",
+                readiness.status.as_str()
+            )),
+        }
+    }
     text
+}
+
+fn clock_launch_readiness_doc(readiness: &ClockLaunchReadiness) -> Value {
+    json!({
+        "status": readiness.status.as_str(),
+        "checked_env_vars": readiness.checked_env_vars,
+        "missing_env_vars": readiness.missing_env_vars,
+        "unverified_env_vars": readiness.unverified_env_vars,
+        "login_auth_providers": readiness.login_auth_providers,
+        "clock_env": {
+            "path": readiness.clock_env.path,
+            "status": readiness.clock_env.status,
+            "present_names": readiness.clock_env.present_names,
+            "error": readiness.clock_env.error,
+        },
+        "service_env": {
+            "source": readiness.service_env.source,
+            "observed": readiness.service_env.observed,
+            "present_names": readiness.service_env.present_names,
+            "note": readiness.service_env.note,
+        },
+        "summary": readiness.summary,
+    })
+}
+
+fn clock_launch_readiness_for_status(
+    global_root: &Path,
+    workspace_selector: Option<&str>,
+    env: &Env,
+) -> Result<ClockLaunchReadiness, OrbitError> {
+    let selector = workspace_selector
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let config_roots = if let Some(selector) = selector {
+        let selected =
+            RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)?;
+        vec![ConfigRoots::new(global_root, selected.checkout.orbit_dir)]
+    } else {
+        let registry_path = workspace_registry::registry_path_for(global_root);
+        match std::fs::symlink_metadata(&registry_path) {
+            Ok(_) => match workspace_registry::load_registry_from_read_only(&registry_path) {
+                Ok(loaded) => workspace_registry::local_workspaces(&loaded.registry)
+                    .map(|(_, checkout)| ConfigRoots::new(global_root, checkout.orbit_dir.clone()))
+                    .collect(),
+                Err(error) => {
+                    return Ok(unknown_clock_launch_readiness(
+                        global_root,
+                        format!("workspace registry could not be read: {error}"),
+                    ));
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                return Ok(unknown_clock_launch_readiness(
+                    global_root,
+                    format!("workspace registry could not be inspected: {error}"),
+                ));
+            }
+        }
+    };
+    Ok(clock_launch_readiness(global_root, &config_roots, env))
+}
+
+fn unknown_clock_launch_readiness(global_root: &Path, summary: String) -> ClockLaunchReadiness {
+    ClockLaunchReadiness {
+        status: ClockLaunchReadinessState::Unknown,
+        checked_env_vars: Vec::new(),
+        missing_env_vars: Vec::new(),
+        unverified_env_vars: Vec::new(),
+        login_auth_providers: Vec::new(),
+        clock_env: ClockEnvDiagnostics {
+            path: clock_env_file_path(global_root).display().to_string(),
+            status: "unknown",
+            present_names: Vec::new(),
+            error: None,
+        },
+        service_env: ServiceLaunchEnvDiagnostics {
+            source: "unavailable",
+            observed: false,
+            present_names: Vec::new(),
+            note: None,
+        },
+        summary: Some(summary),
+    }
 }
 
 /// The `state` token: any reported issue, a running paused timer or an enabled

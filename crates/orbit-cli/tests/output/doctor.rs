@@ -1242,6 +1242,115 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     assert!(upd2["workflow"].get("base_branc").is_none());
     has(&read_str(&cfg2.ws), "# keep this note");
     assert!(read_toml(&cfg2.ws).get("future").is_none());
+    // Case 3: removed tuning keys go, and the live key beside them stays.
+    let fx3 = Fx::new();
+    let gl3 = "[machine.github_quota]\nagent_reserve_percent = 0\n\n\
+        [decision_channel]\nnotice_after = \"off\"\n";
+    let ws3 = "[pr]\npublish_held_task_text = true\n\n\
+        [workflow.ci_infrastructure_retry]\nmax_attempts = 0\nhandoff_steps = [\"Await *\"]\n";
+    let cfg3 = fx3.cfg(gl3, ws3);
+    let diags3 = fx3.rows("");
+    for (key, file) in [
+        ("machine.github_quota.agent_reserve_percent", &cfg3.global),
+        ("decision_channel.notice_after", &cfg3.global),
+        ("pr.publish_held_task_text", &cfg3.ws),
+        ("workflow.ci_infrastructure_retry.max_attempts", &cfg3.ws),
+    ] {
+        let removed = |en: &Value| {
+            let label = en["message"].as_str().unwrap_or_default();
+            mentions(en, key, file) && label.contains("removed and ignored")
+        };
+        assert!(diags3.iter().any(removed), "missing {key}: {diags3:?}");
+    }
+    let rep3 = fx3.fix();
+    expect_status(&rep3, "fix-retired-config-keys", "ok");
+    expect_status(&rep3, "retired-config-keys", "ok");
+    cfg3.assert_backups(gl3, ws3);
+    lacks(&read_str(&cfg3.global), "agent_reserve_percent");
+    lacks(&read_str(&cfg3.global), "notice_after");
+    lacks(&read_str(&cfg3.ws), "publish_held_task_text");
+    let retry = &read_toml(&cfg3.ws)["workflow"]["ci_infrastructure_retry"];
+    assert!(retry.get("max_attempts").is_none(), "{retry}");
+    assert_eq!(retry["handoff_steps"][0].as_str(), Some("Await *"));
+    let _ = cfg3.assert_settled(&fx3);
+}
+
+/// The repair saves a `tasks.id_start` floor in the task registry before it
+/// deletes the key, and changes no config file when it cannot.
+#[test]
+fn doctor_saves_the_retired_task_id_floor_before_removing_it() {
+    let fx = Fx::new();
+    let ws_body = "[workflow]\nbase_branch = \"main\"\n";
+    let no_identity = "# this machine's range\n[tasks]\nid_start = 10000\n";
+    let identity = "[machine]\nid = \"hm_floor\"\nname = \"floor\"\ntask_prefix = \"FLR\"\n";
+    let gl_body = &format!("{no_identity}\n{identity}");
+    let cfg = fx.cfg(no_identity, ws_body);
+    fx.settle();
+    let registry = fx.global().join("tasks/index.sqlite");
+    let next = || -> i64 {
+        let sql = "SELECT next_number FROM allocator_state WHERE authority = 'local'";
+        let counter = db(&registry).query_row(sql, [], |row| row.get(0));
+        counter.expect("allocator counter")
+    };
+    assert!(next() < 10_000, "opening Orbit must not apply the floor");
+    // Ignoring the key could hand out another machine's numbers, so the load
+    // warning names the repair and the risk.
+    let warned = String::from_utf8_lossy(&fx.doctor("").stderr).into_owned();
+    for part in [
+        "tasks.id_start",
+        "run `orbit doctor --fix-retired-config-keys`",
+        "new tasks may take lower numbers",
+    ] {
+        has(&warned, part);
+    }
+
+    let refused = |body: &str, why: &str| {
+        let out = fx.doctor("--fix-retired-config-keys");
+        assert!(!out.status.success(), "{why}: {out:?}");
+        expect_file(&cfg.global, body);
+        assert!(backup_names(&fx.global()).is_empty(), "{why}");
+    };
+    refused(
+        no_identity,
+        "a floor would fix the prefix of a machine without one",
+    );
+    assert_eq!(next(), 0, "the refusal saves nothing");
+
+    put(&cfg.global, gl_body);
+    let block = "CREATE TRIGGER block_floor BEFORE UPDATE OF next_number ON allocator_state \
+        BEGIN SELECT RAISE(ABORT, 'blocked'); END";
+    db(&registry).execute_batch(block).expect("block the store");
+    refused(gl_body, "a floor the registry refused");
+    let unblock = "DROP TRIGGER block_floor";
+    db(&registry).execute_batch(unblock).expect("unblock");
+
+    let bad_body = &format!("[tasks]\nid_start = -1\n\n{identity}");
+    put(&cfg.global, bad_body);
+    refused(bad_body, "a floor the allocator cannot hold");
+
+    put(&cfg.global, gl_body);
+    let fixed = fx.fix();
+    let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
+    msg_has(repair, "tasks.id_start");
+    msg_has(repair, "the next number is 10000");
+    assert_eq!(next(), 10_000);
+    assert_backup(&fx.global(), gl_body);
+    lacks(&read_str(&cfg.global), "id_start");
+    expect_status(&fixed, "retired-config-keys", "ok");
+    let _ = cfg.assert_settled(&fx);
+
+    // The usual upgrade: an older release saved this floor and ids have passed it.
+    let advance = "UPDATE allocator_state SET next_number = 45420 WHERE authority = 'local'";
+    db(&registry).execute_batch(advance).expect("issue ids");
+    put(&cfg.global, gl_body);
+    let passed = fx.fix();
+    let repair = expect_status(&passed, "fix-retired-config-keys", "ok");
+    msg_has(
+        repair,
+        "already passed the task-id floor: the next number stays 45420",
+    );
+    lacks(&read_str(&cfg.global), "id_start");
+    assert_eq!(next(), 45_420);
 }
 
 /// Live `[[review.host_evidence]]` rules survive repair; unknown neighbours are removed.

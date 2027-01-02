@@ -1387,10 +1387,96 @@ fn assert_codeql_refusal_contract(detail: &str, refused_command: &str) {
     );
 }
 
+/// The Linux fulfiller leaves declared macOS CodeQL holds pending at both tick
+/// scheduling and direct step admission, while explicit Linux and legacy
+/// unspecified-OS CodeQL holds still schedule and fulfil normally.
+fn linux_fulfiller_leaves_macos_codeql_pending_and_fulfils_linux_and_unspecified() {
+    // 1. Declared macOS CodeQL hold: direct admission refuses as
+    //    `hold_not_current` before any host/Bubblewrap gate without running
+    //    CodeQL or attaching a refusal log.
+    let (mac_fixture, mut mac_hold) = held(Stub::Clean, CODEQL);
+    configure_job(&mac_fixture, 1, None);
+    mac_hold.requirements[0].os = Some(EvidenceHostOs::Macos);
+    seed_persisted_hold(&mac_fixture, &mac_hold);
+
+    let direct_key = format!("{}:{}", mac_hold.attempt_id, mac_hold.candidate.commit);
+    let direct = orbit_engine::Dispatch::run_deterministic(
+        &orbit_core::test_support::EngineHost::new(&mac_fixture.runtime),
+        "fulfil_review_evidence",
+        &json!({}),
+        &json!({
+            "task_id": mac_fixture.task_id,
+            "hold_key": direct_key,
+            "min_free_mib": 1,
+        }),
+        orbit_tools::ToolContext {
+            reservation_owner: Some(orbit_tools::ReservationOwnerContext {
+                owner_run_id: "jrun-direct-macos-codeql".into(),
+                owner_metadata: None,
+            }),
+            ..orbit_tools::ToolContext::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(direct["fulfilled"], false, "{direct}");
+    assert_eq!(direct["reason"], "hold_not_current", "{direct}");
+    assert_eq!(direct["retryable"], false, "{direct}");
+    assert!(
+        artifact(&mac_fixture, EVIDENCE_LOG).is_none(),
+        "direct admission must not run CodeQL or attach a refusal log for macOS CodeQL"
+    );
+    assert_still_held(
+        &mac_fixture,
+        "macOS CodeQL left pending by direct admission",
+    );
+
+    let probe = orbit_exec::probe_bwrap();
+    if !probe.available {
+        orbit_exec::report_bwrap_deferral(
+            "linux_fulfiller_leaves_macos_codeql_pending_and_fulfils_linux_and_unspecified",
+            &probe.detail,
+        );
+        return;
+    }
+
+    let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+        &mac_fixture.runtime,
+        Utc::now(),
+    )
+    .unwrap();
+    assert!(
+        tick.dispatched.is_empty(),
+        "Linux tick must not schedule a macOS CodeQL hold: {tick:?}"
+    );
+    assert_still_held(&mac_fixture, "macOS CodeQL left pending by tick");
+
+    // 2. Explicit Linux (`Some(Linux)`) and legacy unspecified (`None`) CodeQL
+    //    holds both schedule and fulfil on Linux.
+    for declared_os in [Some(EvidenceHostOs::Linux), None] {
+        let (fixture, mut hold) = held(Stub::Clean, CODEQL);
+        configure_job(&fixture, 1, None);
+        hold.requirements[0].os = declared_os;
+        seed_persisted_hold(&fixture, &hold);
+
+        let (_, output) = fulfil_once(&fixture);
+        assert_eq!(
+            output["fulfilled"], true,
+            "os={declared_os:?} should fulfil on Linux: {output}"
+        );
+        assert_eq!(output["requeued"], true, "{output}");
+        let evidence: ReviewExternalEvidence =
+            serde_json::from_value(artifact(&fixture, EVIDENCE).expect("result attached on Linux"))
+                .unwrap();
+        assert_eq!(evidence.os, Some(EvidenceHostOs::Linux));
+        assert!(evidence.matches_requirement(&hold.requirements[0], &hold.candidate));
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review_scenarios,
     a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review,
+    linux_fulfiller_leaves_macos_codeql_pending_and_fulfils_linux_and_unspecified,
     an_incomplete_failed_or_unadmitted_run_leaves_the_hold_with_a_typed_reason,
     a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair,
     owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwriting_review,

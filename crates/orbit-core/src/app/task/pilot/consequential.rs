@@ -370,12 +370,11 @@ fn ownership_resolution(lower: &str) -> bool {
 }
 
 fn resolution_verb_applies(lower: &str, verb: &str) -> bool {
-    let bytes = lower.as_bytes();
     let mut from = 0;
     while let Some(relative) = lower[from..].find(verb) {
         let at = from + relative;
         let end = at + verb.len();
-        let word = !joins_before(bytes, at) && !joins_after(bytes, end);
+        let word = !joins_before(lower, at) && !joins_after(lower, end);
         if word && !resolution_verb_negated(lower, at) {
             return true;
         }
@@ -597,33 +596,34 @@ fn usable_subject(subject: &str) -> bool {
 /// [`resolve_underscores`] has already settled the ones at a word's edge.
 /// Punctuation, hyphens, quotes and backticks bound a term too.
 fn contains_term(haystack: &str, term: &str) -> bool {
-    let bytes = haystack.as_bytes();
     haystack.match_indices(term).any(|(at, matched)| {
         let end = at + matched.len();
-        !joins_before(bytes, at) && !joins_after(bytes, end)
+        !joins_before(haystack, at) && !joins_after(haystack, end)
     })
 }
 
 /// Whether the word continues before `at`, past any run of underscores.
-fn joins_before(bytes: &[u8], at: usize) -> bool {
-    let mut index = at;
-    while index > 0 && bytes[index - 1] == b'_' {
-        index -= 1;
-    }
-    index > 0 && is_word_byte(bytes[index - 1])
+fn joins_before(text: &str, at: usize) -> bool {
+    text[..at]
+        .trim_end_matches('_')
+        .chars()
+        .next_back()
+        .is_some_and(is_word_char)
 }
 
 /// Whether the word continues from `end`, past any run of underscores.
-fn joins_after(bytes: &[u8], end: usize) -> bool {
-    let mut index = end;
-    while index < bytes.len() && bytes[index] == b'_' {
-        index += 1;
-    }
-    index < bytes.len() && is_word_byte(bytes[index])
+fn joins_after(text: &str, end: usize) -> bool {
+    text[end..]
+        .trim_start_matches('_')
+        .chars()
+        .next()
+        .is_some_and(is_word_char)
 }
 
-fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
+/// A letter or digit of any alphabet, or the combining accent of a decomposed
+/// letter.
+fn is_word_char(character: char) -> bool {
+    character.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&character)
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

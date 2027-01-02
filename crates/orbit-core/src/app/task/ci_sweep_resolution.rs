@@ -21,6 +21,10 @@ pub(crate) const CI_FAILURE_TAG: &str = "ci-failure-sweep";
 
 pub(crate) const RESOLVED_ELSEWHERE_EVENT: &str = "ci_failure_resolved_elsewhere";
 
+/// Consecutive passing base-branch runs required before admission archives a
+/// backlog CI sweep repair as resolved elsewhere.
+const CI_SWEEP_RESOLUTION_RUNS: usize = 2;
+
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct CiCompilerObservation {
     pub(crate) run_id: String,
@@ -40,8 +44,8 @@ pub(crate) struct CiSweepResolution {
 
 impl CiSweepResolution {
     pub(crate) fn load(runtime: &Stored) -> Result<Option<Self>, OrbitError> {
-        let threshold = runtime.base().settings().ci_sweep_resolution_runs() as usize;
-        if threshold == 0 || runtime.task().held_by_owner() {
+        let threshold = CI_SWEEP_RESOLUTION_RUNS;
+        if runtime.task().held_by_owner() {
             return Ok(None);
         }
         let branch = runtime.base().workspace_base_branch();

@@ -81,6 +81,8 @@ For a major version bump, first follow [RELEASING.md's CHANGELOG archiving polic
 
    Start `ci-macos.yml` and `desktop-macos.yml` by hand on that exact SHA too, and wait for `success`. No push starts them, and skipped is not green.
 
+   Run the full local Rust CodeQL suite once on that same release SHA, on Linux, and inspect its `results.sarif` before tagging. Record the CodeQL commit, bundle version and result with the step 9a evidence. A failed, incomplete or finding-bearing run holds the release; follow [RELEASING.md §9b](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit).
+
    Before creating the tag, make sure `CHANGELOG.md` has a non-empty section whose heading uses the full tag version without its leading `v`, including any prerelease suffix. For example, `v1.2.3-rc.1` requires `## 1.2.3-rc.1 - <YYYY-MM-DD>`; a stable `## 1.2.3 - ...` heading does not satisfy it. See [the exact CHANGELOG heading requirements](../../RELEASING.md#2-draft-the-changelog-entry). The shared preflight reads the selected commit rather than the worktree and rejects missing or blank notes and sections of 125,000 characters or more; release preparation PR checks validate candidate notes too. Never push a wrong tag: it starts the release workflow and needs a patch release.
 
    ```bash

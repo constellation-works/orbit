@@ -36,6 +36,19 @@ pub struct ScriptGrantLimits {
     pub cpu_quota_percent: Option<u32>,
 }
 
+impl ScriptGrantLimits {
+    /// The timeout a script asking for `requested` seconds runs with: never
+    /// above this grant or the built-in limit, even when the grant records
+    /// more, and at least one second.
+    #[must_use]
+    pub fn effective_timeout_seconds(&self, requested: u64) -> u64 {
+        requested
+            .min(self.timeout_max_seconds)
+            .min(Self::default().timeout_max_seconds)
+            .max(1)
+    }
+}
+
 impl Default for ScriptGrantLimits {
     fn default() -> Self {
         Self {

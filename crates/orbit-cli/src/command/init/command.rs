@@ -87,6 +87,10 @@ pub struct InitCommand {
     #[arg(long, value_name = "PREFIX")]
     pub task_prefix: Option<String>,
 
+    /// Seed the local task-id allocator so the next task id is N
+    #[arg(long, value_name = "N")]
+    pub task_id_start: Option<u32>,
+
     /// Name of your human crew, for operator work no drain or pilot picks up
     #[arg(long, value_name = "NAME")]
     pub human_name: Option<String>,
@@ -139,11 +143,13 @@ impl InitCommand {
                 || self.confirm
                 || self.machine_name.is_some()
                 || self.task_prefix.is_some()
+                || self.task_id_start.is_some()
                 || self.human_name.is_some()
             {
                 return Err(OrbitError::InvalidInput(
                     "--host-prerequisites-only cannot be combined with --root, --force, \
-                     --wipe-all, --confirm, --machine-name, --task-prefix, or --human-name"
+                     --wipe-all, --confirm, --machine-name, --task-prefix, --task-id-start, \
+                     or --human-name"
                         .to_string(),
                 ));
             }
@@ -299,8 +305,11 @@ impl InitCommand {
             None => init_global_tx(env, root_override, init_options)?,
         };
         // Hold any `--force` / `--wipe-all` backup live until identity,
-        // human-crew, and routine-store creation all succeed.
-        let post_init: Result<(IdentityReport, HumanCrewReport), OrbitError> = (|| {
+        // human-crew, routine-store, and optional allocator seeding succeed.
+        let post_init: Result<
+            (IdentityReport, HumanCrewReport, Option<InitAllocatorReport>),
+            OrbitError,
+        > = (|| {
             let identity = ensure_machine_identity_for_init(
                 env,
                 effective_root_override,
@@ -330,14 +339,28 @@ impl InitCommand {
                 global_root: &global_root,
             }
             .ensure()?;
-            Ok((identity, human_crew))
+            let allocator = match self.task_id_start {
+                Some(start) => {
+                    let outcome = orbit_core::app::workspace::seed_task_id_start(
+                        &global_root,
+                        Some(&identity.task_prefix),
+                        start,
+                    )?;
+                    Some(InitAllocatorReport {
+                        next: format!("{}-{:05}", identity.task_prefix, outcome.next),
+                        changed: outcome.changed,
+                    })
+                }
+                None => None,
+            };
+            Ok((identity, human_crew, allocator))
         })();
-        let (identity, human_crew, commit_warnings) = match post_init {
-            Ok((identity, human_crew)) => {
+        let (identity, human_crew, allocator, commit_warnings) = match post_init {
+            Ok((identity, human_crew, allocator)) => {
                 let commit_warnings = reset_tx
                     .map(orbit_core::app::workspace::GlobalResetTx::commit)
                     .unwrap_or_default();
-                (identity, human_crew, commit_warnings)
+                (identity, human_crew, allocator, commit_warnings)
             }
             Err(error) => {
                 if let Some(tx) = reset_tx {
@@ -373,6 +396,7 @@ impl InitCommand {
                 refreshed_default_executors: result.refreshed_default_executors,
                 refreshed_default_policies: result.refreshed_default_policies,
                 workspace_seeds: registered.seeds,
+                allocator,
                 #[cfg(target_os = "linux")]
                 linux_sandbox,
             },
@@ -386,6 +410,12 @@ struct IdentityReport {
     name: String,
     id: String,
     task_prefix: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InitAllocatorReport {
+    next: String,
+    changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -403,6 +433,7 @@ struct InitOutput {
     refreshed_default_executors: usize,
     refreshed_default_policies: usize,
     workspace_seeds: Vec<WorkspaceSeed>,
+    allocator: Option<InitAllocatorReport>,
     #[cfg(target_os = "linux")]
     linux_sandbox: LinuxSandboxReadiness,
 }
@@ -777,6 +808,19 @@ fn init_payload(
         "\nhuman crew ({}): name={}",
         human_crew.outcome, human_crew.name
     ));
+    if let Some(allocator) = &output.allocator {
+        if allocator.changed {
+            text.push_str(&format!(
+                "\nid_start: allocator seeded to {}",
+                allocator.next
+            ));
+        } else {
+            text.push_str(&format!(
+                "\nid_start: allocator already at {} (unchanged)",
+                allocator.next
+            ));
+        }
+    }
     for seed in &output.workspace_seeds {
         text.push_str(&format!(
             "\nworkspace {}: created={}",
@@ -790,7 +834,7 @@ fn init_payload(
     for warning in &output.managed_asset_warnings {
         eprintln!("warning: {warning}");
     }
-    let doc = json!({
+    let mut doc = json!({
         "machine": {
             "outcome": identity.outcome,
             "name": identity.name,
@@ -825,12 +869,16 @@ fn init_payload(
         })).collect::<Vec<_>>(),
         "warnings": output.managed_asset_warnings,
     });
+    if let Some(allocator) = &output.allocator {
+        doc["allocator"] = json!({
+            "next": allocator.next,
+            "changed": allocator.changed,
+        });
+    }
     #[cfg(target_os = "linux")]
-    let doc = {
-        let mut doc = doc;
+    {
         doc["linux_sandbox"] = json!(output.linux_sandbox);
-        doc
-    };
+    }
     Payload::detail(doc, text).into()
 }
 

@@ -66,7 +66,7 @@ pub enum ScriptSandboxNetwork {
     /// The host network under a Landlock ruleset that admits TCP connect
     /// to this port only and no TCP bind. `network: https` is
     /// [`SCRIPT_HTTPS_PORT`]. Needs Landlock ABI
-    /// [`crate::NETWORK_LANDLOCK_ABI`]; an older kernel refuses the run.
+    /// `NETWORK_LANDLOCK_ABI`; an older kernel refuses the run.
     TcpPort(u16),
     /// The host network with no rule.
     Any,
@@ -570,7 +570,7 @@ fn nested_sandbox_reason() -> Option<String> {
 }
 
 /// Whether this host can give a script `network`. A port-confined network
-/// needs Landlock ABI [`crate::NETWORK_LANDLOCK_ABI`]; only Linux shares a
+/// needs Landlock ABI `NETWORK_LANDLOCK_ABI`; only Linux shares a
 /// network with a script at all. macOS refuses every network grant: without
 /// a PID namespace, a descendant that calls `setsid` escapes the timeout
 /// kill and would keep its network after the step ends. The error is the

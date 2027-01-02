@@ -1007,7 +1007,7 @@ What is missing:
   fleet-notice record, with no separate decision-store record or transport. The existing
   `orbit-decision-mail` transport delivers decision requests and digests, not these notices.
   The route is still proposed work. This phase must settle a system author for a notice no
-  agent or operator posted, and whether such a notice waits `notice_after` or is sent at once.
+  agent or operator posted, and whether such a notice waits 60 minutes or is sent at once.
 - **Other mounts.** Reading a mount other than the three sampled paths needs a declared
   extra path.
 - **Follower hosts.** dk-server-1's worktrees are where the disk fills. Adding
@@ -1236,7 +1236,7 @@ target: job:media_ingest_pipeline    # workspace-defined
    actions (§4). `notify` posts a `warn` fleet notice that the decision channel delivers, with
    no separate record or transport ([Human-decision-channel §13.7](../human-decision-channel/2_design.md#137-condition-triggers-notify)).
    Its open decisions are the system author for such a notice and whether it waits
-   `notice_after` or is sent at once. Covers use case C on the owner. A follower variant drops
+   60 minutes or is sent at once. Covers use case C on the owner. A follower variant drops
    `notify` until phase 6 relays its notice to the owner's channel.
 4. **File scope — not filed.** This phase adds:
    - roots, the `watch_roots` allowlist, and the rescan manifest;

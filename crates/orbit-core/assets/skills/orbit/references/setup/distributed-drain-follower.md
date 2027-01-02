@@ -28,7 +28,7 @@ the owner's, and `orbit doctor` reports the same as `pull-gates`.
 
 Each claim captures the owner's two command lists and its pull request settings: title and
 body templates, sections, required fields, labels, reviewers, task link and
-`pr.publish_held_task_text`. Claimed leaves use those, and this replica's own
+approval hold tags, whose tasks' text stays off the pull request. Claimed leaves use those, and this replica's own
 apply only to a claim from an older owner. `pr.delivery_authors` is always this
 replica's own.
 

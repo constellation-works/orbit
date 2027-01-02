@@ -6,8 +6,6 @@ use super::{request, *};
 /// The process's guard: `None` until [`enable_host_guard`].
 static HOST_STORE: RwLock<Option<GithubQuotaStore>> = RwLock::new(None);
 
-static HOST_POLICY: RwLock<Option<GithubQuotaPolicy>> = RwLock::new(None);
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static SCOPED_GUARD: std::cell::RefCell<Option<(GithubQuotaStore, GithubQuotaPolicy)>> =
@@ -22,13 +20,6 @@ pub fn enable_host_guard(env: &orbit_common::Env) {
     };
     if let Ok(mut slot) = HOST_STORE.write() {
         *slot = Some(store);
-    }
-}
-
-/// Apply the configured reserves and refresh interval.
-pub fn configure_host_policy(policy: GithubQuotaPolicy) {
-    if let Ok(mut slot) = HOST_POLICY.write() {
-        *slot = Some(policy);
     }
 }
 
@@ -58,12 +49,7 @@ pub(super) fn active_guard() -> Option<(GithubQuotaStore, GithubQuotaPolicy)> {
         return Some(scoped);
     }
     let store = HOST_STORE.read().ok()?.clone()?;
-    let policy = HOST_POLICY
-        .read()
-        .ok()
-        .and_then(|slot| *slot)
-        .unwrap_or_default();
-    Some((store, policy))
+    Some((store, GithubQuotaPolicy::default()))
 }
 
 /// The plain notice for the host guard's first quota record problem in

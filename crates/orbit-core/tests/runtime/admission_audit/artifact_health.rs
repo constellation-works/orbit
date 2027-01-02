@@ -1444,3 +1444,236 @@ fn remove_stale_definition_artifacts_validates_shared_auto_tasks_root_in_linked_
         0
     );
 }
+
+/// Write one auto-task definition and a managed manifest recording it, and
+/// return the manifest text as written.
+fn write_managed_auto_task_catalog(dir: &Path, name: &str, body: &str) -> String {
+    std::fs::create_dir_all(dir).expect("create auto_tasks");
+    std::fs::write(dir.join(format!("{name}.yaml")), body).expect("write auto-task");
+    let manifest = serde_json::to_string_pretty(&serde_json::json!({
+        "schemaVersion": 1,
+        "assetKind": "auto_task",
+        "assets": BTreeMap::from([(name, sha256_hex(body.as_bytes()))]),
+    }))
+    .expect("encode manifest");
+    std::fs::write(dir.join(MANAGED_ASSET_MANIFEST_FILE), &manifest).expect("write manifest");
+    manifest
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_stale_definition_artifacts_validates_local_auto_tasks_root() {
+    use orbit_common::OrbitError;
+    use std::os::unix::fs::symlink;
+
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_validates_local_auto_tasks_root",
+    ) {
+        return;
+    }
+
+    let external_body = "name: retired-external\ndescription: outside default\n";
+    let shared_body = "name: retired-shared\ndescription: shared default\n";
+
+    // The local catalog is the shared one in a primary checkout, and the
+    // linked worktree's own `.orbit` otherwise. Each refused local root must
+    // fail closed before any manifest is read, leaving the external target
+    // and, in a linked worktree, the shared catalog untouched.
+    for linked in [false, true] {
+        for case in ["symlink-to-dir", "dangling-symlink", "regular-file"] {
+            let label = format!("{} {case}", if linked { "linked" } else { "primary" });
+            let root =
+                tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+            let global_root = root.path().join("global");
+            let shared_root = root.path().join("primary/.orbit");
+            let linked_root = root.path().join("linked/.orbit");
+            std::fs::create_dir_all(&global_root).expect("create global root");
+            std::fs::create_dir_all(&shared_root).expect("create shared root");
+            let runtime = if linked {
+                std::fs::create_dir_all(&linked_root).expect("create linked root");
+                orbit_core::composition::from_resolved_roots(
+                    &orbit_common::Env::default(),
+                    &global_root,
+                    &shared_root,
+                    &linked_root,
+                )
+                .expect("build split-root runtime")
+            } else {
+                orbit_core::composition::from_roots(&global_root, &shared_root)
+                    .expect("build primary runtime")
+            };
+            let local_root = if linked {
+                assert_ne!(runtime.base().local_root(), runtime.base().shared_root());
+                linked_root.clone()
+            } else {
+                assert_eq!(runtime.base().local_root(), runtime.base().shared_root());
+                shared_root.clone()
+            };
+
+            let local_auto_tasks = local_root.join("auto_tasks");
+            let external = root.path().join("external/auto_tasks");
+            let external_manifest =
+                write_managed_auto_task_catalog(&external, "retired-external", external_body);
+            match case {
+                "symlink-to-dir" => {
+                    symlink(&external, &local_auto_tasks).expect("symlink local auto_tasks");
+                }
+                "dangling-symlink" => {
+                    symlink(root.path().join("missing/auto_tasks"), &local_auto_tasks)
+                        .expect("dangling local auto_tasks symlink");
+                }
+                "regular-file" => {
+                    std::fs::write(&local_auto_tasks, "not a directory\n")
+                        .expect("file at local auto_tasks");
+                }
+                _ => unreachable!(),
+            }
+            let shared_manifest = linked.then(|| {
+                write_managed_auto_task_catalog(
+                    &shared_root.join("auto_tasks"),
+                    "retired-shared",
+                    shared_body,
+                )
+            });
+
+            let error = remove_stale_definition_artifacts(runtime.base())
+                .expect_err(&format!("{label} must be refused before retirement"));
+            assert!(
+                matches!(
+                    &error,
+                    OrbitError::InvalidInput(message)
+                        if message.contains("regular directory directly under")
+                ),
+                "{label} must fail closed with InvalidInput, got {error:?}"
+            );
+
+            if case == "regular-file" {
+                assert_eq!(
+                    std::fs::read_to_string(&local_auto_tasks).expect("file survives"),
+                    "not a directory\n",
+                    "{label}: regular file must remain untouched"
+                );
+            } else {
+                assert!(
+                    local_auto_tasks
+                        .symlink_metadata()
+                        .expect("local link survives")
+                        .file_type()
+                        .is_symlink(),
+                    "{label}: local symlink must remain untouched"
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(external.join("retired-external.yaml"))
+                    .expect("external definition survives"),
+                external_body,
+                "{label}: external definition must remain untouched"
+            );
+            assert_eq!(
+                std::fs::read_to_string(external.join(MANAGED_ASSET_MANIFEST_FILE))
+                    .expect("external manifest survives"),
+                external_manifest,
+                "{label}: external manifest must remain untouched"
+            );
+            if let Some(expected) = shared_manifest {
+                let shared_auto_tasks = shared_root.join("auto_tasks");
+                assert_eq!(
+                    std::fs::read_to_string(shared_auto_tasks.join("retired-shared.yaml"))
+                        .expect("shared definition survives"),
+                    shared_body,
+                    "{label}: shared definition must remain untouched when local root is refused"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(shared_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE))
+                        .expect("shared manifest survives"),
+                    expected,
+                    "{label}: shared manifest must remain untouched when local root is refused"
+                );
+            }
+            assert!(
+                !shared_root.join(".retired-managed").exists()
+                    && !linked_root.join(".retired-managed").exists()
+                    && !root.path().join("external/.retired-managed").exists(),
+                "{label}: no preservation directory may be created"
+            );
+        }
+    }
+}
+
+#[test]
+fn remove_stale_definition_artifacts_keeps_ordinary_and_absent_auto_task_catalogs() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_keeps_ordinary_and_absent_auto_task_catalogs",
+    ) {
+        return;
+    }
+
+    let body = "name: retired-ordinary\ndescription: previous default\n";
+
+    // Primary checkout, ordinary catalog: the deprecated entry is retired once,
+    // and a second pass finds nothing left.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    std::fs::create_dir_all(&global_root).expect("create global root");
+    std::fs::create_dir_all(&shared_root).expect("create primary root");
+    let runtime = orbit_core::composition::from_roots(&global_root, &shared_root)
+        .expect("build primary runtime");
+    let auto_tasks = shared_root.join("auto_tasks");
+    write_managed_auto_task_catalog(&auto_tasks, "retired-ordinary", body);
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("ordinary primary catalog must retire"),
+        1
+    );
+    assert!(!auto_tasks.join("retired-ordinary.yaml").exists());
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect("second primary pass"),
+        0
+    );
+
+    // Primary checkout, absent catalog: nothing is retired and nothing is created.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    std::fs::create_dir_all(&global_root).expect("create global root");
+    std::fs::create_dir_all(&shared_root).expect("create primary root");
+    let runtime = orbit_core::composition::from_roots(&global_root, &shared_root)
+        .expect("build primary runtime");
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("absent primary catalog must not block retirement"),
+        0
+    );
+    assert!(!shared_root.join("auto_tasks").exists());
+
+    // Linked worktree, absent local catalog: the shared catalog still retires.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let global_root = root.path().join("global");
+    let shared_root = root.path().join("primary/.orbit");
+    let linked_root = root.path().join("linked/.orbit");
+    for dir in [&global_root, &shared_root, &linked_root] {
+        std::fs::create_dir_all(dir).expect("create runtime root");
+    }
+    let runtime = orbit_core::composition::from_resolved_roots(
+        &orbit_common::Env::default(),
+        &global_root,
+        &shared_root,
+        &linked_root,
+    )
+    .expect("build split-root runtime");
+    let shared_auto_tasks = shared_root.join("auto_tasks");
+    write_managed_auto_task_catalog(&shared_auto_tasks, "retired-ordinary", body);
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("absent local catalog must not block shared retirement"),
+        1
+    );
+    assert!(!shared_auto_tasks.join("retired-ordinary.yaml").exists());
+    assert!(
+        !linked_root.join("auto_tasks").exists(),
+        "absent local catalog must stay absent"
+    );
+}

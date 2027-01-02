@@ -2379,8 +2379,9 @@ fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
         "`orbit config get <key>`",
     );
 
-    // An owner that reports its settings: the row names each one it
-    // overrides here, and is silent about the rest.
+    // An owner that reports its settings: the row names each live key it
+    // overrides here, and ignores the retired `publish_held_task_text` wire
+    // field.
     let mut settings = json!({
         "title_template": null, "body_template": null, "task_url_template": null,
         "agent_sections": [], "required_sections": [], "required_fields": [],
@@ -2399,6 +2400,7 @@ fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
     set_input(reported(&settings));
     assert_eq!(fx.doctor_row("pull-gates")["status"], "ok");
     settings["title_template"] = json!("{{title}} for the owner");
+    settings["reviewers"] = json!(["alice"]);
     settings["publish_held_task_text"] = json!(true);
     set_input(reported(&settings));
     let row = fx.doctor_row("pull-gates");
@@ -2408,11 +2410,9 @@ fn doctor_warns_when_the_replicas_gates_differ_from_the_owners(fx: &Fixture) {
         msg,
         "`pr.title_template` is unset here but `{{title}} for the owner` on the owner",
     );
-    contains(
-        msg,
-        "`pr.publish_held_task_text` is `false` here but `true` on the owner",
-    );
+    contains(msg, "`pr.reviewers` is [] here but [`alice`] on the owner");
     assert!(!msg.contains("pr.labels"), "{msg}");
+    assert!(!msg.contains("pr.publish_held_task_text"), "{msg}");
 
     // When both match, the row is ok with its existing message.
     set_input(json!({

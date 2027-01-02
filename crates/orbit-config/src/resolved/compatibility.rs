@@ -13,8 +13,11 @@ use crate::registry;
 /// one release so an existing `config.toml` keeps loading; delete the
 /// [`registry::REMOVED_CONFIG_KEYS`] entry after that, when the key becomes
 /// an ordinary unknown setting.
+///
+/// The warning names the repair, not a deletion by hand, because the repair
+/// keeps what a key such as `tasks.id_start` still holds.
 pub(crate) const REMOVED_CONFIG_KEY_WARNING: &str =
-    "config key is removed and ignored; delete it from config.toml";
+    "config key is removed and ignored; run `orbit doctor --fix-retired-config-keys` to delete it";
 
 /// [ORB-13992] A deprecated key still loads and is warned on every load.
 /// The note names the replacement. A later release makes it an error; delete
@@ -319,7 +322,7 @@ fn warn_removed_key(config_path: &Path, key: &str, note: &str) {
         config = %path,
         key,
         note,
-        REMOVED_CONFIG_KEY_WARNING,
+        "{REMOVED_CONFIG_KEY_WARNING}",
     );
 }
 
@@ -329,6 +332,6 @@ fn warn_deprecated_key(config_path: &Path, key: &str, note: &str) {
         config = %path,
         key,
         note,
-        DEPRECATED_CONFIG_KEY_WARNING,
+        "{DEPRECATED_CONFIG_KEY_WARNING}",
     );
 }

@@ -96,7 +96,8 @@ impl TaskReviewPort for TaskPort<'_> {
             )?;
             let liveness = abandoned_claim_evidence(&claim, host, chrono::Utc::now())?;
             // The liveness verdict holds for this snapshot only: the store
-            // refuses the recovery if the claim recorded an event since.
+            // refuses the recovery if the claim recorded an event or a fresh
+            // leaf observation landed since inspection.
             let mut response = recover_claim_as_operator(
                 runtime,
                 &claim_id,

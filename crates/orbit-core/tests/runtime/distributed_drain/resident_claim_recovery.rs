@@ -204,3 +204,135 @@ fn an_update_after_the_inspection_keeps_the_claim_and_a_replay_still_recovers() 
         .expect("an identical request replays its receipt");
     assert_eq!(replayed, recovered);
 }
+
+/// A fresh leaf observation committed after inspection touches only the
+/// separate observation row (leaving `claim.phase` and `state.updated_at`
+/// unchanged). Resident recovery must recheck that row at commit and reject
+/// the stale snapshot while preserving expired-observation recovery, receipt
+/// replay, and direct operator recovery.
+#[test]
+fn a_newly_committed_fresh_leaf_observation_invalidates_an_inspected_resident_snapshot() {
+    let pair = Pair::new(1);
+    let drain = pair.run_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let cid = claim_id(&pair, &leaf);
+    let owner = &pair.wire.owner;
+
+    let inspected = current_claim(
+        task::resolve_execution_claims(owner.stored()).unwrap(),
+        &cid,
+    )
+    .unwrap();
+    assert!(inspected.leaf_observation.is_none());
+    let updated_before = inspected.updated_at.clone();
+
+    // Follower commits a fresh leaf observation between inspection and commit.
+    owner
+        .stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &cid,
+            &LeafObservation {
+                machine_id: FOLLOWER.into(),
+                run_id: leaf.clone(),
+                received_at: Utc::now(),
+                memory_stalled_since: None,
+            },
+        )
+        .unwrap();
+    let observed_after = current_claim(
+        task::resolve_execution_claims(owner.stored()).unwrap(),
+        &cid,
+    )
+    .unwrap();
+    assert_eq!(
+        observed_after.updated_at, updated_before,
+        "leaf observation leaves claim updated_at unchanged"
+    );
+
+    // The pre-observation snapshot is invalidated at commit.
+    let stale_err = recover_inspected(owner, &inspected, "stale-before-leaf-obs")
+        .expect_err("newly committed fresh leaf observation invalidates snapshot")
+        .to_string();
+    assert!(stale_err.contains("stale_claim"), "{stale_err}");
+    assert_eq!(pair.owner_claim(&cid)["claim"]["phase"], "running");
+
+    // Re-inspecting while the leaf observation is still fresh still blocks
+    // snapshot-pinned resident recovery.
+    let live_err = recover_inspected(owner, &observed_after, "fresh-but-still-live-obs")
+        .expect_err("fresh leaf observation keeps claim alive at resident commit")
+        .to_string();
+    assert!(live_err.contains("stale_claim"), "{live_err}");
+    assert_eq!(pair.owner_claim(&cid)["claim"]["phase"], "running");
+
+    // Once the leaf observation is expired and re-inspected, resident recovery
+    // proceeds and an identical request replays its receipt.
+    let expired_at = Utc::now() - chrono::Duration::minutes(RUN_OBSERVATION_TTL_MINUTES + 1);
+    owner
+        .stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &cid,
+            &LeafObservation {
+                machine_id: FOLLOWER.into(),
+                run_id: leaf.clone(),
+                received_at: expired_at,
+                memory_stalled_since: None,
+            },
+        )
+        .unwrap();
+    let still_stale_err = recover_inspected(owner, &inspected, "stale-after-expired-obs")
+        .expect_err("snapshot predating the observation row still fails")
+        .to_string();
+    assert!(still_stale_err.contains("stale_claim"), "{still_stale_err}");
+
+    let after_expiry = current_claim(
+        task::resolve_execution_claims(owner.stored()).unwrap(),
+        &cid,
+    )
+    .unwrap();
+    let recovered = recover_inspected(owner, &after_expiry, "expired-snapshot")
+        .expect("expired observation permits resident recovery");
+    assert_eq!(recovered["phase"], "revoked", "{recovered}");
+    let replayed = recover_inspected(owner, &after_expiry, "expired-snapshot")
+        .expect("identical request replays recorded receipt");
+    assert_eq!(replayed, recovered);
+
+    // Direct operator recovery (bare expected_phase, not snapshot-pinned)
+    // still recovers even when a fresh leaf observation is present.
+    let pair2 = Pair::new(1);
+    let drain2 = pair2.run_drain();
+    let leaf2 = pair2.running_leaf(&drain2, 1);
+    let claim_id2 = claim_id(&pair2, &leaf2);
+    let owner2 = &pair2.wire.owner;
+    owner2
+        .stored()
+        .stores()
+        .tasks()
+        .record_leaf_observation(
+            &claim_id2,
+            &LeafObservation {
+                machine_id: FOLLOWER.into(),
+                run_id: leaf2,
+                received_at: Utc::now(),
+                memory_stalled_since: None,
+            },
+        )
+        .unwrap();
+    let operator_recovered = recover_claim_as_operator(
+        owner2,
+        &claim_id2,
+        "running",
+        orbit_types::task::TaskStatus::Blocked,
+        "operator",
+        "operator override despite fresh leaf observation",
+        ("operator-recover", "direct-op"),
+    )
+    .expect("direct operator recovery is unaffected by leaf observation");
+    assert_eq!(
+        operator_recovered["phase"], "revoked",
+        "{operator_recovered}"
+    );
+}

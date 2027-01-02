@@ -55,12 +55,32 @@ task_prefix = "ORB"
 | Adding a task (command, tool, MCP or dashboard) with no `[machine]` table | Refuses the store's first task ID and points to `orbit init`. A store that already has task IDs keeps adding under its existing prefix |
 | Incomplete or conflicting `[machine]` hand edits | Fails closed; never falls back to the hostname |
 | Plain `orbit init` with an existing identity | Keeps the existing identity and merges missing shipped deny rules and modify exceptions into `~/.orbit/resources/policies/default.yaml` without dropping operator-added rules, profiles, labels or annotations |
-| `orbit init --force` | Resets shipped defaults (`config.toml` outside `[machine]`, and the shipped files in `skills/`, `resources/activities/`, `resources/jobs/`, `resources/executors/` and `resources/policies/`) atomically: shipped files you customized are replaced, and definitions you added to those directories are kept. Also preserves `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and `[machine]` identity |
+| `orbit init --force` | Resets shipped defaults atomically (`config.toml` outside `[machine]`, plus shipped files in `skills/` and `resources/`). Replaces customized shipped files; keeps added definitions, `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and `[machine]` identity. See [Forced reset](#forced-reset). |
 | `orbit init --wipe-all --confirm` | Destructively replaces the entire global Orbit root via a staged sibling swap (deletes `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and `[machine]` identity) and creates a new ID; reads no stdin and requires `--machine-name` and `--task-prefix` |
 
 A hand-edited `[machine]` table fails closed if an identity key is missing, if `task_prefix` contradicts the local task allocator, or if `id` contradicts a workspace record naming this machine as owner.
 
-`orbit init` and `orbit workspace init` merge missing shipped deny rules and modify exceptions (`!` lines) into `~/.orbit/resources/policies/default.yaml` while preserving operator-added deny rules, filesystem profiles, labels and annotations (including `orbit.stock-dotenv-sidecars: "0"`). Deleting a shipped rule or `!` exception does not last, because a deleted line cannot be told from an older Orbit file and the merge restores it; write an operator deny rule (for example at the end of `denyModify`) instead, and the merge leaves out any shipped `!` exception that an operator deny rule covers, overlaps or may overlap (logging a warning). Rules that conflict with an operator profile are skipped with a warning while other valid missing shipped rules are still added. YAML comments do not survive a rewrite when a merge adds rules. `orbit init --force` resets shipped defaults (including the default policy and executor sandbox settings) atomically after preflight checks: it replaces shipped files you customized and never moves files you added beside them. Files an earlier release shipped and this one does not are removed; one you edited is set aside under `.retired-managed/` with a warning. A directory where the reset expects a file, including a retired executor path such as `resources/executors/cursor.yaml`, refuses the reset before anything changes; move it aside and rerun. The reset also preserves `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and the `[machine]` table in `config.toml`; a failure leaves existing state intact. Only `orbit init --wipe-all --confirm` deletes the full global root, including machine identity, `hosts.toml`, `tasks/`, and `bin/` (`orbit workspace init --force` does not). `--wipe-all` reads no stdin and always requires `--confirm`, `--machine-name`, and `--task-prefix` (optional `--human-name`, defaulting to the OS user); missing or invalid flags are rejected before anything is replaced. `--force` and `--wipe-all` cannot be combined. Both hold the previous backup live until identity, human-crew, and routine-store initialization succeed, rolling back on any failure.
+#### Ordinary init policy merge
+
+`orbit init` and `orbit workspace init` merge missing shipped deny rules and modify exceptions (`!` lines) into `~/.orbit/resources/policies/default.yaml` while preserving operator-added deny rules, filesystem profiles, labels and annotations (including `orbit.stock-dotenv-sidecars: "0"`).
+
+Deleting a shipped rule or `!` exception does not last, because a deleted line cannot be told from an older Orbit file and the merge restores it. Write an operator deny rule (for example at the end of `denyModify`) instead; the merge leaves out any shipped `!` exception that an operator deny rule covers, overlaps or may overlap (logging a warning).
+
+Rules that conflict with an operator profile are skipped with a warning while other valid missing shipped rules are still added. YAML comments do not survive a rewrite when a merge adds rules.
+
+#### Forced reset
+
+`orbit init --force` resets shipped defaults (`config.toml` outside `[machine]`, the default policy, executor sandbox settings, and shipped files in `skills/`, `resources/activities/`, `resources/jobs/`, `resources/executors/` and `resources/policies/`) atomically after preflight checks. It replaces shipped files you customized and never moves files you added beside them.
+
+Files an earlier release shipped and this one does not are removed; one you edited is set aside under `.retired-managed/` with a warning. A directory where the reset expects a file, including a retired executor path such as `resources/executors/cursor.yaml`, refuses the reset before anything changes; move it aside and rerun.
+
+The reset also preserves `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and the `[machine]` table in `config.toml`; a failure leaves existing state intact.
+
+#### Wipe-all reset
+
+Only `orbit init --wipe-all --confirm` deletes the full global root, including machine identity, `hosts.toml`, `tasks/`, and `bin/` (`orbit workspace init --force` does not). `--wipe-all` reads no stdin and always requires `--confirm`, `--machine-name`, and `--task-prefix` (optional `--human-name`, defaulting to the OS user); missing or invalid flags are rejected before anything is replaced.
+
+`--force` and `--wipe-all` cannot be combined. Both hold the previous backup live until identity, human-crew, and routine-store initialization succeed, rolling back on any failure.
 
 ### Migrate a legacy `host.toml`
 
@@ -300,14 +320,9 @@ systemd (version 211 and later, including 259) copies each value from the wrappe
 
 ## Cap sandboxed scripts
 
-These keys bound what one [script step](../design/script-steps/2_design.md) may use on this host, whatever its grant records.
+Every [script step](../design/script-steps/2_design.md) runs under two fixed ceilings, whatever its grant records: a wall-clock timeout of 3600 seconds and a scratch directory of 1 GiB.
 
-| Key | Default | Tier | What it sets |
-|---|---|---|---|
-| `machine.script_timeout_max_seconds` | `3600` | Advanced | Longest wall-clock timeout, in seconds (`1` to `4294967295`) |
-| `machine.script_scratch_max_bytes` | `1073741824` | Advanced | Largest scratch directory, in bytes (`≥ 1`; the default is 1 GiB) |
-
-Each ceiling is applied when the script runs, so it only lowers a grant and takes effect without a re-grant. A grant above a ceiling still runs, at the ceiling: a step that outlasts it fails with `script_timeout`, and one that outgrows it fails with `script_scratch_cap_exceeded`. A grant whose timeout is longer than 3600 seconds needs `machine.script_timeout_max_seconds` raised to run that long. Both ceilings also cap a council-approved `free_form` act line that runs in the script sandbox.
+Each ceiling is applied when the script runs, so it only lowers a grant. A grant above a ceiling still runs, at the ceiling: a step that outlasts it fails with `script_timeout`, and one that outgrows it fails with `script_scratch_cap_exceeded`. Both also cap a council-approved `free_form` act line that runs in the script sandbox.
 
 <a id="machineauto_concurrency--host-forecast-admission"></a>
 
@@ -476,20 +491,15 @@ The global `[machine.github.app]` table holds `client_id`, `installation_id` and
 
 Every `gh` call Orbit makes on a host spends the same GitHub account quota: REST (`core`) and GraphQL (`graphql`), 5,000 calls per hour each for a user token, counted separately. Orbit keeps one record per host, account and resource and refuses reads locally before agent reads can stop a delivery [ORB-25868].
 
-```toml
-[machine.github_quota]
-agent_reserve_percent = 20
-background_reserve_percent = 10
-delivery_reserve_percent = 2
-refresh_interval_seconds = 60
-```
+The reserves are fixed. Each is a share of the resource's limit:
 
-| Key | Default | Allowed | Tier | What it sets |
-|---|---|---|---|---|
-| `machine.github_quota.agent_reserve_percent` | `20` | `0..=100` | Standard | Reserve share agent `github.*` reads may not spend (`0` disables refusal) |
-| `machine.github_quota.background_reserve_percent` | `10` | `0..=100` | Standard | Reserve share background reads may not spend (`0` disables refusal) |
-| `machine.github_quota.delivery_reserve_percent` | `2` | `0..=100` | Standard | Reserve share of the `core` bucket only delivery mutations may spend (`2` is 100 of 5,000 calls; `0` keeps none; an agent or background `0` bypasses it; `graphql` keeps no such reserve) |
-| `machine.github_quota.refresh_interval_seconds` | `60` | `10..=3600` | Advanced | Shortest interval between unclipped host rate-limit probes (endpoint costs no quota) |
+| Reserve | Share | What it keeps back |
+|---|---|---|
+| Agent | 20% | Calls that agent `github.*` reads may not spend |
+| Background | 10% | Calls that background reads may not spend |
+| Delivery | 2% of `core` (100 of 5,000 calls) | Calls that only delivery mutations may spend; `graphql` keeps no such reserve |
+
+Orbit probes GitHub's rate-limit endpoint at most once every 60 seconds per host. The endpoint costs no quota.
 
 ### Caller classes and local refusals
 
@@ -498,11 +508,11 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 | Class | Callers | Reserve |
 |---|---|---|
 | Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, the status reads that confirm a merge GitHub accepted (completion and owner landing, with or without a wait budget), and CI rerun requests with the workflow listing that selects the run to rerun | None; delivery mutations never observe a reserve |
-| Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | `delivery_reserve_percent` on `core`; none on `graphql` |
-| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
-| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
+| Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | The delivery reserve on `core`; none on `graphql` |
+| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | The background reserve |
+| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | The agent reserve |
 
-A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the `core` calls its merge needs; the delivery reserve does not apply to `graphql`, so completion's GraphQL status reads keep their prior policy. A class whose own reserve is `0` has its refusal disabled, the delivery reserve included.
+A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the `core` calls its merge needs; the delivery reserve does not apply to `graphql`, so completion's GraphQL status reads keep their prior policy.
 
 - **Hold after exhaustion.** For each authenticated primary rate-limit answer, Orbit computes a candidate deadline in this order: the future reset named by the response; the current time plus its `Retry-After`; the recorded future reset; or the current time plus one refresh interval. It records the later of that candidate and any active hold already stored for the resource, so a newly observed deadline cannot shorten an active hold. A rate-limit read showing `0` remaining also records its future reset through that same retained-hold rule. Every read of the held resource on the host (delivery mutations included) is refused locally until the retained deadline; the other resource is unaffected.
 - **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
@@ -529,7 +539,7 @@ Run `orbit tool run github.auth.status` to inspect the record under `quota`.
 |---|---|
 | Limit, remaining, reset | Current resource counts (`state: unknown` if GitHub's answer could not be read) |
 | Refusal flags | Whether agent (`agent_reads_refused`), background (`background_reads_refused`), delivery polling (`delivery_reads_refused`), and delivery mutation (`delivery_mutations_refused`, only under a rate-limit hold) reads are currently refused |
-| Reserve shares | The configured `agent_reserve_percent`, `background_reserve_percent`, and `delivery_reserve_percent` |
+| Reserve shares | The fixed `agent_reserve_percent`, `background_reserve_percent`, and `delivery_reserve_percent` |
 | Class counters | Calls and refusals per caller class in the current window |
 | `consumers` | Guarded calls per normalized consumer, highest first |
 | `untracked_calls` | Calls GitHub counted in the window not made by guarded calls here (other hosts, other processes or external `gh`) |

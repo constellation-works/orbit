@@ -250,6 +250,10 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
         (FLAKY_VALIDATION_EVENT, "flaky"),
         FlakyValidation::from_entry,
     );
+    let withhold_output = context
+        .tasks
+        .iter()
+        .any(|task| pr_config.conventions.withholds_task_text(&task.tags));
     let render = |inputs: &BodyInputs<'_>, fields: &str| {
         let (body, missing_sections) = if let Some(body) = &supplied {
             (body.clone(), Vec::new())
@@ -265,7 +269,7 @@ fn open_or_reuse_pr<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
             (rendered.body, rendered.missing_required)
         };
         let body = evidence::append_section(body, render_known_red_section(&known_red));
-        let body = evidence::append_section(body, render_flaky_section(&flaky));
+        let body = evidence::append_section(body, render_flaky_section(&flaky, withhold_output));
         let body = evidence::with_review_fixes(body, input);
         // Reserve the follow-up field lines inside the bound instead of
         // appending them past the limit for truncation to cut away.

@@ -15,6 +15,20 @@ fail closed). `orbit config get`/`set` refuse it, and
 `orbit doctor --fix-retired-config-keys` refuses blind deletion of `true` unless
 `machine.worker_containment = "strict"` is set in the same file.
 
+These keys are removed and ignored with a warning. `orbit config get`/`set` refuse
+them with a note naming the fixed value, and
+`orbit doctor --fix-retired-config-keys` deletes them:
+
+- `machine.github_quota.*`, `machine.script_timeout_max_seconds`,
+  `machine.script_scratch_max_bytes`
+- `workflow.ci_infrastructure_retry.{max_attempts,backoff_seconds}`,
+  `workflow.ci_sweep_resolution_runs`, `workflow.final_recovery_wait_hours`
+- `decision_channel.notice_after`, `pr.publish_held_task_text`
+- `tasks.id_start`: has no fixed value. The repair first saves the floor in the
+  task registry, and changes no config file if it cannot. Run it on every host
+  that sets the key: until then new tasks there may take lower numbers.
+  `orbit init --task-id-start <N>` sets a new floor.
+
 All other earlier compatibility shims have been purged. These former keys are
 now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
 removes (backing up edited files first), except for the enabled review-gate

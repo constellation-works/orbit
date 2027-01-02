@@ -15,9 +15,9 @@ use crate::workflow::{
     TemplateSurface,
 };
 
-/// The twelve owner-decided `[pr]` keys. Templates and the section policy
-/// travel as configured text, so a value this build cannot read costs that one
-/// key and never the whole receipt.
+/// The eleven live owner-decided `[pr]` keys (plus legacy rolling-upgrade
+/// fields). Templates and the section policy travel as configured text, so a
+/// value this build cannot read costs that one key and never the whole receipt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequestSettings {
     /// `pr.task_url_template`.
@@ -43,22 +43,22 @@ pub struct PullRequestSettings {
     pub task_type_labels: BTreeMap<String, String>,
     /// `pr.reviewers`.
     pub reviewers: Vec<String>,
-    /// `pr.publish_held_task_text`.
+    /// Retired `pr.publish_held_task_text` wire field, always emitted `false`.
+    /// Retained with `#[serde(default)]` for rolling distributed upgrades:
+    /// older followers expect the field on the wire, and older owners may
+    /// still send `true`, on which [`Self::apply`] withholds every task's text.
+    #[serde(default)]
     pub publish_held_task_text: bool,
-    /// The tags whose text `publish_held_task_text` leaves unpublished, from
-    /// the owner's `workflow.approval_hold_tags`. A follower's own list must
-    /// not widen what of the owner's tasks becomes public.
+    /// The tags whose task text stays unpublished, from the owner's
+    /// `workflow.approval_hold_tags`. A follower's own list must not widen
+    /// what of the owner's tasks becomes public.
     pub withheld_text_tags: Vec<String>,
 }
 
 impl PullRequestSettings {
     /// The settings a host's own configuration resolved to.
     #[must_use]
-    pub fn of(
-        conventions: &DeliveryConventions,
-        task_url_template: Option<&str>,
-        publish_held_task_text: bool,
-    ) -> Self {
+    pub fn of(conventions: &DeliveryConventions, task_url_template: Option<&str>) -> Self {
         Self {
             task_url_template: task_url_template.map(ToOwned::to_owned),
             title_template: conventions
@@ -77,7 +77,7 @@ impl PullRequestSettings {
             task_tag_labels: conventions.task_tag_labels.clone(),
             task_type_labels: conventions.task_type_labels.clone(),
             reviewers: conventions.reviewers.clone(),
-            publish_held_task_text,
+            publish_held_task_text: false,
             withheld_text_tags: conventions.withheld_text_tags.clone(),
         }
     }
@@ -131,6 +131,9 @@ impl PullRequestSettings {
         conventions
             .withheld_text_tags
             .clone_from(&self.withheld_text_tags);
+        // A legacy owner that set `pr.publish_held_task_text = true` sends no
+        // hold tags, and this host's own say nothing about the owner's tasks.
+        conventions.withhold_all_task_text = self.publish_held_task_text;
         unread
     }
 
@@ -148,8 +151,8 @@ impl PullRequestSettings {
             .collect()
     }
 
-    /// The twelve keys with their values as a message shows them.
-    fn shown(&self) -> [(&'static str, String); 12] {
+    /// The eleven live keys with their values as a message shows them.
+    fn shown(&self) -> [(&'static str, String); 11] {
         let text = |value: &Option<String>| {
             value
                 .as_deref()
@@ -182,10 +185,6 @@ impl PullRequestSettings {
             ("task_type_labels", format!("{{{}}}", types.join(", "))),
             ("reviewers", list(&self.reviewers)),
             ("task_url_template", text(&self.task_url_template)),
-            (
-                "publish_held_task_text",
-                format!("`{}`", self.publish_held_task_text),
-            ),
         ]
     }
 }

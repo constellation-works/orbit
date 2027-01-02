@@ -232,9 +232,10 @@ fn type_names(kind: &TypeKind) -> String {
 /// `jsonschema` 0.68, the version pinned in the workspace `Cargo.toml`, refuses
 /// an unresolvable pointer under a keyword the selected draft uses. Under a
 /// keyword the draft ignores, it builds the same dangling `$ref` without error,
-/// so this walk stays for three reasons. It refuses any reference that is not a
-/// `#/…` pointer into this document, so nothing can fetch a file or a URL. Its
-/// error names the unresolved pointer. And it also walks the keywords the draft
+/// so this walk stays for three reasons. It refuses any reference that is not
+/// `#` (the document root, such as a nested `$ref: "#"`) or a `#/…` JSON
+/// pointer into this document, so nothing can fetch a file or a URL. Its error
+/// names the unresolved pointer. And it also walks the keywords the draft
 /// ignores, so a dangling reference there is refused at load, except under the
 /// instance-data keywords in `SCHEMA_DATA_KEYWORDS` (see the Draft 7 decision in
 /// `docs/design/plugins/4_decisions.md`). The manifest's own `{ $ref: <path> }`

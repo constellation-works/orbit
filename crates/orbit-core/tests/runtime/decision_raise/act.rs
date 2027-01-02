@@ -1158,11 +1158,11 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             "valid boolean",
             "orbit.config.set",
             json!({
-                "key": "pr.publish_held_task_text",
+                "key": "decision_channel.enabled",
                 "value": "  true  ",
                 "old_value": " false ",
             }),
-            Some("Changes pr.publish_held_task_text from false to true."),
+            Some("Changes decision_channel.enabled from false to true."),
             true,
         ),
         (
