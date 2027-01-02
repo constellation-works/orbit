@@ -52,7 +52,7 @@ Reserve `main` for releases and hotfixes. Task PRs target `agent-main`; hotfixes
 
 ## Local Rust CodeQL
 
-Required only for CodeQL fixes, `security` or `security-review` tasks, or edits to `.github/codeql/**` or `scripts/codeql-rust-local.sh`. Only Linux extracts every module; elsewhere the script exits 3. Record the required Linux run as `codeql` external evidence. See [gate rules, Local Rust CodeQL](docs/agents/gate-rules.md#local-rust-codeql).
+Runs once per release, on the final candidate ([RELEASING.md](RELEASING.md), step 9b). A task owes its own run only for a CodeQL fix or edits to `.github/codeql/**` or `scripts/codeql-rust-local.sh`, not for a security tag. Only Linux counts; elsewhere the script exits 3. See [gate rules](docs/agents/gate-rules.md#local-rust-codeql).
 
 <!-- canon:begin -->
 <!-- Managed by canon sync; edits inside this block are overwritten. -->
