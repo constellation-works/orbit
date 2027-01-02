@@ -54,7 +54,7 @@ use orbit_core::app::audit::V2AuditEventFilter;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::{Task, TaskStatus, complexity_bucket, complexity_bucket_ord};
 use orbit_types::workflow::{
-    PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
+    AuditRecovery, PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixBlocker, PrAutoFixObservation,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -79,9 +79,6 @@ const AUDIT_PAGE: usize = 2_000;
 
 /// The tag the CI-failure sweep files its repair tasks under.
 const CI_FAILURE_SWEEP_TAG: &str = "ci-failure-sweep";
-
-/// The step recovery activity that resolves rebase conflicts.
-const CONFLICT_RECOVERY_ACTIVITY: &str = "pr_conflict_recovery";
 
 const FAMILIES: [Family; 7] = [
     Family::StepRecovery,
@@ -659,52 +656,33 @@ fn audit_occurrences(
             let Ok(payload) = serde_json::from_str::<Value>(&row.payload_json) else {
                 continue;
             };
-            let field = |name: &str| payload.get(name).and_then(Value::as_str);
-            let Some(event_id) = field("event_id") else {
+            let Some(event_id) = payload.get("event_id").and_then(Value::as_str) else {
                 continue;
             };
             if !seen.insert(event_id.to_string()) {
                 continue;
             }
-            let occurrence = match field("body_kind") {
-                Some("step_recovery_attempted") => {
-                    let family = if field("recovery_activity") == Some(CONFLICT_RECOVERY_ACTIVITY) {
-                        Family::MergeConflict
-                    } else {
-                        Family::StepRecovery
-                    };
-                    let succeeded = payload
-                        .get("recovery_succeeded")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    Occurrence {
-                        family,
-                        at: row.ts,
-                        value: 1.0,
-                        task_ids: Vec::new(),
-                        part: if succeeded { "recovered" } else { "failed" },
-                    }
+            let step_part = |succeeded| if succeeded { "recovered" } else { "failed" };
+            let (family, part) = match AuditRecovery::from_payload(&payload) {
+                Some(AuditRecovery::MergeConflict { succeeded }) => {
+                    (Family::MergeConflict, step_part(succeeded))
                 }
-                Some("final_recovery_attempted") => {
-                    let part = match field("outcome") {
-                        Some("skipped") => continue,
-                        Some("resume") => "resume",
-                        Some("settled") => "settled",
-                        Some("escalated") => "escalated",
-                        _ => "other",
-                    };
-                    Occurrence {
-                        family: Family::FinalRecovery,
-                        at: row.ts,
-                        value: 1.0,
-                        task_ids: Vec::new(),
-                        part,
-                    }
+                Some(AuditRecovery::StepRecovery { succeeded }) => {
+                    (Family::StepRecovery, step_part(succeeded))
                 }
-                _ => continue,
+                Some(AuditRecovery::FinalRecovery { outcome }) => {
+                    (Family::FinalRecovery, outcome.as_str())
+                }
+                None => continue,
             };
-            if families.contains(&occurrence.family) {
-                occurrences.push(occurrence);
+            if families.contains(&family) {
+                occurrences.push(Occurrence {
+                    family,
+                    at: row.ts,
+                    value: 1.0,
+                    task_ids: Vec::new(),
+                    part,
+                });
             }
         }
         if fetched < AUDIT_PAGE {
@@ -743,36 +721,31 @@ fn history_occurrences(
             if since.is_some_and(|since| entry.at < since) {
                 continue;
             }
-            let (pr_number, head_sha, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-                let Some(attempt) = PrAutoFixAttempt::from_entry(entry) else {
-                    continue;
-                };
-                let key = (
-                    id.clone(),
-                    attempt.pr_number.clone(),
-                    attempt.head_sha.clone(),
-                    attempt.blocker.as_str(),
-                );
-                if families.contains(&Family::AutoFix) && admitted.insert(key) {
-                    occurrences.push(Occurrence {
-                        family: Family::AutoFix,
-                        at: entry.at,
-                        value: 1.0,
-                        task_ids: vec![id.clone()],
-                        part: attempt.blocker.as_str(),
-                    });
-                }
-                (attempt.pr_number, attempt.head_sha, attempt.blocker)
-            } else {
-                let Ok(Some(start)) = PrAutoFixOutOfRunStart::from_entry(entry) else {
-                    continue;
-                };
-                // A held hand-back names no blocker, so it saw no check fail.
-                let Some(blocker) = start.blocker else {
-                    continue;
-                };
-                (start.pr_number, start.head_sha, blocker)
+            let Some(PrAutoFixObservation {
+                pr_number,
+                head_sha,
+                blocker,
+            }) = PrAutoFixObservation::from_entry(entry)
+            else {
+                continue;
             };
+            if entry.event == PR_AUTO_FIX_ADMITTED_EVENT
+                && families.contains(&Family::AutoFix)
+                && admitted.insert((
+                    id.clone(),
+                    pr_number.clone(),
+                    head_sha.clone(),
+                    blocker.as_str(),
+                ))
+            {
+                occurrences.push(Occurrence {
+                    family: Family::AutoFix,
+                    at: entry.at,
+                    value: 1.0,
+                    task_ids: vec![id.clone()],
+                    part: blocker.as_str(),
+                });
+            }
             if blocker == PrAutoFixBlocker::FailedChecks {
                 let first = failed_heads
                     .entry((pr_number, head_sha))
