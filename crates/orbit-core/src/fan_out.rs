@@ -1,5 +1,6 @@
 //! Bounded scoped workers for independent indexed operations.
 
+use orbit_common::observability::trace::carry;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
@@ -37,7 +38,7 @@ where
     std::thread::scope(|scope| {
         let handles = (0..workers)
             .map(|_| {
-                scope.spawn(|| {
+                scope.spawn(carry(|| {
                     let mut claimed = Vec::new();
                     loop {
                         let index = next_index.fetch_add(1, Ordering::Relaxed);
@@ -46,7 +47,7 @@ where
                         }
                         claimed.push((index, work(index)));
                     }
-                })
+                }))
             })
             .collect::<Vec<_>>();
         let mut results = Vec::with_capacity(count);
@@ -159,7 +160,7 @@ where
             sender.clone(),
             dispatch.clone(),
         );
-        if let Err(error) = std::thread::Builder::new().spawn(move || {
+        if let Err(error) = std::thread::Builder::new().spawn(carry(move || {
             let _slot = slot;
             tracing::dispatcher::with_default(&dispatch, || {
                 while Instant::now() < deadline {
@@ -179,7 +180,7 @@ where
                     }
                 }
             });
-        }) {
+        })) {
             tracing::warn!(%error, "could not spawn display read worker");
             break;
         }

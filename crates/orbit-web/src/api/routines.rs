@@ -461,7 +461,7 @@ pub(super) async fn control_clock(
         Err(response) => return *response,
     };
     let state_after = state.clone();
-    let after = tokio::task::spawn_blocking(move || state_after.clock_status()).await;
+    let after = crate::request_load::spawn_unlimited(move || state_after.clock_status()).await;
     let (clock, changed) = match after {
         Ok(Ok(status)) => (clock_json(&status), json!(before != status)),
         Ok(Err(error)) => (unavailable_clock_json(&error.to_string()), Value::Null),

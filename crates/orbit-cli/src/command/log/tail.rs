@@ -8,6 +8,7 @@
 use clap::Args;
 use orbit_cmd::log_format::{self, Filters};
 use orbit_common::OrbitError;
+use orbit_common::observability::log_record::reader_form;
 use orbit_core::Core;
 use orbit_core::app::audit::{Command, Outcome, exec};
 use serde_json::{Value, json};
@@ -503,7 +504,7 @@ fn emit_line<W: Write + ?Sized>(
         writeln!(writer, "{raw}")?;
         return Ok(());
     }
-    let formatted = format::format_event_line(&value, use_color);
+    let formatted = format::format_event_line(&reader_form(value), use_color);
     writeln!(writer, "{formatted}")
 }
 

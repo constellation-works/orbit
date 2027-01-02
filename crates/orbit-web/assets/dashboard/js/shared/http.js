@@ -12,6 +12,7 @@ import {
   hostWriteRefusal,
   isHostAddressedPath,
 } from "./scope.js";
+import { TRACE_ID_HEADER, newTraceId, noteTraceId } from "./trace-id.js";
 
 export async function fetchJson(path, opts) {
   return (await fetchJsonPage(path, opts)).body;
@@ -140,6 +141,7 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
   };
   let press = {};
   let fetchStarted = false;
+  const traceId = method === "GET" ? "" : newTraceId();
   const sent = method === "GET"
     ? ((fetchStarted = true), boundedFetch(target, opts, {
       timeoutMs: READ_TIMEOUT_MS,
@@ -151,7 +153,7 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
       fetchStarted = true;
       return boundedFetch(
         target,
-        { ...opts, headers: { ...headers, ...press } },
+        { ...opts, headers: { ...headers, ...press, [TRACE_ID_HEADER]: traceId } },
         {
           timeoutMs: WRITE_TIMEOUT_MS,
           readBody: readRequestBody,
@@ -198,7 +200,10 @@ export function requestJson(path, method, body, visit, { ignoreSuccessBody = fal
     if (method !== "GET" && fetchStarted && !isNotSentError(error)) noteLostWrite(error);
     throw error;
   }).catch((error) => {
-    if (method !== "GET" && !isNotSentError(error)) revealFailure(error);
+    if (method !== "GET" && !isNotSentError(error)) {
+      if (fetchStarted) noteTraceId(error, traceId);
+      revealFailure(error);
+    }
     throw error;
   });
 }

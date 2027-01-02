@@ -355,8 +355,8 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
             .iter()
             .find(|event| event["fields"]["friction_id"] == stored.id)
             .unwrap();
-        assert_eq!(event["fields"]["workspace_id"], PARTITION_ID);
-        assert_eq!(event["fields"]["task_id"], task_id);
+        assert_eq!(event["workspace_id"], PARTITION_ID);
+        assert_eq!(event["task_id"].as_str().unwrap_or(""), task_id);
         assert_eq!(event["fields"]["agent"], "codex");
         assert_eq!(event["fields"]["model"], stored.model);
         assert!(
@@ -715,7 +715,7 @@ fn pre_migration_friction_dedupe_rows_remain_readable_and_coexist_with_typed_key
         1,
         "only the newly committed creation in ws_c emits a reported event"
     );
-    assert_eq!(events[0]["fields"]["workspace_id"], "ws_c");
+    assert_eq!(events[0]["workspace_id"], "ws_c");
     assert_eq!(events[0]["fields"]["friction_id"], created_ws_c.record.id);
 }
 

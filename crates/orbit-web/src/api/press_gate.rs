@@ -81,12 +81,7 @@ pub(super) async fn require_press_token(
     let Some(unpressed) = unpressed(&state, request.headers()).await else {
         return next.run(request).await;
     };
-    tracing::debug!(
-        method = %request.method(),
-        path = request.uri().path(),
-        reason = unpressed.as_str(),
-        "press gate refused a write"
-    );
+    tracing::debug!(reason = unpressed.as_str(), "press gate refused a write");
     match unpressed {
         Unpressed::Unverifiable => press_verification_unavailable(),
         Unpressed::UnverifiableUntilRestart => press_key_unreadable_at_start(),

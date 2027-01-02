@@ -90,7 +90,7 @@ where
         let target = T::target(&mut parts, state).await;
         let request = Request::from_parts(parts, body);
         let state_cloned = state.clone();
-        let admitted = tokio::task::spawn_blocking(move || {
+        let admitted = crate::request_load::spawn_unlimited(move || {
             admitted_host_root(&state_cloned, json!({"operation": T::OPERATION}), &target).map(drop)
         })
         .await;

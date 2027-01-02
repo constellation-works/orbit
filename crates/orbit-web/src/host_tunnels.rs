@@ -283,7 +283,7 @@ impl HostTunnels {
         let local_port = lease.local_port;
         let timeout = self.config.identity_timeout;
         let cancel = Arc::clone(&self.closing);
-        let identity = tokio::task::spawn_blocking(move || {
+        let identity = crate::request_load::spawn_unlimited(move || {
             read_identity(
                 &identity_target,
                 local_port,

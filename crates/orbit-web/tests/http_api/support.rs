@@ -32,6 +32,9 @@ pub(super) const PRESS_TOKEN_HEADER: &str = "x-orbit-press-token";
 /// cannot degrade a row a test reads full-row fields from.
 pub(super) const HOLD_PROJECTION: &str = "ORBIT_HTTP_TEST_HOLD_PROJECTION";
 
+/// Set on a server child, it writes the operational feed under the fixture's home.
+pub(super) const REQUEST_LOG: &str = "ORBIT_HTTP_REQUEST_LOG";
+
 struct Process(Child);
 
 impl Drop for Process {
@@ -1016,6 +1019,14 @@ pub(super) fn serve_fixture() {
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
             .init();
+    } else if std::env::var_os(REQUEST_LOG).is_some() {
+        // The program's own subscriber and default levels, with the feed under
+        // the fixture's home.
+        orbit_common::observability::logging::init_subscriber_with_file_filter(
+            &orbit_common::Env::capture(),
+            "warn",
+            "warn,orbit.http=info",
+        );
     } else if let Some((path, targets)) = trace {
         // Count task-store operations (with the codebase scan's per-task
         // computes and landed diffs) or stale-run scans across blocking threads.
@@ -1210,6 +1221,16 @@ pub(super) fn execute_replay_worker() {
 pub(super) fn write_json(path: &Path, value: Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+}
+
+/// A refusal's body without its trace ID, which differs for each request.
+pub(super) fn refusal_body(response: Response) -> Value {
+    let mut value: Value = response.json().expect("HTTP JSON refusal");
+    let id = value
+        .as_object_mut()
+        .and_then(|body| body.shift_remove("trace_id"));
+    assert!(id.is_some(), "a refusal names its trace ID: {value}");
+    value
 }
 
 pub(super) fn error_code(response: Response, status: u16, code: &str) -> Value {

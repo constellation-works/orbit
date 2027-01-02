@@ -2,6 +2,7 @@
 //! the runtime-backed dispatch that resolves identity, policy and capability.
 
 use orbit_common::observability::audit_id::audit_execution_id;
+use orbit_common::observability::trace::TraceContext;
 use orbit_common::{Env, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
 use orbit_types::tool::{
@@ -234,12 +235,16 @@ fn dispatch_tool_call(
     // The authorization decision and entry-point row describe one call.
     // CLI invocations have no transport-minted trace, so create it here
     // before either path receives the session (and preserve MCP's trace).
+    // A call an approved act runs belongs to the action that approved it.
     if session_context
         .trace_id
         .as_deref()
         .is_none_or(str::is_empty)
     {
-        session_context.trace_id = Some(audit_execution_id("tool-call"));
+        session_context.trace_id = Some(TraceContext::current().map_or_else(
+            || audit_execution_id("tool-call"),
+            |action| action.trace_id().to_string(),
+        ));
     }
     // A family call names its action; from here on the call is that
     // action's operation, which authorization, routing and the audit row

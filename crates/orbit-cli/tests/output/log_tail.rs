@@ -569,3 +569,37 @@ fn one_shot_tail_labels_a_double_colon_target_by_its_last_segment() {
         "a `::` target must show the same source label as the dashboard: {stdout}"
     );
 }
+
+#[test]
+fn one_shot_tail_shows_lines_of_the_older_and_the_present_form_alike() {
+    let fixture = WorkCheckout::new();
+    let path = fixture.work.join("orbit.jsonl");
+    let older = json!({
+        "timestamp": "2026-10-07T07:00:00Z", "level": "WARN", "target": "orbit.test.form",
+        "fields": {
+            "message": "retrying", "trace_id": "tr_0123456789abcdef01234567",
+            "task_id": "ORB-1", "job_run_id": "jrun-1", "step_id": "implement",
+        },
+    });
+    let present = json!({
+        "timestamp": "2026-10-07T07:00:00Z", "level": "WARN", "host": "machine-a",
+        "source": "dashboard", "target": "orbit.test.form", "message": "retrying",
+        "trace_id": "tr_0123456789abcdef01234567", "task_id": "ORB-1", "run_id": "jrun-1",
+        "fields": {"step_id": "implement"},
+    });
+    let shown = [older, present].map(|record| {
+        fs::write(&path, format!("{record}\n")).unwrap();
+        let output = tail_command(&fixture, &path).output().expect("log output");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "stderr: {stderr}");
+        let stdout = String::from_utf8(output.stdout).expect("utf8 output");
+        for word in ["retrying", "ORB-1", "jrun-1", "implement"] {
+            assert!(stdout.contains(word), "`{word}` is not shown: {stdout}");
+        }
+        // The order of the pairs follows the record; the pairs do not.
+        let mut words: Vec<String> = stdout.split_whitespace().map(str::to_string).collect();
+        words.sort();
+        words
+    });
+    assert_eq!(shown[0], shown[1]);
+}

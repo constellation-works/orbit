@@ -4,6 +4,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
+use orbit_common::observability::trace::TraceContext;
 use orbit_core::app::task::{
     self, DashboardAction, DashboardOperation, Outcome, ProposedTaskInput,
 };
@@ -87,6 +88,10 @@ pub(in crate::api) async fn create_proposal(
                 DashboardAction::Propose(Box::new(body)),
             )
             .and_then(Outcome::into_created)?;
+            if let Some(action) = TraceContext::current() {
+                action.note_workspace(&workspace);
+                action.note_task(&id);
+            }
             Ok(json!({"id": id, "workspace_id": workspace, "request_id": request_id}))
         })())
     })

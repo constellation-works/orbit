@@ -1,7 +1,8 @@
 //! Axum HTTP server bootstrap, loopback bind enforcement, middleware, and graceful shutdown.
 //!
 //! Imports `api`, `assets`, `browser_launch`, `connect`, `health`, `heap`,
-//! `press_binding`, `shutdown`, `state`, and composition/core crates.
+//! `press_binding`, `request_trace`, `shutdown`, `state`, and composition/core
+//! crates.
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -24,7 +25,9 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 
-use crate::{api, assets, browser_launch, health, heap, permalink, press_binding, state};
+use crate::{
+    api, assets, browser_launch, health, heap, permalink, press_binding, request_trace, state,
+};
 
 // Compatibility shims for names serve still calls. Retirement: import `connect`
 // and `shutdown` at the call sites, then drop these re-exports.
@@ -226,17 +229,25 @@ pub(crate) fn build_app(state: state::DashboardState) -> Result<Router, OrbitErr
         // untouched; tower-http also preserves already-encoded remote bodies
         // and static assets rather than compressing them a second time.
         .layer(CompressionLayer::new().compress_when(
-            |_, _, headers: &axum::http::HeaderMap, _: &axum::http::Extensions| {
-                headers
-                    .get(header::CONTENT_TYPE)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.split(';').next())
-                    .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+            |status: axum::http::StatusCode,
+             _,
+             headers: &axum::http::HeaderMap,
+             _: &axum::http::Extensions| {
+                // A refusal stays readable for the layer that adds its trace ID.
+                !(status.is_client_error() || status.is_server_error())
+                    && headers
+                        .get(header::CONTENT_TYPE)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.split(';').next())
+                        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
             },
         ))
-        // Outermost, so every response (assets, API, health, 403s, 404s)
-        // carries the baseline headers.
+        // Outside every layer above, so every response (assets, API, health,
+        // 403s, 404s) carries the baseline headers.
         .layer(middleware::map_response(security_headers))
+        // Outermost: whatever answers, the request has its trace ID and, when
+        // it can change something or failed, its one log line.
+        .layer(middleware::from_fn(request_trace::trace_request))
         .with_state(state))
 }
 
