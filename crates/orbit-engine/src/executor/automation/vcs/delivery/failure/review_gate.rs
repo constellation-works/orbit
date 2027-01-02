@@ -9,17 +9,16 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::conflict::{pipeline_checkpoint_string, pipeline_step};
+use super::conflict::pipeline_checkpoint_string;
 use super::preserve::recorded_spec_digest;
+use super::reviewer_repair::{ReviewStage, commit_partial_repair, review_admission};
 use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
 };
 use crate::executor::automation::vcs::candidate::push_batch_changes_inner;
 use crate::executor::automation::vcs::candidate::remote_branch_sha;
-use crate::executor::automation::vcs::commit::{
-    commit_reviewer_repairs, is_partial_repair_message, partial_repair_message, uncommitted_paths,
-};
+use crate::executor::automation::vcs::commit::{is_partial_repair_message, uncommitted_paths};
 use crate::executor::automation::vcs::worktree::{
     commit_at, commit_message, commit_with_parents, head_branch, tree_at,
 };
@@ -50,9 +49,7 @@ pub(super) fn preserve_review_gate_candidate<
         error_code,
         error_message: _,
     } = failure;
-    let admission = pipeline_step(input, "review_gate_admit")
-        .ok()
-        .and_then(|output| ReviewGateAdmissionOutput::from_value(output).ok());
+    let admission = review_admission(input, "review_gate_admit");
     let admitted = admission
         .as_ref()
         .and_then(ReviewGateAdmissionOutput::admitted);
@@ -60,21 +57,8 @@ pub(super) fn preserve_review_gate_candidate<
     let attempt_id = admitted
         .map(|admitted| admitted.attempt_id.trim())
         .filter(|attempt_id| !attempt_id.is_empty());
-    let settings = host.run_settings();
     let partial_repair = match &reviewer_model {
-        Some(model) => commit_reviewer_repairs(
-            &settings.execution.delivery,
-            workspace_path,
-            model,
-            &partial_repair_message(
-                orbit_types::workflow::CommitType::for_task_type(task.task_type),
-                &task.id,
-                run_id,
-                failed_step_id,
-                attempt_id,
-            ),
-            &settings.pr_config.conventions.commit_emails,
-        )?,
+        Some(model) => commit_partial_repair(host, task, failure, admitted, model, workspace_path)?,
         None => None,
     };
     let leftover = uncommitted_paths(&host.run_settings().execution.delivery, workspace_path)?;
@@ -206,17 +190,11 @@ pub(super) fn preserve_review_gate_candidate<
         &head,
         &continuation,
     );
-    let reason = if failed_step_id == REVIEW_VALIDATION_STEP {
-        "reviewer fixes failed validation"
-    } else if evidence_hold {
-        "review evidence is missing"
-    } else if timed_out {
-        "the reviewer timed out"
-    } else if abandoned {
-        "the review ended without a verdict"
-    } else {
-        "the review gate escalated"
-    };
+    // Only a refusal this handoff acts on is named; any other is an escalation.
+    let reason = ReviewStage::BeforePr.stop_reason(
+        refusal.filter(|_| evidence_hold || timed_out || abandoned),
+        failed_step_id,
+    );
     let at = Utc::now();
     let append_history = if failed_step_id == REVIEW_VALIDATION_STEP {
         vec![

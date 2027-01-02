@@ -16,8 +16,8 @@ use orbit_types::workflow::FailureHandoffDecision;
 use serde_json::{Value, json};
 use std::path::{Component, Path};
 
-use super::FAILURE_HANDOFF_EVENT;
 use super::preserve::{candidate_head, recorded_spec_digest};
+use super::{FAILURE_HANDOFF_EVENT, PipelineFailure};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::commit::persist_uncommitted_diff_artifact;
@@ -193,11 +193,15 @@ fn preserve_adoption_conflict<H: RunLifecycle + RuntimeHostRunSettings + ?Sized>
     host: &H,
     process_env: &dyn VcsEnvironment,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
+    failure: PipelineFailure<'_>,
     paths: &[String],
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        ..
+    } = failure;
     let (branch, head_sha) = candidate_head(process_env, workspace_path)?;
     let artifact_path = format!("adoption-conflict-{run_id}.patch");
     let retained = persist_uncommitted_diff_artifact(
@@ -284,8 +288,7 @@ pub(super) fn hold_unresolved_adoption_conflict<
     host: &H,
     input: &Value,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
+    failure: PipelineFailure<'_>,
     workspace_path: &Path,
 ) -> Result<Option<Value>, OrbitError> {
     let process_env = host.run_settings().execution.delivery.clone();
@@ -297,8 +300,7 @@ pub(super) fn hold_unresolved_adoption_conflict<
         host,
         &process_env,
         task,
-        run_id,
-        failed_step_id,
+        failure,
         &unresolved,
         workspace_path,
     )

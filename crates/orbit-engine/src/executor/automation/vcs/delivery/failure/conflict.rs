@@ -22,17 +22,6 @@ pub(super) fn pipeline_step<'a>(input: &'a Value, step: &str) -> Result<&'a Valu
         })
 }
 
-pub(super) fn checkpoint_base_sha(input: &Value, step: &str) -> Option<String> {
-    input
-        .get("pipeline")
-        .and_then(|pipeline| pipeline.get(step))
-        .and_then(|checkpoint| checkpoint.get("base_sha"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|sha| !sha.is_empty())
-        .map(ToOwned::to_owned)
-}
-
 /// Keep the NUL-separated reader's paths inside a single Markdown list item.
 /// Mark control characters and backticks with U+FFFD [ORB-38173].
 fn render_conflict_path(path: &str) -> String {
