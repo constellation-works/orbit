@@ -10,11 +10,14 @@ use std::path::Path;
 
 use super::MAX_WORKFLOW_SOURCE_BYTES;
 use super::input::{number, required_string, same, text};
-use super::prerequisite::{
-    PullRequestSelector, api, complete_list, gate_passed, gate_present, poll_interval_ms, snapshot,
-    unreadable,
+use super::workflow_api::{
+    CheckSuiteBinding, api, complete_list, unreadable, verified_github_actions_check_suite,
 };
 use super::workflow_dependency::job_names;
+use super::workflow_snapshot::{
+    PullRequestSelector, checked_run, gate_passed, gate_present, poll_interval_ms, snapshot,
+    workflow,
+};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::git;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
@@ -401,8 +404,7 @@ fn evidence_once(
     let app_id = number(&app, "id", unreadable)?;
     let mut bound_runs = Vec::new();
     for listed in runs {
-        let run =
-            super::prerequisite::checked_run(process_env, deadline, workspace, &current, listed)?;
+        let run = checked_run(process_env, deadline, workspace, &current, listed)?;
         if run["status"] != "completed"
             || run["conclusion"] != listed["conclusion"]
             || !matches!(run["conclusion"].as_str(), Some("success" | "skipped"))
@@ -416,8 +418,7 @@ fn evidence_once(
             "prior PR event base",
             unreadable,
         )?;
-        let (path, blob, source) =
-            super::prerequisite::workflow(process_env, deadline, workspace, &run)?;
+        let (path, blob, source) = workflow(process_env, deadline, workspace, &run)?;
         same(
             &old.get(&path)
                 .ok_or_else(|| unreadable("foreign prior workflow"))?["blob"],
@@ -431,43 +432,21 @@ fn evidence_once(
         if run["conclusion"] == "skipped" && !contexts.is_empty() {
             return Ok(json!({"evidence":null}));
         }
-        let suite = api(
+        let (suite, suite_app_id) = verified_github_actions_check_suite(
             process_env,
             deadline,
             workspace,
-            &format!(
-                "repos/{{owner}}/{{repo}}/check-suites/{}",
-                number(&run, "check_suite_id", unreadable)?
-            ),
+            &run,
+            CheckSuiteBinding {
+                head,
+                repository_id: current.repository_id,
+                label_prefix: "prior",
+            },
         )?;
         same(
-            &suite["id"],
-            &run["check_suite_id"],
-            "prior suite",
-            unreadable,
-        )?;
-        same(
-            &suite["head_sha"],
-            &json!(head),
-            "prior suite head",
-            unreadable,
-        )?;
-        same(
-            &suite["repository"]["id"],
-            &json!(current.repository_id),
-            "prior suite repository",
-            unreadable,
-        )?;
-        same(
-            &suite["app"]["id"],
+            &json!(suite_app_id),
             &json!(app_id),
             "prior workflow integration",
-            unreadable,
-        )?;
-        same(
-            &suite["app"]["slug"],
-            &json!("github-actions"),
-            "prior workflow app",
             unreadable,
         )?;
         if !checks

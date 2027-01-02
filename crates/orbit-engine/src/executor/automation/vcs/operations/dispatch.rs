@@ -1,7 +1,8 @@
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use super::ci::{ci_commit_check_runs, ci_commit_jobs, ci_job_log, ci_rerun_failed};
+use super::ci::{ci_commit_check_runs, ci_commit_jobs, ci_job_log};
+use super::ci_rerun::ci_rerun_failed;
 use super::identifier::Identifier;
 use super::pr::{
     pr_close, pr_create, pr_list, pr_list_open, pr_merge, pr_merge_capabilities,

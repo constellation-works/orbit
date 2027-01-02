@@ -22,7 +22,6 @@
 
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_tools::github_quota::SharedReset;
-use serde_json::Value;
 use std::cell::Cell;
 use std::path::Path;
 
@@ -169,20 +168,7 @@ fn exhausted_reset(
         SharedReset::Guarded(reset) => return reset,
         SharedReset::Unguarded => {}
     }
-    let response = deadline
-        .execute(
-            process_env,
-            "gh",
-            vec!["api".into(), "rate_limit".into()],
-            workspace,
-            "rate limit reset read",
-        )
-        .ok()?;
-    let limits: Value = serde_json::from_str(&response.stdout).ok()?;
-    resources
-        .into_iter()
-        .filter_map(|resource| limits["resources"].get(resource))
-        .filter(|limit| limit["remaining"].as_u64() == Some(0))
-        .filter_map(|limit| limit["reset"].as_u64())
-        .max()
+    super::process::probe_exhausted_quota_reset(&resources, |args| {
+        deadline.execute(process_env, "gh", args, workspace, "rate limit reset read")
+    })
 }

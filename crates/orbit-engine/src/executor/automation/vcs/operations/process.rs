@@ -453,6 +453,32 @@ pub(in crate::executor::automation::vcs) fn shared_exhausted_reset(
     ))
 }
 
+/// Run GitHub's free `rate_limit` probe using `run_probe` and return the
+/// latest reset of any exhausted resource in `resources`, refusing
+/// unauthenticated responses (`core.limit <= 60`).
+pub(super) fn probe_exhausted_quota_reset(
+    resources: &[&str],
+    run_probe: impl FnOnce(Vec<String>) -> Result<orbit_exec::ExecutionResult, OrbitError>,
+) -> Option<u64> {
+    const UNAUTHENTICATED_LIMIT: u64 = 60;
+    let result = run_probe(vec!["api".into(), "rate_limit".into()]).ok()?;
+    if !result.success {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&result.stdout).ok()?;
+    let core_limit = parsed.pointer("/resources/core/limit")?.as_u64()?;
+    if core_limit <= UNAUTHENTICATED_LIMIT {
+        return None;
+    }
+    let map = parsed.get("resources")?;
+    resources
+        .iter()
+        .filter_map(|resource| map.get(*resource))
+        .filter(|entry| entry.get("remaining").and_then(serde_json::Value::as_u64) == Some(0))
+        .filter_map(|entry| entry.get("reset").and_then(serde_json::Value::as_u64))
+        .max()
+}
+
 /// The reset of `resource` when GitHub's free `rate_limit` endpoint, asked now
 /// with the delivery credential at `workspace`, answers that nothing remains.
 /// Never answered from the host's shared record: its remaining count includes
@@ -462,27 +488,15 @@ pub(in crate::executor::automation::vcs) fn observed_exhausted_quota_reset(
     workspace: &Path,
     resource: &str,
 ) -> Option<u64> {
-    const UNAUTHENTICATED_LIMIT: u64 = 60;
-    let result = run_vcs_process(
-        process_env,
-        "gh",
-        vec!["api".into(), "rate_limit".into()],
-        Some(workspace),
-        super::DEFAULT_TIMEOUT_MS,
-    )
-    .ok()?;
-    if !result.success {
-        return None;
-    }
-    let parsed: serde_json::Value = serde_json::from_str(&result.stdout).ok()?;
-    let core_limit = parsed.pointer("/resources/core/limit")?.as_u64()?;
-    if core_limit <= UNAUTHENTICATED_LIMIT {
-        return None;
-    }
-    let entry = parsed.get("resources")?.get(resource)?;
-    (entry.get("remaining")?.as_u64()? == 0)
-        .then(|| entry.get("reset")?.as_u64())
-        .flatten()
+    probe_exhausted_quota_reset(&[resource], |args| {
+        run_vcs_process(
+            process_env,
+            "gh",
+            args,
+            Some(workspace),
+            super::DEFAULT_TIMEOUT_MS,
+        )
+    })
 }
 
 pub(in crate::executor::automation::vcs) fn succeeded(

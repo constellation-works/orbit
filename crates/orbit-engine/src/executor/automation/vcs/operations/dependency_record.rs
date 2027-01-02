@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::input::{number, same, text};
-use super::prerequisite::{Snapshot, api, unreadable};
+use super::workflow_api::{api, unreadable};
+use super::workflow_snapshot::Snapshot;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::ci::log_signature::{LineKind, classify_log_lines, log_payload};
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;

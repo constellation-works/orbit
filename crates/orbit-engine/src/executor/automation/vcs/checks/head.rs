@@ -2,9 +2,11 @@
 
 use orbit_types::workflow::PrAutoFixFailedCheck;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::annotations::source_annotations;
+use super::annotations::{source_annotations, verify_candidate_paths};
+use super::changed_path::candidate_changed_paths;
 use super::dependency_excerpt::{DependencyProofScope, dependency_repair_excerpt};
 use super::jobs::{
     answers, commit_jobs, concluded_stopped, dependency_only_log, excerpt, exclusive_awaited_stop,
@@ -150,6 +152,7 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
     let mut annotations = Vec::new();
     let mut failures = Vec::new();
     let mut outside_candidate = true;
+    let mut changed_paths: Option<Result<BTreeSet<String>, String>> = None;
     // Cancelled and timed-out jobs are not candidate failures. They stop
     // repair only when nothing else in the set is a source failure, so a
     // mixed failure is still classified from its log.
@@ -163,8 +166,34 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
             .iter()
             .find(|job| unsuccessful(job) && answers(job, check))
         else {
-            match source_annotations(host, workspace, pr, head, check, required, None) {
+            match source_annotations(host, workspace, pr, head, check, required, deadline_ms) {
                 Ok(found) => {
+                    let changed = changed_paths.get_or_insert_with(|| {
+                        let base = resolved_base_commit(
+                            host,
+                            workspace,
+                            head,
+                            base_branch,
+                            dependency_context,
+                        )?;
+                        candidate_changed_paths(
+                            &host.run_settings().execution.delivery,
+                            workspace,
+                            &base,
+                            head,
+                        )
+                        .map_err(|error| error.to_string())
+                    });
+                    if let Err(gap) = verify_candidate_paths(
+                        &found.paths,
+                        changed.as_ref().map_err(String::as_str),
+                    ) {
+                        return HeadCheckEvidence::Stop(format!(
+                            "no failed workflow job on head {head} answers check '{label}', and \
+                             its annotations do not establish a source failure ({gap}), so it is \
+                             not a failure a code repair is known to clear"
+                        ));
+                    }
                     details.push(found.detail);
                     annotations.push(found.provider);
                     continue;
@@ -309,4 +338,48 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
         outside_candidate: outside_candidate && failures.len() == failed.len(),
         failures,
     }
+}
+
+fn resolved_base_commit<H: RuntimeHostRunSettings + ?Sized>(
+    host: &H,
+    workspace: &Path,
+    head: &str,
+    base_branch: Option<&str>,
+    dependency_context: Option<(&str, &str)>,
+) -> Result<String, String> {
+    if let Some((_, accepted_base)) = dependency_context {
+        let trimmed = accepted_base.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+    }
+    let branch = base_branch
+        .map(|branch| branch.strip_prefix("origin/").unwrap_or(branch).trim())
+        .filter(|branch| !branch.is_empty())
+        .ok_or("the candidate's base branch is unavailable")?;
+    let env = &host.run_settings().execution.delivery;
+    let tip = git_output(
+        env,
+        workspace,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/remotes/origin/{branch}^{{commit}}"),
+        ],
+    )
+    .or_else(|_| {
+        git_output(
+            env,
+            workspace,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("refs/heads/{branch}^{{commit}}"),
+            ],
+        )
+    })
+    .map_err(|error| format!("the candidate's base commit could not be read: {error}"))?;
+    let base = git_output(env, workspace, &["merge-base", head, tip.trim()])
+        .map_err(|error| format!("the candidate's base merge-base could not be read: {error}"))?;
+    Ok(base.trim().to_string())
 }

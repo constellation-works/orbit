@@ -1,6 +1,7 @@
 mod attribution;
 mod check_annotations;
 mod ci;
+mod ci_rerun;
 pub(super) mod completion_deadline;
 mod dependency_record;
 mod dispatch;
@@ -18,11 +19,12 @@ pub(super) mod quota_scope;
 mod read_cache;
 mod read_reset;
 mod recovery_log;
+mod workflow_api;
 mod workflow_dependency;
 mod workflow_read;
+mod workflow_snapshot;
 
 use ci::log_answer as ci_log_answer;
-use ci::rerun as ci_rerun;
 use push_retry::publish_branch_with;
 
 pub(crate) use crate::context::git::CANDIDATE_REF_PREFIX;

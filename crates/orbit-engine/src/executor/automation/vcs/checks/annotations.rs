@@ -225,6 +225,26 @@ pub(super) fn source_annotations<H: HostEnvironment + ?Sized>(
     })
 }
 
+/// Verify that every annotated source path in `paths` belongs to the
+/// candidate's `changed` paths, failing closed when changed paths could not
+/// be read or any annotated path lies outside the candidate's changes.
+pub(super) fn verify_candidate_paths(
+    paths: &BTreeSet<String>,
+    changed: Result<&BTreeSet<String>, &str>,
+) -> Result<(), String> {
+    match changed {
+        Err(error) => Err(format!(
+            "the candidate's changed files could not be read: {error}"
+        )),
+        Ok(changed) if paths.is_subset(changed) => Ok(()),
+        Ok(_) => Err(
+            "its source failure annotations name files the candidate did not change, so \
+             neither the candidate nor the base is proven at fault"
+                .into(),
+        ),
+    }
+}
+
 /// Classify the failed required checks no failed job answers. A check branch
 /// protection does not require keeps its previous handling and is skipped;
 /// a required one is a candidate failure only when its source annotations
@@ -300,23 +320,16 @@ pub(super) fn unanswered_required<H: HostEnvironment + ?Sized>(
                 &context.candidate.base.commit,
                 &context.candidate.candidate.commit,
             )
+            .map_err(|error| error.to_string())
         });
-        let (class, why) = match changed {
-            Err(error) => (
-                CheckFailureClass::Inconclusive,
-                format!("the candidate's changed files could not be read: {error}"),
-            ),
-            Ok(changed) if found.paths.is_subset(changed) => (
-                CheckFailureClass::Candidate,
-                "its source failure annotations name only files the candidate changed".into(),
-            ),
-            Ok(_) => (
-                CheckFailureClass::Inconclusive,
-                "its source failure annotations name files the candidate did not change, so \
-                 neither the candidate nor the base is proven at fault"
-                    .into(),
-            ),
-        };
+        let (class, why) =
+            match verify_candidate_paths(&found.paths, changed.as_ref().map_err(String::as_str)) {
+                Ok(()) => (
+                    CheckFailureClass::Candidate,
+                    "its source failure annotations name only files the candidate changed".into(),
+                ),
+                Err(why) => (CheckFailureClass::Inconclusive, why),
+            };
         classified.push(FailedJob {
             run_id: None,
             job_id: found.check_run_id,

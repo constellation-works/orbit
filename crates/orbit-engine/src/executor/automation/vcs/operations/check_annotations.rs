@@ -219,7 +219,7 @@ pub(super) fn ci_check_annotations(
 
     let listing = read(format!(
         "repos/{{owner}}/{{repo}}/commits/{head}/check-runs?check_name={}&filter=latest&per_page=100",
-        super::prerequisite::encoded(name)
+        super::workflow_api::encoded(name)
     ))?;
     let runs = listing["check_runs"]
         .as_array()

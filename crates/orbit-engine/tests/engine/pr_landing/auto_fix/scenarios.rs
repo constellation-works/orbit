@@ -3992,10 +3992,30 @@ fn external_merge_refuses_skipped_required_check_without_passing_proof() {
 fn auto_fix_repairs_required_aggregate_from_authenticated_source_annotations() {
     auto_fix_table(
         "auto_fix::auto_fix_repairs_required_aggregate_from_authenticated_source_annotations",
-        "valid mixed foreign_app missing_identity stale workflow_path escape \
+        "valid mixed untouched foreign_app missing_identity stale workflow_path escape \
          no_failure missing_owning_run",
         |aggregate, row| {
-            let (fx, host) = docs_only_pr(row);
+            let (fx, host) = if aggregate == "untouched" {
+                docs_only_pr(row)
+            } else {
+                let mut fx = Fixture::new(row);
+                fs::create_dir_all(fx.repo.join(".git/info")).unwrap();
+                fs::write(fx.repo.join(".git/info/exclude"), ".orbit/\n").unwrap();
+                fx.commit_files_on_base(&[("src/contract", "original\n")]);
+                git(&fx.repo, &["reset", "--hard", BASE]);
+                fx.base_sha = fx.head();
+                delete_remote_branch(&fx, BRANCH);
+                fx.candidate = fx.commit("src/contract", "broken\n");
+                let host = DeliveryHost::new(&fx.repo, TaskStatus::Review);
+                host.set_context_files(TASK_ID, &["file:src/contract"]);
+                action(
+                    &host,
+                    "pr_open",
+                    &fx.open_input(&fx.candidate, &fx.base_sha),
+                )
+                .unwrap();
+                (fx, host)
+            };
             host.script(
                 "test_ci_repair",
                 json!({"mode":"repair","aggregate":aggregate}),
@@ -4070,6 +4090,7 @@ fn auto_fix_repairs_required_aggregate_from_authenticated_source_annotations() {
             } else {
                 let error = failed_job_message(outcome, aggregate);
                 let expected = match aggregate {
+                    "untouched" => "name files the candidate did not change",
                     "foreign_app" => "not bound to this pull request",
                     "missing_identity" => "no check run or app identity",
                     "stale" => "does not link that file at head",

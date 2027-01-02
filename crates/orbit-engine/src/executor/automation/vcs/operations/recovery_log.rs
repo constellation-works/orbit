@@ -8,7 +8,7 @@ use std::path::Path;
 use super::ci::ci_job_log;
 use super::ci_log_answer::CiLogSource;
 use super::input::{number, text};
-use super::prerequisite::unreadable;
+use super::workflow_api::unreadable;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::ci::log_signature::{UNATTRIBUTED_STEP, log_columns, log_payload};
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;

@@ -70,7 +70,7 @@ fn path_filtered_website_workflow_preserves_sibling_emission_recovery() {
             );
             fx.write_forge(
                 "merge-quota-limit",
-                json!({"resources":{"core":{"remaining":0,"reset":1002}}}).to_string(),
+                json!({"resources":{"core":{"limit":5000,"remaining":0,"reset":1002}}}).to_string(),
             );
             let waited = std::rc::Rc::new(std::cell::Cell::new(false));
             let recorded = waited.clone();

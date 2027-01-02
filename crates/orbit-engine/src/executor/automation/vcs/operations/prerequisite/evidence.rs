@@ -3,16 +3,20 @@ use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
-use super::support::{api, complete_list, unreadable};
-use super::workflow::{gate_present, workflow};
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::ci::ci_job_log;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::failed_workflow;
 use crate::executor::automation::vcs::operations::input::{number, required_string, same, text};
 use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
+use crate::executor::automation::vcs::operations::workflow_api::{
+    CheckSuiteBinding, api, complete_list, unreadable, verified_github_actions_check_suite,
+    workflow_run_superseded,
+};
 use crate::executor::automation::vcs::operations::workflow_dependency::dependency;
+use crate::executor::automation::vcs::operations::workflow_snapshot::{
+    PullRequestSelector, checked_run, gate_present, poll_interval_ms, snapshot, workflow,
+};
 use crate::executor::automation::vcs::operations::{
     CI_PREREQUISITE_EVIDENCE, read_reset, workflow_dependency, workflow_read,
 };
@@ -107,10 +111,9 @@ fn evidence_once(
     let mut candidates = Vec::new();
     let runs = complete_list(&snapshot.runs, "workflow_runs")?;
     for listed in runs {
-        if runs.iter().any(|other| {
-            other["workflow_id"] == listed["workflow_id"]
-                && other["id"].as_u64() > listed["id"].as_u64()
-        }) {
+        let listed_workflow_id = number(listed, "workflow_id", unreadable)?;
+        let listed_run_id = number(listed, "id", unreadable)?;
+        if workflow_run_superseded(runs, listed_workflow_id, listed_run_id) {
             return Err(unreadable("superseded workflow run"));
         }
         if listed["status"] == "completed" && listed["conclusion"] == "success" {
@@ -206,30 +209,17 @@ fn evidence_once(
                 &dependency.prerequisite,
                 text(failed_step, "name", unreadable)?,
             )?;
-            let suite = api(
+            let (suite, app_id) = verified_github_actions_check_suite(
                 process_env,
                 deadline,
                 workspace,
-                &format!(
-                    "repos/{{owner}}/{{repo}}/check-suites/{}",
-                    number(&run, "check_suite_id", unreadable)?
-                ),
+                &run,
+                CheckSuiteBinding {
+                    head,
+                    repository_id: snapshot.repository_id,
+                    label_prefix: "",
+                },
             )?;
-            same(&suite["id"], &run["check_suite_id"], "suite", unreadable)?;
-            same(&suite["head_sha"], &json!(head), "suite head", unreadable)?;
-            same(
-                &suite["repository"]["id"],
-                &json!(snapshot.repository_id),
-                "suite repository",
-                unreadable,
-            )?;
-            same(
-                &suite["app"]["slug"],
-                &json!("github-actions"),
-                "workflow integration",
-                unreadable,
-            )?;
-            let app_id = number(&suite["app"], "id", unreadable)?;
             if gate.app_id.is_some_and(|app| app != app_id) {
                 return Err(unreadable("protected integration differs"));
             }

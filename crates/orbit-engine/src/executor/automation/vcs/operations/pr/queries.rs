@@ -6,10 +6,10 @@ use crate::context::VcsEnvironment;
 use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{optional_string, required_string};
-use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::{
     execute_with_transient_retry, execute_with_transient_retry_accepting,
 };
+use crate::executor::automation::vcs::operations::workflow_api::encoded;
 use crate::executor::automation::vcs::operations::{
     DEFAULT_TIMEOUT_MS, GITHUB_TRANSIENT_ATTEMPTS, GITHUB_TRANSIENT_RETRY_DELAY,
 };

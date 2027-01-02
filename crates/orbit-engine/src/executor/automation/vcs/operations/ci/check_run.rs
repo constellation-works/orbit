@@ -16,8 +16,8 @@ use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{
     required_string, valid_expected_remote_sha,
 };
-use crate::executor::automation::vcs::operations::prerequisite::encoded;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;
+use crate::executor::automation::vcs::operations::workflow_api::encoded;
 
 const CHECK_RUNS_LABEL: &str = "commit check runs";
 

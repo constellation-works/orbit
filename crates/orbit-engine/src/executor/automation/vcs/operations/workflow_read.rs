@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use serde_json::Value;
 
-use super::prerequisite::unreadable;
+use super::workflow_api::unreadable;
 
 const STATE_PROJECTION: &str = "if .merged == true then \"state=merged\"\n  elif .state == \"open\" or .state == \"closed\" then \"state=\" + .state\n  else error(\"Unexpected pull request state\") end";
 

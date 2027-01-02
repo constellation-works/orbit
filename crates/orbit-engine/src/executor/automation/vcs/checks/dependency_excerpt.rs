@@ -9,13 +9,13 @@ use std::time::Duration;
 use super::failure::CheckFailureClass;
 use super::jobs::{commit_jobs, concluded_stopped, conclusion_signature, failed_step, job_label};
 use super::log::job_log;
-use super::rerun_request::RerunPlanRequest;
+use super::rerun_request::{RerunPlanRequest, authenticated_dependency_plan};
 use crate::context::HostEnvironment;
 use crate::context::retry_wait::fixed_wait;
 use crate::executor::automation::ci::log_signature::{diagnostic_excerpt, error_signature};
 use crate::executor::automation::vcs::operations::completion_deadline;
 use crate::executor::automation::vcs::operations::{
-    CI_RERUN_PLAN, CiCommitJobEvidence, CiJobConclusion, CiJobObservation, CiJobStatus,
+    CiCommitJobEvidence, CiJobConclusion, CiJobObservation, CiJobStatus,
 };
 
 /// Shared per-check log excerpt budget (matches [`super::jobs::excerpt`]).
@@ -168,47 +168,34 @@ pub(super) fn dependency_repair_excerpt<H: HostEnvironment + ?Sized>(
         roots: &roots,
         deadline_ms: deadline,
     };
-    let answer = host
-        .run_private_vcs_operation(CI_RERUN_PLAN, request.to_input())
+    let authenticated = authenticated_dependency_plan(host, &request)
+        .map_err(|_| PROOF_UNAVAILABLE)?
         .map_err(|_| PROOF_UNAVAILABLE)?;
-    let plan = &answer["plan"];
-    if plan["run_id"].as_u64() != Some(run)
-        || plan["head_sha"].as_str() != Some(head)
-        || identity
-            .run_attempt
-            .is_some_and(|attempt| plan["run_attempt"].as_u64() != Some(attempt))
+    let plan = &authenticated.plan;
+    if identity
+        .run_attempt
+        .is_some_and(|attempt| plan.run_attempt != attempt)
     {
         return Err(PROOF_UNAVAILABLE.into());
     }
-    let records = plan["authentication"]["dependencies"]
-        .as_array()
+    let waiter_dep_ids = authenticated
+        .dependency_ids_for(waiter_id)
         .ok_or(PROOF_UNAVAILABLE)?;
-    let record = records
+    let waiter_job_ids: BTreeSet<u64> = authenticated
+        .dependencies
         .iter()
-        .find(|record| record["job_id"].as_u64() == Some(waiter_id))
-        .ok_or(PROOF_UNAVAILABLE)?;
-    let waiter_dep_ids: Vec<u64> = record["dependency_ids"]
-        .as_array()
-        .ok_or(PROOF_UNAVAILABLE)?
-        .iter()
-        .map(|id| id.as_u64().ok_or(PROOF_UNAVAILABLE))
-        .collect::<Result<Vec<_>, _>>()?;
-    if waiter_dep_ids.is_empty() {
-        return Err(PROOF_UNAVAILABLE.into());
-    }
-    let waiter_job_ids: BTreeSet<u64> = records
-        .iter()
-        .filter_map(|entry| entry["job_id"].as_u64())
+        .map(|entry| entry.job_id)
         .collect();
-    let logs = plan["authentication"]["logs"]
+    let logs = plan.authentication["logs"]
         .as_array()
         .ok_or(PROOF_UNAVAILABLE)?;
-    let failed = plan["failed_jobs"].as_array().ok_or(PROOF_UNAVAILABLE)?;
+    let failed = &plan.failed_jobs;
     let workflow = waiter.workflow.text().ok_or(PROOF_UNAVAILABLE)?;
     let mut seen = BTreeSet::new();
     let mut ordered_ids = Vec::new();
     for id in waiter_dep_ids
-        .into_iter()
+        .iter()
+        .copied()
         .chain(roots.iter().map(|root| root.job_id))
     {
         if id != waiter_id && !waiter_job_ids.contains(&id) && seen.insert(id) {

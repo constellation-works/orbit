@@ -3,13 +3,16 @@ use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::snapshot::{PullRequestSelector, checked_run, poll_interval_ms, snapshot};
-use super::support::{complete_list, unreadable};
-use super::workflow::gate_passed;
 use crate::context::VcsEnvironment;
 use crate::executor::automation::vcs::operations::completion_deadline::Deadline;
 use crate::executor::automation::vcs::operations::input::{number, required_string, text};
 use crate::executor::automation::vcs::operations::read_reset::SnapshotWaits;
+use crate::executor::automation::vcs::operations::workflow_api::{
+    complete_list, unreadable, workflow_run_superseded,
+};
+use crate::executor::automation::vcs::operations::workflow_snapshot::{
+    PullRequestSelector, checked_run, gate_passed, poll_interval_ms, snapshot,
+};
 use crate::executor::automation::vcs::operations::{failed_workflow, read_reset};
 
 /// Observe the reserved attempt and all current gates before any completion.
@@ -70,6 +73,7 @@ fn observe_once(
     if snapshot.repository != evidence.repository
         || snapshot.repository_id != evidence.repository_id
         || snapshot.required != evidence.required
+        || snapshot.policy != evidence.policy
         || snapshot.pr["base"]["sha"] != evidence.base_sha
     {
         return Err(unreadable(
@@ -77,10 +81,7 @@ fn observe_once(
         ));
     }
     let runs = complete_list(&snapshot.runs, "workflow_runs")?;
-    if runs.iter().any(|run| {
-        run["workflow_id"].as_u64() == Some(evidence.workflow_id)
-            && run["id"].as_u64().is_none_or(|id| id > evidence.run_id)
-    }) {
+    if workflow_run_superseded(runs, evidence.workflow_id, evidence.run_id) {
         return Err(unreadable("reserved workflow run was superseded"));
     }
     let listed = runs
