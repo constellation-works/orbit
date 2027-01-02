@@ -4,7 +4,7 @@
 //! not an authorization boundary against raw filesystem/store access.
 
 use orbit_common::OrbitError;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -138,8 +138,7 @@ fn publish_complete_marker(marker: &Path, identity: &str) -> io::Result<()> {
             ),
         )
     })?;
-    let parent_dir = File::open(parent)?;
-    orbit_common::fs::io::sync_parent_dir(&parent_dir)?;
+    orbit_common::fs::io::sync_dir(parent)?;
     Ok(())
 }
 

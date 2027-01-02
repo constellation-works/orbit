@@ -6,7 +6,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{create_new_private_file, create_private_dir_all};
+use super::dir_sync::published_not_synced;
+use super::{SyncDir, create_new_private_file, create_private_dir_all, open_dir_for_sync};
 #[cfg(unix)]
 use crate::fs::path;
 
@@ -46,13 +47,14 @@ enum TargetLeafPolicy {
 pub struct StagedTextFile {
     target_path: PathBuf,
     temp_path: PathBuf,
-    parent_dir: Option<File>,
+    parent_dir: Option<SyncDir>,
     sync_parent: bool,
     committed: bool,
 }
 
 impl StagedTextFile {
-    /// Stage a durable write. `commit()` renames and fsyncs the parent dir.
+    /// Stage a durable write. `commit()` renames and syncs the parent dir,
+    /// with the guarantee [`SyncDir`] gives on this platform.
     pub fn new(target_path: &Path, content: &str) -> io::Result<Self> {
         Self::new_internal(target_path, content.as_bytes(), true)
     }
@@ -119,7 +121,9 @@ impl StagedTextFile {
         }
         drop(file);
 
-        let parent_dir = durable.then(|| File::open(canonical_parent)).transpose()?;
+        let parent_dir = durable
+            .then(|| open_dir_for_sync(canonical_parent))
+            .transpose()?;
 
         cleanup.disarm();
 
@@ -147,7 +151,7 @@ impl StagedTextFile {
             };
             #[cfg(feature = "test-support")]
             fail_staged_commit(&self.target_path, true)?;
-            sync_parent_dir(parent_dir)?;
+            parent_dir.sync()?;
         }
         Ok(())
     }
@@ -216,23 +220,26 @@ fn fail_staged_commit(path: &Path, after_rename: bool) -> io::Result<()> {
     })
 }
 
-/// Atomically write `content` to `path`, then fsync the parent directory so
-/// the rename survives a crash. Creates parent directories as needed.
+/// Atomically write `content` to `path`, then sync the parent directory so
+/// the rename survives a crash. Creates parent directories as needed. On
+/// Windows the directory sync does nothing, so the rename is not guaranteed to
+/// survive one: see [`SyncDir`].
 pub fn atomic_write_text(path: &Path, content: &str) -> io::Result<()> {
     atomic_write_bytes(path, content.as_bytes())
 }
 
-/// Atomically write `content` bytes to `path`, then fsync the parent directory
-/// so the rename survives a crash. Creates parent directories as needed.
+/// Atomically write `content` bytes to `path`, then sync the parent directory
+/// so the rename survives a crash. Creates parent directories as needed. On
+/// Windows the rename has no such guarantee: see [`SyncDir`].
 pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut staged = StagedTextFile::new_internal(path, content, true)?;
     staged.commit()
 }
 
 /// Atomically write secret-bearing bytes to `path`. On Unix the file is `0o600`
-/// even when it replaces a broader-mode file. Other platforms run
-/// the same staging, sync, rename and parent-sync sequence but apply no private
-/// mode, so the owner-only guarantee is Unix-specific.
+/// even when it replaces a broader-mode file. Other platforms stage, sync and
+/// rename the same way but apply no private mode, so the owner-only guarantee
+/// is Unix-specific. Windows does not sync the parent: see [`SyncDir`].
 pub fn atomic_write_private_bytes(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut staged = StagedTextFile::new_internal_with_permissions(
         path,
@@ -390,7 +397,7 @@ pub fn write_private_bytes_beneath(
         return Err(io::Error::last_os_error());
     }
     cleanup.armed = false;
-    sync_parent_dir(&dir)
+    sync_file(&dir)
 }
 
 /// Fail closed where descriptor-relative scratch writes are unavailable.
@@ -419,6 +426,11 @@ pub fn write_private_bytes_beneath(
 /// most a stray staging sibling. On Unix the file is `0o600` whatever the
 /// ambient umask is, and parent directories this call creates are `0o700`.
 /// Other platforms apply no private mode.
+///
+/// An error for which [`super::is_published_not_synced`] is true means that
+/// `path` holds all of `content` but its directory could not be synced, so the
+/// name may not survive a crash. Every other error means that this call
+/// published nothing. On Windows the name is never synced: see [`SyncDir`].
 pub fn write_new_private_text(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         create_private_dir_all(parent)?;
@@ -434,8 +446,18 @@ pub fn write_new_private_text(path: &Path, content: &str) -> io::Result<()> {
     file.write_all(content.as_bytes())?;
     sync_file(&file)?;
     drop(file);
+    // Held before the link, so that a directory that cannot be opened fails
+    // with nothing published.
+    let parent_dir = open_dir_for_sync(parent)?;
     fs::hard_link(&temp_path, &target)?;
-    sync_parent_dir(&File::open(parent)?)
+    sync_new_name(&parent_dir, &target).map_err(|error| published_not_synced(target, error))
+}
+
+/// The sync that follows a publication at `_target`.
+fn sync_new_name(parent_dir: &SyncDir, _target: &Path) -> io::Result<()> {
+    #[cfg(feature = "test-support")]
+    fail_staged_commit(_target, true)?;
+    parent_dir.sync()
 }
 
 /// Atomically write `content` to `path` without fsyncing the parent.
@@ -521,20 +543,6 @@ fn temp_path_for(target_path: &Path) -> PathBuf {
     let counter = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_name = format!(".{file_name}.{pid}.{nanos}.{counter}.tmp");
     target_path.with_file_name(temp_name)
-}
-
-/// Fsync an already-open parent directory so its directory entries are durable.
-///
-/// fsync on a file or directory persists that object's own data and inode, but
-/// not the entry in its *parent* that makes it reachable by path. After freshly
-/// creating a file, directory, or rename target, a crash can otherwise leave a
-/// fully-fsynced but unreferenced inode that recovery reclaims as an orphan.
-/// Call this with the directory handle for the parent of a newly created path
-/// to close that window. Taking a handle keeps path resolution at the caller's
-/// trusted filesystem boundary instead of resolving a caller-provided path in
-/// this synchronization primitive.
-pub fn sync_parent_dir(parent_dir: &File) -> io::Result<()> {
-    sync_file(parent_dir)
 }
 
 // ---------------------------------------------------------------------------

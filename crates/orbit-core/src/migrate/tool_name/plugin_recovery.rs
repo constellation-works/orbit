@@ -18,7 +18,7 @@
 //! the current rewrite.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, sync_parent_dir};
+use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, sync_dir};
 use orbit_types::tool::pre_family_tool_name;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,12 +59,12 @@ pub(super) fn retain_tool_name_original(
         let originals_dir = state_dir.join(subdir);
         create_private_dir_all(&originals_dir)?;
         atomic_write_text(&path, raw)?;
-        sync_parent_dir(&fs::File::open(&originals_dir)?)?;
-        sync_parent_dir(&fs::File::open(state_dir)?)?;
+        sync_dir(&originals_dir)?;
+        sync_dir(state_dir)?;
         if let Some(root) = state_dir.parent()
             && root.exists()
         {
-            sync_parent_dir(&fs::File::open(root)?)?;
+            sync_dir(root)?;
         }
         Ok(())
     })();

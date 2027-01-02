@@ -199,6 +199,8 @@ orbit plugin secret rm notes api_token
 - Only names the installed manifest declares can be set.
 - Orbit keeps the values on this machine and never prints them. A backend
   receives only its own plugin's secrets.
+- On Windows, `set` is refused: Orbit cannot yet restrict the file to its owner
+  there.
 - `enable` and `doctor` report declared secrets that are still unset.
 
 Plugin settings are separate: `orbit config set plugins.notes.<key> <value>`

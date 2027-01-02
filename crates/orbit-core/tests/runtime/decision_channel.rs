@@ -918,6 +918,37 @@ fn registration_refuses_an_automation_human_and_a_duplicate() {
     assert_eq!(fx.reg(CHANNEL, HUMAN, vec![]).unwrap().epoch, rev.epoch + 1);
 }
 
+fn channel_keys_are_not_saved_without_owner_only_files() {
+    const REFUSED: &str = "on Windows yet";
+    let unprotected = |op: &dyn Fn() -> Result<DecisionChannelInfo, OrbitError>| {
+        refusal(task::without_owner_only_channel_files(op), REFUSED)
+    };
+    let fx = fixture();
+    unprotected(&|| fx.reg(CHANNEL, HUMAN, vec![]));
+    unprotected(&|| fx.rotate());
+    refusal(
+        task::without_owner_only_channel_files(|| fx.revoke()),
+        "no decision channel",
+    );
+    assert!(!fx.global.join("state/plugin-secrets").exists());
+    assert!(!fx.store_dir().exists(), "a refusal creates nothing");
+
+    // With a stored channel, every change would save its key again.
+    fx.register();
+    let file = fx.store_dir().join("channels.json");
+    let lock = fx.store_dir().join("channels.lock");
+    std::fs::remove_file(&lock).unwrap();
+    let (stored, secrets) = (std::fs::read(&file).unwrap(), fx.plugin_secrets());
+    unprotected(&|| fx.reg("sms", HUMAN, vec![]));
+    unprotected(&|| fx.rotate());
+    let revoke = unprotected(&|| fx.revoke());
+    assert!(revoke.contains(&file.display().to_string()), "{revoke}");
+    assert_eq!(std::fs::read(&file).unwrap(), stored);
+    assert_eq!(fx.plugin_secrets(), secrets);
+    assert!(!lock.exists(), "a refusal takes no lock");
+    assert!(fx.revoke().unwrap().revoked);
+}
+
 fn submission_is_refused_while_the_decision_channel_is_disabled() {
     let fx = fixture_with_config("");
     fx.register();
@@ -2411,6 +2442,7 @@ crate::scenario_table!(
     an_operator_caller_may_test_a_channel,
     an_empty_plugin_sender_is_refused_with_or_without_an_allowlist,
     registration_refuses_an_automation_human_and_a_duplicate,
+    channel_keys_are_not_saved_without_owner_only_files,
     submission_is_refused_while_the_decision_channel_is_disabled,
     attention_says_what_each_answer_of_a_stopped_task_changes,
     the_digest_raises_one_proposed_approval_per_proposed_task_idempotently,

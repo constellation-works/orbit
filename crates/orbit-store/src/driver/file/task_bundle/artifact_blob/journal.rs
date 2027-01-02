@@ -243,7 +243,7 @@ mod unix_fd {
 /// `bundle_dir`, `artifacts`, or the leaf.
 use orbit_common::OrbitError;
 #[cfg(not(unix))]
-use orbit_common::fs::io::{apply_no_follow_flags, sync_file, sync_parent_dir};
+use orbit_common::fs::io::{apply_no_follow_flags, sync_dir, sync_file};
 use orbit_types::task::TASK_ARTIFACTS_DIR_NAME;
 use std::fs;
 #[cfg(not(unix))]
@@ -361,9 +361,7 @@ pub(crate) fn write_contained_bundle_artifact_file_no_replace(
             .map_err(|err| OrbitError::from_write_io(&path, err))?;
         sync_file(&file).map_err(|err| OrbitError::from_write_io(&path, err))?;
         drop(file);
-        let dir = fs::File::open(&artifacts_root)
-            .map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
-        sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
+        sync_dir(&artifacts_root).map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
         Ok(())
     }
 }
@@ -414,9 +412,7 @@ pub(crate) fn remove_contained_bundle_artifact_file(
         {
             return Err(OrbitError::from_write_io(&path, err).into());
         }
-        let dir = fs::File::open(&artifacts_root)
-            .map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
-        sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
+        sync_dir(&artifacts_root).map_err(|err| OrbitError::from_write_io(&artifacts_root, err))?;
         Ok(())
     }
 }

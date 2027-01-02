@@ -336,9 +336,7 @@ fn stage_and_publish(
             final_dir.display()
         ))
     })?;
-    if let Ok(dir) = File::open(run_dir) {
-        let _ = orbit_common::fs::io::sync_file(&dir);
-    }
+    let _ = orbit_common::fs::io::sync_dir(run_dir);
     Ok(set)
 }
 

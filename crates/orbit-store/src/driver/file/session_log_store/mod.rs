@@ -9,8 +9,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, atomic_write_bytes,
-    sync_parent_dir,
+    FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, atomic_write_bytes, sync_dir,
 };
 use orbit_common::fs::open_read_only_no_follow;
 use std::fs::{self, File, OpenOptions};
@@ -154,10 +153,7 @@ fn append_bytes(path: &Path, encoded: &[u8]) -> Result<(), OrbitError> {
                 path.display()
             ))
         })?;
-        let parent_dir = File::open(parent).map_err(|error| {
-            OrbitError::Io(format!("sync parent for {}: {error}", path.display()))
-        })?;
-        sync_parent_dir(&parent_dir).map_err(|error| {
+        sync_dir(parent).map_err(|error| {
             OrbitError::Io(format!("sync parent for {}: {error}", path.display()))
         })?;
     }

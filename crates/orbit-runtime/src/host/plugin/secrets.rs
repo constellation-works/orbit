@@ -9,6 +9,11 @@
 //! same semantics on every host, and compare-and-swap needs a single lock
 //! around read-modify-write that a keychain API does not offer.
 //!
+//! Where a file cannot be restricted to its owner, no write may put a value in
+//! place: storing one is refused before anything is created, and so is a
+//! deletion that would save the plugin's remaining values again. Reading,
+//! listing and deleting a plugin's whole file still work.
+//!
 //! Every write replaces the file with a rename, so a reader never sees half a
 //! write, and holds the plugin's lock file for the read-modify-write, so two
 //! writers cannot both win a compare-and-swap. Each write stamps a fresh
@@ -19,7 +24,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock,
     atomic_write_private_text_no_follow, create_private_dir_chain, open_read_only_no_follow,
-    sync_parent_dir,
+    sync_dir,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -134,6 +139,9 @@ impl StoredSecret {
 pub struct PluginSecretStore {
     dir: PathBuf,
     global_root: PathBuf,
+    /// Whether this platform restricts the store's files to their owner. A
+    /// field so that a test can take the refusal path on any platform.
+    pub(super) owner_only_files: bool,
 }
 
 impl PluginSecretStore {
@@ -142,6 +150,7 @@ impl PluginSecretStore {
         Self {
             dir: plugin_secret_store_dir(global_root),
             global_root: global_root.to_path_buf(),
+            owner_only_files: cfg!(unix),
         }
     }
 
@@ -251,6 +260,14 @@ impl PluginSecretStore {
             return Err(OrbitError::InvalidInput(format!(
                 "'{name}' is not a valid secret name"
             )));
+        }
+        // Before the lock, which creates the store's directories.
+        if !self.owner_only_files {
+            return Err(OrbitError::PolicyDenied(
+                "plugin secrets cannot be stored on Windows yet because Orbit cannot restrict \
+                 the file to its owner there"
+                    .to_string(),
+            ));
         }
         let lock = self.lock(plugin)?;
         let mut file = self.read(plugin)?;
@@ -395,6 +412,15 @@ impl PluginSecretStore {
                     path.display()
                 ))),
             };
+        }
+        // The one place that publishes values, so no caller can miss this.
+        if !self.owner_only_files {
+            return Err(OrbitError::PolicyDenied(format!(
+                "nothing was changed: saving the other secrets of plugin '{plugin}' again is not \
+                 possible on Windows yet because Orbit cannot restrict the file to its owner \
+                 there; to delete all of them, delete {} or remove the plugin",
+                path.display()
+            )));
         }
         file.schema_version = SECRET_FILE_SCHEMA_VERSION;
         file.plugin = plugin.to_string();
@@ -546,9 +572,7 @@ fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
             observer(path);
         }
     });
-    std::fs::File::open(path)
-        .and_then(|dir| sync_parent_dir(&dir))
-        .map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
+    sync_dir(path).map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
 }
 
 #[cfg(unix)]

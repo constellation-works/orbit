@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    atomic_write_text, create_private_dir, create_private_dir_all, sync_parent_dir,
+    atomic_write_text, create_private_dir, create_private_dir_all, sync_dir,
 };
 use orbit_types::task::{
     TASK_ACCEPTANCE_FILE_NAME, TASK_ARTIFACT_FILES_DIR_NAME, TASK_ARTIFACT_MANIFEST_FILE_NAME,
@@ -11,7 +11,7 @@ use orbit_types::task::{
     TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME,
     TASK_PLAN_FILE_NAME,
 };
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -263,8 +263,7 @@ fn sync_path_parent(path: &Path) -> Result<(), OrbitError> {
     let parent = path.parent().ok_or_else(|| {
         OrbitError::Store(format!("path has no parent directory: {}", path.display()))
     })?;
-    let directory = File::open(parent).map_err(|err| OrbitError::from_write_io(path, err))?;
-    sync_parent_dir(&directory).map_err(|err| OrbitError::from_write_io(path, err))
+    sync_dir(parent).map_err(|err| OrbitError::from_write_io(path, err))
 }
 
 /// Publish a staged bundle at a free `bundle_dir`. The rename is this call's own
@@ -337,8 +336,7 @@ fn sync_bundle_parent(bundle_dir: &Path) -> std::io::Result<()> {
             format!("no parent dir for {}", bundle_dir.display()),
         )
     })?;
-    let directory = File::open(parent)?;
-    sync_parent_dir(&directory)
+    sync_dir(parent)
 }
 
 fn ensure_bundle_dirs(bundle_dir: &Path) -> Result<(), OrbitError> {
