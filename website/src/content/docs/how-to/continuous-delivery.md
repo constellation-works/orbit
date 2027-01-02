@@ -467,8 +467,11 @@ while budget remains.
 
 An out-of-run hand-back whose resumed run never admits an attempt is not
 repeated for that head and blocker; blocker hand-backs are also capped at three
-per PR. Attempts are recorded in the task's history. For the crew settings,
-see [System work](/reference/config/#system-work).
+per PR. The exception is a hand-back whose resumed run only waited for another
+pull request's repair of the same failure: it neither blocks a repeat for that
+head and blocker nor counts toward the three-hand-back cap. Attempts are
+recorded in the task's history. For the crew settings, see
+[System work](/reference/config/#system-work).
 
 ### Restrict a window to some crews
 

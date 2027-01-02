@@ -1,9 +1,9 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
-    PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_READ_DEFERRED_EVENT,
-    PR_AUTO_FIX_SHARED_REPAIR_EVENT, PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure,
-    PrAutoFixReadDeferral, PrAutoFixSharedRepairHold,
+    PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_BASE_REFRESH_EVENT, PR_AUTO_FIX_HEAD_FAILURE_EVENT,
+    PR_AUTO_FIX_READ_DEFERRED_EVENT, PR_AUTO_FIX_SHARED_REPAIR_EVENT, PrAutoFixBaseRed,
+    PrAutoFixBlocker, PrAutoFixHeadFailure, PrAutoFixReadDeferral, PrAutoFixSharedRepairHold,
 };
 use serde_json::{Value, json};
 
@@ -35,7 +35,7 @@ pub(in crate::executor::automation::vcs::delivery) fn record_landed_repair<
         &format!("auto-fix/{}/landed-{head}.json", auto_fix.run_id),
         evidence,
     )?;
-    record_base_path(host, auto_fix, "pr_auto_fix_base_refresh", evidence)
+    record_base_path(host, auto_fix, PR_AUTO_FIX_BASE_REFRESH_EVENT, evidence)
 }
 
 /// Reserve a base refresh separately from agent repair attempts. A previous

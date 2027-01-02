@@ -12,8 +12,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::auto_fix::{
-    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixFailedCheck,
-    PrAutoFixHeadFailure,
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_REFRESH_EVENT, PR_AUTO_FIX_PUSHED_EVENT,
+    PrAutoFixFailedCheck, PrAutoFixHeadFailure,
 };
 use super::base_update::PR_BASE_UPDATE_RESERVED_EVENT;
 use crate::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
@@ -22,10 +22,6 @@ use crate::workflow::JobRunState;
 /// History event recording a failed head held for another pull request's
 /// repair of the same diagnostic.
 pub const PR_AUTO_FIX_SHARED_REPAIR_EVENT: &str = "pr_auto_fix_shared_repair";
-
-/// History event recorded when completion refreshes a pull request onto its
-/// base branch after a shared repair or base failure clears.
-const PR_AUTO_FIX_BASE_REFRESH_EVENT: &str = "pr_auto_fix_base_refresh";
 
 /// The admitted repair other pull requests wait for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

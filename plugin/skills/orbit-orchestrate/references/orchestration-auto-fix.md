@@ -71,8 +71,9 @@ or `--stop`.
   - A blocker hand-back admitting no attempt is not repeated for that head and
     blocker, and hand-backs cap at three per PR. One that only waited for a
     shared repair (`pr_auto_fix_shared_repair`) counts toward neither; passes
-    skip a standing hold with a live leader as `shared_repair`. Once spent, the
-    leaf stops with `auto_fix_budget_exhausted`, listing watcher attempts and
+    skip a standing hold with a live leader as `shared_repair`.
+  - Once the three-repair budget (not the hand-back cap) is spent, the leaf
+    stops with `auto_fix_budget_exhausted`, listing watcher attempts and
     source-repair reservations sharing the budget.
 - Closed or merged PRs and superseded heads get no repair.
 - A blocked Orbit PR no run is delivering any more is repaired out of run. Each

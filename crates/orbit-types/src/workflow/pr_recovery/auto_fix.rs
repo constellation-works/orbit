@@ -25,6 +25,10 @@ pub const PR_AUTO_FIX_ADMITTED_EVENT: &str = "pr_auto_fix_admitted";
 /// History event recording a repaired head the watcher published.
 pub const PR_AUTO_FIX_PUSHED_EVENT: &str = "pr_auto_fix_pushed";
 
+/// History event recorded when completion refreshes a pull request onto its
+/// base branch after a shared repair or base failure clears.
+pub const PR_AUTO_FIX_BASE_REFRESH_EVENT: &str = "pr_auto_fix_base_refresh";
+
 /// History event recording an admitted check repair that made no edit and
 /// wrote no scope record: the repair judged the failure not caused by the
 /// candidate, so the watcher reruns the failed checks once on the same head.
