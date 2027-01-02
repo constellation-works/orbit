@@ -14,7 +14,7 @@ use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
-    compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
+    compatibility_config_keys_present, read_config_toml, reject_retired_strict_or_review_gate_keys,
     unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
 };
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
@@ -100,72 +100,7 @@ struct PlannedRepair<'a> {
 pub(super) fn doctor_check_retired_config_keys(runtime: &Base) -> Vec<WorkspaceDoctorResult> {
     let mut warnings = Vec::new();
     for layer in config_layers(runtime) {
-        match unknown_config_keys_at(&layer.path) {
-            Ok(keys) => {
-                let document = read_document(&layer.path).ok().flatten();
-                if let Some(doc) = document.as_ref()
-                    && let Err(error) = reject_retired_strict_or_review_gate_keys(doc, &layer.path)
-                {
-                    warnings.push(actionable_check(
-                        CHECK,
-                        WorkspaceDoctorStatus::Warning,
-                        error.to_string(),
-                        "Migrate the canonical setting explicitly in config.toml before removing the retired key."
-                            .to_string(),
-                    ));
-                }
-                for key in keys {
-                    let message = retired_unknown_description(&key.key, document.as_ref())
-                        .map(|label| {
-                            format!("{} is set in {} ({label})", key.key, layer.path.display())
-                        })
-                        .unwrap_or_else(|| {
-                            let hint = key
-                                .suggestion
-                                .map(|suggestion| format!("; did you mean {suggestion}?"))
-                                .unwrap_or_default();
-                            format!(
-                                "{} is set in {} (unknown and ignored){hint}",
-                                key.key,
-                                layer.path.display()
-                            )
-                        });
-                    warnings.push(actionable_check(
-                        CHECK,
-                        WorkspaceDoctorStatus::Warning,
-                        message,
-                        FIX.to_string(),
-                    ));
-                }
-            }
-            Err(error) => warnings.push(check(
-                CHECK,
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot read {}: {error}", layer.path.display()),
-            )),
-        }
-        match compatibility_config_keys_at(&layer.path) {
-            Ok(keys) => {
-                for key in keys {
-                    warnings.push(actionable_check(
-                        CHECK,
-                        WorkspaceDoctorStatus::Warning,
-                        format!(
-                            "{} is set in {} ({})",
-                            key.key,
-                            layer.path.display(),
-                            disposition_label(key.disposition)
-                        ),
-                        FIX.to_string(),
-                    ));
-                }
-            }
-            Err(error) => warnings.push(check(
-                CHECK,
-                WorkspaceDoctorStatus::Warning,
-                format!("cannot read {}: {error}", layer.path.display()),
-            )),
-        }
+        check_config_layer(&layer.path, &mut warnings);
     }
     if warnings.is_empty() {
         vec![check(
@@ -175,6 +110,64 @@ pub(super) fn doctor_check_retired_config_keys(runtime: &Base) -> Vec<WorkspaceD
         )]
     } else {
         warnings
+    }
+}
+
+fn check_config_layer(path: &Path, warnings: &mut Vec<WorkspaceDoctorResult>) {
+    let document = match read_config_toml(path) {
+        Ok(Some(document)) => document,
+        Ok(None) => return,
+        Err(error) => {
+            warnings.push(check(
+                CHECK,
+                WorkspaceDoctorStatus::Warning,
+                format!("cannot read {}: {error}", path.display()),
+            ));
+            return;
+        }
+    };
+    if let Err(error) = reject_retired_strict_or_review_gate_keys(&document, path) {
+        warnings.push(actionable_check(
+            CHECK,
+            WorkspaceDoctorStatus::Warning,
+            error.to_string(),
+            "Migrate the canonical setting explicitly in config.toml before removing the retired key."
+                .to_string(),
+        ));
+    }
+    for key in unknown_config_keys_present(&document) {
+        let message = retired_unknown_description(&key.key, Some(&document))
+            .map(|label| format!("{} is set in {} ({label})", key.key, path.display()))
+            .unwrap_or_else(|| {
+                let hint = key
+                    .suggestion
+                    .map(|suggestion| format!("; did you mean {suggestion}?"))
+                    .unwrap_or_default();
+                format!(
+                    "{} is set in {} (unknown and ignored){hint}",
+                    key.key,
+                    path.display()
+                )
+            });
+        warnings.push(actionable_check(
+            CHECK,
+            WorkspaceDoctorStatus::Warning,
+            message,
+            FIX.to_string(),
+        ));
+    }
+    for key in compatibility_config_keys_present(&document) {
+        warnings.push(actionable_check(
+            CHECK,
+            WorkspaceDoctorStatus::Warning,
+            format!(
+                "{} is set in {} ({})",
+                key.key,
+                path.display(),
+                disposition_label(key.disposition)
+            ),
+            FIX.to_string(),
+        ));
     }
 }
 

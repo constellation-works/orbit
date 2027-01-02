@@ -134,6 +134,7 @@ pub use act_allow::{
     AllowBy, NotPlain, read_plain_words, read_shell_words,
 };
 pub use alias::WorkerContainmentMode;
+pub use config_toml::read_config_toml;
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,

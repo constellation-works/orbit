@@ -64,3 +64,55 @@ fn is_ok_for_a_login_authenticated_provider_or_a_restated_name() {
         );
     }
 }
+
+/// Refusals are reported once per layer after the runtime was opened.
+#[cfg(unix)]
+#[test]
+fn retired_config_probe_refuses_unadmitted_config_and_reports_parse_errors() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let probe = doctor_report_probes()
+        .find(|probe| probe.name == "retired-config-keys")
+        .unwrap();
+    let config = workspace.join("config.toml");
+    let rows = || probe.run(&runtime, &Env::capture(), false, &NoHost);
+    assert_eq!(rows()[0].status, WorkspaceDoctorStatus::Ok);
+    let target = root.path().join("target.toml");
+    std::fs::write(&target, "[workflow]\nsystem_crew = 'sol'\n").unwrap();
+    symlink(&target, &config).unwrap();
+    let result = rows();
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert!(
+        result[0].message.contains("must not be a symlink"),
+        "{result:?}"
+    );
+    std::fs::remove_file(&config).unwrap();
+    symlink(root.path().join("missing"), &config).unwrap();
+    let result = rows();
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert!(
+        result[0].message.contains("must not be a symlink"),
+        "{result:?}"
+    );
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir(&config).unwrap();
+    let result = rows();
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert!(
+        result[0].message.contains("must be a regular file"),
+        "{result:?}"
+    );
+    std::fs::remove_dir(&config).unwrap();
+    std::fs::write(&config, "[invalid\n").unwrap();
+    let result = rows();
+    assert_eq!(result.len(), 1, "{result:?}");
+    assert!(
+        result[0].message.contains("invalid runtime config"),
+        "{result:?}"
+    );
+}
