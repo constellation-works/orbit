@@ -6,7 +6,7 @@ use orbit_config::{
 };
 use serde_json::{Map, Value as JsonValue, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use super::path::path_cell;
 use crate::app::auto_task::auto_task_listing;
@@ -31,20 +31,17 @@ pub(super) const CREW_FIELDS: &[&str] = &[
 pub(super) const CREW_REFERENCE_KEYS: &[&str] = &["workflow.default_crew"];
 
 /// Weighted or bare crew lists whose membership the settings view reports.
-pub(super) const CREW_POOL_KEYS: &[&str] = &[
-    "workflow.low_complexity_crews",
-    "workflow.medium_complexity_crews",
-    "workflow.hard_complexity_crews",
-    "workflow.xhard_complexity_crews",
-    "workflow.purpose_crews.task_pilot",
-    "workflow.purpose_crews.failure_recovery",
-    "workflow.purpose_crews.final_recovery",
-    "workflow.purpose_crews.auto_fix",
-    "workflow.purpose_crews.review",
-    "workflow.purpose_crews.pre_landing_review",
-    "workflow.purpose_crews.baseline_red_repair",
-    "workflow.purpose_crews.sweep_tasks",
-];
+pub(super) static CREW_POOL_KEYS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    let mut keys = BTreeSet::from([
+        "workflow.low_complexity_crews",
+        "workflow.medium_complexity_crews",
+        "workflow.hard_complexity_crews",
+        "workflow.xhard_complexity_crews",
+    ]);
+    keys.extend(orbit_types::workflow::CrewPurpose::ALL.map(|purpose| purpose.config_key()));
+    keys.insert(orbit_config::PRE_LANDING_REVIEW_CREW_KEY);
+    keys
+});
 
 /// What every row of one file view is read against.
 pub(super) struct FileRowContext<'a> {
