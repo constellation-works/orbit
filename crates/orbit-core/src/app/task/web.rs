@@ -94,7 +94,7 @@ fn press_decision(
             Some("dashboard".to_string()),
             (
                 |request| {
-                    super::audit::note_target_id(&request.task_id);
+                    super::audit::note_decision(request, press.answer);
                     crate::app::dashboard_access(
                         dashboard_answer_operation(request.gate),
                         operator_session,

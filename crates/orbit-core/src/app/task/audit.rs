@@ -1,7 +1,6 @@
 //! The `task.mutation` row a session's task write is owed.
 
-use orbit_common::{DecisionRefusalCode, OrbitError};
-use orbit_types::task::TaskWriteSurface;
+use orbit_types::task::{DecisionRequest, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -14,26 +13,34 @@ use crate::app::task;
 use crate::app::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
 
 thread_local! {
-    static ACTIVE_TARGET_SLOT: RefCell<Option<Rc<RefCell<Option<String>>>>> =
+    static ACTIVE_TARGET_SLOT: RefCell<Option<Rc<RefCell<Located>>>> =
         const { RefCell::new(None) };
+}
+
+/// What the active session write's press was found to be about.
+#[derive(Default)]
+struct Located {
+    target_id: Option<String>,
+    /// The sent answer is a choice of the request it names.
+    registered_answer: bool,
 }
 
 /// Restores the enclosing command's target slot when its audit scope finishes
 /// or unwinds.
 struct TargetScope {
-    slot: Rc<RefCell<Option<String>>>,
-    previous: Option<Rc<RefCell<Option<String>>>>,
+    slot: Rc<RefCell<Located>>,
+    previous: Option<Rc<RefCell<Located>>>,
 }
 
 impl TargetScope {
     fn enter() -> Self {
-        let slot = Rc::new(RefCell::new(None));
+        let slot = Rc::new(RefCell::new(Located::default()));
         let previous = ACTIVE_TARGET_SLOT.with(|active| active.replace(Some(Rc::clone(&slot))));
         Self { slot, previous }
     }
 
-    fn finish(self) -> Option<String> {
-        self.slot.borrow_mut().take()
+    fn finish(self) -> Located {
+        std::mem::take(&mut self.slot.borrow_mut())
     }
 }
 
@@ -46,12 +53,15 @@ impl Drop for TargetScope {
     }
 }
 
-/// Record the target task id located during the active session write so a
-/// failed or denied write still attributes its `task.mutation` row to it.
-pub(super) fn note_target_id(task_id: &str) {
+/// Record the request found for the active press: its task, so a failed or
+/// denied write still attributes its `task.mutation` row to it, and whether
+/// `answer` is one of its choices, so the row may keep the text.
+pub(super) fn note_decision(request: &DecisionRequest, answer: &str) {
     ACTIVE_TARGET_SLOT.with(|active| {
         if let Some(slot) = active.borrow().as_ref() {
-            *slot.borrow_mut() = Some(task_id.to_string());
+            let mut located = slot.borrow_mut();
+            located.target_id = Some(request.task_id.clone());
+            located.registered_answer |= request.allows(answer);
         }
     });
 }
@@ -73,7 +83,16 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
     let target_scope = TargetScope::enter();
     let started = Instant::now();
     Box::new(move |core, result| {
-        let located_target = target_scope.finish();
+        let Located {
+            target_id: located_target,
+            registered_answer,
+        } = target_scope.finish();
+        // Any other text is the sender's own words, so neither the row's
+        // detail nor its error keeps it.
+        if registered_answer && let (Some(answer), Some(detail)) = (&answer, detail.as_object_mut())
+        {
+            detail.insert("answer".to_string(), Value::String(answer.clone()));
+        }
         let runtime = match core.stored() {
             Ok(stored) => stored,
             Err(error) => {
@@ -95,8 +114,10 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
                 named_target.or(located_target),
                 audit_status_for_task_mutation_error(error),
                 Some(match &answer {
-                    Some(answer) => without_unknown_answer(error, answer, &mut detail),
-                    None => error.to_string(),
+                    Some(answer) if !registered_answer => error
+                        .to_string()
+                        .replace(&format!("`{answer}`"), "the sent text"),
+                    _ => error.to_string(),
                 }),
             ),
         };
@@ -116,26 +137,6 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             },
         );
     })
-}
-
-/// The error text of a refused answer. Text that is no answer of a request is
-/// the sender's own words, so neither it nor the row's detail keeps it.
-fn without_unknown_answer(error: &OrbitError, answer: &str, detail: &mut Value) -> String {
-    let message = error.to_string();
-    let unknown = matches!(
-        error,
-        OrbitError::DecisionRefused {
-            code: DecisionRefusalCode::AnswerNotAllowed | DecisionRefusalCode::RequestNotFound,
-            ..
-        }
-    );
-    if !unknown {
-        return message;
-    }
-    if let Some(detail) = detail.as_object_mut() {
-        detail.shift_remove("answer");
-    }
-    message.replace(&format!("`{answer}`"), "the sent text")
 }
 
 /// The record `outcome` wrote, when the command could not name it.

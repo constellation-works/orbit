@@ -210,7 +210,7 @@ pub(super) async fn answer_decision(
         caller,
         "decision_answer",
         None,
-        json!({ "decision_id": id, "answer": answer }),
+        json!({ "decision_id": id }),
     );
     meta.role = Some(author.clone());
     let core = ws.core;

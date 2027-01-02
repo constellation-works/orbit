@@ -1,7 +1,7 @@
 //! One trace ID for each request: in the answer, in the log line of every host
 //! the request reached, and in the audit rows of what it did.
 
-use orbit_core::app::task::{self, TaskAddParams};
+use orbit_core::app::task::{self, TaskAddParams, TaskUpdateParams};
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEvent;
 use reqwest::blocking::Response;
@@ -672,6 +672,59 @@ fn what_a_request_carries_reaches_no_log_and_no_audit_row() {
             };
             let comment = format!("/api/tasks/{task}/comments?{query}");
             let forward = format!("/api/on/deadhost/tasks/{task}/comments?{query}");
+            // Requests that refuse before they look at the answer: superseded,
+            // expired and already answered.
+            let superseded =
+                super::decisions::blocked_task_with_request(&fixture.runtime, "Superseded");
+            task::update_task_as_human(
+                &fixture.runtime,
+                &superseded.task_id,
+                TaskUpdateParams {
+                    status: Some(TaskStatus::Backlog),
+                    ..Default::default()
+                },
+                "operator".into(),
+            )
+            .unwrap();
+            let expired = super::decisions::expired_block_request(&fixture.runtime, "Expired");
+            let answered =
+                super::decisions::blocked_task_with_request(&fixture.runtime, "Answered");
+            let answer_path = |id: &str| format!("/api/decisions/{id}/answer?{query}");
+            let choice = json!({"answer": "dismiss"});
+            let first = press(
+                &server,
+                "POST",
+                &answer_path(&answered.id),
+                &page_id(20),
+                &choice,
+            );
+            assert!(first.status().is_success(), "{}", first.status());
+            // A registered choice is kept, also when the press is refused.
+            let late = press(
+                &server,
+                "POST",
+                &answer_path(&expired.id),
+                &page_id(21),
+                &choice,
+            );
+            assert_eq!(late.status().as_u16(), 400);
+            for n in [20, 21] {
+                let rows = audit_rows(&fixture, &page_id(n));
+                assert!(
+                    rows.iter().any(|row| row
+                        .arguments_json
+                        .as_deref()
+                        .is_some_and(|raw| raw.contains(r#""answer":"dismiss""#))),
+                    "{rows:?}"
+                );
+            }
+            let refused_early = |id: &str, n: usize| {
+                (
+                    "refused",
+                    mark(server.request("POST", &answer_path(id)), &page_id(n))
+                        .json(&json!({"answer": "marker-value", "note": "marker-body"})),
+                )
+            };
             let rows = [
                 (
                     "succeeded",
@@ -730,6 +783,9 @@ fn what_a_request_carries_reaches_no_log_and_no_audit_row() {
                         &page_id(8),
                     ),
                 ),
+                refused_early(&superseded.id, 9),
+                refused_early(&expired.id, 10),
+                refused_early(&answered.id, 11),
             ];
             for (n, (outcome, request)) in rows.into_iter().enumerate() {
                 let status = request.send().unwrap().status();
