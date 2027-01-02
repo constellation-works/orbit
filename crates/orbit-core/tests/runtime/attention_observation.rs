@@ -1462,6 +1462,25 @@ fn source_repair_delivery_hold_observes_settled_status_without_recovery() {
     }
 }
 
+/// A replica reads a held source-repair task's status from its own store, so
+/// it still names the `in-progress` routes.
+fn a_replica_delivery_hold_readout_keeps_the_in_progress_route() {
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Replica source repair", TaskStatus::InProgress);
+    let run_id = seed_held_source_repair_run(&rt, &[&tid], "delivery_merge_quota_unsent");
+    let rt = orbit_core::runtime::with_coordination_write_owner(rt, Some("hm_owner".into()));
+
+    let waited = wait_for_run_holds(&rt, &run_id);
+
+    let next = &waited["results"][0]["delivery_holds"][0]["next"];
+    has(
+        next,
+        "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+    );
+    let text = next.as_str().unwrap_or_default();
+    assert!(!text.contains("source-repair request"), "{text}");
+}
+
 fn claimed_task_hold_requires_operator_shell() {
     let fx = Fixture::new();
     let handoff = fx.handed_off(4974, Authority::Stopped);
@@ -3958,6 +3977,7 @@ crate::scenario_table!(
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
     delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes,
     source_repair_delivery_hold_observes_settled_status_without_recovery,
+    a_replica_delivery_hold_readout_keeps_the_in_progress_route,
     run_stuck_respects_declared_windows_and_progress,
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,
