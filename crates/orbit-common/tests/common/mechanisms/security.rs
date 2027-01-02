@@ -157,6 +157,80 @@ fn a_file_other_users_can_read_is_refused_and_an_owner_only_one_is_read() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn inspect_clock_env_file_reports_state_and_names_without_values() {
+    use orbit_common::security::operator_env::{ClockEnvFileState, inspect_clock_env_file};
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let wanted = pass_names(&["CLAUDE_CODE_OAUTH_TOKEN"]);
+    let secret = "sk-ant-fixture-secret-value-9941";
+    let path = root.path().join("clock.env");
+
+    assert_eq!(
+        inspect_clock_env_file(root.path(), &wanted),
+        ClockEnvFileState::Missing
+    );
+
+    // Comments, blank lines, and empty assignments report Empty.
+    std::fs::write(&path, "# comment only\n\nCLAUDE_CODE_OAUTH_TOKEN=\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        inspect_clock_env_file(root.path(), &wanted),
+        ClockEnvFileState::Empty
+    );
+
+    // Overwriting a non-empty entry with empty leaves Empty.
+    std::fs::write(
+        &path,
+        format!("CLAUDE_CODE_OAUTH_TOKEN={secret}\nCLAUDE_CODE_OAUTH_TOKEN=\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        inspect_clock_env_file(root.path(), &wanted),
+        ClockEnvFileState::Empty
+    );
+
+    // Unrequested assignments count as Present with empty matched_names.
+    std::fs::write(&path, format!("OTHER_VAR={secret}\n")).unwrap();
+    let state = inspect_clock_env_file(root.path(), &wanted);
+    assert_eq!(
+        state,
+        ClockEnvFileState::Present {
+            matched_names: Vec::new()
+        }
+    );
+    assert!(!format!("{state:?}").contains(secret));
+
+    // Requested assignment returns only the variable name, never its value.
+    std::fs::write(
+        &path,
+        format!("export CLAUDE_CODE_OAUTH_TOKEN=\"{secret}\"\n"),
+    )
+    .unwrap();
+    let state = inspect_clock_env_file(root.path(), &wanted);
+    assert_eq!(
+        state,
+        ClockEnvFileState::Present {
+            matched_names: vec!["CLAUDE_CODE_OAUTH_TOKEN".to_string()]
+        }
+    );
+    assert!(!format!("{state:?}").contains(secret));
+
+    // Too-open permissions report Unreadable without leaking contents.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let state = inspect_clock_env_file(root.path(), &wanted);
+    assert!(
+        matches!(
+            &state,
+            ClockEnvFileState::Unreadable { reason }
+                if reason.contains("chmod 600") && !reason.contains(secret)
+        ),
+        "{state:?}"
+    );
+}
+
 /// The agent sandbox hides `clock.env` by binding `/dev/null` over it: that
 /// device reads as absent, with no warning. Anything else that is not a regular
 /// file, including a symlink to `/dev/null`, keeps its operator-repairable refusal.
