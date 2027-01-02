@@ -99,6 +99,11 @@ spec:
         type: deterministic
         action: worktree_setup
         config: {}
+      retry:
+        max_attempts: 4
+        initial_backoff_ms: 1
+        backoff_cap_ms: 1
+        backoff_strategy: exponential
       default_input:
         task_ids: "{{ input.task_ids }}"
         base: agent-main
@@ -971,6 +976,21 @@ fn finished_step(runtime: &Run, run_id: &str) -> Value {
     serde_json::from_str(&rows.first().expect("a finished step").payload_json).unwrap()
 }
 
+/// How many further attempts `run_id` made after a failed one.
+#[cfg(unix)]
+fn retries(runtime: &Run, run_id: &str) -> usize {
+    orbit_core::runtime::list_v2_audit_events(
+        runtime.stored(),
+        orbit_store::V2AuditEventFilter {
+            run_id: Some(run_id.to_string()),
+            event_type: Some("step.retry".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .len()
+}
+
 /// The pass starts nothing and shows `task` held by `leaf`, in its output, in
 /// its durable record and in readiness, with every fragment in the detail.
 #[cfg(unix)]
@@ -1087,6 +1107,7 @@ fn a_corrupt_dependency_holds_the_waiting_task_until_either_changes() {
 
     let first = run_setup_leaf(&runtime, &drain, &task.id, false);
     assert_eq!(run_state(&runtime, &first.delivery), JobRunState::Failed);
+    assert_eq!(retries(&runtime, &first.delivery), 0);
     let step = finished_step(&runtime, &first.delivery);
     assert_eq!(step["error_code"], SETUP_REFUSED, "{step}");
     assert_eq!(
@@ -1158,6 +1179,7 @@ fn an_unusable_branch_name_holds_the_task_until_it_is_updated() {
     assert_readmitted(&runtime, &drain, &task.id);
 
     let failed = run_setup_leaf(&runtime, &drain, &task.id, false);
+    assert_eq!(retries(&runtime, &failed.delivery), 0);
     let step = finished_step(&runtime, &failed.delivery);
     assert_eq!(step["error_code"], SETUP_REFUSED, "{step}");
     for _ in 0..2 {
@@ -1299,7 +1321,13 @@ fn transient_setup_failures_are_readmitted_by_the_same_drain() {
     assert_retried(&start(), JobRunState::Held, "Could not resolve host");
 
     std::fs::write(&mode, "auth").unwrap();
-    assert_retried(&start(), JobRunState::Failed, "failed to fetch remote base");
+    let refused_auth = start();
+    assert_eq!(retries(&runtime, &refused_auth.delivery), 3);
+    assert_retried(
+        &refused_auth,
+        JobRunState::Failed,
+        "failed to fetch remote base",
+    );
 
     std::fs::write(&mode, "available").unwrap();
     let common =

@@ -528,7 +528,9 @@ impl DispatchError {
     /// Whether this error should bypass the retry wrapper. Tool denials,
     /// unknown deterministic actions, validation errors, and permanent CLI
     /// invocation failures are non-retryable (§4.3: "Non-retryable errors —
-    /// schema violations, allowlist denials, cancellation — skip retry").
+    /// schema violations, allowlist denials, cancellation — skip retry"). So is
+    /// a setup that refused its run's input before admitting a task: another
+    /// attempt fails the same way and could replace its typed code.
     pub fn is_non_retryable(&self) -> bool {
         matches!(
             self,
@@ -566,6 +568,10 @@ impl DispatchError {
                 | DispatchError::ScriptOutputInvalid { .. }
                 | DispatchError::ScriptOutputFiles { .. }
                 | DispatchError::ProtocolSkew(_)
+                | DispatchError::WorktreeSetupFailed {
+                    before_admission: true,
+                    ..
+                }
         )
     }
 
