@@ -77,7 +77,8 @@ impl CompiledSchema {
     /// Input diagnostics never include caller-provided values, keys or paths.
     /// A top-level argument is named only when the schema declares it, and its
     /// type, allowed values and limits are quoted from the schema, never from
-    /// the instance. Required property names come from the schema as well.
+    /// the instance. A missing required name is quoted, from the schema, only
+    /// for the input itself; a violation inside an argument names the argument.
     pub(crate) fn input_violations(&self, instance: &Value) -> Option<InputViolations> {
         let mut details = Vec::new();
         let mut omitted = 0usize;
@@ -92,18 +93,20 @@ impl CompiledSchema {
     }
 
     fn describe_input_violation(&self, error: &ValidationErrorKind, path: &Location) -> String {
+        let segments = path.iter().collect::<Vec<_>>();
         match error {
-            ValidationErrorKind::Required { property } => {
+            ValidationErrorKind::Required { property } if segments.is_empty() => {
                 let name = property.as_str().unwrap_or("property");
                 let name: String = name.chars().take(80).collect();
                 format!("required property '{name}' is missing")
             }
             ValidationErrorKind::AdditionalProperties { .. }
-            | ValidationErrorKind::UnevaluatedProperties { .. } => {
+            | ValidationErrorKind::UnevaluatedProperties { .. }
+                if segments.is_empty() =>
+            {
                 "unexpected argument".to_string()
             }
             _ => {
-                let segments = path.iter().collect::<Vec<_>>();
                 let (subject, declared) = match segments.first() {
                     Some(LocationSegment::Property(name)) => match self.declared_argument(name) {
                         Some(property) => {
@@ -113,8 +116,19 @@ impl CompiledSchema {
                     },
                     _ => ("the input".to_string(), None),
                 };
+                // These report at the object holding the property, so one
+                // under an argument is about the argument's contents.
+                let about_contents = matches!(
+                    error,
+                    ValidationErrorKind::Required { .. }
+                        | ValidationErrorKind::AdditionalProperties { .. }
+                        | ValidationErrorKind::UnevaluatedProperties { .. }
+                );
                 match segments.as_slice() {
-                    [] | [LocationSegment::Property(_)] => describe_violation(&subject, error),
+                    [] => describe_violation(&subject, error),
+                    [LocationSegment::Property(_)] if !about_contents => {
+                        describe_violation(&subject, error)
+                    }
                     _ => match declared.and_then(declared_type) {
                         Some(kind) => format!(
                             "{subject} (type {kind}) has a nested value that does not satisfy its schema"

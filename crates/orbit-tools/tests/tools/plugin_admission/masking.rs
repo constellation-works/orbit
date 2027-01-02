@@ -289,13 +289,25 @@ fn invalid_input_names_the_declared_argument_that_failed() {
         ),
         None,
     );
+    // `unevaluatedProperties` needs a draft later than the default Draft 7.
     let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
             "query": {"type": "string"},
             "limit": {"type": "integer", "minimum": 1, "maximum": 100},
             "mode": {"type": "string", "enum": ["fast", "deep"]},
-            "filter": {"type": "object", "properties": {"since": {"type": "integer"}}}
+            "filter": {
+                "type": "object",
+                "properties": {"since": {"type": "integer"}},
+                "required": ["since"],
+                "additionalProperties": false
+            },
+            "options": {
+                "type": "object",
+                "properties": {"depth": {"type": "integer"}},
+                "unevaluatedProperties": false
+            }
         },
         "required": ["query"],
         "additionalProperties": false
@@ -331,6 +343,27 @@ fn invalid_input_names_the_declared_argument_that_failed() {
         "{nested}"
     );
     assert!(!nested.contains("since"), "{nested}");
+    // A missing or extra property inside an argument is reported against that
+    // argument, as a nested type violation is.
+    let nested_missing = refusal(json!({"query": "ok", "filter": {}}));
+    let nested_extra = refusal(json!({"query": "ok", "filter": {"since": 1, secret: 2}}));
+    let nested_unevaluated = refusal(json!({"query": "ok", "options": {secret: 2}}));
+    for (message, argument) in [
+        (&nested_missing, "filter"),
+        (&nested_extra, "filter"),
+        (&nested_unevaluated, "options"),
+    ] {
+        let expected = format!("argument '{argument}' (type object) has a nested value");
+        assert!(message.contains(&expected), "{message}");
+        for absent in ["since", "required property", "unexpected argument", secret] {
+            assert!(!message.contains(absent), "'{absent}' in: {message}");
+        }
+    }
+    let missing = refusal(json!({}));
+    assert!(
+        missing.contains("required property 'query' is missing"),
+        "{missing}"
+    );
     let undeclared = refusal(json!({"query": "ok", secret: 1}));
     assert!(undeclared.contains("unexpected argument"), "{undeclared}");
     for message in [

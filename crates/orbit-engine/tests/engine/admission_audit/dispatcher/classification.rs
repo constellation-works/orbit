@@ -1,5 +1,15 @@
 #![allow(missing_docs)]
 
+fn setup_failure(before_admission: bool) -> orbit_engine::DispatchError {
+    orbit_engine::DispatchError::WorktreeSetupFailed {
+        action: "worktree_setup".into(),
+        message: "unusable branch name".into(),
+        before_admission,
+        unreadable_task_id: None,
+        payload_fault: None,
+    }
+}
+
 #[test]
 fn dispatch_error_retryability_classification_table() {
     // ORB-10006: retryable-vs-permanent classification consumed by the step
@@ -43,6 +53,7 @@ fn dispatch_error_retryability_classification_table() {
             action: "review_gate_settle".into(),
             message: "review_gate_blocked: verdict reject".into(),
         },
+        setup_failure(true),
     ];
     for err in &permanent {
         assert!(err.is_non_retryable(), "expected non-retryable: {err:?}");
@@ -56,6 +67,7 @@ fn dispatch_error_retryability_classification_table() {
         },
         DispatchError::JobExecution("executor hiccup".into()),
         DispatchError::AuditFailed("sink".into()),
+        setup_failure(false),
     ];
     for err in &transient {
         assert!(!err.is_non_retryable(), "expected retryable: {err:?}");
