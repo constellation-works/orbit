@@ -1,17 +1,4 @@
-//! Operator-scoped inspection and repair of missing task artifact payload blobs.
-//!
-//! Dry-run previews open bundles read-only without creating lock files or
-//! modifying state (STD-01 §R31). Confirmed repairs acquire each task's native
-//! exclusive bundle lock, validate full entry identity under the lock, use
-//! descriptor-relative `O_NOFOLLOW` traversal for source reads and atomic
-//! no-replace publication for restored blobs (STD-05 §R6/R7/R21), and journal
-//! repair intent in `artifacts/.repair-pending.yaml` so a crash between
-//! manifest/blob publication and history emission always settles the
-//! `artifact_blobs_repaired` audit event on retry without duplicates.
-
-mod inspection;
-pub(super) mod journal;
-mod source;
+//! Plan and apply artifact blob repairs across registered task bundles.
 
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
@@ -24,7 +11,12 @@ use orbit_types::task::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use super::TaskV2Store;
+#[cfg(test)]
+use super::fault_hook;
+use super::inspection::PlannedTaskEntry;
+use super::journal::{PendingArtifactBlobRepair, PendingRepairEntry, RepairHistoryEvent};
+use super::source::VerifiedSourceBlob;
+use super::{inspection, journal, source};
 use crate::contract::{
     ArtifactBlobCondition, ArtifactBlobRepairAction, ArtifactBlobRepairEntry,
     ArtifactBlobRepairReport, ArtifactBlobRepairRequest,
@@ -34,9 +26,7 @@ use crate::driver::file::task_bundle::artifact_blob::{
     write_contained_restored_artifact_blob,
 };
 use crate::driver::file::task_bundle::{ManifestBlobReadFailure, read_verified_manifest_blob};
-use inspection::PlannedTaskEntry;
-use journal::{PendingArtifactBlobRepair, PendingRepairEntry, RepairHistoryEvent};
-use source::VerifiedSourceBlob;
+use crate::task::TaskV2Store;
 
 impl TaskV2Store {
     /// Inspect or repair missing artifact payload blobs across registered task
@@ -615,6 +605,3 @@ fn validate_repair_request_inputs(
     }
     Ok(trimmed_reason)
 }
-
-#[cfg(test)]
-pub(crate) mod fault_hook;
