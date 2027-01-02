@@ -220,11 +220,11 @@ impl Base {
 
     /// Where this workspace's state is persisted.
     pub fn persistence(&self) -> &PersistenceConfig {
-        &self.settings.persistence
+        &self.settings.host.persistence
     }
 
     pub fn actor(&self) -> &ActorIdentity {
-        &self.settings.actor
+        &self.settings.host.actor
     }
 
     /// The admitted settings.
@@ -264,7 +264,7 @@ impl Base {
     }
 
     pub(crate) fn set_actor(&mut self, actor: ActorIdentity) {
-        self.settings.actor = actor;
+        self.settings.host.actor = actor;
     }
 
     /// Resolve the owner role before opening the task route.
