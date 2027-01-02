@@ -10,14 +10,15 @@
 
 use orbit_common::OrbitError;
 use orbit_common::observability::audit_id::audit_execution_id;
+#[cfg(unix)]
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use std::cell::{Cell, RefCell};
-use std::ffi::OsStr;
 use std::fmt;
 use std::time::Instant;
 
+use super::invocation::{Settlement, directory_text, environment_row, runtime_row};
 use super::{DeferredAudit, enter_deferral, take_deferred};
 #[cfg(unix)]
 use crate::runtime::StoreHost;
@@ -163,9 +164,7 @@ struct OwnRow {
     meta: CommandMeta,
     execution_id: String,
     start: Instant,
-    status: AuditEventStatus,
-    exit_code: i32,
-    error_message: Option<String>,
+    settlement: Settlement,
     /// How long a report of this row waits for the run's broker.
     report_connect: ReportConnect,
 }
@@ -177,59 +176,29 @@ impl OwnRow {
             meta,
             execution_id: audit_execution_id("exec"),
             start: Instant::now(),
-            status: AuditEventStatus::Failure,
-            exit_code: -1,
-            error_message: None,
+            settlement: Settlement::UNSETTLED,
             report_connect: ReportConnect::Full,
         }
     }
 
     fn row(&self) -> AuditEventInsertParams {
-        let env = self.runtime.base().env();
-        let env_text = |value: Option<&OsStr>| {
-            value
-                .and_then(OsStr::to_str)
-                .filter(|text| !text.is_empty())
-                .map(ToOwned::to_owned)
-        };
         AuditEventInsertParams {
             subcommand: self.meta.subcommand.clone(),
             tool_name: self.meta.tool_name.clone(),
             target_type: self.meta.target_type.clone(),
             target_id: self.meta.target_id.clone(),
             role: self.meta.role.clone(),
-            status: self.status,
-            exit_code: self.exit_code,
-            duration_ms: self.start.elapsed().as_millis() as i64,
-            working_directory: self
-                .runtime
-                .base()
-                .working_directory()
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string()),
+            status: self.settlement.status,
+            exit_code: self.settlement.exit_code,
             arguments_json: self.meta.arguments_json.clone(),
-            error_message: self.error_message.clone(),
-            host: env
-                .hostname()
-                .and_then(OsStr::to_str)
-                .map(ToOwned::to_owned),
-            workspace_id: self
-                .runtime
-                .base()
-                .workspace_runtime_binding()
-                .map(|binding| binding.task_partition_id.clone()),
-            task_id: env_text(env.orbit_task_id()),
-            job_run_id: self
-                .meta
-                .job_run_id
-                .clone()
-                .or_else(|| env_text(env.orbit_run_id())),
-            activity_id: env_text(env.orbit_activity_id()),
-            step_index: env
-                .orbit_step_index()
-                .and_then(OsStr::to_str)
-                .and_then(|text| text.parse().ok()),
-            ..AuditEventInsertParams::unattributed(self.execution_id.clone(), &self.meta.command)
+            error_message: self.settlement.error_message.clone(),
+            ..runtime_row(
+                &self.runtime,
+                self.start,
+                self.execution_id.clone(),
+                &self.meta.command,
+                self.meta.job_run_id.clone(),
+            )
         }
     }
 
@@ -238,21 +207,7 @@ impl OwnRow {
         self.report_connect = result
             .err()
             .map_or(ReportConnect::Full, ReportConnect::after);
-        let (status, exit_code, message) = match result {
-            Ok(()) if exit_code != 0 => (
-                AuditEventStatus::Failure,
-                exit_code,
-                audit_message.map(str::to_owned),
-            ),
-            Ok(()) => (AuditEventStatus::Success, 0, None),
-            Err(error) => match super::cli_refusal_message(error) {
-                Some(message) => (AuditEventStatus::Denied, 1, Some(message)),
-                None => (AuditEventStatus::Failure, 1, Some(error.to_string())),
-            },
-        };
-        self.status = status;
-        self.exit_code = exit_code;
-        self.error_message = message.as_deref().map(redact_sensitive_env_text);
+        self.settlement = Settlement::new(result.map(|()| exit_code), audit_message);
     }
 
     /// Write the row, unless an `exec` or the tool entry already recorded the
@@ -321,7 +276,7 @@ pub fn report_refused_invocation(
             &host,
             meta,
             AuditEventStatus::Denied,
-            Some(&error.to_string()),
+            Some(redact_sensitive_env_text(&error.to_string())),
             ReportConnect::after(error),
         );
     }
@@ -331,12 +286,13 @@ pub fn report_refused_invocation(
 
 /// Report the invocation `meta` declares, which ended before anything
 /// opened, to `host`, the owner of the stores its row belongs in.
+/// `error_message` is already redacted.
 #[cfg(unix)]
 fn report_unopened(
     host: &StoreHost,
     meta: &CommandMeta,
     status: AuditEventStatus,
-    message: Option<&str>,
+    error_message: Option<String>,
     connect: ReportConnect,
 ) -> Result<(), AuditWriteFailure> {
     let report = InvocationReport {
@@ -349,7 +305,7 @@ fn report_unopened(
         status,
         exit_code: i32::from(status != AuditEventStatus::Success),
         duration_ms: 0,
-        error_message: message.map(redact_sensitive_env_text),
+        error_message,
         arguments_json: meta.arguments_json.clone(),
     };
     let cwd = std::env::current_dir().map_err(|error| AuditWriteFailure::Failed(error.into()))?;
@@ -533,58 +489,40 @@ fn write_unopened_row(
     error: Option<&Error>,
     on_write_failure: UnopenedWriteFailure,
 ) -> Result<(), AuditWriteFailure> {
-    let (status, message) = match error {
-        None => (AuditEventStatus::Success, None),
-        Some(error) => match super::cli_refusal_message(error) {
-            Some(message) => (AuditEventStatus::Denied, Some(message)),
-            None => (AuditEventStatus::Failure, Some(error.to_string())),
-        },
-    };
+    let settlement = Settlement::new(error.map_or(Ok(0), Err), None);
     #[cfg(unix)]
     if let Some(host) = StoreHost::of(env, global_root) {
         let connect = error.map_or(ReportConnect::Full, ReportConnect::after);
-        return report_unopened(&host, meta, status, message.as_deref(), connect);
+        return report_unopened(
+            &host,
+            meta,
+            settlement.status,
+            settlement.error_message,
+            connect,
+        );
     }
     #[cfg(not(unix))]
     let _ = global_root;
     if !audit_db.exists() {
         return Ok(());
     }
-    let env_text = |value: Option<&OsStr>| {
-        value
-            .and_then(OsStr::to_str)
-            .filter(|text| !text.is_empty())
-            .map(ToOwned::to_owned)
-    };
     let row = AuditEventInsertParams {
         subcommand: meta.subcommand.clone(),
         tool_name: meta.tool_name.clone(),
         target_type: meta.target_type.clone(),
         target_id: meta.target_id.clone(),
         role: meta.role.clone(),
-        status,
-        exit_code: i32::from(status != AuditEventStatus::Success),
-        duration_ms: 0,
-        working_directory: std::env::current_dir()
-            .map(|path| path.to_string_lossy().to_string())
-            .unwrap_or_else(|_| ".".to_string()),
+        status: settlement.status,
+        exit_code: settlement.exit_code,
+        working_directory: directory_text(std::env::current_dir()),
         arguments_json: meta.arguments_json.clone(),
-        error_message: message.as_deref().map(redact_sensitive_env_text),
-        host: env
-            .hostname()
-            .and_then(OsStr::to_str)
-            .map(ToOwned::to_owned),
-        task_id: env_text(env.orbit_task_id()),
-        job_run_id: meta
-            .job_run_id
-            .clone()
-            .or_else(|| env_text(env.orbit_run_id())),
-        activity_id: env_text(env.orbit_activity_id()),
-        step_index: env
-            .orbit_step_index()
-            .and_then(OsStr::to_str)
-            .and_then(|text| text.parse().ok()),
-        ..AuditEventInsertParams::unattributed(audit_execution_id("exec"), &meta.command)
+        error_message: settlement.error_message,
+        ..environment_row(
+            env,
+            audit_execution_id("exec"),
+            &meta.command,
+            meta.job_run_id.clone(),
+        )
     };
     if let Err(write_error) = orbit_store::Store::append_audit_event_at_path(
         audit_db,
