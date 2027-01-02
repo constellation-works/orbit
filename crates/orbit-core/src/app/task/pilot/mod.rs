@@ -163,6 +163,8 @@ pub(crate) use source::{
 #[cfg(feature = "test-support")]
 pub use admission::has_resolvable_pilot_admission_hold;
 #[cfg(feature = "test-support")]
+pub use apply::with_unresolved_lock_error_hook;
+#[cfg(feature = "test-support")]
 pub use blockers::task_pilot_blocker_warnings;
 
 /// History event `system` records on a task whose task-pilot run finished

@@ -12,7 +12,10 @@ use crate::contract::*;
 impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoordination<B> {
     pub(crate) fn refuse_unscoped_claim_write(&self, task_id: &str) -> Result<(), OrbitError> {
         if let Some(claim) = self.protecting_claim_for_task(task_id)? {
-            return Err(OrbitError::InvalidInput(active_claim_reason(&claim)));
+            return Err(OrbitError::ClaimRefused {
+                kind: ClaimRefusalKind::ActiveClaim,
+                message: active_claim_reason(&claim),
+            });
         }
         Ok(())
     }
@@ -28,7 +31,10 @@ impl<B: std::ops::Deref<Target = crate::boundary::TaskCommitBoundary>> TaskCoord
         match self.protecting_claim_for_task(task_id)? {
             None => Ok(false),
             Some(claim) if claim.phase == ExecutionClaimPhase::HandedOff => Ok(true),
-            Some(claim) => Err(OrbitError::InvalidInput(active_claim_reason(&claim))),
+            Some(claim) => Err(OrbitError::ClaimRefused {
+                kind: ClaimRefusalKind::ActiveClaim,
+                message: active_claim_reason(&claim),
+            }),
         }
     }
 }

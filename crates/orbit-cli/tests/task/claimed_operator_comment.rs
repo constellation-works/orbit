@@ -740,7 +740,8 @@ fn a_claimed_hold_is_judged_by_the_recorded_hold_not_by_the_tag() {
             );
             let answer = update_over_operator_mcp(&fixture, &input);
             assert!(
-                answer.contains(FENCE) && answer.contains("ask the operator"),
+                answer.contains(FENCE)
+                    && answer.contains("recover the claim from the owner's operator console"),
                 "{phase}: {answer}"
             );
             assert_eq!(

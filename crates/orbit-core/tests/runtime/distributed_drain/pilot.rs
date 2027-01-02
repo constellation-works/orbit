@@ -291,6 +291,188 @@ fn a_claimed_task_in_a_failed_partition_keeps_the_applied_siblings_report() {
     assert_eq!(pair.owner_task(&claimed), before);
 }
 
+#[test]
+fn a_claimed_task_settling_before_unresolved_error_handling_keeps_the_report() {
+    if !isolated(
+        module_path!(),
+        "a_claimed_task_settling_before_unresolved_error_handling_keeps_the_report",
+    ) {
+        return;
+    }
+    let pair = Pair::new(2);
+    let prepared = action(
+        &pair,
+        "prepare_task_pilot",
+        json!({
+            "workspace_path": pair.owner_repo, "task_ids": pair.tasks, "base_branch": "main",
+            "force_no_diff": true, "max_partition_size": 1,
+        }),
+    );
+    let drain = pair.start_drain();
+    let leaf = pair.running_leaf(&drain, 1);
+    let claimed = pair.claimed_task(&leaf);
+    assert_eq!(claimed, pair.tasks[0]);
+    let sibling = &pair.tasks[1];
+    let results = prepared["partitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|partition| {
+            if partition["task_ids"] == json!([claimed]) {
+                return Value::Null;
+            }
+            json!({
+                "partition_index": partition["partition_index"], "task_ids": [sibling],
+                "tasks": [{
+                    "task_id": sibling, "context_files_before": ["file:src/f1.rs"],
+                    "context_files_after": ["file:src/f1.rs"], "disposition": "selectors",
+                    "recommended_crew": "fixture", "recommended_complexity": "low",
+                    "confidence": "high",
+                    "assessment_rationale": "The declared file contains the repair.",
+                    "validation_approach": "Exercise the owner apply boundary.",
+                    "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
+                    "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+                    "duplicate_of": null, "already_landed": null,
+                }],
+            })
+        })
+        .collect::<Vec<_>>();
+    let run_id = pilot_run(&pair);
+    let (refused_tx, refused_rx) = std::sync::mpsc::sync_channel(0);
+    let (settled_tx, settled_rx) = std::sync::mpsc::sync_channel(0);
+    let refused_task = claimed.clone();
+
+    let (output, after_settle) = std::thread::scope(|scope| {
+        let apply = scope.spawn(|| {
+            orbit_core::test_support::with_unresolved_lock_error_hook(
+                move |task_id, error| {
+                    assert_eq!(task_id, refused_task);
+                    assert_eq!(
+                        error.claim_refusal(),
+                        Some(orbit_common::ClaimRefusalKind::ActiveClaim),
+                        "expected ActiveClaim refusal before settlement: {error}"
+                    );
+                    refused_tx.send(()).expect("notify claim refusal");
+                    settled_rx.recv().expect("wait for claim settlement");
+                },
+                || {
+                    action(
+                        &pair,
+                        "apply_task_pilot_results",
+                        json!({
+                            "workspace_path": pair.owner_repo, "prepared": prepared,
+                            "run_id": run_id, "results": results,
+                        }),
+                    )
+                },
+            )
+        });
+        refused_rx.recv().expect("unresolved write lock refused");
+        let settle = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pair.leaf_fails_with(&leaf, "candidate validation failed");
+            let settled = pair.pass_over(&drain, json!({"window_expired": true}));
+            assert!(settled["error"].is_null(), "{settled}");
+            assert!(
+                !task::inspect_task_execution_claims(pair.wire.owner.stored(), &claimed)
+                    .unwrap()
+                    .iter()
+                    .any(|inspection| inspection.claim.phase.protects_footprint()),
+                "{claimed} claim must be settled before unresolved error handling"
+            );
+            pair.owner_task(&claimed)
+        }));
+        let _ = settled_tx.send(());
+        drop(settled_tx);
+        let apply_result = apply.join();
+        let after_settle = match settle {
+            Ok(snapshot) => snapshot,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+        (apply_result.expect("apply thread completes"), after_settle)
+    });
+
+    assert_eq!(output["status"], "failed", "{output}");
+    assert_eq!(output["applied_count"], 1, "{output}");
+    assert_eq!(output["unresolved_count"], 1, "{output}");
+    assert_eq!(output["failed_partitions"][0]["task_ids"], json!([claimed]));
+    assert_eq!(
+        output["failed_partitions"][0]["task_outcomes"][0]["outcome"], "invalid",
+        "{output}"
+    );
+    assert!(
+        output["task_outcomes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|outcome| outcome["task_id"] == *sibling && outcome["outcome"] == "applied"),
+        "{output}"
+    );
+    assert_no_unresolved_hold(&pair, &claimed);
+    assert_no_unresolved_hold(&pair, sibling);
+    assert_eq!(after_settle["status"], "blocked", "{after_settle}");
+    assert_eq!(pair.owner_task(&claimed), after_settle);
+}
+
+#[test]
+fn an_unrelated_error_before_unresolved_callback_keeps_its_original_error() {
+    if !isolated(
+        module_path!(),
+        "an_unrelated_error_before_unresolved_callback_keeps_its_original_error",
+    ) {
+        return;
+    }
+    let pair = Pair::new(1);
+    let task_id = &pair.tasks[0];
+    let prepared = prepare(&pair, task_id);
+    assert!(
+        pair.wire
+            .owner
+            .stored()
+            .stores()
+            .tasks()
+            .delete_task(task_id)
+            .unwrap()
+    );
+    let run_id = pilot_run(&pair);
+    let observed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let observed_in_hook = std::sync::Arc::clone(&observed);
+
+    let err = orbit_core::test_support::with_unresolved_lock_error_hook(
+        move |failed_id, error| {
+            *observed_in_hook.lock().unwrap() = Some((
+                failed_id.to_string(),
+                error.claim_refusal(),
+                error.to_string(),
+            ));
+        },
+        || {
+            orbit_core::test_support::EngineHost::new(&pair.wire.owner)
+                .run_deterministic(
+                    "apply_task_pilot_results",
+                    &json!({}),
+                    &json!({
+                        "workspace_path": pair.owner_repo, "prepared": prepared,
+                        "run_id": run_id, "results": [Value::Null],
+                    }),
+                    ToolContext::default(),
+                )
+                .expect_err("unrelated failure before unresolved callback must propagate")
+        },
+    );
+
+    let (failed_id, refusal, original) = observed
+        .lock()
+        .unwrap()
+        .take()
+        .expect("hook saw the pre-callback error");
+    assert_eq!(failed_id, *task_id);
+    assert_eq!(refusal, None, "{original}");
+    assert!(
+        err.to_string().contains(&original),
+        "expected original error `{original}` in `{err}`"
+    );
+}
+
 fn apply_validation_assessment(pair: &Pair, criterion: &str) {
     apply_assessment(pair, criterion, json!({}));
 }

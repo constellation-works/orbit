@@ -739,6 +739,7 @@ pub use os_readout::TaskOsReadout;
 #[doc(hidden)]
 pub use pilot::{
     has_resolvable_pilot_admission_hold, task_pilot_blocker_warnings, task_pilot_warning_findings,
+    with_unresolved_lock_error_hook,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

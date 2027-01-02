@@ -126,7 +126,7 @@ impl HandoffConsoleRefusal {
             ClaimRefusalKind::NotCurrent => Self::NotCurrent,
             ClaimRefusalKind::UnresolvedMergeIntent
             | ClaimRefusalKind::MergeIntentReplayUnreconciled => Self::UncertainMerge,
-            ClaimRefusalKind::FootprintOverlap => return None,
+            ClaimRefusalKind::FootprintOverlap | ClaimRefusalKind::ActiveClaim => return None,
         };
         Some(refusal)
     }

@@ -32,6 +32,9 @@ use admission::PromotionAuthority;
 
 pub(crate) use batch::apply;
 
+#[cfg(feature = "test-support")]
+pub use unresolved::with_unresolved_lock_error_hook;
+
 /// The outcome of a task whose valid assessment a lower-effort `@auto`
 /// pilot produced and that the repair round re-pilots at a higher effort
 /// ([`super::auto_effort`]). Nothing is written for it here; the repair

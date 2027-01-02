@@ -117,13 +117,18 @@ mutates none of its tasks. Within a valid partition each task settles alone: one
 stale at the write boundary is `stale` with a reason, one with an invalid
 assessment is `invalid`, and valid siblings and partitions still apply.
 
-Durable edits that race a pilot settle as `superseded`, not failures: a task whose
-fields, material, status or ownership changed after preparation, one admitted to or
-claimed for execution, one that became terminal, an operator rejection, and one
-superseded by a source move under a routine claim. Each skipped task carries a
-`reason` (for example `task_edited`, `status_changed`, `execution_claim`,
-`workflow_admission`, or `superseded_by_source`), is not written, and needs no
-repair.
+For non-CI-sweep applies, racing edits settle as `superseded`, not failures:
+changed fields, material, status or ownership; an execution claim while
+`in-progress` or `review` (`execution_claim`); workflow admission
+(`workflow_admission`); terminal status; operator rejection; or a source move
+under a routine claim. Each task keeps its `reason`, is not written, and needs
+no repair.
+
+For CI-sweep applies, a protecting claim never settles as `execution_claim`. The
+write lock refuses it before admission: the outcome is `apply_failed` in the
+report, the claim stays live, and no `task_pilot_unresolved` hold is recorded.
+Status changes without a protecting claim follow
+[CI-sweep outcomes](workflows-ci-sweep.md#withheld-and-settled-outcomes).
 
 Each partition in the durable apply output has one outcome:
 
@@ -145,7 +150,8 @@ The durable per-task hold is the `pilot_unresolved` entry (`task_pilot_unresolve
 that an apply or drain records for a task its pilot left undecided. A partition with
 no assessment because its provider or inspection crew was unavailable records no
 entry, so its unresolved tasks stay eligible for a later pilot even though the run is
-held.
+held. A write refused by a protecting execution claim likewise records no
+`task_pilot_unresolved` entry.
 
 After targeted repair, the guard likewise passes an apply whose unresolved tasks are
 all invalid assessments, even when none applied; the history check below applies to

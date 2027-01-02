@@ -7,7 +7,7 @@ use orbit_core::app::review::HandoffConsoleRefusal;
 /// Each refusal kind and the console code its operator response depends on.
 /// The match in the test fails to compile when a kind is added without a row
 /// here.
-const REFUSALS: [(ClaimRefusalKind, Option<&str>); 10] = [
+const REFUSALS: [(ClaimRefusalKind, Option<&str>); 11] = [
     (ClaimRefusalKind::StaleClaim, Some("stale_claim")),
     (ClaimRefusalKind::NotCurrent, Some("handoff_not_current")),
     (
@@ -37,6 +37,8 @@ const REFUSALS: [(ClaimRefusalKind, Option<&str>); 10] = [
     ),
     // Refuses an ordinary work start, which no console action performs.
     (ClaimRefusalKind::FootprintOverlap, None),
+    // Refuses an unscoped task write, which no console action performs.
+    (ClaimRefusalKind::ActiveClaim, None),
 ];
 
 #[test]
@@ -60,7 +62,8 @@ fn refusal_kinds_map_to_console_codes_regardless_of_wording() {
             | ClaimRefusalKind::HandoffAlreadyLanded
             | ClaimRefusalKind::UnresolvedMergeIntent
             | ClaimRefusalKind::MergeIntentReplayUnreconciled
-            | ClaimRefusalKind::FootprintOverlap => {}
+            | ClaimRefusalKind::FootprintOverlap
+            | ClaimRefusalKind::ActiveClaim => {}
         }
         assert!(!tabled.contains(&kind), "{kind:?} is tabled once");
         tabled.push(kind);

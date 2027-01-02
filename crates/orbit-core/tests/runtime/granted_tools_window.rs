@@ -136,7 +136,13 @@ fn assert_refused_atomically(runtime: &Run, task: &Task, reason: &str) {
         let error = change_grant(runtime, task, tools).expect_err(
             "a dispatched attempt's grant must remain frozen (preserved-worktree defect)",
         );
-        assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
+        assert!(
+            matches!(
+                error,
+                OrbitError::InvalidInput(_) | OrbitError::ClaimRefused { .. }
+            ),
+            "{error}"
+        );
         assert!(error.to_string().contains(reason), "{error}");
         assert_eq!(task::get_task(runtime.stored(), &task.id).unwrap(), before);
         assert_eq!(

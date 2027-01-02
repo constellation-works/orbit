@@ -29,6 +29,8 @@ pub enum ClaimRefusalKind {
     MergeIntentReplayUnreconciled,
     /// The write would start work on files another live claim holds.
     FootprintOverlap,
+    /// A protecting execution claim refuses an unscoped write to its task.
+    ActiveClaim,
 }
 
 impl ClaimRefusalKind {
@@ -45,6 +47,7 @@ impl ClaimRefusalKind {
             Self::UnresolvedMergeIntent => "unresolved external merge intent",
             Self::MergeIntentReplayUnreconciled => "merge intent replay requires reconciliation",
             Self::FootprintOverlap => "task footprint overlaps an execution claim",
+            Self::ActiveClaim => "active execution claim requires a claim-scoped mutation",
         }
     }
 }
