@@ -12,6 +12,7 @@
 //! only ever narrows or restores firing under the existing authority.
 
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use orbit_types::workflow::ResidentRight;
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
@@ -31,21 +32,7 @@ pub const RESIDENT: NounSpec<ResidentVerb> = NounSpec {
     operations: RESIDENT_OPERATIONS,
 };
 
-pub(crate) const RIGHTS: &[EnumValue] = &[
-    EnumValue::plain("dispatch"),
-    EnumValue::plain("promote"),
-    EnumValue::plain("merge"),
-    EnumValue::plain("plugin_upgrade"),
-    EnumValue::plain("refresh"),
-    EnumValue::plain("recover"),
-    EnumValue::plain("promote_held"),
-    EnumValue::plain("answer_triage"),
-    EnumValue::plain("jobs"),
-    EnumValue::plain("config"),
-    EnumValue::plain("auto_task"),
-    EnumValue::plain("accept_shortfall"),
-    EnumValue::plain("archive_superseded"),
-];
+pub(crate) const RIGHTS: &[EnumValue] = &EnumValue::from_names(ResidentRight::ALL_NAMES);
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
     "orchestrator",

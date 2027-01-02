@@ -43,11 +43,22 @@ impl CiFailureClass {
     /// Every class, in display order.
     pub const ALL: [Self; 4] = [Self::Code, Self::Flaky, Self::Infrastructure, Self::Unknown];
 
+    /// Every class name, in [`Self::ALL`] order.
+    pub const ALL_NAMES: [&'static str; 4] = {
+        let mut names = [""; Self::ALL.len()];
+        let mut index = 0;
+        while index < Self::ALL.len() {
+            names[index] = Self::ALL[index].as_str();
+            index += 1;
+        }
+        names
+    };
+
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|class| class.as_str() == raw)
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Code => "code",
             Self::Flaky => "flaky",

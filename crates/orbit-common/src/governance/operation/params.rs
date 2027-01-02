@@ -107,6 +107,17 @@ impl EnumValue {
         }
     }
 
+    /// An array of values with no help text or aliases.
+    pub const fn from_names<const N: usize>(names: [&'static str; N]) -> [Self; N] {
+        let mut values = [Self::plain(""); N];
+        let mut index = 0;
+        while index < N {
+            values[index] = Self::plain(names[index]);
+            index += 1;
+        }
+        values
+    }
+
     /// The canonical wire spelling for this value.
     pub const fn wire_name(&self) -> &'static str {
         match self.wire_name {
