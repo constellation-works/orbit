@@ -931,6 +931,64 @@ fn automatic_authentication_failures_are_bounded() {
     assert_eq!(status(&f), TaskStatus::Blocked);
 }
 
+/// A global activity file caught mid-edit fails catalog loading, not
+/// publication authentication: automatic requeue defers while the file does
+/// not parse, then resumes the same candidate once the file is repaired and
+/// the deferral backoff passes.
+fn an_unloadable_activity_catalog_defers_automatic_requeue_until_repaired() {
+    let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::StoreLocked));
+    let activities = f._root.path().join("global/resources/activities");
+    std::fs::create_dir_all(&activities).unwrap();
+    let broken = activities.join("mid_edit.yaml");
+    std::fs::write(&broken, "schemaVersion: 2\nkind: Activity\nmetadata: [").unwrap();
+    assert!(
+        f.runtime.host().v2_activity_catalog().is_err(),
+        "the broken global activity file prevents loading the catalog"
+    );
+
+    assert!(
+        task::requeue_cleared_transient_infra_blocks(&f.runtime)
+            .unwrap()
+            .is_empty(),
+        "an unloadable activity catalog leaves the block in place"
+    );
+    assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT), 1);
+    assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 0);
+    assert_eq!(status(&f), TaskStatus::Blocked);
+    let blocked = task::transient_infra_blocked_tasks(&f.runtime).unwrap();
+    assert_eq!(blocked.len(), 1, "{blocked:?}");
+    assert!(
+        blocked[0]
+            .held
+            .as_deref()
+            .is_some_and(|held| held.contains("retrying after a transient error")),
+        "the deferral holds with retry backoff, not a permanent refusal: {blocked:?}"
+    );
+
+    std::fs::remove_file(&broken).unwrap();
+    assert!(
+        f.runtime.host().v2_activity_catalog().is_ok(),
+        "removing the broken file restores catalog loading"
+    );
+    // Backoff still holds the task before it expires.
+    assert!(
+        task::requeue_cleared_transient_infra_blocks(&f.runtime)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT), 1);
+    assert_eq!(status(&f), TaskStatus::Blocked);
+
+    advance_transient_deferral_backoff(&f);
+    let requeued = task::requeue_cleared_transient_infra_blocks(&f.runtime).unwrap();
+    assert_eq!(requeued.len(), 1, "{requeued:?}");
+    assert_eq!(requeued[0].task_id, f.task);
+    assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT), 0);
+    assert_eq!(recorded(&f, TRANSIENT_INFRA_REQUEUED_EVENT), 1);
+    assert_eq!(status(&f), TaskStatus::Backlog);
+    assert_next_run_resumes_the_published_candidate(&f);
+}
+
 /// A candidate discarded by automation no longer authenticates: the clock
 /// records that once and stops asking.
 fn a_refused_publication_is_recorded_once() {
@@ -1691,6 +1749,7 @@ crate::scenario_table!(
     nothing_is_requeued_until_the_publishing_run_stops,
     a_human_word_on_a_transient_block_stands,
     automatic_authentication_failures_are_bounded,
+    an_unloadable_activity_catalog_defers_automatic_requeue_until_repaired,
     a_refused_publication_is_recorded_once,
     a_requeue_without_a_receipt_refuses_an_unbound_pull_request,
     a_repeated_operator_requeue_keeps_one_preservation_record,

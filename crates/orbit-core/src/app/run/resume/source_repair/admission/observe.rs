@@ -37,12 +37,13 @@ pub(in crate::app::run::resume::source_repair) fn source_repair_definition(
     if !job.holds_task_delivery() {
         return Err(refuse("source definition is not a task delivery"));
     }
-    orbit_engine::resolve_job_catalog_refs_for_execution(
-        &mut job,
-        &rt.v2_activity_catalog()
-            .map_err(|e| refuse(e.to_string()))?,
-    )
-    .map_err(|e| refuse(e.to_string()))?;
+    // A catalog that does not load says nothing about this run, so it is not
+    // a validation refusal; callers still fail closed on the error.
+    let catalog = rt
+        .v2_activity_catalog()
+        .map_err(|error| OrbitError::Execution(format!("load the activity catalog: {error}")))?;
+    orbit_engine::resolve_job_catalog_refs_for_execution(&mut job, &catalog)
+        .map_err(|e| refuse(e.to_string()))?;
     Ok(job)
 }
 
