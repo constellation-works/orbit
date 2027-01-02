@@ -12,7 +12,7 @@ use super::autostash;
 use super::classify::{SweepTaskLookups, classify_known};
 use super::host_targets::collect_host_targets;
 use super::leftovers::{parse_trash_directory, reclaim_trash_directory, worker_may_be_alive};
-use super::missing_checkout::{keep_put_aside_edits, prune_worktrees};
+use super::missing_checkout::{keep_put_aside_edits, prune_worktrees, warn_skipped_prune};
 use super::paths::{
     WorktreeRootListing, attributed_task_ids, on_disk_worktrees, retained_bytes,
     run_worktree_paths, unresolvable_run_report,
@@ -188,7 +188,8 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
     let snapshot = task_host.run_settings().execution.delivery.clone();
     let process_env = &snapshot;
     // Before anything below can prune: removing a worktree prunes too.
-    let mut reports = keep_put_aside_edits(process_env, repo_root, options.delete)?;
+    let missing = keep_put_aside_edits(process_env, repo_root, options.delete)?;
+    let mut reports = missing.reports;
     let mut run_paths = Vec::with_capacity(runs.len());
     for run in runs {
         match run_worktree_paths(process_env, repo_root, run) {
@@ -347,7 +348,11 @@ pub(super) fn collect<H: HostEnvironment + ?Sized>(
 
     // Estimates (including doctor's probe) are read-only.
     if options.delete {
-        prune_worktrees(process_env, repo_root)?;
+        if missing.unreadable.is_empty() {
+            prune_worktrees(process_env, repo_root)?;
+        } else {
+            warn_skipped_prune(&missing.unreadable);
+        }
         // A patch the operator removed no longer needs its base commit.
         rescue::release_orphan_rescue_bases(process_env, repo_root)?;
     }

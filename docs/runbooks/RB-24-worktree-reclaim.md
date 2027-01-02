@@ -320,13 +320,16 @@ before pruning. Orbit skips the prune if it cannot inspect them.
 
 An entry whose `gitdir` record does not lead to a file counts as deleted too.
 
-Collection reads these files, `head-name`, `orig-head` and the lock reason
-without following a link to the file, its state directory or the worktree's Git
-directory, without blocking, and only when short. Each is opened from its
-directory as held open, and the read is refused if the directory is moved or
-replaced meanwhile. A refused read keeps the worktree or its entry. A link left
-in place of a rebase state directory also keeps the entry of a deleted
-checkout.
+Collection reads these files, `gitdir`, `head-name`, `orig-head` and the lock
+reason without following a link to the file, its state directory or the
+worktree's Git directory, without blocking, and only when short. Each is opened
+from its directory as held open, and the read is refused if the directory is
+moved or replaced meanwhile. A refused read keeps the worktree or its entry. If
+an entry's `gitdir` record cannot be read, Orbit logs the entry and reason and
+skips `git worktree prune` for that pass instead of locking the entry; when no
+put-aside files are observed there, the sweep reports `skipped:autostash_unsaved`.
+A link left in place of a rebase state directory also keeps the entry of a
+deleted checkout.
 
 ### Restore from a rescue patch and manage patch storage
 
