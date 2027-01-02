@@ -17,11 +17,12 @@ use crate::task::{
 };
 use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
-    BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
-    MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixAttempt,
-    PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart, PrBaseUpdateReservation, PrChecksRetrigger,
-    PrInfrastructureReservation, PreservedPublication, SourceRepairAdmission, SourceRepairLink,
-    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
+    BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate,
+    HeldReviewEvidenceDecision, KnownRedValidation, MergeQuotaRecoveryRecord, PostDeployOwed,
+    PostDeployResult, PrAutoFixAttempt, PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart,
+    PrBaseUpdateReservation, PrChecksRetrigger, PrInfrastructureReservation, PreservedPublication,
+    SourceRepairAdmission, SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock,
+    TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -519,6 +520,14 @@ pub enum TaskDecision {
     /// [`pr_infrastructure_reservations`](crate::workflow::pr_infrastructure_reservations),
     /// which decodes legacy notes only when no decision is recorded.
     PrInfrastructureReserved(Box<PrInfrastructureReservation>),
+    /// How a held review's external evidence resolved and which held run that
+    /// released, recorded on the status transition of
+    /// [`REVIEW_EVIDENCE_RECEIVED_EVENT`](crate::workflow::REVIEW_EVIDENCE_RECEIVED_EVENT)
+    /// or
+    /// [`REVIEW_EVIDENCE_FINDINGS_EVENT`](crate::workflow::REVIEW_EVIDENCE_FINDINGS_EVENT).
+    /// Read it through [`HeldReviewEvidenceDecision::from_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    HeldReviewEvidence(HeldReviewEvidenceDecision),
 }
 }
 

@@ -8,10 +8,11 @@ use orbit_core::app::task::TaskUpdateParams;
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{TaskDecision, TaskStatus};
 use orbit_types::workflow::{
-    JobRunState, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, ReviewCertificate,
-    ReviewEvidenceHold, ReviewVerdict,
+    HeldReviewEvidenceDecision, HeldReviewEvidenceOutcome, JobRunState,
+    REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewEvidenceHold,
+    ReviewVerdict,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -151,7 +152,24 @@ fn evidence_arriving_after_a_checkpoint_resume_requeues_the_original_owners_task
     );
     assert_eq!(task.job_run_id.as_deref(), Some(owner.as_str()));
     let history = task::get_task_history(fixture.runtime.stored(), &fixture.task_id).unwrap();
-    assert_eq!(history.last().unwrap().event, "review_evidence_received");
+    let receipt = history.last().unwrap();
+    assert_eq!(receipt.event, "review_evidence_received");
+    assert_eq!(
+        receipt.decision,
+        Some(TaskDecision::HeldReviewEvidence(
+            HeldReviewEvidenceDecision {
+                outcome: HeldReviewEvidenceOutcome::Received,
+                held_run_id: hold.run_id.clone(),
+            }
+        )),
+        "the receipt names the held run, not the checkpoint owner"
+    );
+    let expected_note = format!(
+        "run={}; all named external checks arrived for the held candidate; \
+         queued for fresh review.",
+        hold.run_id
+    );
+    assert_eq!(receipt.note.as_deref(), Some(expected_note.as_str()));
     attach_as_operator(&fixture, "evidence/native-log.json", &log);
     assert_eq!(
         task::get_task_history(fixture.runtime.stored(), &fixture.task_id)

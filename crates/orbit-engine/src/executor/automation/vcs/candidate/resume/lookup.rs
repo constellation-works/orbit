@@ -3,9 +3,10 @@ use orbit_common::text::floor_char_boundary;
 use orbit_store::contract::{CandidateFreshReason, KeptClaimCandidate};
 use orbit_types::task::{CANDIDATE_DISCARDED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    FailureHandoffDecision, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_FINDINGS_EVENT,
+    FailureHandoffDecision, HeldReviewEvidenceDecision, HeldReviewEvidenceOutcome,
+    REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_FINDINGS_EVENT,
     REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, ReviewEvidenceFindings,
-    ReviewEvidenceHold, ReviewGateHistoryNote, is_claimed_run,
+    ReviewEvidenceHold, is_claimed_run,
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -22,15 +23,6 @@ use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
 use crate::executor::automation::vcs::operations::valid_candidate_ref;
-
-/// How the task's latest status decision released held run `run_id`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HeldDecision {
-    /// Every named check arrived: review the held candidate again.
-    Received,
-    /// [ORB-18660] An owner evidence run reported findings: repair it.
-    Findings,
-}
 
 /// Apply the task's preserved candidate onto this run's base, if it may be
 /// resumed, and decide whether the implementation step runs.
@@ -125,11 +117,11 @@ pub(in crate::executor::automation) fn candidate_resume<
         Preserved::Usable(mut candidate) if candidate.claim.is_some() => {
             if let Some(source_run_id) = candidate.run_id.clone() {
                 match held_decision(&host.get_task_history(&task.id)?, &source_run_id) {
-                    Some(HeldDecision::Received) => {
+                    Some(HeldReviewEvidenceOutcome::Received) => {
                         candidate.held = true;
                         candidate.needs_review_repair = false;
                     }
-                    Some(HeldDecision::Findings) => {
+                    Some(HeldReviewEvidenceOutcome::Findings) => {
                         candidate.evidence_findings =
                             Some(evidence_findings(host, &task, &source_run_id)?);
                         candidate.needs_review_repair = false;
@@ -476,8 +468,10 @@ fn held_candidate<H: RunLifecycle + ?Sized>(
     };
     let evidence_findings = match held_decision(&host.get_task_history(&task.id)?, prior_run_id) {
         None => return none(),
-        Some(HeldDecision::Received) => None,
-        Some(HeldDecision::Findings) => Some(evidence_findings(host, task, prior_run_id)?),
+        Some(HeldReviewEvidenceOutcome::Received) => None,
+        Some(HeldReviewEvidenceOutcome::Findings) => {
+            Some(evidence_findings(host, task, prior_run_id)?)
+        }
     };
     let branch = host
         .read_run_state(prior_run_id)?
@@ -595,7 +589,7 @@ fn kept_candidate(kept: KeptClaimCandidate) -> Result<Preserved, OrbitError> {
 
 /// Whether the latest status decision in `history` released held run
 /// `run_id`, and how. Admission into this run is not a decision.
-fn held_decision(history: &[TaskHistoryEntry], run_id: &str) -> Option<HeldDecision> {
+fn held_decision(history: &[TaskHistoryEntry], run_id: &str) -> Option<HeldReviewEvidenceOutcome> {
     let entry = history.iter().rev().find(|entry| {
         entry.event == REVIEW_EVIDENCE_RECEIVED_EVENT
             || entry.event == REVIEW_EVIDENCE_FINDINGS_EVENT
@@ -603,17 +597,9 @@ fn held_decision(history: &[TaskHistoryEntry], run_id: &str) -> Option<HeldDecis
                 .to_status
                 .is_some_and(|status| status != TaskStatus::InProgress)
     })?;
-    let decision = match entry.event.as_str() {
-        REVIEW_EVIDENCE_RECEIVED_EVENT => HeldDecision::Received,
-        REVIEW_EVIDENCE_FINDINGS_EVENT => HeldDecision::Findings,
-        _ => return None,
-    };
-    entry
-        .note
-        .as_deref()
-        .and_then(ReviewGateHistoryNote::from_text)
-        .is_some_and(|parsed| parsed.run_id == run_id)
-        .then_some(decision)
+    HeldReviewEvidenceDecision::from_entry(entry)
+        .filter(|decision| decision.held_run_id == run_id)
+        .map(|decision| decision.outcome)
 }
 
 /// [ORB-18660] The repair output for a held candidate an owner evidence run

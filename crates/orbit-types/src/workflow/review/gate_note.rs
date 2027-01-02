@@ -6,8 +6,11 @@
 //! implementation tree they name.
 //! [`ReviewGateHistoryNote`] is the only producer and parser of that text.
 //! Rendered bytes stay the historical strings, including each producer's
-//! separator, so rows already stored still parse. The history record stays a
-//! note string.
+//! separator, so rows already stored still parse.
+//!
+//! The two events that release a held review also carry a typed
+//! [`HeldReviewEvidenceDecision`]. Candidate resume reads that, and their note
+//! only on rows written before the decision existed.
 //!
 //! Failed reviewer-fix validation additionally records a versioned JSON note
 //! on [`REVIEW_FIX_VALIDATION_FAILED_EVENT`].
@@ -16,7 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-use crate::task::{TaskComment, TaskHistoryEntry};
+use crate::task::{TaskComment, TaskDecision, TaskHistoryEntry};
 
 /// History event published atomically with a failed reviewer-fix escalation.
 pub const REVIEW_FIX_VALIDATION_FAILED_EVENT: &str = "review_fix_validation_failed";
@@ -105,6 +108,62 @@ impl ReviewGateHistoryEvent {
             Self::AwaitingEvidence => "review_awaiting_evidence",
             Self::EvidenceReceived => "review_evidence_received",
             Self::EvidenceFindings => "review_evidence_findings",
+        }
+    }
+}
+
+/// How the named external evidence of a held review resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldReviewEvidenceOutcome {
+    /// Every named check arrived: review the held candidate again.
+    Received,
+    /// [ORB-18660] An owner evidence run reported findings: repair it.
+    Findings,
+}
+
+impl HeldReviewEvidenceOutcome {
+    /// The outcome a stored history `event` records, if it records one.
+    fn from_event(event: &str) -> Option<Self> {
+        match ReviewGateHistoryEvent::from_event(event)? {
+            ReviewGateHistoryEvent::EvidenceReceived => Some(Self::Received),
+            ReviewGateHistoryEvent::EvidenceFindings => Some(Self::Findings),
+            ReviewGateHistoryEvent::TimeoutIncomplete
+            | ReviewGateHistoryEvent::AwaitingEvidence => None,
+        }
+    }
+}
+
+/// The evidence decision that released a held review, recorded as
+/// [`TaskDecision::HeldReviewEvidence`] on the transition it caused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldReviewEvidenceDecision {
+    /// How the evidence resolved.
+    pub outcome: HeldReviewEvidenceOutcome,
+    /// The run whose review was held, which the decision releases.
+    pub held_run_id: String,
+}
+
+impl HeldReviewEvidenceDecision {
+    /// The evidence decision `entry` records, if it records one.
+    ///
+    /// The event must name the same outcome as the decision. A decision is
+    /// authoritative even when the note disagrees, and a decision of another
+    /// kind is never read through the note. The note names the held run only
+    /// on an entry with no decision.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        let outcome = HeldReviewEvidenceOutcome::from_event(&entry.event)?;
+        match &entry.decision {
+            Some(TaskDecision::HeldReviewEvidence(decision)) => {
+                (decision.outcome == outcome).then(|| decision.clone())
+            }
+            Some(_) => None,
+            // compat-until: 2027-02-01 (ORB-43331)
+            None => ReviewGateHistoryNote::from_text(entry.note.as_deref()?).map(|note| Self {
+                outcome,
+                held_run_id: note.run_id,
+            }),
         }
     }
 }

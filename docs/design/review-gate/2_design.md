@@ -2,7 +2,7 @@
 title: Review Gate — Design
 owner: codex
 created_date: 2026-09-21
-updated_date: 2026-12-22
+updated_date: 2027-01-02
 last_validated: 2026-11-27
 status: Implemented
 feature: review-gate
@@ -12,7 +12,7 @@ summary: Shipped review contract (before_pr deprecated but honoured; off/before_
 tags: [review-gate, review-policy, automation, delivery, operations]
 paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-core/src/app/automation/after_landing.rs", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs", "crates/orbit-engine/src/executor/automation/vcs/review/**", "crates/orbit-store/src/task/artifacts.rs", "crates/orbit-store/src/claim/lifecycle/**", "crates/orbit-config/src/completion_hold.rs", "crates/orbit-engine/src/executor/automation/vcs/delivery/completion_hold.rs"]
 related_features: [automation-triggers, activity-job, auditability]
-related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907]
+related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13890, ORB-13896, ORB-13989, ORB-13992, ORB-14192, ORB-14849, ORB-20087, ORB-20099, ORB-22808, ORB-23322, ORB-34688, ORB-34907, ORB-43331]
 ---
 
 # Review Gate — Design [ORB-11333]
@@ -1493,15 +1493,22 @@ display name and artifact path are provenance or locators, so a new commit on
 the same tree does not expire a passing result. Evidence for another tree,
 an unrelated check, a failed result or a missing/empty log does not count.
 After all results and logs arrive, an unchanged task still owned by that hold's
-run moves to backlog with `review_evidence_received`. This queues fresh review,
-not acceptance: admission supplies verified result/log pairs in the manifest's
-`satisfied_external_evidence`. The reviewer records these checks as passed for
-the unchanged tree. Settlement re-reads the artifacts against the final tree
-and resolves any repeated unavailable requirement, including a renamed result
-path, before judging the verdict. An otherwise complete evidence-only report
-settles as passing once all its requirements are satisfied. Reviewer repairs
-that change the tree require new evidence. The next delivery run resumes the
-held candidate rather than implementing again (`resumed_held`). When that
+run moves to backlog with `review_evidence_received`. The event's typed
+`held_review_evidence` decision records the outcome (`received`, or `findings`
+on `review_evidence_findings`) and the held run it releases, beside the
+unchanged note. Candidate resume reads that decision, and the note only on rows
+written without one. A decision for another run, one that contradicts its
+event, or a later status decision does not release the hold [ORB-43331].
+
+Receipt queues fresh review, not acceptance: admission supplies verified
+result/log pairs in the manifest's `satisfied_external_evidence`. The reviewer
+records these checks as passed for the unchanged tree. Settlement re-reads the
+artifacts against the final tree and resolves any repeated unavailable
+requirement, including a renamed result path, before judging the verdict. An
+otherwise complete evidence-only report settles as passing once all its
+requirements are satisfied. Reviewer repairs that change the tree require new
+evidence. The next delivery run resumes the held candidate rather than
+implementing again (`resumed_held`). When that
 resume or a completion rebase moves the candidate onto a new base, the
 evidence still counts while `git patch-id --stable` of the whole base..head
 change is unchanged, recorded as `evidence_carried` on the manifest and

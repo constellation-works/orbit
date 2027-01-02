@@ -28,14 +28,16 @@ use orbit_types::workflow::{
     AgentBlocker, BaselineRedFailures, CANDIDATE_HELD_EVENT, CONSENSUS_ELECTION_TAG,
     CONSENSUS_PEER_ACTOR, ConsensusCallRoute, ConsensusDecision, ConsensusElection, ConsensusList,
     ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE, FLAKY_VALIDATION_EVENT, FlakyValidation,
-    HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, MERGE_QUOTA_RECOVERY_EVENT,
+    HeldCandidate, HeldReviewEvidenceDecision, HeldReviewEvidenceOutcome,
+    KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, MERGE_QUOTA_RECOVERY_EVENT,
     MergeQuotaRecoveryRecord, OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
     PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_BASE_UPDATE_RESERVED_EVENT,
     PR_INFRASTRUCTURE_RESERVED_EVENT, PUBLISHED_OWNER_REQUEUED_EVENT, PostDeployOutcome,
     PostDeployOwed, PostDeployResult, PrAutoFixNoEditRerun, PrBaseUpdateAdmission,
     PrBaseUpdateRefusal, PrBaseUpdateReservation, PrFailedWorkflowRun, PrInfrastructureAdmission,
     PrInfrastructureEvidence, PrInfrastructureFailure, PrInfrastructureReservation, PrLedgerError,
-    PreservedPublication, RequiredGate, ReviewAdmission, ReviewBudget, ReviewTiming,
+    PreservedPublication, REVIEW_EVIDENCE_FINDINGS_EVENT, REVIEW_EVIDENCE_RECEIVED_EVENT,
+    RequiredGate, ReviewAdmission, ReviewBudget, ReviewGateHistoryNote, ReviewTiming,
     SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED, SourceRepairAdmission,
     SourceRepairBinding, SourceRepairLink, SourceRepairReconciliation, TASK_BLOCKED_BY_AGENT_EVENT,
     TASK_BLOCKED_BY_AGENT_MARKER, TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT,
@@ -2008,7 +2010,8 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::PullRequestDelivered(_)
         | TaskDecision::ReviewVerdict(_)
         | TaskDecision::PrBaseUpdateReserved(_)
-        | TaskDecision::PrInfrastructureReserved(_) => true,
+        | TaskDecision::PrInfrastructureReserved(_)
+        | TaskDecision::HeldReviewEvidence(_) => true,
     };
     assert!(!is_known_variant);
 
@@ -3072,4 +3075,85 @@ fn pr_auto_fix_no_edit_rerun_prefers_typed_decision_and_replays_legacy_note() {
             Err(PrLedgerError::MissingNote { .. } | PrLedgerError::MalformedNote { .. })
         ));
     }
+}
+
+/// Both events that release a held review persist
+/// `TaskDecision::HeldReviewEvidence` beside their unchanged note. The
+/// decision wins over the note, and a decision the event contradicts, one of
+/// another kind or one this build does not know is not read through it.
+#[test]
+fn held_review_evidence_is_read_from_its_decision_or_a_legacy_note() {
+    use HeldReviewEvidenceOutcome::{Findings, Received};
+
+    let received = ReviewGateHistoryNote::evidence_received_text("jrun-held", "queued");
+    let findings = ReviewGateHistoryNote::evidence_findings_text("jrun-held", "aaa", 2);
+    assert_eq!(
+        findings,
+        "run=jrun-held; candidate=aaa; owner evidence reported 2 finding(s) on the held \
+         candidate; queued to repair it."
+    );
+    for (event, note, outcome, other, wire) in [
+        (
+            REVIEW_EVIDENCE_RECEIVED_EVENT,
+            received,
+            Received,
+            Findings,
+            "received",
+        ),
+        (
+            REVIEW_EVIDENCE_FINDINGS_EVENT,
+            findings,
+            Findings,
+            Received,
+            "findings",
+        ),
+    ] {
+        let record = HeldReviewEvidenceDecision {
+            outcome,
+            held_run_id: "jrun-held".into(),
+        };
+        let stored = read_both(
+            &system_row("2026-12-20T00:00:00Z", event, &note),
+            TaskDecision::HeldReviewEvidence(record.clone()),
+            &Some(record.clone()),
+            HeldReviewEvidenceDecision::from_entry,
+            event,
+        );
+        assert_eq!(
+            stored,
+            json!({"kind": "held_review_evidence", "outcome": wire, "held_run_id": "jrun-held"})
+        );
+
+        let precedence = Precedence {
+            case: event,
+            event,
+            decision: TaskDecision::HeldReviewEvidence(record.clone()),
+            note,
+            record,
+            read: HeldReviewEvidenceDecision::from_entry,
+        };
+        precedence.wins_over([Some("run=jrun-other; released"), Some("no run"), None]);
+        precedence.refuses([
+            TaskDecision::HeldReviewEvidence(HeldReviewEvidenceDecision {
+                outcome: other,
+                held_run_id: "jrun-held".into(),
+            }),
+            other_kind(),
+            serde_json::from_value(json!({"kind": "from_the_future"})).unwrap(),
+        ]);
+        precedence.refuses_another_event();
+        for note in [None, Some("no run".to_string())] {
+            assert_eq!(
+                HeldReviewEvidenceDecision::from_entry(&entry(event, note, None)),
+                None
+            );
+        }
+    }
+
+    // The hold itself names a run too, but releases nothing.
+    let awaiting = ReviewGateHistoryNote::awaiting_evidence_text("jrun-held", "aaa", None);
+    assert_eq!(
+        HeldReviewEvidenceDecision::from_entry(&entry("review_awaiting_evidence", awaiting, None)),
+        None
+    );
 }
