@@ -9,8 +9,10 @@
 //! same semantics on every host, and compare-and-swap needs a single lock
 //! around read-modify-write that a keychain API does not offer.
 //!
-//! Where a file cannot be restricted to its owner, storing a value is refused
-//! before anything is created. Reading, listing and deleting still work.
+//! Where a file cannot be restricted to its owner, no write may put a value in
+//! place: storing one is refused before anything is created, and so is a
+//! deletion that would save the plugin's remaining values again. Reading,
+//! listing and deleting a plugin's whole file still work.
 //!
 //! Every write replaces the file with a rename, so a reader never sees half a
 //! write, and holds the plugin's lock file for the read-modify-write, so two
@@ -410,6 +412,15 @@ impl PluginSecretStore {
                     path.display()
                 ))),
             };
+        }
+        // The one place that publishes values, so no caller can miss this.
+        if !self.owner_only_files {
+            return Err(OrbitError::PolicyDenied(format!(
+                "nothing was changed: saving the other secrets of plugin '{plugin}' again is not \
+                 possible on Windows yet because Orbit cannot restrict the file to its owner \
+                 there; to delete all of them, delete {} or remove the plugin",
+                path.display()
+            )));
         }
         file.schema_version = SECRET_FILE_SCHEMA_VERSION;
         file.plugin = plugin.to_string();

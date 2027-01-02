@@ -59,7 +59,7 @@ pub use model::DecisionDigest;
 #[cfg(feature = "test-support")]
 pub use registration::register_decision_channel;
 #[cfg(feature = "test-support")]
-pub use store::with_decision_channel_store_write_hook;
+pub use store::{with_decision_channel_store_write_hook, without_owner_only_channel_files};
 #[cfg(feature = "test-support")]
 pub use submission::submit_decision_via_channel_with_resolver;
 #[cfg(feature = "test-support")]

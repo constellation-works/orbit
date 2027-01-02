@@ -72,6 +72,46 @@ fn invalid_names_and_values_are_refused_without_echoing_the_value() {
     );
     assert!(store.list("demo").expect("list").is_empty());
     assert!(!store.remove("demo", "token").expect("remove"));
+
+    // A deletion that would save the remaining value again is refused too.
+    let dir = plugin_secret_store_dir(root.path());
+    let file = dir.join("demo.json");
+    orbit_common::fs::io::create_private_dir_all(&dir).expect("store directory");
+    let seed = |names: &[&str]| {
+        let secrets: serde_json::Map<String, serde_json::Value> = names
+            .iter()
+            .map(|name| {
+                let stored = serde_json::json!({
+                    "value": "hunter2", "version": "v1", "updated_at": "2027-01-01T00:00:00Z",
+                });
+                (name.to_string(), stored)
+            })
+            .collect();
+        let body = serde_json::json!({
+            "schema_version": 1, "plugin": "demo", "secrets": secrets,
+        })
+        .to_string();
+        orbit_common::fs::io::atomic_write_private_text(&file, &body).expect("seed");
+        body
+    };
+    let body = seed(&["token", "other"]);
+    for refused in [
+        store.remove("demo", "token").map(|_| ()),
+        store.retain("demo", |name| name == "other").map(|_| ()),
+    ] {
+        let message = refused.expect_err("unprotected rewrite").to_string();
+        assert!(message.contains("nothing was changed"), "{message}");
+        assert!(
+            message.contains(&file.display().to_string()) && !message.contains("hunter2"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).expect("kept file"), body);
+    }
+    assert_eq!(store.remove_all("demo").expect("remove all").len(), 2);
+    assert!(!file.exists());
+    seed(&["token"]);
+    assert!(store.remove("demo", "token").expect("remove the last"));
+    assert!(!file.exists());
 }
 
 /// Permission drift is refused without echoing the value, while private

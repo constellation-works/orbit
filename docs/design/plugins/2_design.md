@@ -317,7 +317,9 @@ operator supplies values; a value never enters argv, the environment, logs, audi
   the directory chain through that root so concurrent initialization cannot leave an acknowledged
   secret unreachable after a crash. Ancestors above the global root are not opened. On Windows,
   Orbit cannot yet restrict the file to its owner, so `set` and backend rotation are refused
-  before any directory or file is created; `list` and `rm` still work.
+  before any directory or file is created. So is a deletion that leaves other values, because it
+  saves them again; the file stays as it was. `list`, deleting the last value and
+  `plugin remove` still work.
 - **Unreadable to plugins.** `state/plugin-secrets/` is on the plugin sandbox's unreadable list
   with nothing granted back, not even a plugin's own file (§4.3); the host reads a value and
   hands it over. Agent sandboxes cannot read or write it either: every sandboxed agent run

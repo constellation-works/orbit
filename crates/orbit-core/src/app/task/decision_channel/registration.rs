@@ -98,6 +98,7 @@ pub fn register_decision_channel_with_dkim_requirement(
         .map(|sender| sender.trim().to_ascii_lowercase())
         .filter(|sender| !sender.is_empty())
         .collect();
+    super::store::refuse_unprotected_key()?;
     let _lock = super::store::lock_decision_channel_store(rt)?;
     let mut store = super::store::decision_channel_store(rt)?;
     let epoch = match store.channels.get(&channel) {
@@ -145,6 +146,8 @@ pub fn revoke_decision_channel(
     rt: &Base,
     channel: &str,
 ) -> Result<DecisionChannelInfo, OrbitError> {
+    // Before the lock: a refusal creates nothing. The writer decides again.
+    super::store::refuse_unprotected_rewrite(rt, &super::store::decision_channel_store(rt)?)?;
     let _lock = super::store::lock_decision_channel_store(rt)?;
     let mut store = super::store::decision_channel_store(rt)?;
     let registration = store.channels.get_mut(channel).ok_or_else(|| {
@@ -169,6 +172,7 @@ pub fn rotate_decision_channel_key(
     rt: &Base,
     channel: &str,
 ) -> Result<DecisionChannelInfo, OrbitError> {
+    super::store::refuse_unprotected_key()?;
     let _lock = super::store::lock_decision_channel_store(rt)?;
     let mut store = super::store::decision_channel_store(rt)?;
     let plugin = {

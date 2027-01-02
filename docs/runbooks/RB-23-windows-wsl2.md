@@ -59,6 +59,8 @@ A native Windows build also refuses to save three kinds of secret, because Orbit
 - Decision channels, because registering one or rotating its key saves the key as a plugin secret.
 - [GitHub App sign-in](../config/32-github.md): use `github.auth = "gh"` instead.
 
+Deleting a plugin's only secret, removing the plugin and deleting a secret file by hand all work there. Deleting one of several plugin secrets and revoking a decision channel are refused, because both save the remaining secrets again.
+
 Inside WSL2, Orbit's [Linux sandbox](RB-11-linux-sandbox.md), scheduler clock, and setup paths apply unchanged. Review three rules before changing your host:
 
 - Everything Orbit runs lives **inside one distribution, as one Linux user**. That covers the CLI, **provider** CLIs (agent CLIs such as `claude` or `codex`), `gh`, Git, worktrees, `~/.orbit/`, and `<repo>/.orbit/`. Windows only hosts that distribution and, optionally, launches Orbit's Model Context Protocol (**MCP**) server through `wsl.exe`.

@@ -31,6 +31,61 @@ pub(super) struct ChannelStoreFile {
 #[cfg(feature = "test-support")]
 thread_local! {
     static STORE_WRITE_HOOK: StoreWriteHook = const { std::cell::RefCell::new(None) };
+    static WITHOUT_OWNER_ONLY_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this platform restricts the store's files to their owner.
+fn owner_only_files() -> bool {
+    #[cfg(feature = "test-support")]
+    if WITHOUT_OWNER_ONLY_FILES.get() {
+        return false;
+    }
+    cfg!(unix)
+}
+
+/// Run `operation` as on a platform that cannot restrict a file to its owner.
+#[cfg(feature = "test-support")]
+pub fn without_owner_only_channel_files<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WITHOUT_OWNER_ONLY_FILES.set(false);
+        }
+    }
+    WITHOUT_OWNER_ONLY_FILES.set(true);
+    let _restore = Restore;
+    operation()
+}
+
+/// Refuse to make a channel key that could not be stored privately. Call it
+/// before the store lock, which creates the directory and a lock file.
+pub(super) fn refuse_unprotected_key() -> Result<(), OrbitError> {
+    if owner_only_files() {
+        return Ok(());
+    }
+    Err(OrbitError::PolicyDenied(
+        "decision channel keys cannot be stored on Windows yet because Orbit cannot restrict the \
+         file to its owner there"
+            .to_string(),
+    ))
+}
+
+/// Refuse to save `store` again while it holds a key that the new file could
+/// not protect. A revoked registration keeps its key.
+pub(super) fn refuse_unprotected_rewrite(
+    rt: &Base,
+    store: &ChannelStoreFile,
+) -> Result<(), OrbitError> {
+    if owner_only_files() || store.channels.is_empty() {
+        return Ok(());
+    }
+    let path = decision_channel_store_dir(&rt.global_root()).join(STORE_FILE);
+    Err(OrbitError::PolicyDenied(format!(
+        "nothing was changed: saving the decision channels again is not possible on Windows yet \
+         because Orbit cannot restrict the file with their keys to its owner there; to end every \
+         channel, delete {}",
+        path.display()
+    )))
 }
 
 pub(super) fn decision_channel_store(rt: &Base) -> Result<ChannelStoreFile, OrbitError> {
@@ -57,6 +112,7 @@ pub(super) fn write_decision_channel_store(
     rt: &Base,
     store: &ChannelStoreFile,
 ) -> Result<(), OrbitError> {
+    refuse_unprotected_rewrite(rt, store)?;
     let body = serde_json::to_string(store)
         .map_err(|error| OrbitError::Execution(format!("serialize decision channels: {error}")))?;
     write_store_file(&rt.global_root(), STORE_FILE, &body)
