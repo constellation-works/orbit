@@ -13,8 +13,14 @@ mod association;
 mod base_only_merge;
 #[path = "source_repair/board_decision.rs"]
 mod board_decision;
+#[path = "source_repair/carried_hold_evidence.rs"]
+mod carried_hold_evidence;
 #[path = "source_repair/completion.rs"]
 mod completion;
+#[path = "source_repair/completion_hold_continuity.rs"]
+mod completion_hold_continuity;
+#[path = "source_repair/completion_hold_stop.rs"]
+mod completion_hold_stop;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
@@ -49,6 +55,8 @@ mod held_publication;
 mod inline_completion_retry;
 #[path = "source_repair/inline_publication.rs"]
 mod inline_publication;
+#[path = "source_repair/pre_worktree_recovery.rs"]
+mod pre_worktree_recovery;
 #[path = "source_repair/preflight.rs"]
 mod preflight;
 #[path = "source_repair/publication.rs"]
@@ -239,7 +247,6 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
@@ -653,7 +660,6 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         )
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
-        f.wait(id);
         let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["review"]["timing"], timing);
         assert_eq!(
@@ -968,7 +974,6 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         )
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
-        f.wait(id);
         f.start_actions(id);
         let setup = f.action(
             "worktree_setup",

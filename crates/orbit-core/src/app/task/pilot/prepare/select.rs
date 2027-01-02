@@ -13,7 +13,7 @@ use crate::app::task::TaskListFilter;
 use crate::app::task::pilot::drain_promotion::dispatched_child_pilot;
 use crate::app::task::pilot::drain_promotion::live_execution_claim_tasks;
 use crate::app::task::pilot::drain_promotion::reused_assessment_exclusion;
-use crate::app::task::pilot::pilot_assessable_status;
+use crate::app::task::pilot::{explicit_pilot_assessable_status, pilot_assessable_status};
 
 impl Prep<'_> {
     /// Explicit selection: the named tasks, each checked against the
@@ -75,12 +75,19 @@ impl Prep<'_> {
         // runs are not children.
         let child =
             dispatched_child_pilot(runtime, self.run_id).map_err(|error| self.fail(error))?;
+        let claimed_tasks =
+            live_execution_claim_tasks(runtime.stored()).map_err(|error| self.fail(error))?;
         let mut kept = Vec::new();
         for task in selected
             .into_iter()
             .filter(|task| !self.stale_claimed.contains_key(&task.id))
         {
-            if !pilot_assessable_status(task.status) {
+            let status_allowed = if child {
+                pilot_assessable_status(task.status)
+            } else {
+                explicit_pilot_assessable_status(task.status)
+            };
+            if !status_allowed {
                 excluded.record_with_status(
                     &task.id,
                     "status_not_eligible",
@@ -92,6 +99,8 @@ impl Prep<'_> {
             let reason = if runtime.host().is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
+            } else if claimed_tasks.contains(&task.id) {
+                Some("execution_claim")
             } else if let Some(skip_reason) = exclusion::pilot_skip_exclusion_reason(
                 &task.tags,
                 self.exclude_no_diff(),

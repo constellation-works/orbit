@@ -17,7 +17,9 @@ pub use crate::executor::automation::vcs::{
     with_worktree_setup_fetch_limits,
 };
 pub use crate::executor::automation::{
-    collect_ci_evidence, git_commit, handoff_land, local_shell, push_batch_changes, task_complete,
+    collect_ci_evidence, git_commit, handoff_land, local_shell,
+    prepare_landing_push_completion_hold_for_head, push_batch_changes,
+    push_batch_changes_with_prepare, task_complete,
 };
 pub use crate::impl_test_host;
 pub use crate::sandbox_spawn::with_bwrap_probe_unavailable;

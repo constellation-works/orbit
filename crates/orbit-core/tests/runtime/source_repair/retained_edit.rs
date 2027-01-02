@@ -129,7 +129,6 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
     assert_eq!(result["completion"], "review");
-    f.wait(&id);
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
@@ -502,7 +501,6 @@ fn binary_conflict_before_resume(f: &Fixture, checkout: &std::path::Path) -> Bin
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     f.start_actions(&id);
 
     let setup = f.action(
@@ -748,7 +746,6 @@ fn retained_symlink_conflict_to_directory_preserves_both_sides_in_successor() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     f.start_actions(&id);
 
     let setup = f.action(
@@ -904,7 +901,6 @@ fn retained_crlf_unmarked_conflict_preserves_all_sides() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     f.start_actions(&id);
     let setup = f.action(
         "worktree_setup",
@@ -1005,7 +1001,6 @@ fn retained_custom_width_text_conflict_stays_a_marked_text_conflict() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     f.start_actions(&id);
 
     let setup = f.action(
@@ -1200,7 +1195,6 @@ fn retained_merge_time_attribute_and_invalid_marker_size_stay_marked_conflicts()
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     f.start_actions(&id);
 
     let setup = f.action(

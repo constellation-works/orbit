@@ -22,10 +22,36 @@ Submitting the inspected binding unchanged makes a later resume use the reviewer
 content.
 
 Order: ensure a valid execution plan when the task's status requires one,
-freshly inspect the exact immutable source binding/policy, then submit the
-returned `binding` unchanged with `action: "submit"`, the same `task_id`, a new
-bounded `request_key`, the required acceptance evidence, and a `diagnosis`
-naming the observed failure and remaining source work.
+refresh any stale `task-pilot` assessment while the task stays in `review`
+(`orbit task repilot <task-id>` or `orbit.task.recover` action `repilot`),
+freshly inspect the immutable source binding/policy, then submit the `binding`
+unchanged with `action: "submit"`, `task_id`, a new `request_key`, acceptance
+evidence, and a `diagnosis`.
+
+Both `inspect` and `submit`/`reconcile` preflight task-pilot freshness and
+admission holds before reserving an attempt, charging budget, moving the task
+`in-progress`, or starting a worker.
+
+When a managed `source_repair` readmits a held `review` task, the unresolved
+`completion_hold` stays visible during `in-progress` and is re-evaluated or
+restored against the actual candidate and current `[[completion.hold]]` rules
+on return to `review` (`pr_promote`, pre-worktree failure/cancel/interruption,
+or `action: "recover"`), failing closed when proof is unavailable.
+
+Use `action: "recover"` on the original publishing run to idempotently restore
+a stranded `in-progress` (or stopped-repair `blocked`) task back to `review`
+and restore `completion_hold` continuity after a conclusively stopped repair
+that left the published PR unchanged; an authenticated pre-worktree stop also
+allows a fresh `request_key` on the same `(PR, head)` within the shared PR
+repair budget of three without resetting the budget.
+
+If a before-landing reviewer push (`landing_push`) stopped after advancing the
+remote branch and before persisting `pr_auto_fix_pushed`,
+`completion_hold_pending` stays active and replay never pushes again or
+fabricates `pr_auto_fix_pushed`. Once the repair run stops, inspect the live PR
+and call `action: "recover"` with `reconcile_observed_head` and `disposition`
+to reconcile the gate idempotently with
+`observed_publication_operator_disposition` provenance.
 
 A task comment, with or without that call, neither starts nor changes a repair.
 Where the status needs a plan before `in-progress`, submit refuses a missing or

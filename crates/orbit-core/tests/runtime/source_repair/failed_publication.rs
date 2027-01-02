@@ -121,7 +121,6 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
     )
     .unwrap();
     let next_id = next["run_id"].as_str().unwrap();
-    f.wait(next_id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -223,7 +222,6 @@ fn scheduled_failed_publication_waits_before_source_repair() {
     .unwrap();
     assert_eq!(admitted["replayed"], false);
     let id = admitted["run_id"].as_str().unwrap();
-    f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -614,7 +612,6 @@ fn failure_handoff_reconstructs_the_exact_repair_and_requires_fresh_gates() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -1051,7 +1048,6 @@ fn validated_reviewer_handoffs_keep_identity_and_require_fresh_gates() {
         )
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
-        f.wait(id);
         let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
         assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);

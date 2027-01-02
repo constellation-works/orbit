@@ -790,7 +790,6 @@ pub(super) fn rework_request(f: &Fixture) -> Value {
 }
 
 fn verify_rework_run(f: &Fixture, id: &str, expected_commands: Value) -> Value {
-    f.wait(id);
     let run = show_run(f, id);
     let input = run.input.as_ref().unwrap().clone();
     assert_eq!(input["completion"], "review");
@@ -1088,7 +1087,6 @@ fn successful_rework_binds_current_policy_before_submission_and_source_effects()
     resume_err_contains(&f, old_request, "policy_digest", "stale policy");
     assert!(!has_reservation(&f));
     let id = run_id_of(&resume_ok(&f, rework_request(&f)));
-    f.wait(&id);
     assert_eq!(
         show_run(&f, &id).input.unwrap()["review"]["timing"],
         "before-pr"
@@ -1262,7 +1260,6 @@ pub(super) fn stopped_successor_is_explicitly_bound_when_repairing_older_publica
     assert_eq!(binding["superseded"]["run_id"], successor.run_id);
     let input = f.submit(binding);
     let id = run_id_of(&resume_ok(&f, input.clone()));
-    f.wait(&id);
     assert_eq!(
         resume_ok(&f, input)["run_id"],
         id,

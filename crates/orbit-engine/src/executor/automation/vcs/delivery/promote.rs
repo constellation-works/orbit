@@ -1,8 +1,14 @@
 use orbit_common::OrbitError;
+use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{ExternalRef, NO_DIFF_EXPECTED_TAG, TaskStatus};
+use orbit_types::workflow::pending_source_repair_completion_hold;
 use serde_json::{Value, json};
 
 use super::attribution::pr_review_attribution;
+use super::completion_hold::{
+    candidate_commit_changed_paths, completion_hold_entry_and_comment, pinned_base_commit,
+    reassess_source_repair_completion_hold,
+};
 use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::input::{input_string_field, required_input_string};
 use crate::executor::automation::vcs::commit::handoff::{
@@ -12,7 +18,7 @@ use crate::executor::automation::vcs::commit::{
     verified_clean_tree_checkpoint, verify_clean_tree_handoff,
 };
 use crate::executor::automation::vcs::delivery::base::obsolescence::ensure_base_can_still_land;
-use crate::executor::automation::vcs::worktree::commit_at;
+use crate::executor::automation::vcs::worktree::{Checkout, commit_at};
 
 pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
@@ -87,9 +93,51 @@ pub(in crate::executor::automation) fn pr_promote<H: RunLifecycle + HostEnvironm
             )?],
             None => Vec::new(),
         };
+        let mut append_comments = Vec::new();
+        let mut append_history = Vec::new();
+        if task.status != TaskStatus::Done {
+            let history = host.get_task_history(&task.id)?;
+            if let Some(prior_hold) =
+                pending_source_repair_completion_hold(task.status, &history).cloned()
+            {
+                let settings = host.run_settings();
+                // The rules answer only from the pinned base and the published
+                // head. Without that pair the prior hold stays as it was.
+                let pair = pinned_base_commit(input)
+                    .zip(
+                        input_string_field(input, "published_head_sha")
+                            .filter(|sha| is_sha1_commit_id(sha)),
+                    )
+                    .filter(|_| !no_diff_expected);
+                let evaluated = match pair {
+                    Some((base_sha, head_sha)) => {
+                        let checkout =
+                            Checkout::local(&settings.execution.delivery, &context.workspace_path);
+                        let changed =
+                            candidate_commit_changed_paths(&checkout, &base_sha, &head_sha);
+                        reassess_source_repair_completion_hold(
+                            &settings.completion_hold_rules,
+                            task,
+                            &changed,
+                            &context.batch_id,
+                            &prior_hold,
+                        )?
+                    }
+                    None => Some(prior_hold),
+                };
+                if let Some(evaluated) = evaluated {
+                    let (_record, comment, entry) =
+                        completion_hold_entry_and_comment(&task.id, &evaluated);
+                    append_comments.push(comment);
+                    append_history.push(entry);
+                }
+            }
+        }
         let update = TaskAutomationUpdate {
             status: (task.status != TaskStatus::Done).then_some(TaskStatus::Review),
             external_refs,
+            append_comments,
+            append_history,
             model,
             ..TaskAutomationUpdate::default()
         };

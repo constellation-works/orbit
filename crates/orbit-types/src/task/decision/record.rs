@@ -359,6 +359,28 @@ pub enum TaskDecision {
     /// The `completion.hold` rule that kept a completion-authorized run's
     /// task in `review`, recorded on the `completion_held` event.
     CompletionHeld(crate::workflow::CompletionHold),
+    /// Durable pending completion-hold gate recorded on
+    /// `completion_hold_pending` before a reviewer publication advances a held
+    /// repair pull request head.
+    CompletionHoldPending(crate::workflow::CompletionHoldPublicationGate),
+    /// Reconciliation recorded on `completion_hold_reconciled` after verified
+    /// publication evidence or explicit operator disposition against an
+    /// observed publication proved the head matches no `completion.hold` rule.
+    CompletionHoldReconciled {
+        /// The run whose pending reviewer-publication gate was reconciled.
+        run_id: String,
+        /// Pull request number reconciled.
+        pr_number: String,
+        /// Head SHA reconciled.
+        head_sha: String,
+        /// How publication evidence was established before reconciling the gate.
+        #[serde(default)]
+        provenance: crate::workflow::CompletionHoldReconciliationProvenance,
+        /// Operator who recorded an explicit disposition when reconciled from
+        /// an observed publication without a `pr_auto_fix_pushed` receipt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reconciled_by: Option<String>,
+    },
     /// The crew and provenance before and after a crew change, recorded on
     /// the `crew_assigned` or `crew_redrawn` event. Read it through
     /// [`RecordedCrewAssignment::from_entry`], which decodes entries written

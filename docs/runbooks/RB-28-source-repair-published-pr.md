@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: [ORB-18166]
-last_validated: 2026-12-09
+last_validated: 2027-01-01
 created_date: 2026-12-10
 ---
 
@@ -169,9 +169,18 @@ Missing or ambiguous grant, receipt-origin or parent history refuses. A held ret
 
 ### What a submit reserves
 
-Before reserving, source repair refuses if any drawable crew needs an unset or empty environment source, even when another crew in the pool is ready. Set the named sources or select a ready crew before retrying; the refusal makes no reservation, charge or task readmission.
+Before reserving, source repair preflights:
 
-The append-only reservation captures the current validation and review policy, and operator provenance, before admission. The new run has `completion: review` and `auto_fix: false`. It inherits no successful checkpoints. It must implement, validate and undergo configured review afresh.
+- **Task-pilot freshness and holds.** Both `inspect` and `submit`/`reconcile` check `task-pilot` freshness (`pilot_assessment_stale`) and unresolved pilot admission holds (`host_operational`, `operator_validation`) before writing `source_repair_reserved`, charging the repair budget, moving the task to `in-progress`, or launching a worker. If editing description or acceptance criteria staled the pilot (including between `inspect` and `submit`), refresh the pilot while the task stays in `review` with `orbit task repilot <task>`, MCP `orbit.task.recover` action `repilot`, or `orbit run task-pilot <task>` — no candidate discard, requeue, `no-pilot`, or direct record edit is needed. Automatic routine discovery and drain child pilots remain restricted to `proposed` and `backlog`.
+- **Crew environment readiness.** Source repair refuses if any drawable crew needs an unset or empty environment source, even when another crew in the pool is ready. Set the named sources or select a ready crew before retrying; the refusal makes no reservation, charge or task readmission.
+
+The append-only reservation captures the current validation and review policy, operator provenance, and any unresolved `completion_hold` active on the task when leaving `review`. While the repair run is `in-progress`, the original `completion_held` history entry stays intact and `completion_hold` exposes the pending gate so no automatic landing or completion can slip through.
+
+The new run has `completion: review` and `auto_fix: false`. It inherits no successful checkpoints. It must implement, validate and undergo configured review afresh.
+
+Because `completion: review` and `auto_fix: false` skip `complete_pr`, `pr_promote` (and any `landing_push` reviewer fix) re-evaluates current `[[completion.hold]]` rules against the actual published candidate when returning the task to `review`. Matching rules record a fresh `completion_held` entry stamped with the repair run's ID (never inheriting an earlier head's approval); unreadable diff proof or unloaded rules fail closed. A previously unheld task gains no hold from this.
+
+A held task that stops in `blocked` or `backlog`, straight from `review` or after a source-repair readmission, keeps its unresolved hold through every such move. Only a person releases it there: their own status change, forced move, operator requeue or candidate discard. The same events recorded by anything else, such as an agent session, a job run or a routine, keep it. What else ends a hold is in [who can release a carried hold](./RB-29-source-repair-recovery.md#who-can-release-a-carried-hold).
 
 Publication stays lease checked and reuses the original PR. The lineage and current policy are checked again before any source effect.
 
@@ -232,9 +241,10 @@ A successful owner PR run can still leave an acceptance criterion unmet. An exam
 A changed task description alone grants no continuation. Generic resume and automatic candidate reuse do not acquire this authority.
 
 1. Update the task's canonical remaining specification. Record the diagnosis and the evidence for the unmet acceptance on the published candidate.
-2. Inspect the original **successful publishing run**. Use its `id`, `orbit.run` action `resume`, and `source_repair: {action: "inspect", task_id: "<task>"}`.
-3. Review the returned `binding`, `review` and `policy_digest`.
-4. Submit the exact binding and policy digest, as in the payload below.
+2. If editing description or acceptance criteria staled the task's `task-pilot` assessment, refresh it while the task remains in `review` using `orbit task repilot <task>` (or MCP `orbit.task.recover` action `repilot`, or `orbit run task-pilot <task>`). Both `inspect` and `submit` refuse stale pilot assessments before reserving an attempt.
+3. Inspect the original **successful publishing run**. Use its `id`, `orbit.run` action `resume`, and `source_repair: {action: "inspect", task_id: "<task>"}`.
+4. Review the returned `binding`, `review`, `policy_digest` and any `preserved_completion_hold`.
+5. Submit the exact binding and policy digest, as in the payload below.
 
 The task must remain in `review` and bound to that exact stopped, owner-local, single-task run. A newer binding, a live or foreign owner, a claimed delivery, or a merged or closed PR refuses inspection. The original host publication checkpoints, candidate and base, retained branch, repository, PR identity and remote branch lease must meet the [inspection checks](#what-inspection-checks), including the certified P-to-T exception.
 

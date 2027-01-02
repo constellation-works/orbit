@@ -34,10 +34,10 @@ pub(super) use freshness::{
 };
 pub(in crate::executor::automation) use freshness::{prepare_pr_handoff, rebase_pr_branch};
 pub(super) use identity::{Revision, ValidationRecord};
-pub use publication::push_batch_changes;
 pub(super) use publication::{
     delete_merged_branch, push_batch_changes_inner, record_published_pr_head,
 };
+pub use publication::{push_batch_changes, push_batch_changes_with_prepare};
 pub(super) use publication_hold::ReadHold;
 pub use repair_ref::interrupted_review_ref;
 pub(super) use repair_ref::{pin_interrupted_review, plain_interrupted_review_ref};

@@ -146,6 +146,8 @@ pub(crate) fn submit_delivery_recovery(
             policy_digest,
             reservation_digest: None,
             adopt_retained_edits: None,
+            reconcile_observed_head: None,
+            disposition: None,
         };
         response = Some(submit_source_repair(
             rt, source_id, &request, actor, provenance, false,

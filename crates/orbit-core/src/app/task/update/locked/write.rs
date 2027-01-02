@@ -8,13 +8,16 @@ use orbit_types::task::{
     GRANTED_TOOLS_CHANGED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, TaskDecision,
     TaskHistoryEntry, TaskStatus, canonical_artifact_path, granted_tools_change_note,
 };
-use orbit_types::workflow::SHORTFALL_ACCEPTED_EVENT;
+use orbit_types::workflow::{
+    COMPLETION_HELD_EVENT, SHORTFALL_ACCEPTED_EVENT, unresolved_source_repair_completion_hold,
+};
 
 use super::admission::{
     ensure_seat_admitted, human_crew_close_refusal, live_source_repair_owned_by,
     refuse_operator_only_write,
 };
 use super::apply::ForgeObservations;
+use super::completion_hold::reassess_stopped_source_repair_completion_hold;
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskResident;
 use crate::app::port::TaskReview;
@@ -77,6 +80,7 @@ pub(in crate::app::task::update) fn update_task_locked(
         manual_delivery,
         landing,
         asks_landing,
+        review_pull_request,
     } = forge;
     let (canonical_agent, canonical_model) = match actor_override.as_ref() {
         Some(_) => trusted_write_identity(agent.as_deref(), model.as_deref()),
@@ -463,6 +467,35 @@ pub(in crate::app::task::update) fn update_task_locked(
         )?
     {
         append_history.push(result);
+    }
+    if requested_status == Some(TaskStatus::Review)
+        && task.status != TaskStatus::Review
+        && !params.discard_candidate
+    {
+        let existing_history = task::get_task_history(rt.stored(), id)?;
+        if let Some(prior_hold) =
+            unresolved_source_repair_completion_hold(task.status, &existing_history).cloned()
+            && let Some(preserved_hold) = reassess_stopped_source_repair_completion_hold(
+                rt,
+                &task,
+                &existing_history,
+                &prior_hold,
+                review_pull_request.as_ref(),
+            )?
+        {
+            append_history.push(
+                TaskHistoryEntry::new(
+                    chrono::Utc::now(),
+                    SYSTEM_ACTOR_LABEL,
+                    COMPLETION_HELD_EVENT,
+                )
+                .with_note(Some(format!(
+                    "preserved on return to review from stopped source_repair: {}",
+                    preserved_hold.summary()
+                )))
+                .with_decision(Some(TaskDecision::CompletionHeld(preserved_hold))),
+            );
+        }
     }
     if asks_landing {
         append_history.extend(admit_done(

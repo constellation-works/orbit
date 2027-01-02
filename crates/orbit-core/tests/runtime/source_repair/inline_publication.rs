@@ -34,7 +34,6 @@ fn incident() -> (Fixture, JobRun) {
         None,
     )
     .unwrap();
-    f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
     let expired = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime).with_run_id(&retry.run_id),
@@ -147,7 +146,6 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     let id = started["resumed_run_id"]
         .as_str()
         .unwrap_or_else(|| panic!("{pass}"));
-    f.wait(id);
     let mut retry = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     let mut state = orbit_core::app::run::read_run_state(f.runtime.stored(), id)
         .unwrap()
@@ -242,7 +240,6 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
@@ -615,7 +612,6 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",

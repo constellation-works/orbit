@@ -86,7 +86,10 @@ pub(in crate::app::run::resume::source_repair) fn step_contains_id(
     step.id == target || step.children().iter().any(|s| step_contains_id(s, target))
 }
 
-pub(super) fn collect_step_ids<'a>(step: &'a JobV2Step, out: &mut BTreeSet<&'a str>) {
+pub(in crate::app::run::resume::source_repair) fn collect_step_ids<'a>(
+    step: &'a JobV2Step,
+    out: &mut BTreeSet<&'a str>,
+) {
     out.insert(step.id.as_str());
     for child in step.children() {
         collect_step_ids(child, out);

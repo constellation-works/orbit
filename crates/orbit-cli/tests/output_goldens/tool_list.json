@@ -2904,7 +2904,7 @@
       },
       {
         "name": "source_repair",
-        "description": "resume: Operator source-repair request: {action: inspect|submit|reconcile, task_id, ...}.",
+        "description": "resume: Operator source-repair request: {action: inspect|submit|reconcile|recover, task_id, ...}.",
         "param_type": "object",
         "required": false
       }

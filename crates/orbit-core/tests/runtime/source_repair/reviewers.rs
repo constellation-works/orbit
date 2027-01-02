@@ -45,7 +45,6 @@ fn repair_reviewed_publication(f: Fixture, landing: bool) {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     assert_eq!(
         task::get_task(f.runtime.stored(), &f.task)
             .unwrap()

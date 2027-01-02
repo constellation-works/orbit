@@ -88,7 +88,11 @@ pub(super) fn run_shipped_landing_push(
         "branch": BRANCH, "local_sha": fx.candidate,
         "phase": "push", "decision": "reused_current",
     });
-    let settle = json!({"reviewer_fixed": true, "owed_hosted_checks": []});
+    let settle = json!({
+        "reviewer_fixed": true,
+        "reviewed_head_sha": fx.head(),
+        "owed_hosted_checks": [],
+    });
     host.script_all(&rows_by_name! {
         "test_stub_worktree" => (wt);
         "test_stub_sync_base" => (sb);

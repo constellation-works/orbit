@@ -31,7 +31,7 @@ use crate::app::task;
 use crate::app::task::pilot::no_pilot_tag;
 use crate::app::task::pilot::{
     PilotRequestMode, TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmitError,
-    pilot_assessable_status,
+    explicit_pilot_assessable_status,
 };
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -335,13 +335,25 @@ fn check_task_pilot_request(
         ));
     }
     let task = task::get_task(rt.stored(), task_id)?;
-    if !pilot_assessable_status(task.status)
+    if !explicit_pilot_assessable_status(task.status)
         && !(allow_blocked && task.status == TaskStatus::Blocked)
     {
         return Err(TaskPilotSubmitError::Refused(
             TaskPilotRefusal::UnsupportedStatus {
                 task_id: task.id,
                 status: task.status,
+            },
+        ));
+    }
+    if task.status == TaskStatus::Review
+        && let Some(claim) = task::resolve_task_execution_claims(rt.stored(), &task.id)?
+            .into_iter()
+            .next()
+    {
+        return Err(TaskPilotSubmitError::Refused(
+            TaskPilotRefusal::DeliveryRunning {
+                task_id: task.id,
+                run_id: claim.claim.claim_id,
             },
         ));
     }

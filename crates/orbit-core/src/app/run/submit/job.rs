@@ -86,7 +86,10 @@ impl PilotRequest {
         let mut by_crew: Vec<(Option<String>, Vec<String>)> = Vec::new();
         for task_id in &self.task_ids {
             let task = task::get_task(runtime.stored(), task_id)?;
-            if !matches!(task.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+            if !matches!(
+                task.status,
+                TaskStatus::Proposed | TaskStatus::Backlog | TaskStatus::Review
+            ) {
                 unsupported.push(format!("{} (status {})", task.id, task.status));
             }
             let crew = task
@@ -103,7 +106,7 @@ impl PilotRequest {
         }
         if !unsupported.is_empty() {
             return Err(OrbitError::InvalidInput(format!(
-                "explicit task-pilot selection refuses {}; only proposed and backlog tasks may be assessed",
+                "explicit task-pilot selection refuses {}; only proposed, backlog, and review tasks may be assessed",
                 unsupported.join(", ")
             )));
         }

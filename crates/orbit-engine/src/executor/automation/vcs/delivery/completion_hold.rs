@@ -13,16 +13,26 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
+use orbit_types::plugin::is_sha1_commit_id;
+use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, CompletionHoldRule,
-    completion_hold_complexity_rank, current_completion_hold, normalize_instruction_tag,
+    COMPLETION_HELD_EVENT, COMPLETION_HOLD_PENDING_EVENT, COMPLETION_HOLD_RECONCILED_EVENT,
+    CompletionHold, CompletionHoldField, CompletionHoldPublicationGate,
+    CompletionHoldReconciliationProvenance, CompletionHoldRule, PrAutoFixBlocker, PrAutoFixPush,
+    SOURCE_REPAIR_READMITTED, completion_hold_complexity_rank, completion_hold_gate_settled,
+    current_completion_hold, has_pending_completion_hold_gate, normalize_instruction_tag,
+    pending_source_repair_completion_hold, pr_auto_fix_pushes,
 };
+use serde_json::Value;
 use std::path::Path;
 
-use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
+};
+use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::checks::fetch_merged_pull;
-use crate::executor::automation::vcs::worktree::Checkout;
+use crate::executor::automation::vcs::commit::handoff::load_handoff_context;
+use crate::executor::automation::vcs::worktree::{Checkout, is_contained_in};
 
 /// The merged pull request whose diff [`merged_pull_completion_hold`] reads.
 pub struct MergedPullDiff<'a> {
@@ -213,7 +223,7 @@ fn evaluate_rules(
 /// The files a pull request from `candidate` into `base` changes: the diff
 /// from their merge base, as the forge shows it. `base` is read as the
 /// remote-tracking branch, else the local one (`base_sync = local`).
-pub(in crate::executor::automation::vcs) fn pull_request_changed_paths(
+pub(crate) fn pull_request_changed_paths(
     checkout: &Checkout<'_>,
     base: Option<&str>,
     base_sync_local: bool,
@@ -307,21 +317,14 @@ pub(crate) fn record_landing_completion_hold<H: RunLifecycle + ReviewGate + ?Siz
 }
 
 /// The comment and `completion_held` history entry that record `hold` on
-/// `task_id`, or `None` when the task's current hold already records the same
-/// match for the same run.
-fn completion_hold_record<H: RunLifecycle + ?Sized>(
-    host: &H,
+/// `task_id`, normalized for single-task ownership.
+pub(crate) fn completion_hold_entry_and_comment(
     task_id: &str,
     hold: &CompletionHold,
-) -> Result<Option<(TaskComment, TaskHistoryEntry)>, OrbitError> {
+) -> (CompletionHold, TaskComment, TaskHistoryEntry) {
     let mut record = hold.clone();
     if record.matched_task_id.as_deref() == Some(task_id) {
         record.matched_task_id = None;
-    }
-    let task = host.get_task(task_id)?;
-    let history = host.get_task_history(task_id)?;
-    if current_completion_hold(task.status, &history) == Some(&record) {
-        return Ok(None);
     }
     let summary = record.summary();
     let now = chrono::Utc::now();
@@ -339,8 +342,325 @@ fn completion_hold_record<H: RunLifecycle + ?Sized>(
     let entry = TaskHistoryEntry::new(now, "system", COMPLETION_HELD_EVENT)
         .with_note(Some(summary))
         .with_decision(Some(orbit_types::task::TaskDecision::CompletionHeld(
-            record,
+            record.clone(),
         )));
+    (record, comment, entry)
+}
+
+/// Re-evaluate an unresolved completion hold carried across a managed
+/// `source_repair` readmission against the actual published candidate and
+/// current `completion.hold` rules.
+///
+/// `None` drops the hold, and needs changed files that were read. A hold that
+/// a rule matches, or that records missing rules or unreadable `paths`, carries
+/// `run_id`. Otherwise unread files return `prior_hold` as it was, with its
+/// earlier run id: an approval is bound to the head it names, not to that id,
+/// so it releases no new head.
+pub(crate) fn reassess_source_repair_completion_hold(
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    changed: &ChangedPaths,
+    run_id: &str,
+    prior_hold: &CompletionHold,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    if rules.is_empty() {
+        return Ok(Some(CompletionHold {
+            rule: prior_hold.rule.clone(),
+            field: prior_hold.field,
+            pattern: prior_hold.pattern.clone(),
+            matched: format!(
+                "unverified across source_repair: no completion.hold rules loaded (prior match: {})",
+                prior_hold.matched
+            ),
+            matched_task_id: None,
+            run_id: run_id.to_string(),
+        }));
+    }
+    if let Some(mut evaluated) =
+        evaluate_completion_hold(rules, std::slice::from_ref(task), changed, run_id)?
+    {
+        if evaluated.matched_task_id.as_deref() == Some(task.id.as_str()) {
+            evaluated.matched_task_id = None;
+        }
+        return Ok(Some(evaluated));
+    }
+    if let ChangedPaths::Unreadable(reason) = changed
+        && prior_hold.field == CompletionHoldField::Paths
+    {
+        return Ok(Some(CompletionHold {
+            rule: prior_hold.rule.clone(),
+            field: CompletionHoldField::Paths,
+            pattern: prior_hold.pattern.clone(),
+            matched: format!("changed files unreadable ({reason})"),
+            matched_task_id: None,
+            run_id: run_id.to_string(),
+        }));
+    }
+    // No match drops the hold only as an answer about files that were read.
+    Ok((!matches!(changed, ChangedPaths::Read(_))).then(|| prior_hold.clone()))
+}
+
+/// The base commit this run's sync fetched and pinned. A base branch name, and
+/// the local or tracking ref behind it, is never one.
+pub(super) fn pinned_base_commit(input: &Value) -> Option<String> {
+    if input_string_field(input, "base_sync").as_deref() == Some("local") {
+        return None;
+    }
+    input_string_field(input, "base_sha").filter(|sha| is_sha1_commit_id(sha))
+}
+
+fn source_repair_review_prior_hold(history: &[TaskHistoryEntry]) -> Option<CompletionHold> {
+    let (readmit_index, _) = history.iter().enumerate().rev().find(|(_, entry)| {
+        entry.event == SOURCE_REPAIR_READMITTED && entry.to_status == Some(TaskStatus::InProgress)
+    })?;
+    let left_review_after_promote = history[readmit_index + 1..]
+        .iter()
+        .any(|entry| matches!(entry.to_status, Some(s) if s != TaskStatus::Review));
+    if left_review_after_promote {
+        return None;
+    }
+    pending_source_repair_completion_hold(TaskStatus::InProgress, &history[..=readmit_index])
+        .cloned()
+}
+
+/// Record a durable pending completion-hold gate for the exact verified
+/// `pinned_local_sha` right BEFORE a before-landing reviewer fix push
+/// (`landing_push`) moves a held repair PR head, closing the crash/store-failure
+/// window between publication and hold reassessment.
+pub fn prepare_landing_push_completion_hold_for_head<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    pinned_local_sha: &str,
+) -> Result<(), OrbitError> {
+    if host.worker_claim().is_some() {
+        return Ok(());
+    }
+    let (Some(lease), Some(pr_number)) = (
+        input_string_field(input, "lease_remote_sha"),
+        input_string_field(input, "pr_number"),
+    ) else {
+        return Ok(());
+    };
+    let has_tasks = input
+        .get("completed_task_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| !ids.is_empty());
+    if !has_tasks {
+        return Ok(());
+    }
+    if let Some(expected) = input_string_field(input, "expected_local_sha")
+        && expected != pinned_local_sha
+    {
+        return Err(OrbitError::Execution(format!(
+            "landing_push: pinned head {pinned_local_sha} disagrees with expected_local_sha {expected}"
+        )));
+    }
+    if pinned_local_sha == lease {
+        return Ok(());
+    }
+    let context = load_handoff_context(host, input, "git_push")?;
+    let settings = host.run_settings();
+    if !is_contained_in(
+        &settings.execution.delivery,
+        &context.workspace_path,
+        &lease,
+        pinned_local_sha,
+    )
+    .unwrap_or(false)
+    {
+        return Ok(());
+    }
+    if let Some(primary) = context.tasks.iter().map(|task| task.id.as_str()).min() {
+        pr_auto_fix_pushes(&host.get_task_history(primary)?, &pr_number)?;
+    }
+    let run_id = input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone());
+    for task in &context.tasks {
+        if task.status != TaskStatus::Review {
+            continue;
+        }
+        let history = host.get_task_history(&task.id)?;
+        let Some(prior_hold) = source_repair_review_prior_hold(&history) else {
+            continue;
+        };
+        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, pinned_local_sha)
+            || has_pending_completion_hold_gate(
+                &history,
+                &run_id,
+                &pr_number,
+                &lease,
+                pinned_local_sha,
+            )
+        {
+            continue;
+        }
+        let pending_hold = CompletionHold {
+            rule: prior_hold.rule.clone(),
+            field: prior_hold.field,
+            pattern: prior_hold.pattern.clone(),
+            matched: format!(
+                "pending reassessment for reviewer publication {pinned_local_sha} (prior match: {})",
+                prior_hold.matched
+            ),
+            matched_task_id: None,
+            run_id: run_id.clone(),
+        };
+        let gate = CompletionHoldPublicationGate {
+            run_id: run_id.clone(),
+            pr_number: pr_number.clone(),
+            from_head_sha: lease.clone(),
+            to_head_sha: pinned_local_sha.to_string(),
+            hold: pending_hold,
+        };
+        let entry =
+            TaskHistoryEntry::new(chrono::Utc::now(), "system", COMPLETION_HOLD_PENDING_EVENT)
+                .with_note(Some(format!(
+                    "pending completion hold across reviewer publication {lease} -> \
+                     {pinned_local_sha} (PR #{pr_number}, run {run_id})"
+                )))
+                .with_decision(Some(TaskDecision::CompletionHoldPending(gate)));
+        host.apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                append_history: vec![entry],
+                ..TaskAutomationUpdate::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Reconcile `completion.hold` after a before-landing reviewer fix push
+/// (`landing_push`) on a `source_repair` run against verified publication
+/// evidence (`pr_auto_fix_pushed`).
+pub(crate) fn reassess_landing_push_completion_hold<H: RunLifecycle + HostEnvironment + ?Sized>(
+    host: &H,
+    input: &Value,
+    output: &Value,
+) -> Result<(), OrbitError> {
+    if host.worker_claim().is_some() {
+        return Ok(());
+    }
+    let (Some(lease), Some(pr_number)) = (
+        input_string_field(input, "lease_remote_sha"),
+        input_string_field(input, "pr_number"),
+    ) else {
+        return Ok(());
+    };
+    let Some(local_sha) = output.get("local_sha").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if let Some(expected) = input_string_field(input, "expected_local_sha")
+        && expected != local_sha
+    {
+        return Err(OrbitError::Execution(format!(
+            "landing_push completion-hold reconciliation refused: published head {local_sha} \
+             disagrees with expected_local_sha {expected}"
+        )));
+    }
+    if local_sha == lease {
+        return Ok(());
+    }
+    let has_tasks = input
+        .get("completed_task_ids")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| !ids.is_empty());
+    if !has_tasks {
+        return Ok(());
+    }
+    let context = load_handoff_context(host, input, "git_push")?;
+    let run_id = input_string_field(input, "run_id").unwrap_or_else(|| context.batch_id.clone());
+    let Some(primary_task) = context.tasks.iter().map(|task| task.id.as_str()).min() else {
+        return Ok(());
+    };
+    let expected_push = PrAutoFixPush {
+        pr_number: pr_number.clone(),
+        from_head_sha: lease.clone(),
+        to_head_sha: local_sha.to_string(),
+        blocker: PrAutoFixBlocker::LandingReview,
+        run_id: run_id.clone(),
+    };
+    let primary_history = host.get_task_history(primary_task)?;
+    if !pr_auto_fix_pushes(&primary_history, &pr_number)?.contains(&expected_push) {
+        return Err(OrbitError::Execution(format!(
+            "landing_push completion-hold reconciliation requires verified publication evidence \
+             for PR #{pr_number} ({lease} -> {local_sha}, run {run_id})"
+        )));
+    }
+    // Without the pinned base nothing says which files the pushed head
+    // changes, so the pending gate or prior hold stays as it is.
+    let Some(base_sha) = pinned_base_commit(input) else {
+        return Ok(());
+    };
+    let settings = host.run_settings();
+    let checkout = Checkout::local(&settings.execution.delivery, &context.workspace_path);
+    let changed = candidate_commit_changed_paths(&checkout, &base_sha, local_sha);
+    for task in &context.tasks {
+        if task.status != TaskStatus::Review {
+            continue;
+        }
+        let history = host.get_task_history(&task.id)?;
+        if completion_hold_gate_settled(&history, &run_id, &pr_number, &lease, local_sha) {
+            continue;
+        }
+        let prior_hold = source_repair_review_prior_hold(&history).or_else(|| {
+            has_pending_completion_hold_gate(&history, &run_id, &pr_number, &lease, local_sha)
+                .then(|| current_completion_hold(task.status, &history).cloned())
+                .flatten()
+        });
+        let Some(prior_hold) = prior_hold else {
+            continue;
+        };
+        if let Some(evaluated) = reassess_source_repair_completion_hold(
+            &settings.completion_hold_rules,
+            task,
+            &changed,
+            &run_id,
+            &prior_hold,
+        )? {
+            record_completion_hold(host, std::slice::from_ref(&task.id), &evaluated)?;
+        } else if current_completion_hold(task.status, &history).is_some() {
+            let entry = TaskHistoryEntry::new(
+                chrono::Utc::now(),
+                "system",
+                COMPLETION_HOLD_RECONCILED_EVENT,
+            )
+            .with_note(Some(format!(
+                "reconciled completion hold for verified reviewer publication {local_sha} \
+                 (PR #{pr_number}, run {run_id}): no rule matched"
+            )))
+            .with_decision(Some(TaskDecision::CompletionHoldReconciled {
+                run_id: run_id.clone(),
+                pr_number: pr_number.clone(),
+                head_sha: local_sha.to_string(),
+                provenance: CompletionHoldReconciliationProvenance::VerifiedPublication,
+                reconciled_by: None,
+            }));
+            host.apply_task_automation_update(
+                &task.id,
+                TaskAutomationUpdate {
+                    append_history: vec![entry],
+                    ..TaskAutomationUpdate::default()
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The comment and `completion_held` history entry that record `hold` on
+/// `task_id`, or `None` when the task's current hold already records the same
+/// match for the same run.
+fn completion_hold_record<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    hold: &CompletionHold,
+) -> Result<Option<(TaskComment, TaskHistoryEntry)>, OrbitError> {
+    let (record, comment, entry) = completion_hold_entry_and_comment(task_id, hold);
+    let task = host.get_task(task_id)?;
+    let history = host.get_task_history(task_id)?;
+    if current_completion_hold(task.status, &history) == Some(&record) {
+        return Ok(None);
+    }
     Ok(Some((comment, entry)))
 }
 
@@ -356,6 +676,62 @@ pub fn candidate_completion_hold(
 ) -> Result<Option<orbit_types::workflow::CompletionHold>, orbit_common::OrbitError> {
     let checkout = Checkout::local(process_env, workspace);
     let changed = pull_request_changed_paths(&checkout, Some(base), false, Some(candidate));
+    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+}
+
+/// Fetch the merged pull request commits into `workspace` outside any task
+/// write lock so [`merged_pull_completion_hold_local`] can evaluate the diff
+/// with zero network I/O under the lock.
+pub fn fetch_merged_pull_for_completion_hold(
+    process_env: &dyn VcsEnvironment,
+    workspace: &Path,
+    merged: &MergedPullDiff<'_>,
+) -> Result<(), String> {
+    fetch_merged_pull(
+        process_env,
+        workspace,
+        merged.base_branch,
+        merged.head_sha,
+        merged.head_branch,
+        merged.pull_request,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Evaluate completion holds on a merged pull request using only local git
+/// objects and a `fetch_outcome` acquired outside the task write lock.
+/// Never performs network I/O; missing or failed fetch evidence fails closed.
+pub fn merged_pull_completion_hold_local(
+    process_env: &dyn VcsEnvironment,
+    rules: &[CompletionHoldRule],
+    task: &Task,
+    workspace: &Path,
+    merged: &MergedPullDiff<'_>,
+    fetch_outcome: Option<&Result<(), String>>,
+    run_id: &str,
+) -> Result<Option<CompletionHold>, OrbitError> {
+    let tasks = std::slice::from_ref(task);
+    if let Some(hold) = evaluate_completion_hold(rules, tasks, &ChangedPaths::NoDiff, run_id)? {
+        return Ok(Some(hold));
+    }
+    if rules.iter().all(|rule| rule.paths.is_empty()) {
+        return Ok(None);
+    }
+    let checkout = Checkout::local(process_env, workspace);
+    let changed = match fetch_outcome {
+        None => ChangedPaths::Unreadable(
+            "merged pull diff was not fetched outside the task lock".to_string(),
+        ),
+        Some(Err(reason)) => ChangedPaths::Unreadable(reason.clone()),
+        Some(Ok(())) if merged.merge_commit == merged.head_sha => {
+            ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
+        }
+        Some(Ok(())) => candidate_commit_changed_paths(
+            &checkout,
+            &format!("{}^", merged.merge_commit),
+            merged.head_sha,
+        ),
+    };
     evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
 }
 
@@ -378,27 +754,16 @@ pub fn merged_pull_completion_hold(
     if rules.iter().all(|rule| rule.paths.is_empty()) {
         return Ok(None);
     }
-    let fetched = fetch_merged_pull(
+    let fetched = fetch_merged_pull_for_completion_hold(process_env, workspace, merged);
+    merged_pull_completion_hold_local(
         process_env,
+        rules,
+        task,
         workspace,
-        merged.base_branch,
-        merged.head_sha,
-        merged.head_branch,
-        merged.pull_request,
-    );
-    let checkout = Checkout::local(process_env, workspace);
-    let changed = if let Err(error) = fetched {
-        ChangedPaths::Unreadable(error.to_string())
-    } else if merged.merge_commit == merged.head_sha {
-        ChangedPaths::Unreadable("the base was moved forward to the head".to_string())
-    } else {
-        candidate_commit_changed_paths(
-            &checkout,
-            &format!("{}^", merged.merge_commit),
-            merged.head_sha,
-        )
-    };
-    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+        merged,
+        Some(&fetched),
+        run_id,
+    )
 }
 
 /// Evaluate completion holds against the base commit a published candidate
@@ -414,7 +779,19 @@ pub fn candidate_commit_completion_hold(
 ) -> Result<Option<CompletionHold>, OrbitError> {
     let checkout = Checkout::local(process_env, workspace);
     let changed = candidate_commit_changed_paths(&checkout, base_commit, candidate_commit);
-    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+    let evaluated = evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)?;
+    // An unread diff is no "no match", also when no rule reads paths.
+    Ok(evaluated.or_else(|| match &changed {
+        ChangedPaths::Unreadable(reason) if !rules.is_empty() => Some(CompletionHold {
+            rule: rules[0].label(0),
+            field: CompletionHoldField::Paths,
+            pattern: String::new(),
+            matched: format!("changed files unreadable ({reason})"),
+            matched_task_id: None,
+            run_id: run_id.to_string(),
+        }),
+        _ => None,
+    }))
 }
 
 /// Recheck every rule against a pinned owner publication after a dashboard approval.

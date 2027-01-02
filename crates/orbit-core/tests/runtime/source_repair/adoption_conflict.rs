@@ -33,9 +33,9 @@ const VALIDATE_INDEX: u32 = 6;
 
 const PUSH_INDEX: u32 = 7;
 
-struct ConflictIncident {
-    fixture: Fixture,
-    repair_run_id: String,
+pub(super) struct ConflictIncident {
+    pub(super) fixture: Fixture,
+    pub(super) repair_run_id: String,
     conflict_worktree: PathBuf,
     conflict_base_sha: String,
     implement_activity_event_id: String,
@@ -158,8 +158,19 @@ fn build_blocked_adoption_conflict_incident(settle_final_recovery: bool) -> Conf
 }
 
 fn conflict_incident(settle_final_recovery: bool, with_repair: bool) -> ConflictIncident {
+    conflict_incident_after(settle_final_recovery, with_repair, |_| {})
+}
+
+/// [`conflict_incident`] with `prepare` applied to the published task before
+/// the first repair is admitted.
+pub(super) fn conflict_incident_after(
+    settle_final_recovery: bool,
+    with_repair: bool,
+    prepare: impl FnOnce(&mut Fixture),
+) -> ConflictIncident {
     let mut f = Fixture::with_policy("before-landing");
     install_realistic_pipeline(&mut f);
+    prepare(&mut f);
     if with_repair {
         std::fs::write(f.repo.join("fix.txt"), "completion fix").unwrap();
         git(&f.repo, &["add", "fix.txt"]);
@@ -180,7 +191,6 @@ fn conflict_incident(settle_final_recovery: bool, with_repair: bool) -> Conflict
     )
     .unwrap();
     let repair_run_id = first["run_id"].as_str().unwrap().to_string();
-    f.wait(&repair_run_id);
 
     // Advance `origin/main` with a conflicting edit to `source.txt`.
     git(&f.repo, &["checkout", "-q", "main"]);
@@ -578,7 +588,6 @@ fn blocked_adoption_conflict_recovers_by_targeting_failed_repair_run() {
     assert_eq!(admitted["retry_source_run_id"], repair_run_id);
     assert_eq!(admitted["completion"], "review");
     let recovery_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&recovery_id);
 
     // Idempotent replay of the new request_key returns the same run.
     let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(

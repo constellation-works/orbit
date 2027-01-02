@@ -3,11 +3,15 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::ReviewAdmission;
+use super::{CompletionHold, ReviewAdmission};
 use crate::task::TaskDecision;
 
 /// Reserved run-input key, admitted only by governed source recovery.
 pub const SOURCE_REPAIR_KEY: &str = "__source_repair";
+
+/// Task history status event written when a managed `source_repair` run
+/// readmits a task into `in-progress`.
+pub const SOURCE_REPAIR_READMITTED: &str = "source_repair_readmitted";
 
 /// Provenance of an authenticated resident recovery reservation.
 pub const RESIDENT_SOURCE_REPAIR_PROVENANCE: &str = "resident_cycle";
@@ -217,6 +221,12 @@ pub struct SourceRepairAdmission {
     pub attempt: u32,
     /// Current policy captured for this attempt, never inherited from its source.
     pub review: ReviewAdmission,
+    /// Unresolved completion hold active on the task when this managed
+    /// source-repair readmission left `review`. Carried durably so the pending
+    /// gate remains visible during repair and is restored or re-evaluated
+    /// against the actual candidate when the task returns to `review`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preserved_completion_hold: Option<CompletionHold>,
 }
 
 impl SourceRepairAdmission {

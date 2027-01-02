@@ -85,7 +85,6 @@ fn admit_with(f: &Fixture, unset: bool) -> Admitted {
     )
     .unwrap();
     let id = submitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&id);
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
     let input = run.input.as_ref().unwrap();
     let authorized_at: chrono::DateTime<Utc> =
@@ -537,7 +536,7 @@ fn lost_spawn_replay_writes_typed_source_repair_link() {
         "lost spawn leaves no source_repair_linked entry before replay"
     );
 
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    super::fixture::install_held_worker(f._root.path());
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -605,7 +604,6 @@ fn typed_source_repair_link_preserves_system_actor_and_uniqueness_checks() {
         )
         .unwrap();
         let id = submitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&id);
         let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &id).unwrap();
         let input = run.input.as_ref().unwrap();
         let authorized_at: chrono::DateTime<Utc> =
@@ -691,7 +689,7 @@ fn typed_source_repair_link_preserves_system_actor_and_uniqueness_checks() {
             spawn_err.to_string().contains("spawn pipeline worker"),
             "{spawn_err}"
         );
-        orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+        super::fixture::install_held_worker(f._root.path());
 
         let runs = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap();
         let repair_run = runs

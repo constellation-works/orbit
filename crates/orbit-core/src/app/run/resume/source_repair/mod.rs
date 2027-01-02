@@ -10,6 +10,7 @@ mod handoff;
 mod identity;
 mod inline_publication;
 mod observation;
+mod pre_worktree;
 mod proof;
 mod publication;
 mod published_owner;
@@ -85,6 +86,11 @@ pub(crate) use escalated_publication::{
     escalated_publication_requeue_record_with,
 };
 pub(crate) use inline_publication::source_repair_retained_patch;
+pub(crate) use pre_worktree::{
+    PreWorktreeStopRestoration, SOURCE_REPAIR_PRE_WORKTREE_FAILED_EVENT,
+    SOURCE_REPAIR_PRE_WORKTREE_STOPPED_EVENT, is_source_repair_linked_coupling,
+    pre_worktree_failed_source_repair_from_status,
+};
 pub(crate) use proof::{desktop_native_publication_proof, stopped_native_settlement_proof};
 pub(crate) use published_owner::PublishedResume;
 pub(crate) use published_owner::{

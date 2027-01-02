@@ -8,7 +8,7 @@ tags: [operations, jobs, runs, recovery]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job]
 related_artifacts: [ORB-18166]
-last_validated: 2026-12-11
+last_validated: 2027-01-01
 created_date: 2026-12-10
 ---
 
@@ -38,7 +38,7 @@ orbit run show <run-id>
 | A reservation was saved, but no run was admitted, because the plan was empty or a placeholder. | [A source-repair reservation stranded before run admission](#a-source-repair-reservation-stranded-before-run-admission) |
 | A published delivery or repair run was cancelled, superseded, or held for its footprint. | [A cancelled published source repair](#a-cancelled-published-source-repair) |
 | An explicit source repair held before its `pr_open` step succeeded, for example on GitHub quota. Inspection refuses it. | [An explicit source repair held before `pr_open` succeeded](../config/30-validation-holds.md#an-explicit-source-repair-held-before-pr_open-succeeded) |
-| A repair attempt already linked to the published head stopped before it changed anything, for example because its crew could not start. | [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head) |
+| A repair attempt already linked to the published head stopped before it changed anything, for example because its crew could not start or `worktree_setup` failed on a stale pilot. | [A stopped repair attempt on the same published head](#a-stopped-repair-attempt-on-the-same-published-head) |
 
 ## A source-repair reservation stranded before run admission
 
@@ -202,18 +202,56 @@ The next run implements fresh, reusing neither the discarded head nor its PR, on
 
 ## A stopped repair attempt on the same published head
 
-A repair attempt is the reservation `source_repair_reserved`, its link `source_repair_linked` and the repair run they name. When that run stops without publishing a new head, for example because its crew's `[crews.<name>] env` source was unset where it launched, the attempt is spent and the head is unchanged.
+A repair attempt is the reservation `source_repair_reserved`, its link `source_repair_linked` and the repair run they name. When that run stops without publishing a new head, for example because its crew's `[crews.<name>] env` source was unset where it launched or `worktree_setup` failed on a stale pilot, the attempt is spent and the head is unchanged.
 
-Submit first checks that the task's crew can start here. A crew whose env source is unset or empty is refused before a reservation, a repair-budget charge or a task readmission. The refusal names each crew and source, never a value. Export the named source in the launching shell, add it to the owner’s `~/.orbit/clock.env` (mode 600), or select another crew for the task, then submit again. Nothing was reserved, so the same key and binding are still usable.
+Submit now preflights both task-pilot freshness (and pilot admission holds) and crew environment readiness before any reservation, repair-budget charge, task readmission, or worker launch. If a pilot assessment is stale, refresh it while the task stays in `review` with `orbit task repilot <task>` (or MCP `orbit.task.recover` action `repilot`) and resubmit — nothing was reserved, so the same key and binding remain usable. If a crew's env source is unset or empty, export the named source in the launching shell, add it to the owner's `~/.orbit/clock.env` (mode 600), or select another crew for the task, then submit again.
 
-An attempt that an older binary already linked is not retried by a new key. To recover it:
+When a `source_repair` run stops (`failed`, `timeout`, `cancelled`, or `interrupted`) before `worktree_setup` creates a checkout, run finalization automatically returns a task readmitted from `review` back to `review` (`source_repair_pre_worktree_failed` or `source_repair_pre_worktree_stopped`) and restores its standing `completion_hold` as it was, instead of stranding the task `in-progress` or dropping completion markers.
+
+To recover an already-stranded `in-progress` task, a `review` task whose `completion_hold` continuity was cleared by a stopped pre-worktree failure (before automatic restoration), or a `blocked` task after a stopped `source_repair` whose original published PR head is unchanged:
 
 1. **Preserve the evidence.** Leave the original publishing run, the stopped repair run, the PR, the branch and the history entries `source_repair_reserved` and `source_repair_linked` as they are. Never edit a receipt, ledger or binding. Read them with `orbit run show <repair-run-id>` and the task history.
-2. **Fix the cause** the stopped run names, such as the missing crew source above. `orbit doctor` reports crew sources that are unset in your shell.
-3. **Do not expect a restart.** Replaying the identical request key returns the stopped run and never starts it again. A new key for the same PR and head is refused with `this published head already has a repair reservation`, except when the existing reservation ended in an authenticated `blocked_adoption_conflict` run: that run never started implementation and left the head unchanged, so a new `request_key` for the same PR and head may still be reserved within the PR's shared repair budget of three — inspect either the failed repair run or the original publishing run and submit the fresh binding. Every other stopped repair attempt that published no new head stays refused on the same head and needs a moved head or a discard. Reconciliation covers only a reservation that never admitted a run, and generic resume refuses an operator repair run, which authorizes one attempt.
-4. **Pick the recovery route from the stopped run's own handoff receipt, not the publisher's.** `orbit task requeue` reads only the stopped repair run named by the task's current run link, so only a stopped repair run that recorded a `blocked_failure_pr` or `blocked_conflict_pr` `pr_failure_handoff` receipt is recoverable that way: once its final recovery has blocked the task, `orbit task requeue <task-id> --reason '<cause fixed>'` returns it to `backlog` with its publication preserved, and the next run adopts the same branch and PR through the stopped repair run's own handoff receipt. See [Requeue a failure-handoff task onto its published candidate](./RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate). A stopped repair attempt that recorded `blocked_adoption_conflict` (its crew could not start before implementation) or `no_candidate` (it failed before the `worktree` checkpoint) records no PR handoff, so the requeue refuses as an unbound publication (`the task has a pull request or preserved candidate on record that its stopped run's handoff does not bind ...`): recover `blocked_adoption_conflict` with a new explicit `source_repair` `request_key` as in step 3, inspecting either the failed repair run or the original publishing run within the shared repair budget of three, and recover `no_candidate` by discarding the candidate or by explicit repair after the head moves. The requeue writes no new repair reservation and refuses while a run, linked run or execution claim is live. If the head moves later, inspect the publishing run and submit a new key for the new head, as in [A published repair cancelled after it published a new head](#a-published-repair-cancelled-after-it-published-a-new-head).
+2. **Recover task state and `completion_hold` continuity explicitly (idempotent).** On the owning host, run `source_repair` `action: "recover"` against the **original publishing run**:
 
-The budget never resets. The stopped attempt keeps its charge against the PR's shared repair budget of three, and a PR that has spent all three gets no further explicit repair. The live-writer guards still apply: inspection and submit refuse while any run, pull claim or unsettled execution claim holds the task. Current validation, review and completion policy still apply to the next run.
+   ```json
+   {
+     "action": "resume",
+     "id": "<original-publishing-run>",
+     "source_repair": {"action": "recover", "task_id": "<task>"}
+   }
+   ```
+
+   `recover` verifies the conclusively stopped repair run and unchanged PR head, returns a stranded `in-progress` (or unreplaced-PR `blocked`) task to `review`, and restores its `completion_hold` as it was, without re-evaluating it, while keeping the original PR, branch, head, explicit `hold`, historical `completion_held` evidence, and repair budget charge intact. Replaying `recover` writes no duplicate decision and spends no budget.
+3. **Fix the cause** the stopped run names (for example, refresh a stale pilot in `review` with `orbit task repilot <task>`, or fix an unset crew source reported by `orbit doctor`).
+4. **Retry on the same head only when authenticated as pre-worktree or `blocked_adoption_conflict`.** Replaying the identical request key returns the stopped run and never starts it again. A new `request_key` for the same PR and head is refused with `this published head already has a repair reservation`, except when the existing reservation ended in either:
+   - an authenticated **pre-worktree failure** (`failed` or `timeout` owner-local `source_repair` run with zero worktree/post-worktree checkpoints, zero post-worktree step starts, zero retained checkout/candidate, and no candidate handoff; a `cancelled` or `interrupted` run keeps its head reservation); or
+   - an authenticated **`blocked_adoption_conflict`** run (which never started implementation and left the head unchanged).
+
+   In both cases, a fresh `request_key` for the same PR and head may be reserved within the PR's shared repair budget of three: inspect the original publishing run (or the failed `blocked_adoption_conflict` repair run) and submit the fresh binding. Every post-worktree stopped repair attempt that published no new head stays refused on the same head and needs a moved head or a discard. Reconciliation covers only a reservation that never admitted a run, and generic resume refuses an operator repair run, which authorizes one attempt.
+5. **Pick the recovery route from the stopped run's own handoff receipt when not using same-head `source_repair`.** `orbit task requeue` reads only the stopped repair run named by the task's current run link, so only a stopped repair run that recorded a `blocked_failure_pr` or `blocked_conflict_pr` `pr_failure_handoff` receipt is recoverable that way: once its final recovery has blocked the task, `orbit task requeue <task-id> --reason '<cause fixed>'` returns it to `backlog` with its publication preserved, and the next run adopts the same branch and PR through the stopped repair run's own handoff receipt. See [Requeue a failure-handoff task onto its published candidate](./RB-27-requeue-published-candidate.md#requeue-a-failure-handoff-task-onto-its-published-candidate). A stopped repair attempt that recorded `blocked_adoption_conflict` or `no_candidate` records no PR handoff, so `requeue` refuses as an unbound publication (`the task has a pull request or preserved candidate on record that its stopped run's handoff does not bind ...`): recover it with `source_repair` `action: "recover"` and a fresh explicit `source_repair` `request_key` as in steps 2–4 within the shared repair budget of three. The requeue writes no new repair reservation and refuses while a run, linked run or execution claim is live. If the head moves later, inspect the publishing run and submit a new key for the new head, as in [A published repair cancelled after it published a new head](#a-published-repair-cancelled-after-it-published-a-new-head).
+
+The budget never resets. The stopped attempt keeps its charge against the PR's shared repair budget of three, and a PR that has spent all three gets no further explicit repair. The live-writer guards still apply: inspection, recover, and submit refuse while any run, pull claim or unsettled execution claim holds the task. Current validation, review and completion policy still apply to the next run.
+
+### Review-only `completion_hold` continuity across stops and recovery
+
+When a managed `source_repair` run (operator or resident) readmits a held `review` task, the task's unresolved `completion_hold` stays visible on `completion_hold` while `in-progress`, and original `completion_held` history is preserved. A carried hold is dropped only when the rules were evaluated on the changed files of an exact head and an exact base commit and none matched. A branch name, and the local or tracking ref behind it, is never that base.
+
+| Return to `review` | The hold |
+|---|---|
+| Stop before `worktree_setup`, `recover`, final recovery | Kept as it was; nothing is evaluated. |
+| `pr_promote` and the check after `landing_push` | Evaluated on the base commit `sync_base` pinned and the published head; kept without that pair. |
+| A person or command returning a stopped repair task | Evaluated when the live pull request, the remote base and the local base agree; otherwise kept, marked unverified if the proof disagrees. |
+| Cancelled run whose delivery landed | Evaluated on the landed commits; kept when no `paths` rule reads them, and marked unverified if they cannot be established. |
+
+Before a before-landing reviewer follow-up (`landing_push`) advances the pull request branch, Orbit records a durable pending gate (`completion_hold_pending`) so an interruption between push and reassessment stays fail-closed, and replays reconcile idempotently against verified `pr_auto_fix_pushed` evidence. If a process or store failure occurs after the remote write succeeded and before `pr_auto_fix_pushed` was persisted, replay refuses without pushing again or fabricating authorship, keeping `completion_hold_pending` active; once the repair run has stopped, an operator inspects the live pull request and reconciles the gate idempotently through `source_repair` `action: "recover"` with `"reconcile_observed_head": "<head-sha>"` and `"disposition": "<inspection rationale>"`, which records `observed_publication_operator_disposition` provenance without minting `pr_auto_fix_pushed`. A resolved or unrelated hold never comes back, and a prior head's approval is never inherited for a changed head.
+
+#### Who can release a carried hold
+
+A held task that moves into `blocked` or `backlog`, straight from `review` or after a source-repair readmission, keeps the unresolved hold through every such move, including one recorded by a history event Orbit does not recognize. `completion_hold` does not show it there; returning the task to `review` restores or re-evaluates it, as in the table above.
+
+Only a person releases it: their own status change or forced move into `blocked` or `backlog`, their `orbit task requeue`, or their candidate discard. So requeuing a held task as in step 5 above releases its hold when a person runs it. The same events recorded by an agent session (even one with operator authority), a job run, a routine or no identified actor keep it. On a dashboard started with `--operator`, a person's press counts as that person's, also when the server has no terminal (the server records its OS user). A dashboard write that names a `model` is an agent's and keeps the hold.
+
+`done`, `archived` and `rejected` end the hold. So does a move into `in-progress` that is not a source-repair readmission, including a resumed repair or a drain starting a `backlog` task. Check the hold before either happens.
 
 ## When the host refuses
 

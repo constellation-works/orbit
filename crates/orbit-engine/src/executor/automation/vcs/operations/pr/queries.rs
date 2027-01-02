@@ -32,6 +32,14 @@ const PR_STATUS_VIEW_FIELDS: &str = concat!(
     "mergeCommit,url,autoMergeRequest,body",
 );
 
+const PR_BASE_REF_TIP_QUERY: &str = concat!(
+    "query prBaseRefTip($owner:String!,$repo:String!,$pr:Int!){",
+    "repository(owner:$owner,name:$repo){",
+    "pullRequest(number:$pr){",
+    "url number state headRefName headRefOid baseRefName baseRef{target{oid}}",
+    "}}}",
+);
+
 const PR_WAIT_VIEW_FIELDS: &str =
     "number,state,headRefName,headRefOid,baseRefName,url,autoMergeRequest,mergedAt";
 
@@ -387,6 +395,19 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             })?;
     let mut response = json!({ "pull_request": pull_request });
     if !identity_only
+        && input["include_base_tip"] == true
+        && response["pull_request"].is_object()
+        && response["pull_request"].get("baseRef").is_none()
+    {
+        attach_live_base_ref_tip(
+            process_env,
+            input,
+            Path::new(workspace_path),
+            pr_number,
+            &mut response["pull_request"],
+        )?;
+    }
+    if !identity_only
         && let Some(reason) = super::status_rollup::attach_status_check_rollup(
             process_env,
             input,
@@ -399,6 +420,87 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
         response["rollup_deferred"] = json!(reason);
     }
     Ok(response)
+}
+
+fn attach_live_base_ref_tip(
+    process_env: &dyn VcsEnvironment,
+    input: &Value,
+    workspace: &Path,
+    pr_number: &str,
+    pull_request: &mut Value,
+) -> Result<(), OrbitError> {
+    let (owner_arg, repo_arg) = match optional_string(input, "repository") {
+        Some(slug) => {
+            let (owner, name) = slug.split_once('/').ok_or_else(|| {
+                OrbitError::InvalidInput(format!(
+                    "invalid repository slug '{slug}'; expected owner/name"
+                ))
+            })?;
+            if owner.is_empty()
+                || name.is_empty()
+                || name.contains('/')
+                || owner.bytes().any(|b| b.is_ascii_whitespace())
+                || name.bytes().any(|b| b.is_ascii_whitespace())
+            {
+                return Err(OrbitError::InvalidInput(format!(
+                    "invalid repository slug '{slug}'; expected owner/name"
+                )));
+            }
+            (format!("owner={owner}"), format!("repo={name}"))
+        }
+        None => ("owner={owner}".to_string(), "repo={repo}".to_string()),
+    };
+    let args = vec![
+        "api".to_string(),
+        "graphql".to_string(),
+        "-F".to_string(),
+        owner_arg,
+        "-F".to_string(),
+        repo_arg,
+        "-F".to_string(),
+        format!("pr={pr_number}"),
+        "-f".to_string(),
+        format!("query={PR_BASE_REF_TIP_QUERY}"),
+    ];
+    let deadline = input_deadline(input)?;
+    let answer = execute_gh_json(process_env, workspace, &args, deadline, "PR base ref tip")?;
+    if answer.get("errors").is_some() {
+        return Err(OrbitError::Execution(
+            "private automation VCS PR base ref tip returned GraphQL errors".to_string(),
+        ));
+    }
+    let gql_pr = answer
+        .pointer("/data/repository/pullRequest")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| {
+            OrbitError::Execution(
+                "private automation VCS PR base ref tip omitted pullRequest".to_string(),
+            )
+        })?;
+    let str_eq = |key: &str| {
+        let a = gql_pr.get(key).and_then(Value::as_str);
+        let b = pull_request.get(key).and_then(Value::as_str);
+        a.is_some() && a == b
+    };
+    let num_eq = gql_pr.get("number").and_then(Value::as_u64).is_some()
+        && gql_pr.get("number").and_then(Value::as_u64)
+            == pull_request.get("number").and_then(Value::as_u64);
+    if !num_eq
+        || !str_eq("url")
+        || !str_eq("state")
+        || !str_eq("headRefName")
+        || !str_eq("headRefOid")
+        || !str_eq("baseRefName")
+    {
+        return Err(OrbitError::Execution(
+            "private automation VCS PR live base ref tip disagreed with PR status identity"
+                .to_string(),
+        ));
+    }
+    if let Some(base_ref) = gql_pr.get("baseRef") {
+        pull_request["baseRef"] = base_ref.clone();
+    }
+    Ok(())
 }
 
 /// Which checks on a PR's head commit branch protection requires.

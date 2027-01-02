@@ -510,7 +510,25 @@ impl Fixture {
             )
             .unwrap();
         let answer = root.path().join("pr.json");
-        std::fs::write(&answer,json!({"number":number.parse::<u64>().unwrap(),"state":"OPEN","headRefName":branch,"headRefOid":head,"baseRefName":"main","url":format!("https://github.com/owner/repository/pull/{number}"),"autoMergeRequest":null,"mergedAt":null,"mergeCommit":null,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","statusCheckRollup":[],"reviewDecision":"","isDraft":true}).to_string()).unwrap();
+        let pr_answer = json!({
+            "number": number.parse::<u64>().unwrap(),
+            "state": "OPEN",
+            "headRefName": branch,
+            "headRefOid": head,
+            "baseRefName": "main",
+            "baseRefOid": base,
+            "baseRef": { "target": { "oid": base } },
+            "url": format!("https://github.com/owner/repository/pull/{number}"),
+            "autoMergeRequest": null,
+            "mergedAt": null,
+            "mergeCommit": null,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "BLOCKED",
+            "statusCheckRollup": [],
+            "reviewDecision": "",
+            "isDraft": true,
+        });
+        std::fs::write(&answer, pr_answer.to_string()).unwrap();
         let bin = root.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let gh = bin.join("gh");
@@ -534,7 +552,7 @@ impl Fixture {
             ("ORBIT_OPERATOR", Some("1")),
             ("ORBIT_AGENT_MODEL", agent.then_some("codex")),
         ]);
-        orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+        install_held_worker(root.path());
         Self {
             _root: root,
             repo,
@@ -812,7 +830,11 @@ impl Fixture {
         input
     }
 
+    /// End the run's stand-in worker and wait for the run to settle. A run
+    /// whose worker exits without finishing it is interrupted, so a test that
+    /// drives the run by hand calls [`Self::start_actions`] instead.
     pub(super) fn wait(&self, id: &str) {
+        std::fs::write(self._root.path().join(format!("release-{id}")), "").unwrap();
         let waited = orbit_core::app::run::wait_pipeline_runs(
             &self.runtime,
             &[id.into()],
@@ -840,8 +862,8 @@ impl Fixture {
         }
     }
 
-    /// The substitute worker has exited and been joined. The harness now
-    /// drives this admitted run's host actions in-process as its worker.
+    /// The harness now drives this admitted run's host actions in-process as
+    /// its worker, while the stand-in worker stays alive.
     pub(super) fn start_actions(&self, id: &str) {
         let mut run =
             orbit_core::app::run::show_job_run_observed(self.runtime.stored(), id).unwrap();
@@ -1007,3 +1029,27 @@ crate::scenario_table!(
     a_published_review_stays_in_its_own_checkout_and_remote,
     a_later_fixture_starts_from_the_published_candidate,
 );
+
+/// A stand-in worker that stays alive while the test runs, so a run the test
+/// drives by hand is not marked interrupted under it. [`Fixture::wait`] ends
+/// one run's worker.
+pub(super) fn install_held_worker(root: &Path) {
+    install_held_worker_after(root, "", "");
+}
+
+/// [`install_held_worker`] running `preamble` first, which reads `arg` as `$3`.
+pub(super) fn install_held_worker_after(root: &Path, preamble: &str, arg: &str) {
+    let script = format!(
+        "{preamble}while kill -0 {} 2>/dev/null && [ -d \"$1\" ] && [ ! -e \"$1/release-$2\" ]; do sleep 0.05; done",
+        std::process::id()
+    );
+    orbit_core::test_support::install_substitute_pipeline_worker([
+        "sh".to_string(),
+        "-c".to_string(),
+        script,
+        "held-worker".to_string(),
+        root.to_string_lossy().into_owned(),
+        "{run_id}".to_string(),
+        arg.to_string(),
+    ]);
+}

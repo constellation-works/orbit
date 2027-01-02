@@ -5,7 +5,7 @@ use orbit_core::app::review::{
     Outcome,
 };
 use orbit_types::task::TaskDecision;
-use orbit_types::workflow::{COMPLETION_HELD_EVENT, DeliveryRefusal};
+use orbit_types::workflow::{COMPLETION_HELD_EVENT, DeliveryRefusal, current_completion_hold};
 
 use super::*;
 use crate::task_delivery::source_repair::held_publication::hold_completion;
@@ -197,6 +197,52 @@ fn owner_lands_after_approval() {
             );
             assert_eq!(ap, press(&f, &v, "press", false).unwrap());
             assert_eq!(forge.state().sends, 1);
+        });
+    }
+}
+
+/// A source repair can keep the prior hold as it was while the pull request
+/// moves to a new head. The hold then still equals the approved one, so only
+/// the head the approval names keeps it from landing the new one.
+fn an_old_answer_releases_no_new_head_under_a_kept_hold() {
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve", false).unwrap();
+        forge.set_head(&"b".repeat(40));
+        land(&f);
+        assert_eq!(forge.state().sends, 0, "{}", card(&f));
+        assert_status(&f, TaskStatus::Review, "kept hold, new head");
+        // The control: the same approval and hold land the approved head.
+        forge.set_head(&f.head);
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "{} {:?}", card(&f), history(&f).last());
+    });
+    // `pr_promote` records a kept hold again, which voids the old approval and
+    // leaves a card shown for the old head unanswerable on the new one.
+    for approved in [true, false] {
+        with_fixture(false, false, |f, forge, v| {
+            if approved {
+                press(&f, &v, "approve", false).unwrap();
+            }
+            let kept = current_completion_hold(TaskStatus::Review, &history(&f))
+                .unwrap()
+                .clone();
+            let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_decision(Some(TaskDecision::CompletionHeld(kept)));
+            orbit_core::test_support::EngineHost::new(&f.runtime)
+                .apply_task_automation_update(
+                    &f.task,
+                    TaskAutomationUpdate {
+                        append_history: vec![entry],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            forge.set_head(&"b".repeat(40));
+            assert!(press(&f, &v, "late", false).is_err());
+            land(&f);
+            assert_eq!(forge.state().sends, 0, "{}", card(&f));
+            assert_status(&f, TaskStatus::Review, "kept hold recorded again");
         });
     }
 }
@@ -957,6 +1003,7 @@ tags = ["late"]
 
 crate::scenario_table!(
     owner_dashboard_landing,
+    an_old_answer_releases_no_new_head_under_a_kept_hold,
     owner_lands_after_approval,
     awaited_approval_and_merged_past_hold_follow_approval_state,
     base_change_between_observations_shows_no_signal,

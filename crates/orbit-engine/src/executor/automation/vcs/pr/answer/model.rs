@@ -40,6 +40,9 @@ pub struct PullRequestStatus {
     pub head_sha: Option<String>,
     /// The base branch name.
     pub base_branch: Option<String>,
+    /// The live base branch tip reported by the provider (`baseRef.target.oid`),
+    /// never the stale PR snapshot `baseRefOid`.
+    pub base_sha: Option<String>,
     /// The commit a merged pull request landed as.
     pub merge_commit: Option<String>,
     /// Exact strings used by the original lease, supersede and merge readers.
@@ -112,6 +115,7 @@ impl PullRequestStatus {
             head_branch: text("headRefName"),
             head_sha: text("headRefOid"),
             base_branch: text("baseRefName"),
+            base_sha: reported(pull_request.pointer("/baseRef/target/oid")),
             merge_commit: reported(pull_request.pointer("/mergeCommit/oid")),
             exact_head_branch: exact("headRefName"),
             exact_head_sha: exact("headRefOid"),

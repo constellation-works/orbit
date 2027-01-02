@@ -112,7 +112,10 @@ pub(in crate::app::task::pilot) fn apply_task(
         &PilotDependencyGraph,
     ) -> Result<Option<Admission>, Value>,
 ) -> Result<ApplyTaskOutcome, OrbitError> {
-    if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) {
+    let explicit_review = snapshot.status == TaskStatus::Review
+        && !ci_sweep
+        && prepared["mode"].as_str() == Some("explicit");
+    if !matches!(snapshot.status, TaskStatus::Proposed | TaskStatus::Backlog) && !explicit_review {
         return Ok(ApplyTaskOutcome::Stale(
             "status_not_mutable",
             "task-pilot does not rewrite in-progress, review, or terminal work".to_string(),
@@ -277,7 +280,9 @@ pub(in crate::app::task::pilot) fn apply_task(
                 ));
                 return Ok(());
             }
-            if attempt == 1 && !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog)
+            if attempt == 1
+                && !matches!(current.status, TaskStatus::Proposed | TaskStatus::Backlog)
+                && !(explicit_review && current.status == TaskStatus::Review)
             {
                 outcome = Some(ApplyTaskOutcome::Stale(
                     "status_changed",
@@ -302,7 +307,7 @@ pub(in crate::app::task::pilot) fn apply_task(
                     return Ok(());
                 }
             }
-            let target_status = if task.promote {
+            let target_status = if task.promote && !explicit_review {
                 TaskStatus::Backlog
             } else {
                 snapshot.status

@@ -156,8 +156,11 @@ pub(super) fn write(
     if matches!(
         outcome,
         Ok(ApplyTaskOutcome::Applied(_) | ApplyTaskOutcome::AlreadyApplied(_))
-    ) {
+    ) && snapshot.status != TaskStatus::Review
+    {
         // Rejected first: an invalid finding is never archived as fixed.
+        // Review-state explicit repilots never reject or archive a published
+        // delivery candidate.
         invalid_finding::reject_invalid_finding(context, &mut validated);
         close_verified_no_diff(context.runtime, &mut validated);
     }

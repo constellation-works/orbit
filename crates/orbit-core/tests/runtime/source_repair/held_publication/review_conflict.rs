@@ -93,7 +93,6 @@ fn resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review(
     assert_eq!(input["completion"], "review");
     assert_eq!(input["auto_fix"], false);
 
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action("worktree_setup", json!({
         "job_run_id": id, "run_id": id, "task_ids": [f.task], "base": "main", "base_sync": "remote",
