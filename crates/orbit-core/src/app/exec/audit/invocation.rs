@@ -1,11 +1,14 @@
-//! The command-line invocation row and its drop guard.
+//! The command-line invocation row: how it settles, the fields every writer of
+//! it fills alike, and its drop guard.
 
+use orbit_common::Env;
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::security::redaction::redact_sensitive_env_text;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 use std::cell::RefCell;
 use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::app::exec::Operation;
@@ -19,6 +22,46 @@ thread_local! {
     /// rendering completes; `Some(Some(_))` holds the unsettled guard.
     static DEFERRED_INVOCATION_AUDIT: RefCell<Option<Option<Box<DeferredAudit>>>> =
         const { RefCell::new(None) };
+}
+
+/// How an invocation ended, as its row records it.
+pub(super) struct Settlement {
+    pub(super) status: AuditEventStatus,
+    pub(super) exit_code: i32,
+    /// Already redacted.
+    pub(super) error_message: Option<String>,
+}
+
+impl Settlement {
+    /// What a row says until it is settled: failed with exit code -1.
+    pub(super) const UNSETTLED: Self = Self {
+        status: AuditEventStatus::Failure,
+        exit_code: -1,
+        error_message: None,
+    };
+
+    /// Settle a command that answered an exit code or ended with an error.
+    /// `audit_message` describes a non-zero exit code; an error carries its
+    /// own message.
+    pub(super) fn new(result: Result<i32, &Error>, audit_message: Option<&str>) -> Self {
+        let (status, exit_code, message) = match result {
+            Ok(0) => (AuditEventStatus::Success, 0, None),
+            Ok(exit_code) => (
+                AuditEventStatus::Failure,
+                exit_code,
+                audit_message.map(str::to_owned),
+            ),
+            Err(error) => match super::cli_refusal_message(error) {
+                Some(message) => (AuditEventStatus::Denied, 1, Some(message)),
+                None => (AuditEventStatus::Failure, 1, Some(error.to_string())),
+            },
+        };
+        Self {
+            status,
+            exit_code,
+            error_message: message.as_deref().map(redact_sensitive_env_text),
+        }
+    }
 }
 
 /// An invocation audit guard held across a streaming command until the stream
@@ -46,9 +89,7 @@ pub(in crate::app::exec) struct AuditGuard {
     operation: Operation,
     execution_id: String,
     start: Instant,
-    status: AuditEventStatus,
-    exit_code: i32,
-    error_message: Option<String>,
+    settlement: Settlement,
     /// How long a report of this row waits for the run's broker.
     report_connect: ReportConnect,
 }
@@ -63,22 +104,13 @@ impl AuditGuard {
             operation,
             execution_id: audit_execution_id("exec"),
             start: Instant::now(),
-            status: AuditEventStatus::Failure,
-            exit_code: -1,
-            error_message: None,
+            settlement: Settlement::UNSETTLED,
             report_connect: ReportConnect::Full,
         }
     }
 
     fn row(&self) -> AuditEventInsertParams {
-        let runtime = &self.runtime;
-        let env = runtime.base().env();
-        let env_text = |value: Option<&OsStr>| {
-            value
-                .and_then(OsStr::to_str)
-                .filter(|text| !text.is_empty())
-                .map(ToOwned::to_owned)
-        };
+        let base = self.runtime.base();
         AuditEventInsertParams {
             subcommand: self
                 .operation
@@ -93,41 +125,24 @@ impl AuditGuard {
                     input,
                     agent,
                     model,
-                }) => super::role::audit_role_label(env, input, agent.as_deref(), model.as_deref()),
-                None => runtime.base().actor().audit_role().to_string(),
+                }) => super::role::audit_role_label(
+                    base.env(),
+                    input,
+                    agent.as_deref(),
+                    model.as_deref(),
+                ),
+                None => base.actor().audit_role().to_string(),
             },
-            status: self.status,
-            exit_code: self.exit_code,
-            duration_ms: self.start.elapsed().as_millis() as i64,
-            working_directory: runtime
-                .base()
-                .working_directory()
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or_else(|_| ".".to_string()),
+            status: self.settlement.status,
+            exit_code: self.settlement.exit_code,
             arguments_json: self.operation.arguments_json.clone(),
-            error_message: self.error_message.clone(),
-            host: env
-                .hostname()
-                .and_then(OsStr::to_str)
-                .map(ToOwned::to_owned),
-            workspace_id: runtime
-                .base()
-                .workspace_runtime_binding()
-                .map(|binding| binding.task_partition_id.clone()),
-            task_id: env_text(env.orbit_task_id()),
-            job_run_id: self
-                .operation
-                .job_run_id
-                .clone()
-                .or_else(|| env_text(env.orbit_run_id())),
-            activity_id: env_text(env.orbit_activity_id()),
-            step_index: env
-                .orbit_step_index()
-                .and_then(OsStr::to_str)
-                .and_then(|text| text.parse().ok()),
-            ..AuditEventInsertParams::unattributed(
+            error_message: self.settlement.error_message.clone(),
+            ..runtime_row(
+                &self.runtime,
+                self.start,
                 self.execution_id.clone(),
                 self.operation.command,
+                self.operation.job_run_id.clone(),
             )
         }
     }
@@ -144,28 +159,12 @@ impl AuditGuard {
         exit_code: i32,
         audit_message: Option<&str>,
     ) {
-        self.status = match exit_code {
-            0 => AuditEventStatus::Success,
-            _ => AuditEventStatus::Failure,
-        };
-        self.exit_code = exit_code;
-        self.error_message = (exit_code != 0)
-            .then_some(audit_message)
-            .flatten()
-            .map(redact_sensitive_env_text);
+        self.settlement = Settlement::new(Ok(exit_code), audit_message);
     }
 
     /// Record the error the command ended with.
     pub(in crate::app::exec) fn failed(&mut self, error: &Error) {
-        let denial = super::cli_refusal_message(error);
-        self.status = match denial {
-            Some(_) => AuditEventStatus::Denied,
-            None => AuditEventStatus::Failure,
-        };
-        self.exit_code = 1;
-        self.error_message = Some(redact_sensitive_env_text(
-            &denial.unwrap_or_else(|| error.to_string()),
-        ));
+        self.settlement = Settlement::new(Err(error), None);
         self.report_connect = ReportConnect::after(error);
     }
 }
@@ -256,4 +255,63 @@ pub(super) fn defer_or_finish(guard: AuditGuard, exit_code: i32) {
     if let Some(mut guard) = immediate {
         guard.finished(exit_code);
     }
+}
+
+/// An invocation row's identity and what this process's environment
+/// attributes it to. `job_run_id` is the run the command named, which wins
+/// over the environment's.
+pub(super) fn environment_row(
+    env: &Env,
+    execution_id: String,
+    command: &str,
+    job_run_id: Option<String>,
+) -> AuditEventInsertParams {
+    fn env_text(value: Option<&OsStr>) -> Option<String> {
+        value
+            .and_then(OsStr::to_str)
+            .filter(|text| !text.is_empty())
+            .map(ToOwned::to_owned)
+    }
+    AuditEventInsertParams {
+        host: env
+            .hostname()
+            .and_then(OsStr::to_str)
+            .map(ToOwned::to_owned),
+        task_id: env_text(env.orbit_task_id()),
+        job_run_id: job_run_id.or_else(|| env_text(env.orbit_run_id())),
+        activity_id: env_text(env.orbit_activity_id()),
+        step_index: env
+            .orbit_step_index()
+            .and_then(OsStr::to_str)
+            .and_then(|text| text.parse().ok()),
+        ..AuditEventInsertParams::unattributed(execution_id, command)
+    }
+}
+
+/// [`environment_row`] for a writer that holds the invocation's runtime, which
+/// also records the bound task partition, the runtime base's working directory
+/// and the time since `start`.
+pub(super) fn runtime_row(
+    runtime: &Core,
+    start: Instant,
+    execution_id: String,
+    command: &str,
+    job_run_id: Option<String>,
+) -> AuditEventInsertParams {
+    let base = runtime.base();
+    AuditEventInsertParams {
+        duration_ms: start.elapsed().as_millis() as i64,
+        working_directory: directory_text(base.working_directory()),
+        workspace_id: base
+            .workspace_runtime_binding()
+            .map(|binding| binding.task_partition_id.clone()),
+        ..environment_row(base.env(), execution_id, command, job_run_id)
+    }
+}
+
+/// A row's working directory: `.` when it cannot be read.
+pub(super) fn directory_text(directory: std::io::Result<PathBuf>) -> String {
+    directory
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|_| ".".to_string())
 }
