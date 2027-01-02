@@ -2,7 +2,7 @@
 title: Pilot Notes — Design
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-09
+updated_date: 2027-01-02
 last_validated: 2026-12-09
 status: Accepted
 feature: pilot-notes
@@ -205,7 +205,8 @@ as follows:
    (`crates/orbit-core/src/app/run/submit/job.rs:61-89`). `dispatch_pilot` then submits the run
    (`job.rs:300-320`).
 2. Submission persists the run and calls `spawn_pipeline_worker` in the same process
-   (`crates/orbit-core/src/app/run/pipeline/admission.rs:427-431`).
+   (`crates/orbit-core/src/app/run/pipeline/admission.rs:455-461`,
+   `crates/orbit-core/src/app/run/pipeline/admission.rs:574-580`).
 3. `spawn_process` registers the child with the authority store
    (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`).
    `Stored::register_worker_process` binds the child's PID to the nested process's worker
@@ -223,9 +224,13 @@ as follows:
    returning `WorkerLaunchError::Uncertain` with that error. The helper attempts to kill the
    child, waits only if the kill succeeds, and logs a failure from either cleanup step
    (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`,
-   `crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:121-129`). The run is
-   finalized as a startup failure, and the submit call returns that error
-   (`admission.rs:442-458`). No `prepare` step runs in the leaf.
+   `crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:121-129`). After a
+   spawn error, admission makes a best-effort attempt to finalize the run as a startup failure,
+   then returns the original spawn error (`crates/orbit-core/src/app/run/pipeline/admission.rs:574-603`).
+   The finalizer proceeds only while the run is still pending with no recorded PID, and its
+   diagnostic or terminal write can fail (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/finalize.rs:140-165`).
+   The submit adapter returns the original launch error (`crates/orbit-core/src/app/run/pipeline/worker/start.rs:177-185`).
+   No `prepare` step runs in the leaf.
 
 A landing-review diagnosis recorded for run `jrun-20261128-0907-c7` reached the same block: the
 sandbox blocks registration of the nested worker. That is run evidence, not a test.
@@ -241,7 +246,9 @@ The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/dist
 **CLI submission, execution and application are separate steps.**
 
 - *Submission.* The CLI reports a run as `submitted` or `queued` (`job.rs:309-320`). A submit that
-  fails at worker startup returns an error, not a run (`admission.rs:458`).
+  fails at worker startup returns the original spawn error, not a run
+  (`crates/orbit-core/src/app/run/pipeline/admission.rs:574-603`,
+  `crates/orbit-core/src/app/run/pipeline/worker/start.rs:177-185`).
 - *Execution.* A submitted run can fail at worker registration, as above, or later in `prepare`,
   `pilots` or `apply` (`task_pilot_pipeline.yaml:168-277`).
 - *Application.* A run can succeed without writing an assessment: a `superseded` outcome still
