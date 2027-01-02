@@ -150,19 +150,23 @@ fn supported_retry_refuses_unbound_grants_receipts_and_checkpoints() {
         }
         // A changed host record must invalidate the previously inspected binding
         // even when it still proves that this retry had no source effects.
-        let mut changed = member.clone();
-        changed.duration_ms = match member.duration_ms {
-            Some(_) => None,
-            None => Some(42),
-        };
+        let stored_member =
+            orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &member.run_id)
+                .unwrap();
+        let mut changed = stored_member.clone();
+        changed.duration_ms = Some(
+            stored_member
+                .duration_ms
+                .map_or(1, |duration| duration.wrapping_add(1)),
+        );
         assert_ne!(
-            changed, *member,
+            changed, stored_member,
             "host proof mutation must change the record"
         );
         save_run(&f, &changed);
         let error = refused_without_effects(&f, stale.clone(), "stale inspected lineage");
         assert!(error.contains("binding"), "{error}");
-        save_run(&f, member);
+        save_run(&f, &stored_member);
     }
     f.inspect();
     let checkout = PathBuf::from(

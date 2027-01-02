@@ -631,11 +631,14 @@ fn inline_repair_rechecks_policy_and_stopped_lineage_before_source_effects() {
         .unwrap_err()
         .to_string()
     };
-    let original_retry = retry.clone();
-    retry.duration_ms = match original_retry.duration_ms {
-        Some(_) => None,
-        None => Some(42),
-    };
+    let original_retry =
+        orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &retry.run_id).unwrap();
+    retry = original_retry.clone();
+    retry.duration_ms = Some(
+        original_retry
+            .duration_ms
+            .map_or(1, |duration| duration.wrapping_add(1)),
+    );
     assert_ne!(
         retry, original_retry,
         "host proof mutation must change the record"
