@@ -115,7 +115,9 @@ fn family_description(family: &ToolFamily) -> &'static str {
         "orbit.workflow" => {
             "Ship tasks, land one, or observe and control the workspace auto-drain. The `auto` status read requires operator capability or a live resident cycle within covered workspaces; other agent sessions should use `orbit run readiness`. Drain controls are operator-only."
         }
-        "orbit.auto_task" => "List, add, update or mint recurring auto-task definitions.",
+        "orbit.auto_task" => {
+            "List (compact), read one (`list` with `name`), add, update or mint recurring auto-task definitions."
+        }
         "orbit.decision" => "List, show or raise human decision requests.",
         "orbit.codebase" => {
             "Codebase analytics: ranked rollups, one key's detail, or files changed together."
@@ -371,7 +373,7 @@ pub(crate) fn validate_family_action_value(
             }
             ("orbit.auto_task", "show") => {
                 "; to read auto-task definitions, use `orbit.auto_task` with `action: \"list\"` \
-                 (full definitions are returned by default when `view` is omitted) \
+                 (compact rows by default; pass `name` for one full definition) \
                  or `orbit auto-task show <name>` on the CLI"
             }
             _ => "",

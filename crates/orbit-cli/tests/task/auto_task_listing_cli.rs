@@ -728,17 +728,40 @@ fn listing_profiles_preserve_documents_and_bounded_text() {
     let cli = fixture.json(&["auto-task", "list", "--format", "json"]);
     let bounded = bounded(&fixture);
     for definition in definitions {
-        let ordinary = named(&plain, &definition.name);
+        let compact = named(&plain, &definition.name);
+        let mut expected_compact = json!({
+            "name": definition.name,
+            "title": definition.template.title,
+            "schedule": definition.schedule,
+            "enabled": definition.enabled,
+            "effective_enabled": definition.enabled,
+            "last_fire": Value::Null,
+        });
+        if definition.name == "profile-condition" {
+            assert!(compact["condition"].is_object(), "{compact}");
+            expected_compact["condition"] = compact["condition"].clone();
+        } else {
+            assert!(compact.get("condition").is_none());
+        }
+        assert_eq!(compact, &expected_compact);
+        assert!(compact.get("template").is_none(), "{compact}");
+
+        let single = orbit_core::adapter::tool_execution::run_tool_as_human(
+            &runtime,
+            "orbit.auto_task",
+            json!({"action": "list", "name": definition.name}),
+        )
+        .unwrap();
         let mut stored = serde_json::to_value(&definition).unwrap();
         stored["effective_enabled"] = json!(definition.enabled);
         stored["last_fire"] = Value::Null;
         if definition.name == "profile-condition" {
-            assert!(ordinary["condition"].is_object(), "{ordinary}");
-            stored["condition"] = ordinary["condition"].clone();
+            assert!(single["condition"].is_object(), "{single}");
+            stored["condition"] = single["condition"].clone();
         } else {
-            assert!(ordinary.get("condition").is_none());
+            assert!(single.get("condition").is_none());
         }
-        assert_eq!(ordinary, &stored);
+        assert_eq!(single, stored);
         stored["plugin_inactive"] = json!(false);
         stored["skipped_reason"] = Value::Null;
         assert_eq!(named(&cli, &definition.name), &stored);
@@ -870,4 +893,66 @@ fn doctor_names_the_checked_toggle_off_for_a_delivery_definition_owned_elsewhere
     assert_eq!(named(&records, CONSUMER)["effective_enabled"], false);
     let after = doctor("automation-consumers");
     assert!(after["call"].is_null(), "{after}");
+}
+
+/// Default `orbit.auto_task` `list` on a workspace seeded with the shipped
+/// auto-tasks carries no template body and stays under 20 KB; passing `name`
+/// returns one full definition, and an unknown name fails.
+#[test]
+fn default_list_is_compact_under_20kb_and_name_reads_one_definition() {
+    const TEST: &str =
+        "auto_task_listing_cli::default_list_is_compact_under_20kb_and_name_reads_one_definition";
+    if !in_isolated_child(TEST) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let runtime = open_runtime(&fixture);
+    let compact = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list"}),
+    )
+    .unwrap();
+    let compact_bytes = serde_json::to_vec(&compact).unwrap().len();
+    let rows = compact.as_array().expect("compact list array");
+    assert!(!rows.is_empty(), "shipped auto-tasks seeded");
+    for row in rows {
+        assert!(row.get("template").is_none(), "no template body: {row}");
+        assert!(row["name"].is_string(), "{row}");
+        assert!(row["title"].is_string(), "{row}");
+        assert!(row["schedule"].is_object(), "{row}");
+        assert!(row["enabled"].is_boolean(), "{row}");
+        assert!(row["effective_enabled"].is_boolean(), "{row}");
+        assert!(row.get("last_fire").is_some(), "{row}");
+    }
+    assert!(
+        compact_bytes < 20_000,
+        "compact list must stay under 20 KB, got {compact_bytes} bytes"
+    );
+
+    let full_cli = fixture.json(&["auto-task", "list", "--format", "json"]);
+    let full_bytes = serde_json::to_vec(&full_cli).unwrap().len();
+    assert!(
+        full_bytes > compact_bytes,
+        "CLI list keeps full definitions ({full_bytes} vs {compact_bytes})"
+    );
+    let single = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list", "name": "escape-to-guard"}),
+    )
+    .unwrap();
+    assert_eq!(single["name"], "escape-to-guard");
+    assert!(single["template"]["description"].is_string(), "{single}");
+
+    let err = orbit_core::adapter::tool_execution::run_tool_as_human(
+        &runtime,
+        "orbit.auto_task",
+        json!({"action": "list", "name": "no-such-auto-task"}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, orbit_common::OrbitError::InvalidInput(_)),
+        "missing definition error: {err:?}"
+    );
 }

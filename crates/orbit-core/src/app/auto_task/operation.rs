@@ -148,11 +148,36 @@ fn add(runtime: &Run, input: &OperationInput, enabled: Option<bool>) -> Result<V
 /// Definitions whose seeding plugin is off in this workspace are omitted
 /// unless `include_inactive_plugins` is true; then each is marked with the
 /// plugin and the reason it never fires. A delivery definition this host can
-/// never admit carries that reason too.
+/// never admit carries that reason too. Passing `name` returns that single
+/// full definition instead of compact rows.
 fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
+    if let Some(name) = input.optional_string("name")? {
+        let definition = existing_definition(runtime.base(), &name)?;
+        let row =
+            super::listing::auto_task_listing_row(runtime.host(), definition, chrono::Utc::now());
+        return projection::project_auto_task_listing_row(
+            runtime,
+            &row,
+            AutoTaskListingProfile::Full,
+        );
+    }
     let include_inactive_plugins = input
         .optional_bool("include_inactive_plugins")?
         .unwrap_or(false);
+    list_rows(
+        runtime,
+        include_inactive_plugins,
+        AutoTaskListingProfile::Tool,
+    )
+}
+
+/// Project every listed definition under `profile`. The CLI uses this with
+/// [`AutoTaskListingProfile::Cli`] to retain full definitions.
+pub(super) fn list_rows(
+    runtime: &Run,
+    include_inactive_plugins: bool,
+    profile: AutoTaskListingProfile<'_>,
+) -> Result<Value, OrbitError> {
     let array = super::listing::auto_task_listing_state(
         runtime.host(),
         include_inactive_plugins,
@@ -160,9 +185,7 @@ fn list(runtime: &Run, input: &OperationInput) -> Result<Value, OrbitError> {
     )?
     .rows
     .iter()
-    .map(|row| {
-        super::projection::project_auto_task_listing_row(runtime, row, AutoTaskListingProfile::Tool)
-    })
+    .map(|row| projection::project_auto_task_listing_row(runtime, row, profile))
     .collect::<Result<Vec<Value>, OrbitError>>()?;
     Ok(Value::Array(array))
 }
