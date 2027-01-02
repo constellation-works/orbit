@@ -637,6 +637,55 @@ fn underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word() {
     assert_public_hold(&workspace, &different, "the policy choice");
 }
 
+fn inline_code_edge_underscores_are_literal() {
+    let workspace = Workspace::new();
+
+    // [ORB-45323] In inline code a leading or trailing underscore belongs to the
+    // identifier, so it supplies no policy noun and no open marker.
+    for description in [
+        "The name of the `_policy` helper is undecided.",
+        "The name of the `policy_` helper is undecided.",
+        "The name of the ``__policy__`` helper is undecided.",
+        "The name of the `self._policy` helper is undecided.",
+        "The name of the `_ownership` helper is undecided.",
+        "The retry policy has a metadata field named `_undecided`.",
+        "The retry policy has a metadata field named `undecided_`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+
+    // Nor does it resolve or rename a choice. Emphasis around code, or beside a
+    // backtick that opens no span in its block, is still emphasis.
+    for description in [
+        "The retry policy is undecided. The retry policy has a metadata field named `_keep`.",
+        "The retry policy is undecided. The retry policy has a metadata field named `keep_`.",
+        "The retry policy is undecided. The retry policy reads `self._keep`.",
+        "The retry policy is undecided. Preserve the current `_retry` policy.",
+        "The _`retry policy`_ is _undecided_.",
+        "Press the ` key.\n\nThe _retry policy_ is _undecided_ beside `x`.",
+        "An escaped \\` leaves the _retry policy_ _undecided_ beside `x`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+
+    for description in [
+        "The retry policy is undecided. The retry policy names `_keep`. Keep the retry policy.",
+        "The `_retry` policy is undecided. Preserve the current `_retry` policy.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -779,4 +828,5 @@ crate::scenario_table!(
     open_ownership_and_policy_choices_hold_when_a_verb_follows,
     snake_case_identifiers_are_one_word,
     underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word,
+    inline_code_edge_underscores_are_literal,
 );
