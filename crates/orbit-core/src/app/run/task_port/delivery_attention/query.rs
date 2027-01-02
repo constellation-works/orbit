@@ -232,8 +232,8 @@ fn source_repair_task_in_progress(rt: &Stored, run: &JobRun) -> bool {
         .into_iter()
         .filter(|id| is_valid_orb_task_id(id))
         .any(|id| {
-            let ids = BTreeSet::from([id.clone()]);
-            task::observe_task_metadata_for_ids(rt, &ids)
+            rt.task()
+                .observe_status(&id)
                 .inspect_err(|error| {
                     tracing::warn!(
                         %error,
@@ -241,11 +241,7 @@ fn source_repair_task_in_progress(rt: &Stored, run: &JobRun) -> bool {
                         "Could not observe a held source-repair task"
                     );
                 })
-                .is_ok_and(|tasks| {
-                    tasks
-                        .iter()
-                        .any(|task| task.status == TaskStatus::InProgress)
-                })
+                .is_ok_and(|status| status == Some(TaskStatus::InProgress))
         })
 }
 

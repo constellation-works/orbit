@@ -41,6 +41,24 @@ impl<'a> TaskAccess<'a> {
         }
     }
 
+    /// The settled status of one named task, for display; `None` when it is
+    /// absent or its bundle is in flight. Local, on a replica too: one keyed
+    /// envelope read outside the commit boundary, with no recovery. Owner: as
+    /// [`Self::observe_metadata_for_ids`].
+    pub fn observe_status(&self, id: &str) -> Result<Option<TaskStatus>, OrbitError> {
+        let ids = BTreeSet::from([id.to_string()]);
+        Ok(match self.chosen() {
+            Chosen::Owner(owner) => metadata::collect_owner_metadata(&owner, Some(&ids))?
+                .first()
+                .map(|task| task.status),
+            Chosen::Local(stores) => stores
+                .tasks()
+                .observe_task_envelopes_for_ids(&ids)?
+                .first()
+                .map(|envelope| envelope.status),
+        })
+    }
+
     /// [`Self::status_index`] for display. Local: the registry's projection
     /// read outside the commit boundary. Owner: the `status_index`
     /// projection.
