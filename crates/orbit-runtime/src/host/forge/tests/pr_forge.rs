@@ -255,6 +255,228 @@ fn delivery_from_answer_keeps_unconfirmed_merge_readiness_unconfirmed() {
     for (case, edit) in unsaid {
         assert_eq!(pending(edit), None, "{case}");
     }
+
+    // Match required checks by their pinned app, both for rulesets and for
+    // classic branch protection.
+    let request = orbit_tools::github_cli::review_delivery_request(42, "{owner}", "{repo}");
+    let query = request
+        .args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("query="))
+        .expect("review_delivery GraphQL query");
+    assert!(
+        query.contains("branchProtectionRule{requiredStatusChecks{context app{databaseId}}}"),
+        "{query}"
+    );
+    assert!(
+        query.contains(
+            "RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}"
+        ),
+        "{query}"
+    );
+    assert!(
+        query.contains("isRequired(pullRequestNumber:$pr) checkSuite{app{databaseId}}"),
+        "{query}"
+    );
+
+    let check_run = |name: &str, required: bool, app_id: Option<u64>| {
+        let mut node = json!({
+            "__typename": "CheckRun",
+            "name": name,
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "completedAt": "2026-12-30T10:00:00Z",
+            "isRequired": required,
+        });
+        if let Some(id) = app_id {
+            node["checkSuite"] = json!({"app": {"databaseId": id}});
+        }
+        node
+    };
+    let status_context = |name: &str| {
+        json!({
+            "__typename": "StatusContext",
+            "context": name,
+            "state": "SUCCESS",
+            "createdAt": "2026-12-30T10:00:00Z",
+            "isRequired": false,
+        })
+    };
+    let pending_for = |classic: Value, rules: Value, nodes: Vec<Value>| {
+        let answer = json!({
+            "number": 42,
+            "repository": "acme/orbit",
+            "pull_request": {
+                "state": "OPEN",
+                "isDraft": false,
+                "headRefOid": HEAD,
+                "headRefName": "orbit/task",
+                "headRepository": {"nameWithOwner": "acme/orbit"},
+                "mergeable": "MERGEABLE",
+                "baseRef": {
+                    "branchProtectionRule": classic,
+                    "rules": {"pageInfo": {"hasNextPage": false}, "nodes": rules},
+                    "target": {"statusCheckRollup": null}
+                },
+                "commits": {"nodes": [{"commit": {
+                    "oid": HEAD,
+                    "statusCheckRollup": {"contexts": {
+                        "pageInfo": {"hasNextPage": false},
+                        "nodes": nodes
+                    }}
+                }}]}
+            },
+            "head_push": null
+        });
+        match delivery_from_answer(42, &answer).unwrap() {
+            ReviewDelivery::Open(head) => head.pending_required_checks,
+            ReviewDelivery::Closed => panic!("expected open PR"),
+        }
+    };
+    let ruleset = |test_integration_id: Value| {
+        json!([{
+            "type": "REQUIRED_STATUS_CHECKS",
+            "parameters": {
+                "requiredStatusChecks": [
+                    {"context": "Build", "integrationId": 15368},
+                    {"context": "Test", "integrationId": test_integration_id}
+                ]
+            }
+        }])
+    };
+
+    // Ruleset-pinned check: only the pinned app counts as reported.
+    assert_eq!(
+        pending_for(
+            Value::Null,
+            ruleset(json!(15368)),
+            vec![
+                check_run("Build", true, Some(15368)),
+                check_run("Test", false, Some(99999)),
+            ],
+        ),
+        Some(true),
+        "same-name check run from another app must not satisfy a pinned ruleset gate"
+    );
+    assert_eq!(
+        pending_for(
+            Value::Null,
+            ruleset(json!(15368)),
+            vec![
+                check_run("Build", true, Some(15368)),
+                status_context("Test"),
+            ],
+        ),
+        Some(true),
+        "legacy status context must not satisfy a pinned ruleset gate"
+    );
+    assert_eq!(
+        pending_for(
+            Value::Null,
+            ruleset(json!(15368)),
+            vec![
+                check_run("Build", true, Some(15368)),
+                check_run("Test", false, None),
+            ],
+        ),
+        Some(true),
+        "check run without checkSuite app must not satisfy a pinned ruleset gate"
+    );
+    assert_eq!(
+        pending_for(
+            Value::Null,
+            ruleset(json!(15368)),
+            vec![
+                check_run("Build", true, Some(15368)),
+                check_run("Test", false, Some(99999)),
+                check_run("Test", true, Some(15368)),
+            ],
+        ),
+        Some(false),
+        "pinned app check run satisfies the ruleset gate alongside an optional duplicate"
+    );
+
+    // Unpinned ruleset check accepts any source.
+    for unpinned in [Value::Null, json!(-1)] {
+        assert_eq!(
+            pending_for(
+                Value::Null,
+                ruleset(unpinned.clone()),
+                vec![
+                    check_run("Build", true, Some(15368)),
+                    check_run("Test", false, Some(99999)),
+                ],
+            ),
+            Some(false),
+            "unpinned ruleset gate ({unpinned}) accepts another app"
+        );
+    }
+    assert_eq!(
+        pending_for(
+            Value::Null,
+            ruleset(Value::Null),
+            vec![
+                check_run("Build", true, Some(15368)),
+                status_context("Test"),
+            ],
+        ),
+        Some(false),
+        "unpinned ruleset gate accepts a legacy status context"
+    );
+
+    // Unreadable ruleset integrationId leaves requirements unknown (fail closed).
+    for unreadable in [json!(0), json!(-2), json!("15368")] {
+        assert_eq!(
+            pending_for(
+                Value::Null,
+                ruleset(unreadable.clone()),
+                vec![
+                    check_run("Build", true, Some(15368)),
+                    check_run("Test", true, Some(15368)),
+                ],
+            ),
+            None,
+            "unreadable integrationId ({unreadable}) must stay unknown"
+        );
+    }
+
+    // Classic branch protection pinned app follows the same rule.
+    assert_eq!(
+        pending_for(
+            json!({"requiredStatusChecks": [{"context": "Test", "app": {"databaseId": 15368}}]}),
+            json!([]),
+            vec![check_run("Test", false, Some(99999))],
+        ),
+        Some(true),
+        "same-name check run from another app must not satisfy a pinned classic gate"
+    );
+    assert_eq!(
+        pending_for(
+            json!({"requiredStatusChecks": [{"context": "Test", "app": {"databaseId": 15368}}]}),
+            json!([]),
+            vec![check_run("Test", true, Some(15368))],
+        ),
+        Some(false),
+        "pinned app check run satisfies the classic gate"
+    );
+    assert_eq!(
+        pending_for(
+            json!({"requiredStatusChecks": [{"context": "Test", "app": null}]}),
+            json!([]),
+            vec![check_run("Test", false, Some(99999))],
+        ),
+        Some(false),
+        "unpinned classic gate accepts another app"
+    );
+    assert_eq!(
+        pending_for(
+            json!({"requiredStatusChecks": [{"context": "Test", "app": {}}]}),
+            json!([]),
+            vec![check_run("Test", true, Some(15368))],
+        ),
+        Some(true),
+        "unreadable classic app fails closed"
+    );
 }
 
 /// Lane L3: a forge `gh` child runs under the cleared `gh` environment, not

@@ -3,6 +3,7 @@ use orbit_common::{Env, OrbitError};
 use orbit_engine::{CheckState, classify_owed_rollup_context, classify_rollup_context};
 use orbit_exec::ExecRequest;
 use orbit_tools::{github_cli, github_quota};
+use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use super::rollup::{check_name, contexts, head_rollup};
 use super::{
-    classic_required_contexts, graphql_ruleset_required_contexts, ruleset_required_contexts,
+    classic_required_gates, graphql_ruleset_required_gates, proves, ruleset_required_contexts,
 };
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
@@ -231,13 +232,16 @@ fn delivery_from_evidence(
     }
     let rollup = head_rollup(pull).ok_or_else(unreadable)?;
     let (head, checks) = (rollup.head_sha, rollup.contexts);
-    let mut required = classic_required_contexts(pull)
-        .into_iter()
+    let classic = classic_required_gates(pull);
+    let mut required = classic
+        .iter()
+        .map(|gate| gate.context.clone())
         .collect::<BTreeSet<_>>();
     let mut failed_required_checks = Vec::new();
-    let unreported = |name: &String| !checks.iter().any(|check| check_name(check) == Some(name));
-    // A classic required check the head has not reported is still awaited.
-    let mut awaited = required.iter().any(unreported);
+    let unreported = |gate: &RequiredGate| !checks.iter().any(|check| proves(check, gate));
+    // A classic required check the head has not reported from the required
+    // source is still awaited.
+    let mut awaited = classic.iter().any(unreported);
     let mut inconclusive_required_checks = false;
     for check in rollup.required_checks().ok_or_else(unreadable)? {
         let name = check.name.ok_or_else(unreadable)?;
@@ -256,7 +260,7 @@ fn delivery_from_evidence(
     let pending_required_checks = if awaited {
         Some(true)
     } else {
-        graphql_ruleset_required_contexts(pull).map(|names| names.iter().any(unreported))
+        graphql_ruleset_required_gates(pull).map(|gates| gates.iter().any(unreported))
     };
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
