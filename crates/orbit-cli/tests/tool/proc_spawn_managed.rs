@@ -466,6 +466,7 @@ fn workspace_init(workspace: &Path, home: &Path) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 }
 
 fn run_managed_proc_spawn(

@@ -16,7 +16,7 @@ license is in `tree-sitter-rust.LICENSE`.
 
 ## Local patch
 
-`web-tree-sitter.cjs` 0.26.3 carries one changed line, in `addEmJs`:
+`web-tree-sitter.cjs` 0.27.3 carries one changed line, in `addEmJs`:
 
 | Release | Here |
 | --- | --- |

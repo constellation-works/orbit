@@ -236,16 +236,27 @@ orbit plugin upgrade notes ../my-plugin-v0.2
   one, and an `https://` archive needs its own `--digest`.
 - The output lists each changed permission request as `old -> new` and marks a
   wider one `(widened)`.
-- A widened request disables the plugin and clears its grants. Orbit prints the
-  `enable --grant` command to consent again. To consent in the same step, pass
-  the complete set you reviewed:
+- To explicitly consent to the complete permission set and grant replacement
+  files in the upgrade, pass the reviewed set with `--grant`. This also enables
+  the new install:
 
   ```bash
   orbit plugin upgrade notes ../my-plugin-v0.2 --grant fs,network
   ```
 
-- An unchanged or narrower request keeps the grants and enable state, and the
-  upgrade grants the new files. The output says when the plugin's code changed.
+- A widened request disables the plugin and clears its grants. Orbit prints the
+  `enable --grant` command to consent again; use the upgrade command above to
+  consent in the same step.
+- An unchanged or narrower request keeps the recorded permission grants and
+  enable state. File consent is separate: replacement files are granted when
+  the previous file record was granted. For a legacy install with no file
+  record, the prior host state decides: an enabled install carries consent; a
+  disabled one does not. The upgrade reports code changes with both digests.
+- The dashboard's host **Enable** action uses consent already recorded by the
+  CLI; it cannot grant replacement files. If file consent is missing or stale,
+  review the install and run `orbit plugin enable notes` in the CLI. Add the
+  complete `--grant` set when the replacement also needs permission
+  re-consent.
 - Secrets the new manifest still declares are kept.
 
 ## Remove

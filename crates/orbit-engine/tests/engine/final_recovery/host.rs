@@ -3,7 +3,7 @@
 //! through `execute_job_with_resume` while collecting audit attempts.
 
 use orbit_agent::loop_engine::InMemorySink;
-use orbit_common::{OrbitError, RecoverableVcsConflict};
+use orbit_common::{ArtifactPayloadFault, OrbitError, RecoverableVcsConflict};
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     CompletionObservationAdmission, DispatchError, FinalRecoveryAdmission,
@@ -26,6 +26,8 @@ pub(super) enum Reply {
     Permanent,
     Observation,
     Diagnostic(String),
+    /// A task bundle `worktree_setup` could not read, as the engine types it.
+    CorruptBundle(ArtifactPayloadFault),
     Conflict(RecoverableVcsConflict),
     /// A settled review awaiting named external evidence.
     EvidenceHold,
@@ -165,6 +167,13 @@ impl_test_host! {
                 Some(Reply::Diagnostic(message)) => Err(DispatchError::DeterministicActionFailed {
                     action: action.to_string(),
                     message,
+                }),
+                Some(Reply::CorruptBundle(fault)) => Err(DispatchError::WorktreeSetupFailed {
+                    action: action.to_string(),
+                    message: format!("task bundle corrupt for ORB-44229: {fault:?}"),
+                    before_admission: true,
+                    unreadable_task_id: Some("ORB-44229".into()),
+                    payload_fault: Some(fault),
                 }),
                 Some(Reply::Permanent) => Err(DispatchError::CliInvocationPermanent(format!(
                     "{action}: sandbox unavailable"

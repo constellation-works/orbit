@@ -140,7 +140,8 @@ impl TaskCoordination {
                 auth.machine_id.clone(),
                 PR_BASE_UPDATE_RESERVED_EVENT,
             )
-            .with_note(Some(encode(request)?)),
+            .with_note(Some(encode(request)?))
+            .with_decision(Some(TaskDecision::PrBaseUpdateReserved(request.clone()))),
         );
         state.last_event = "handoff_base_update_admitted".into();
         Ok(())

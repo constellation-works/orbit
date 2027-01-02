@@ -123,7 +123,7 @@ orbit demo status --subject reader
 | execution_kind | `read_only` admits agents, operators and runners. `mutating` needs operator or runner capability by default. |
 | agent_callable | Requests agent access to a `mutating` tool. Default `false`. See below. |
 | mcp_scope | `workspace` (default); `global`, callable without a workspace; or `none`, reachable through `orbit tool run` but not advertised over MCP. |
-| input_schema, output_schema | A JSON Schema object, or a file in the plugin root such as `{ $ref: schemas/status-input.json }`. Output is checked against its schema. |
+| input_schema, output_schema | A JSON Schema object, or a file in the plugin root such as `{ $ref: schemas/status-input.json }`. A declared `input_schema` is checked before the backend starts; a tool without one receives its input unchecked. Output is checked against its schema. |
 | cli.verb | Renames the derived subcommand. |
 | cli.positional | Top-level input properties that also become positionals. A JSON-shaped property (an object, an array of anything but strings or numbers, or an untyped one) keeps only its `--<name>-json` flag. |
 
@@ -357,6 +357,10 @@ tests:
 - Strings in `input` and `expect.output` accept `{{workspace}}` and `{{plugin_root}}`.
 - For a backend error, use `expect: { error: { code: not_ready, retryable: true } }`;
   `retryable` and `detail` are optional.
+- An `input` that the tool's `input_schema` refuses fails before the backend starts, as a call
+  does. Its code is `invalid_input`, not retryable, with no detail: expect it with
+  `expect: { error: { code: invalid_input } }`. Any other code, or a `retryable: true` or
+  `detail` expectation, fails and prints the refusal.
 - `secrets: { api_token: fixture-token }` supplies a declared secret, with version
   `fixture`. Tests never read the host's secret store.
 

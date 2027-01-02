@@ -41,6 +41,20 @@ pub enum ArtifactPayloadFault {
     DigestMismatch,
 }
 
+/// Evidence behind [`crate::OrbitError::PreAdmissionSetupFailed`]: the failure
+/// that `worktree_setup` met and, when a task record could not be read, the
+/// task whose record it was.
+///
+/// Boxed into the error enum, which the wrapped error requires and the enum's
+/// size budget expects.
+#[derive(Debug, Serialize)]
+pub struct PreAdmissionSetupFailure {
+    /// The failure as it was raised. Display, wire code and details are its own.
+    pub error: crate::OrbitError,
+    /// The task, usually a dependency, whose record could not be read.
+    pub unreadable_task_id: Option<String>,
+}
+
 /// Stable resource class for missing-resource diagnostics and their structured projections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

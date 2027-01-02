@@ -126,11 +126,43 @@ person. By default the list is `security`, `security-review` and
 CI sweep, resident or act council approves a proposal carrying any of them,
 however clean its assessment.
 
-A non-operator cannot remove an approval-hold tag from a `proposed` task.
-That covers writes through `orbit tool run`, MCP or an act, including a
-tag list that drops the tag or a removal combined with another change:
-Orbit refuses with `capability_denied`. Adding an approval-hold tag stays
-allowed; it only holds the proposal further.
+The hold has its own addition and removal rules. Adding and removing are
+checked separately, and each route names its own refusal.
+
+Adding. Any writer may add an approval-hold tag to a task, because it only
+holds the proposal further. The exception is a light-delivery tag
+(`skip-review`, `skip-validation`) or a tag mapped to a review-skip. An agent
+cannot add one of those to an existing task, even when the workspace also
+lists it in `workflow.approval_hold_tags`. The task-update route refuses it
+with `capability_denied`: "only an operator can add `<tag>` to an existing
+task; filing the task can set it too".
+
+Removing. A non-operator cannot remove an approval-hold tag from a `proposed`
+task. The rule applies only while the task is `proposed`. It covers every write
+that sets the tag list, including a list that drops the tag together with
+another change.
+
+Refusals by route:
+
+- Task-update route (`orbit.task.update`, `orbit tool run`, MCP, or a non-operator
+  `orbit task update`): `capability_denied`, with the message "only an operator
+  can remove `<tag>` from proposed task `<id>`: the tag holds it for a person
+  (`workflow.approval_hold_tags`). Ask a person to remove the tag or to approve
+  the task".
+- Council act route (an `orbit` act the council calls): the call is refused
+  before it runs, with `caller_not_allowed` and the message "releasing a
+  proposal tagged `<tag>` stays the operator's under any [acts] table, so the
+  call was not made". The call is on the floor when it moves a held proposal
+  out of `proposed` or takes its hold tag off. Approval of such an act is also
+  reserved for an operator, whatever the `[acts]` table says.
+- Setting route: an act that changes the `workflow.approval_hold_tags` list,
+  adding a tag or removing one, is on the floor. A council call is refused
+  with `caller_not_allowed` and the message "changing which proposals wait for
+  a person stays the operator's under any [acts] table, so the call was not
+  made".
+- Machine approval (drain, CI sweep, resident, and act council auto-approval)
+  never approves a proposal carrying a hold tag. These skip it and show no
+  refusal message.
 
 Only an operator may remove the tag or approve the proposal. To clear the
 hold, an operator uses `orbit task update` or the dashboard to remove the

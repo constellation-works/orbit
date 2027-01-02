@@ -132,14 +132,16 @@ evidence, so the owner pass waits and reads again. A failed run or a held run
 with any other stop is ineligible.
 
 **Task holds.** Give the hold a reason and list its release conditions in
-`until`. The owner skips auto-landing while the record stands. A bare
-`no-drain` tag controls admission only. Orbit checks every delivered task
-again immediately before sending a merge, including an operator's manual
-landing. A hold or an unreadable task stops the merge. A hold set after
-that read comes too late. Orbit cannot cancel a merge the forge has already
-accepted or prevent a merge made directly on the forge, including GitHub
-auto-merge. Release with `orbit task update <task-id> --release-hold` when
-the conditions are met. The owner rechecks eligibility and completion rules.
+`until`. The owner skips auto-landing while the record stands; a bare
+`no-drain` tag controls admission only. Release with
+`orbit task update <task-id> --release-hold` when the conditions are met;
+the owner then rechecks eligibility and completion rules.
+
+Orbit checks every delivered task again immediately before sending a merge,
+including an operator's manual landing, and stops on a hold or an
+unreadable task. A hold set after that read comes too late. Orbit cannot
+cancel a merge the forge has already accepted or prevent a merge made
+directly on the forge, including GitHub auto-merge.
 
 **Open decision requests.** If an unresolved decision must keep a green pull
 request from merging, leave its request open on the delivery task; owner
@@ -364,7 +366,7 @@ An older published head can also lack a currently required context while every r
 - The adapter supports literal PR synchronize triggers, literal branch lists, and unconditional jobs on supported literal hosted runners and its bounded single-axis literal matrix names.
 - It recognizes the adapter's finite live-PR-state REST projection with its exact open-state dependent condition, or the fixed fail-soft read emitting `unknown` on failure with an exact open-or-unknown dependent condition (fallbacks inferring state from the event payload are unsupported).
 - A job may also be narrowed by the exact `Change scope` job of `ci.yml`, and a job in that gate's full (non-docs) form may additionally need one to four distinct sibling jobs in the same form with no further needs.
-- Path-filtered (`paths` or `paths-ignore`) PR workflows and label-gated jobs (no `needs` or `uses`, exact literal label condition with optional `workflow_dispatch` prefix) contribute no guaranteed contexts without refusing sibling job or workflow proofs; a prior PR run may conclude `skipped` only when its workflow produces no guaranteed PR contexts.
+- Path-filtered (`paths` or `paths-ignore`) PR workflows and label-gated jobs (no `needs` or `uses`, exact literal label condition with optional `workflow_dispatch` prefix) contribute no guaranteed contexts without refusing sibling job or workflow proofs; a prior PR run may conclude `skipped` only when its workflow produces no guaranteed PR contexts and at least one other completed prior PR workflow run on the head concluded `success`.
 - Other needs/conditions, reusable jobs, and dynamic evidence refuse this recovery; a check name or an unrelated successful push is insufficient. Every currently required and owner-owed check must actually succeed on the new head before the normal conditional merge.
 
 This uses the same cumulative base-update reservation as inherited failures. Absent-emission and auto-fix recovery get one update per repository/PR; only inherited handoff recovery may reserve further distinct heads and base tips, up to three updates per handoff, each recorded before mutation.
@@ -396,7 +398,11 @@ While base checks on the exact base tip are still pending, a `BaseChecksPending`
 
 A deadline while observing a reserved candidate rerun records the `candidate_rerun_pending` waiting gate. The sweep wakes it when the verified pull request head is mergeable and its required and owner-owed checks pass, even if CI on the base remains red.
 
-The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history. Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop, and while a bounding reservation remains expired (or reservation history cannot be read) the sweep skips automatic retries even for an earlier stop that did record a typed `waiting_gate`. With readable history and an expired reservation, only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery; an unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
+The stop's typed `waiting_gate` field distinguishes these from candidate failures, conflicts, and review refusals; opaque diagnostic text does not authorize retries. The sweep uses the same guarded retry reservation as **Try landing again**, preserves the accepted handoff, and records each retry in `landing_retry_reserved` history.
+
+Before probing the waiting gate or reserving another attempt, the sweep also checks the latest persisted base-update reservation for the repository and pull request. An expired persisted base-update reservation records no `waiting_gate` on a new stop. While a bounding reservation remains expired, or reservation history cannot be read, the sweep skips automatic retries even for an earlier stop with a typed `waiting_gate`.
+
+With readable history and an expired reservation, only a readable merge past the reserved head can still open a readback attempt to verify and settle the delivery. An unmerged pull request or a merge of the unchanged reserved head stays parked with its attempt and automatic retry budget intact. Inspect the pull request and reservation before explicit recovery (`orbit task recover-claim`). See [Older published heads missing a required check](#older-published-heads-missing-a-required-check).
 
 The owner counts the landing attempt number minus earlier attempts stopped
 on `task_held`. Ordinary retries, including explicit retries, count toward

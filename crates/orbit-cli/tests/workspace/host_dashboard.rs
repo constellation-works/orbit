@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::child_guard::ChildGuard;
@@ -34,13 +34,20 @@ impl Dashboard {
     /// Host-file edits are governed, so the operator's dashboard is served
     /// with `--operator`; without it the session has agent capability only.
     pub(crate) fn start(fleet: &Fleet, operator: bool) -> Self {
+        Self::serve(
+            &|args| fleet.process(&fleet.local.home, &fleet.local_repo, args),
+            operator,
+        )
+    }
+
+    /// Serve the dashboard of any host; `orbit` builds one command there.
+    pub(crate) fn serve(orbit: &dyn Fn(&[&str]) -> Command, operator: bool) -> Self {
         let mut args = vec!["web", "serve", "--port", "0", "--no-open"];
         if operator {
             args.push("--operator");
         }
         let mut server = ChildGuard::new(
-            fleet
-                .process(&fleet.local.home, &fleet.local_repo, &args)
+            orbit(&args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
@@ -70,7 +77,7 @@ impl Dashboard {
             origin: format!("http://{authority}"),
             press_token: None,
         };
-        dashboard.press_token = Some(dashboard.enrol(fleet, &authority));
+        dashboard.press_token = Some(dashboard.enrol(orbit, &authority));
         dashboard
     }
 
@@ -92,14 +99,9 @@ impl Dashboard {
 
     /// Enrol this client as the operator's browser: a ticket from
     /// `orbit web open --no-open`, traded at `POST /api/session`.
-    fn enrol(&self, fleet: &Fleet, authority: &str) -> String {
+    fn enrol(&self, orbit: &dyn Fn(&[&str]) -> Command, authority: &str) -> String {
         let port = authority.rsplit_once(':').expect("a port").1;
-        let output = fleet
-            .process(
-                &fleet.local.home,
-                &fleet.local_repo,
-                &["web", "open", "--no-open", "--port", port],
-            )
+        let output = orbit(&["web", "open", "--no-open", "--port", port])
             .stderr(Stdio::null())
             .output()
             .expect("run orbit web open");

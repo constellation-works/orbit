@@ -30,8 +30,17 @@ pub fn seed_task_id_start(
 
 /// Apply a configured `tasks.id_start` floor to the allocator. Unlike the
 /// explicit CLI flag this never errors on an already-advanced counter — it only
-/// raises the floor — so it is safe to call on every runtime build.
-pub fn apply_configured_id_start(global_root: &Path, start: u32) -> Result<(), OrbitError> {
+/// raises the floor — so it is safe to call after every writable open, which
+/// has adopted the machine's prefix. Without an identity the floor waits until
+/// ids were issued, because raising the counter would settle the `ORB` prefix.
+pub fn apply_configured_id_start(
+    global_root: &Path,
+    has_identity: bool,
+    start: u32,
+) -> Result<(), OrbitError> {
     let registry = TaskRegistryStore::open(&task_registry_path(global_root))?;
+    if !has_identity && registry.allocated_task_prefix()?.is_none() {
+        return Ok(());
+    }
     registry.bump_allocator_to_at_least(start)
 }

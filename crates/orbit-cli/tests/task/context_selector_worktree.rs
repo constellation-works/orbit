@@ -53,6 +53,18 @@ impl Workspace {
             home,
             repo: fs::canonicalize(&repo).expect("canonicalize repo"),
         };
+        workspace.run_success(
+            &workspace.repo,
+            &[
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "context-selector-worktree-host",
+                "--task-prefix",
+                "CSW",
+            ],
+        );
         workspace.run_success(&workspace.repo, &["workspace", "init"]);
         workspace.assert_routes_to_repo(&workspace.repo);
         workspace

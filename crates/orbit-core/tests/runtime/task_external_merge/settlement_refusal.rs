@@ -46,8 +46,95 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     settlement_refusal_logging,
-    repeated_settlement_refusals_log_once_per_reason_across_fresh_passes
+    repeated_settlement_refusals_log_once_per_reason_across_fresh_passes,
+    overlapping_settlement_passes_preserve_keys_suppress_duplicates_and_keep_summary_monotonic,
+    overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp
 );
+
+struct PassGate {
+    state: std::sync::Mutex<(bool, bool)>,
+    cv: std::sync::Condvar,
+}
+
+impl PassGate {
+    fn new() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            state: std::sync::Mutex::new((false, false)),
+            cv: std::sync::Condvar::new(),
+        })
+    }
+
+    fn pause_until_released(&self) {
+        let mut guard = self.state.lock().unwrap();
+        guard.0 = true;
+        self.cv.notify_all();
+        let (guard, timed_out) = self
+            .cv
+            .wait_timeout_while(guard, std::time::Duration::from_secs(10), |s| !s.1)
+            .unwrap();
+        assert!(!timed_out.timed_out(), "timed out waiting for pass release");
+        drop(guard);
+    }
+
+    fn wait_until_paused(&self) {
+        let guard = self.state.lock().unwrap();
+        let (guard, timed_out) = self
+            .cv
+            .wait_timeout_while(guard, std::time::Duration::from_secs(10), |s| !s.0)
+            .unwrap();
+        assert!(!timed_out.timed_out(), "timed out waiting for pass entry");
+        drop(guard);
+    }
+
+    fn release(&self) {
+        let mut guard = self.state.lock().unwrap();
+        guard.1 = true;
+        self.cv.notify_all();
+    }
+}
+
+struct GatedMergedForge {
+    inner: crate::external_merge_fixture::FakeForge,
+    gate: Option<std::sync::Arc<PassGate>>,
+    touch: Option<(orbit_core::runtime::Run, Vec<String>)>,
+}
+
+impl orbit_core::runtime::task_pr_forge::TaskPrForge for GatedMergedForge {
+    fn merged_pull_requests(
+        &self,
+        repo_root: &std::path::Path,
+    ) -> Result<Vec<orbit_core::runtime::task_pr_forge::MergedPullRequest>, OrbitError> {
+        if let Some(gate) = &self.gate {
+            gate.pause_until_released();
+        }
+        if let Some((rt, task_ids)) = &self.touch {
+            for task_id in task_ids {
+                touch_task_updated_at(rt, task_id);
+            }
+        }
+        self.inner.merged_pull_requests(repo_root)
+    }
+
+    fn open_pull_requests(
+        &self,
+        repo_root: &std::path::Path,
+    ) -> Result<Vec<orbit_core::runtime::task_pr_forge::ForgePullRequest>, OrbitError> {
+        self.inner.open_pull_requests(repo_root)
+    }
+
+    fn authenticated_login(&self, repo_root: &std::path::Path) -> Result<String, OrbitError> {
+        self.inner.authenticated_login(repo_root)
+    }
+
+    fn close_pull_request(
+        &self,
+        repo_root: &std::path::Path,
+        number: u64,
+        comment: &str,
+    ) -> Result<(), OrbitError> {
+        self.inner.close_pull_request(repo_root, number, comment)
+    }
+}
 
 pub(super) fn query_attention(fx: &Fixture, fields: Value) -> Value {
     let session = ToolSessionContext {
@@ -1608,4 +1695,281 @@ fn rewind_pass_summary(fx: &Fixture, pass: &str) {
             Ok(())
         })
         .expect("rewind hourly summary");
+}
+
+fn touch_task_updated_at(rt: &orbit_core::runtime::Run, task_id: &str) {
+    let before = task::get_task(rt.stored(), task_id)
+        .expect("read task before touch")
+        .updated_at;
+    orbit_core::test_support::EngineHost::new(rt)
+        .apply_task_automation_update(
+            task_id,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(Utc::now(), "system", "concurrent_touch")
+                        .with_note(Some("advance updated_at during settlement".into())),
+                ],
+                ..Default::default()
+            },
+        )
+        .expect("touch task updated_at");
+    let after = task::get_task(rt.stored(), task_id)
+        .expect("read task after touch")
+        .updated_at;
+    assert_ne!(after, before, "touch must advance updated_at for {task_id}");
+}
+
+fn overlapping_settlement_passes_preserve_keys_suppress_duplicates_and_keep_summary_monotonic() {
+    // Models overlapping callers of `settle_externally_merged_tasks`
+    // (maintenance.rs:104, admission.rs:185, surface.rs:448): pass A opens
+    // first, pauses in `merged_pull_requests`, pass B runs with an additional
+    // task and completes, then pass A resumes and finishes. Both passes hit an
+    // uncoded `KIND_SETTLE` refusal ("the task changed after the merge was
+    // matched"), which is persisted under `state/auto-tasks.json`.
+    let fx = Fixture::new();
+    let task_a = fx.add_task("Merged A", TaskStatus::Review, &[910]);
+    fx.merge(910, &task_a, BOT, &fx.base.clone());
+    let land_at = (Utc::now() - chrono::Duration::minutes(10)).to_rfc3339();
+    orbit_store::AutoTaskStore::cursor_store(&cursor_path(&fx))
+        .write(|tx| {
+            let mut session = tx.auto_task()?;
+            session
+                .state
+                .settlement_refusals
+                .open
+                .insert("land/land/LAND-1".to_string(), "forge down".to_string());
+            session
+                .state
+                .settlement_refusals
+                .summary_at
+                .insert("land".to_string(), land_at.clone());
+            session.state.settlement_refusals.summary_at.insert(
+                "settle".to_string(),
+                (Utc::now() - chrono::Duration::minutes(61)).to_rfc3339(),
+            );
+            session.put()?;
+            Ok(())
+        })
+        .expect("seed refusal cursor");
+
+    let gate = PassGate::new();
+    let rt_a = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        std::sync::Arc::new(GatedMergedForge {
+            inner: crate::external_merge_fixture::FakeForge(std::sync::Arc::clone(&fx.forge.0)),
+            gate: Some(std::sync::Arc::clone(&gate)),
+            touch: None,
+        }),
+    );
+    let handle_a = std::thread::spawn(move || {
+        super::capture_external_merge_warnings(|| {
+            task::settle_externally_merged_tasks(&rt_a).expect("pass A completes")
+        })
+    });
+
+    gate.wait_until_paused();
+    let task_b = fx.add_task("Merged B", TaskStatus::Review, &[911]);
+    fx.merge(911, &task_b, BOT, &fx.base.clone());
+    let rt_b = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        std::sync::Arc::new(GatedMergedForge {
+            inner: crate::external_merge_fixture::FakeForge(std::sync::Arc::clone(&fx.forge.0)),
+            gate: None,
+            touch: Some((fx.runtime.clone(), vec![task_a.clone(), task_b.clone()])),
+        }),
+    );
+    let (_, lines_b) = super::capture_external_merge_warnings(|| {
+        assert!(
+            task::settle_externally_merged_tasks(&rt_b)
+                .expect("pass B completes")
+                .is_empty()
+        );
+    });
+    let state_after_b = refusal_state(&fx);
+    let key_a = format!("settle/settle/{task_a}");
+    let key_b = format!("settle/settle/{task_b}");
+    assert!(state_after_b.open.contains_key(&key_a), "{state_after_b:?}");
+    assert!(state_after_b.open.contains_key(&key_b), "{state_after_b:?}");
+    let summary_after_b = chrono::DateTime::parse_from_rfc3339(
+        state_after_b
+            .summary_at
+            .get("settle")
+            .expect("settle summary timestamp after pass B"),
+    )
+    .expect("valid RFC3339");
+
+    gate.release();
+    let (settled_a, lines_a) = handle_a.join().expect("join pass A");
+    assert!(settled_a.is_empty());
+
+    let state_after_a = refusal_state(&fx);
+    assert!(
+        state_after_a.open.contains_key(&key_a),
+        "older pass kept task_a: {state_after_a:?}"
+    );
+    assert!(
+        state_after_a.open.contains_key(&key_b),
+        "older pass must not erase task_b added by overlapping pass: {state_after_a:?}"
+    );
+    assert_eq!(
+        state_after_a
+            .open
+            .get("land/land/LAND-1")
+            .map(String::as_str),
+        Some("forge down"),
+        "cross-pass key preserved: {state_after_a:?}"
+    );
+    assert_eq!(
+        state_after_a.summary_at.get("land").map(String::as_str),
+        Some(land_at.as_str()),
+        "cross-pass summary timestamp preserved: {state_after_a:?}"
+    );
+    let summary_after_a = chrono::DateTime::parse_from_rfc3339(
+        state_after_a
+            .summary_at
+            .get("settle")
+            .expect("settle summary timestamp after pass A"),
+    )
+    .expect("valid RFC3339");
+    assert!(
+        summary_after_a >= summary_after_b,
+        "summary_at moved backward: before={summary_after_b}, after={summary_after_a}"
+    );
+
+    let all_lines: Vec<_> = lines_a.iter().chain(lines_b.iter()).collect();
+    let for_task = |id: &str| {
+        all_lines
+            .iter()
+            .filter(|line| {
+                line.message.contains("could not settle a task")
+                    && line.fields.get("task_id").map(String::as_str) == Some(id)
+            })
+            .count()
+    };
+    assert_eq!(
+        for_task(&task_a),
+        1,
+        "overlapping passes emitted duplicate warning for {task_a}: {all_lines:?}"
+    );
+    assert_eq!(
+        for_task(&task_b),
+        1,
+        "expected one warning for {task_b}: {all_lines:?}"
+    );
+    let summaries = all_lines
+        .iter()
+        .filter(|line| {
+            line.message
+                .contains("settlement pass refusals still waiting")
+        })
+        .count();
+    assert_eq!(
+        summaries, 1,
+        "overlapping passes must emit only one hourly summary: {all_lines:?}"
+    );
+}
+
+fn overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp() {
+    let fx = Fixture::new();
+    let task_a = fx.add_task("Merged stale", TaskStatus::Review, &[912]);
+    fx.merge(912, &task_a, BOT, &fx.base.clone());
+    let key_a = format!("settle/settle/{task_a}");
+    orbit_store::AutoTaskStore::cursor_store(&cursor_path(&fx))
+        .write(|tx| {
+            let mut session = tx.auto_task()?;
+            session
+                .state
+                .settlement_refusals
+                .open
+                .insert(key_a.clone(), "older-reason".to_string());
+            session.state.settlement_refusals.summary_at.insert(
+                "settle".to_string(),
+                (Utc::now() - chrono::Duration::minutes(61)).to_rfc3339(),
+            );
+            session.put()?;
+            Ok(())
+        })
+        .expect("seed older state");
+
+    let gate = PassGate::new();
+    let rt_a = orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        std::sync::Arc::new(GatedMergedForge {
+            inner: crate::external_merge_fixture::FakeForge(std::sync::Arc::clone(&fx.forge.0)),
+            gate: Some(std::sync::Arc::clone(&gate)),
+            touch: None,
+        }),
+    );
+    let handle_a = std::thread::spawn(move || {
+        super::capture_external_merge_warnings(|| {
+            task::settle_externally_merged_tasks(&rt_a).expect("older pass completes")
+        })
+    });
+
+    gate.wait_until_paused();
+    touch_task_updated_at(&fx.runtime, &task_a);
+    let future = (Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
+    orbit_store::AutoTaskStore::cursor_store(&cursor_path(&fx))
+        .write(|tx| {
+            let mut session = tx.auto_task()?;
+            session
+                .state
+                .settlement_refusals
+                .open
+                .insert(key_a.clone(), "newer-reason".to_string());
+            session.state.settlement_refusals.open.insert(
+                "settle/settle/CONCURRENT-NEW".to_string(),
+                "concurrent-reason".to_string(),
+            );
+            session
+                .state
+                .settlement_refusals
+                .open
+                .insert("land/land/LAND-2".to_string(), "land-reason".to_string());
+            session
+                .state
+                .settlement_refusals
+                .summary_at
+                .insert("settle".to_string(), future.clone());
+            session.put()?;
+            Ok(())
+        })
+        .expect("write newer concurrent state");
+
+    gate.release();
+    let (settled_a, lines_a) = handle_a.join().expect("join older pass");
+    assert!(settled_a.is_empty());
+
+    let after = refusal_state(&fx);
+    assert_eq!(
+        after.open.get(&key_a).map(String::as_str),
+        Some("newer-reason"),
+        "older pass must not overwrite newer reason: {after:?}"
+    );
+    assert_eq!(
+        after
+            .open
+            .get("settle/settle/CONCURRENT-NEW")
+            .map(String::as_str),
+        Some("concurrent-reason"),
+        "older pass must not drop concurrent key: {after:?}"
+    );
+    assert_eq!(
+        after.open.get("land/land/LAND-2").map(String::as_str),
+        Some("land-reason"),
+        "cross-pass key preserved: {after:?}"
+    );
+    assert_eq!(
+        after.summary_at.get("settle").map(String::as_str),
+        Some(future.as_str()),
+        "older pass must not roll summary_at backward: {after:?}"
+    );
+    assert!(
+        warn_lines(&lines_a, "could not settle a task").is_empty(),
+        "stale pass suppressed after concurrent update: {lines_a:?}"
+    );
+    assert!(
+        warn_lines(&lines_a, "settlement pass refusals still waiting").is_empty(),
+        "older pass must not emit summary when stored timestamp is newer: {lines_a:?}"
+    );
 }

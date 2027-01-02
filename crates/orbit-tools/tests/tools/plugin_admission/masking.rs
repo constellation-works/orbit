@@ -250,17 +250,132 @@ fn invalid_input_diagnostics_hide_caller_data_and_are_bounded() {
     fixture.compiled_input_schema =
         Some(orbit_tools::plugin::CompiledSchema::compile(schema).expect("schema"));
     let secret = "private-caller-content-".repeat(1000);
-    for input in [
-        json!({"query":secret}),
-        json!({"query":{"nested": secret}}),
-        json!({secret.clone(): 1}),
-    ] {
+    let refusal = |input: Value| {
         let message = fixture
             .execute(&context(temp.path()), input)
             .expect_err("invalid")
             .to_string();
         assert!(!message.contains("private-caller-content"), "{message}");
         assert!(message.len() <= 2100, "{}", message.len());
-        assert!(message.contains("query"), "{message}");
+        message
+    };
+    let wrong_type = refusal(json!({"query":secret}));
+    assert!(
+        wrong_type.contains("argument 'query' must be of type integer"),
+        "{wrong_type}"
+    );
+    let nested = refusal(json!({"query":{"nested": secret}}));
+    assert!(
+        nested.contains("argument 'query' must be of type integer"),
+        "{nested}"
+    );
+    let undeclared = refusal(json!({secret.clone(): 1}));
+    assert!(undeclared.contains("unexpected argument"), "{undeclared}");
+    assert!(
+        undeclared.contains("Declared arguments: query."),
+        "{undeclared}"
+    );
+}
+
+#[test]
+fn invalid_input_names_the_declared_argument_that_failed() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut fixture = tool(
+        spec(
+            stub_backend(temp.path(), "#!/bin/sh\nexit 1\n"),
+            temp.path(),
+            PluginPermissions::default(),
+            &[PluginGrant::Unsandboxed],
+        ),
+        None,
+    );
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "mode": {"type": "string", "enum": ["fast", "deep"]},
+            "filter": {"type": "object", "properties": {"since": {"type": "integer"}}}
+        },
+        "required": ["query"],
+        "additionalProperties": false
+    });
+    fixture.compiled_input_schema =
+        Some(orbit_tools::plugin::CompiledSchema::compile(schema).expect("schema"));
+    let ctx = context(temp.path());
+    let refusal = |input: Value| {
+        fixture
+            .execute(&ctx, input)
+            .expect_err("invalid")
+            .to_string()
+    };
+    let secret = "private-caller-content";
+    let wrong_type = refusal(json!({"query": "ok", "limit": secret}));
+    assert!(
+        wrong_type.contains("argument 'limit' must be of type integer"),
+        "{wrong_type}"
+    );
+    let above_range = refusal(json!({"query": "ok", "limit": 500}));
+    assert!(
+        above_range.contains("argument 'limit' must be at most 100"),
+        "{above_range}"
+    );
+    let outside_enum = refusal(json!({"query": "ok", "mode": secret}));
+    assert!(
+        outside_enum.contains("argument 'mode' must be one of \"fast\", \"deep\""),
+        "{outside_enum}"
+    );
+    let nested = refusal(json!({"query": "ok", "filter": {"since": secret}}));
+    assert!(
+        nested.contains("argument 'filter' (type object) has a nested value"),
+        "{nested}"
+    );
+    assert!(!nested.contains("since"), "{nested}");
+    let undeclared = refusal(json!({"query": "ok", secret: 1}));
+    assert!(undeclared.contains("unexpected argument"), "{undeclared}");
+    for message in [
+        &wrong_type,
+        &above_range,
+        &outside_enum,
+        &nested,
+        &undeclared,
+    ] {
+        assert!(!message.contains(secret), "{message}");
     }
+}
+
+#[test]
+fn a_cut_short_declared_argument_list_says_how_many_it_omits() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut fixture = tool(
+        spec(
+            stub_backend(temp.path(), "#!/bin/sh\nexit 1\n"),
+            temp.path(),
+            PluginPermissions::default(),
+            &[PluginGrant::Unsandboxed],
+        ),
+        None,
+    );
+    let mut properties = serde_json::Map::new();
+    for index in 0..18 {
+        properties.insert(format!("arg{index:02}"), json!({"type": "string"}));
+    }
+    let schema = json!({
+        "type": "object", "properties": properties, "additionalProperties": false
+    });
+    fixture.compiled_input_schema =
+        Some(orbit_tools::plugin::CompiledSchema::compile(schema).expect("schema"));
+    let message = fixture
+        .execute(&context(temp.path()), json!({"arg00": 1}))
+        .expect_err("invalid")
+        .to_string();
+    assert!(
+        message.contains("argument 'arg00' must be of type string"),
+        "{message}"
+    );
+    assert!(
+        message.contains("arg15") && !message.contains("arg16"),
+        "{message}"
+    );
+    assert!(message.contains(", and 2 more."), "{message}");
 }

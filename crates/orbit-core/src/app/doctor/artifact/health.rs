@@ -60,6 +60,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::diagnostic as artifact_diagnostic;
+use crate::app::auto_task::loader::{AutoTasksDirectoryError, validated_auto_tasks_dir};
 use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, auto_tasks_dir, cursor_state_path,
     render_default_auto_task,
@@ -416,12 +417,10 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
             // only decides whether the lock is needed; whenever a manifest
             // is present, `retire_catalog` re-reads it under the lock and
             // that locked read stays authoritative.
+            let shared_dir = resolve_shared_auto_tasks_dir(rt, &catalog.dir)?;
             let mut catalog_dirs = vec![catalog.dir.clone()];
-            if rt.local_root() != rt.shared_root() {
-                let shared_dir = auto_tasks_dir(&rt.shared_root());
-                if shared_dir != catalog.dir {
-                    catalog_dirs.push(shared_dir);
-                }
+            if let Some(dir) = &shared_dir {
+                catalog_dirs.push(dir.clone());
             }
             if catalog_dirs
                 .iter()
@@ -429,13 +428,11 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
             {
                 let state_path = cursor_state_path(&rt.shared_root().join("state"));
                 removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
+                    let locked_shared_dir = resolve_shared_auto_tasks_dir(rt, &catalog.dir)?;
                     let mut count = retire_catalog(&catalog)?;
-                    if rt.local_root() != rt.shared_root() {
-                        let shared_dir = auto_tasks_dir(&rt.shared_root());
-                        if shared_dir != catalog.dir {
-                            catalog.dir = shared_dir;
-                            count += retire_catalog(&catalog)?;
-                        }
+                    if let Some(shared_dir) = locked_shared_dir {
+                        catalog.dir = shared_dir;
+                        count += retire_catalog(&catalog)?;
                     }
                     Ok::<_, OrbitError>(count)
                 })?;
@@ -445,6 +442,25 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
         }
     }
     Ok(removed)
+}
+
+/// Validate the shared auto-task catalog root for linked worktrees before
+/// reading its manifest or retiring definitions.
+///
+/// An absent shared catalog returns `Ok(None)` so ordinary retirement keeps
+/// proceeding; any refused root fails closed with `InvalidInput`.
+fn resolve_shared_auto_tasks_dir(
+    rt: &Base,
+    local_dir: &Path,
+) -> Result<Option<PathBuf>, OrbitError> {
+    if rt.local_root() == rt.shared_root() || auto_tasks_dir(&rt.shared_root()) == local_dir {
+        return Ok(None);
+    }
+    match validated_auto_tasks_dir(&rt.shared_root()) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(AutoTasksDirectoryError::Missing) => Ok(None),
+        Err(AutoTasksDirectoryError::Invalid(message)) => Err(OrbitError::InvalidInput(message)),
+    }
 }
 
 /// Whether the catalog directory holds a managed manifest.

@@ -493,7 +493,16 @@ fn run_case(
     } else {
         golden::render_golden_value(&case.input, workspace_root, &plugin.root)
     };
-    match tool.execute(&context, input) {
+    // The input schema refuses before the backend starts, as it does for a
+    // call. That refusal is Orbit's own answer, so it is judged apart from any
+    // reply the backend gives.
+    let verdict = tool.validate_input(&input);
+    let refused = verdict.is_err();
+    let result = match verdict {
+        Ok(()) => tool.execute(&context, input),
+        Err(refusal) => Err(refusal),
+    };
+    match result {
         Ok(output) => {
             let (passed, detail) = match &case.expect {
                 PluginTestExpectation::Output { output: expected } => {
@@ -550,6 +559,14 @@ fn run_case(
                                     &plugin.root,
                                 ))
                         })
+                }
+                // Orbit's refusal of the input is `invalid_input`: not retryable,
+                // with no detail to compare. Any other Orbit error still fails.
+                (PluginTestExpectation::Error { error: expected }, None) => {
+                    refused
+                        && expected.code == "invalid_input"
+                        && expected.retryable.is_none_or(|retryable| !retryable)
+                        && expected.detail.is_none()
                 }
                 _ => false,
             };

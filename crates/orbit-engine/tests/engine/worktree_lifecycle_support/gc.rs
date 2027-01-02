@@ -440,8 +440,11 @@ pub(super) fn worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_r
     ] {
         let error = prefixed(prefix, run_id, task_id).0;
         let error = error.expect_err("unsafe branch_prefix is refused");
-        let OrbitError::InvalidInput(message) = error else {
-            panic!("refused before checkout creation, got {error}");
+        let OrbitError::PreAdmissionSetupFailed(refusal) = error else {
+            panic!("refused before checkout creation, got {error:?}");
+        };
+        let OrbitError::InvalidInput(message) = refusal.error else {
+            panic!("the refusal keeps its cause: {refusal:?}");
         };
         assert!(
             message.contains("branch_prefix") && message.contains(prefix),

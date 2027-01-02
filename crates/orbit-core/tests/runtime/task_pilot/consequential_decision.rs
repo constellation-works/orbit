@@ -603,6 +603,7 @@ fn underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word() {
         ("The retry policy is _undecided_.", "the policy choice"),
         ("The retry policy is __undecided__.", "the policy choice"),
         ("The *retry policy* is undecided.", "the policy choice"),
+        ("The retry policy is not _decided_.", "the policy choice"),
     ] {
         let task = filed(&workspace, description);
         assert_holds(&assess(&workspace, &task, json!([])), decision, description);
@@ -617,6 +618,13 @@ fn underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word() {
         "The __retry policy__ is undecided. Preserve the current retry policy.",
         "The retry policy is undecided. _Keep_ the retry policy.",
         "_policy_cache_ is undecided.",
+        // [ORB-45324] A negation reads the same with any part of it emphasized.
+        "The retry policy is not undecided.",
+        "The retry policy is not _undecided_.",
+        "The retry policy is not __undecided__.",
+        "The retry policy is _not_ undecided.",
+        "The retry policy is _not undecided_.",
+        "No _policies_ are undecided.",
     ] {
         let task = filed(&workspace, description);
         assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);

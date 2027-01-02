@@ -3,7 +3,7 @@ Set up Orbit: create its root directory (~/.orbit)
 Usage: orbit init [OPTIONS]
 
 Options:
-      --force              Reset shipped defaults atomically; preserves operator state and identity
+      --force              Reset shipped defaults, edited or not; keeps added definitions and state
       --wipe-all           Delete all state in ~/.orbit/ and re-initialize (requires --confirm)
       --confirm            Confirm a destructive --wipe-all reset
       --host-prerequisites-only  Only prepare the Linux host; write no identity or Orbit state
@@ -21,7 +21,7 @@ Global options (see 'orbit --help' for descriptions):
   --json
   --header
 
---force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically while preserving bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity.
+--force resets shipped defaults (config outside [machine], skills, activities, jobs, executors, and policies) atomically. It replaces shipped files you customized and keeps definitions you added beside them, bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and [machine] identity.
 
 --wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no stdin, and always requires --confirm, --machine-name, and --task-prefix.
 

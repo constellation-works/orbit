@@ -60,8 +60,13 @@ use crate::runtime::Stored;
 /// machine-qualified accounting identity separately from the displayed run.
 /// Version 7 namespaces that identity for pulled attempts whose claim has
 /// no settlement record too, instead of leaving the bare drain run id to
-/// resolve against owner-local runs.
-pub(super) const FACTS_FORMAT_VERSION: u32 = 7;
+/// resolve against owner-local runs. Version 8 classifies
+/// `final_recovery_escalated` blocks from the paired
+/// `final_recovery_decided` escalation diagnosis and fault when the status
+/// note carries only a one-line summary. Version 9 lets a recorded
+/// final-recovery fault other than `unknown` decide an escalation's cause
+/// before inspecting diagnosis or note text for infrastructure phrases.
+pub(super) const FACTS_FORMAT_VERSION: u32 = 9;
 
 /// One task's facts during a scan, and whether they need writing back.
 pub(super) struct Entry {

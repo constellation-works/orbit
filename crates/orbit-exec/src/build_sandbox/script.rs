@@ -638,6 +638,7 @@ pub fn script_scratch_path_in_sandbox(scratch: &Path) -> PathBuf {
 /// Run one script under the profile. The caller probes first
 /// ([`probe_script_sandbox`], [`probe_script_sandbox_network`]); a profile
 /// that cannot be applied here is an error, never a weaker run.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn run_script_sandboxed(
     env: &orbit_common::Env,
     request: ScriptSandboxRequest<'_>,
@@ -709,13 +710,18 @@ pub fn run_script_sandboxed(
         // the wrapper's environment is the script's own.
         supervise_script(command, &request, request.env)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (env, request);
-        Err(OrbitError::PolicyDenied(
-            "script steps run only on Linux and macOS".to_string(),
-        ))
-    }
+}
+
+/// Refuse the script before anything is read: this platform has no script
+/// profile.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn run_script_sandboxed(
+    _env: &orbit_common::Env,
+    _request: ScriptSandboxRequest<'_>,
+) -> Result<ScriptSandboxRun, OrbitError> {
+    Err(OrbitError::PolicyDenied(
+        "script steps run only on Linux and macOS".to_string(),
+    ))
 }
 
 /// Supervise one started sandbox wrapper: the step's stdin, its capped

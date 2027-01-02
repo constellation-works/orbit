@@ -582,7 +582,7 @@ Retrying a `--complete` run re-evaluates `completion.hold` without consuming a d
 
 If a `review` task has an open delivery pull request that GitHub does not report as a draft, and its newest delivery run ended `cancelled` or `interrupted` before a review covered that head, `orbit attention` lists it as `review_delivery_stalled` (`detail.blocker` `delivery_cancelled`, `awaits` `operator`) 30 minutes after the run finished. It stays silent while a delivery, review or repair run (or an open review ledger attempt) is active, when a review certificate covers the current head, when GitHub reports the pull request as a draft or it is closed, or when the task carries a task hold, completion hold or unmet-criteria hold.
 
-`orbit.run` `resume` refuses a cancelled run, `orbit.workflow` `land` refuses an unreviewed head when pre-landing review is required, and `resume_delivery` starts a source repair that is unnecessary here, so the suggested next step is to inspect the pull request and review and merge it by hand.
+`orbit.run` `resume` refuses a cancelled run, `orbit.workflow` `land` refuses an unreviewed head when pre-landing review is required, and `resume_delivery` starts a source repair that is unnecessary here, so the suggested next step is to inspect the pull request and review it by hand. The item advises merging it by hand only when nothing blocks the merge: required checks are green, and GitHub has reported the pull request mergeable and confirmed it is not a draft. Otherwise it says not to merge yet, names the blockers, and lists them in `detail.merge_blockers`.
 
 ## Unmet criteria hold
 

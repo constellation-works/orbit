@@ -1,13 +1,14 @@
 use std::path::Path;
 
 use super::{
-    ArtifactOrigin, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind, DecisionRefusalCode,
-    FileLockTimeout, ForceOverridableKind, ForceOverridableRefusal, ForgePushHoldFailure,
-    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, OrbitError,
-    PrivateVcsFailure, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
-    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
-    TaskPilotRefusalCode, UnknownWorkspaceSelector, WorkflowEvidenceUnavailable,
-    WorkspaceClaimHeld, is_readonly_or_access_error, write_access_error_message,
+    ArtifactOrigin, ArtifactPayloadFault, BoundWorkspace, BoundWorkspaceRemedy, ClaimRefusalKind,
+    DecisionRefusalCode, FileLockTimeout, ForceOverridableKind, ForceOverridableRefusal,
+    ForgePushHoldFailure, FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode,
+    OrbitError, PrivateVcsFailure, RemoteToolCode, ResidentCheckpointRefused,
+    RunBindingRefusalCode, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal,
+    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
+    WorkflowEvidenceUnavailable, WorkspaceClaimHeld, is_readonly_or_access_error,
+    write_access_error_message,
 };
 
 /// The wire code of [`OrbitError::OutcomeUnknown`]: a call that may or may
@@ -175,7 +176,10 @@ impl OrbitError {
             | OrbitError::PrReaderStatusOnly => "execution_failed",
             OrbitError::ProcessTimeout { .. } => "process_timeout",
             OrbitError::TaskBundleCorrupt { .. } => "task_bundle_corrupt",
-            OrbitError::Store(_) | OrbitError::StoreWritableOpenOwed(_) => "store_error",
+            OrbitError::Store(_)
+            | OrbitError::ArtifactPayloadAcknowledgedLost(_)
+            | OrbitError::StoreWritableOpenOwed(_) => "store_error",
+            OrbitError::PreAdmissionSetupFailed(failure) => failure.error.wire_code(),
             // [ORB-15088] Retryable, unlike `internal_error`: a pull follower
             // retries an owner read that lost only to a lock-wait deadline and
             // never mistakes it for a failure of its candidate.
@@ -370,6 +374,9 @@ impl OrbitError {
             }
             Self::InspectionCrewUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
+            }
+            Self::PreAdmissionSetupFailed(_) => {
+                Some(orbit_types::workflow::StepFailureCode::PreAdmissionSetupFailed)
             }
             Self::RemoteTool { code, .. } => {
                 Some(orbit_types::workflow::StepFailureCode::parse(code.as_str()))
@@ -637,12 +644,23 @@ impl OrbitError {
     /// Return the affected task ID, bundle path and corruption reason, in that order.
     pub fn task_bundle_corruption(&self) -> Option<(&str, &str, &str)> {
         match self {
+            Self::PreAdmissionSetupFailed(failure) => failure.error.task_bundle_corruption(),
             Self::TaskBundleCorrupt {
                 task_id,
                 path,
                 reason,
                 ..
             } => Some((task_id, path, reason)),
+            _ => None,
+        }
+    }
+
+    /// The artifact payload fault behind a corrupt task bundle, when one was
+    /// the cause.
+    pub fn artifact_payload_fault(&self) -> Option<ArtifactPayloadFault> {
+        match self {
+            Self::PreAdmissionSetupFailed(failure) => failure.error.artifact_payload_fault(),
+            Self::TaskBundleCorrupt { payload_fault, .. } => *payload_fault,
             _ => None,
         }
     }
@@ -767,7 +785,9 @@ impl OrbitError {
     pub fn storage_layer(&self) -> Option<StorageLayer> {
         match self {
             Self::Io(_) => Some(StorageLayer::Io),
-            Self::Store(_) | Self::StoreWritableOpenOwed(_) => Some(StorageLayer::Store),
+            Self::Store(_)
+            | Self::ArtifactPayloadAcknowledgedLost(_)
+            | Self::StoreWritableOpenOwed(_) => Some(StorageLayer::Store),
             Self::Migration(_) => Some(StorageLayer::Migration),
             Self::StorageAccessDenied { layer, .. } | Self::StorageLockBusy { layer, .. } => {
                 Some(*layer)

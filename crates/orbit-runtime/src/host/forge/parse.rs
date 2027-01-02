@@ -257,6 +257,33 @@ pub(super) fn classic_branch_protection_requires_checks(pull: &Value) -> Option<
     Some(!checks.is_empty())
 }
 
+/// The check names rulesets require on the base branch, as a pull request
+/// answer's `baseRef.rules` lists them. `None` when the answer does not name
+/// them all: the rules are omitted, truncated or unreadable, or one requires a
+/// workflow, whose checks have no name here until they report.
+pub(super) fn graphql_ruleset_required_contexts(pull: &Value) -> Option<Vec<String>> {
+    let rules = pull.pointer("/baseRef/rules")?;
+    if rules.pointer("/pageInfo/hasNextPage")?.as_bool()? {
+        return None;
+    }
+    let mut configured = Vec::new();
+    for rule in rules.get("nodes")?.as_array()? {
+        match rule.get("type")?.as_str()? {
+            "REQUIRED_STATUS_CHECKS" => {
+                let checks = rule
+                    .pointer("/parameters/requiredStatusChecks")?
+                    .as_array()?;
+                for check in checks {
+                    configured.push(check.get("context")?.as_str()?.to_owned());
+                }
+            }
+            "WORKFLOWS" | "REQUIRED_WORKFLOW_STATUS_CHECKS" => return None,
+            _ => {}
+        }
+    }
+    Some(configured)
+}
+
 pub(super) fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
     let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
     let mut configured = Vec::new();

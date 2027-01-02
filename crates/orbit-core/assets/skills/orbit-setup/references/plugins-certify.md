@@ -19,7 +19,9 @@ orbit plugin test ./demo --update-goldens
 
 `orbit plugin test` runs each `spec.tests` golden (`{name, tool, input, secrets, expect}`)
 in a temp workspace: `expect.output` must match exactly, or `expect.error: {code: ...}` the
-backend code. `input` and `expect.output` strings substitute `{{workspace}}` and
+backend code. An `input` the tool's `input_schema` refuses is refused before the backend starts,
+with code `invalid_input` (not retryable, no detail): expect it with
+`expect.error: {code: invalid_input}`. `input` and `expect.output` strings substitute `{{workspace}}` and
 `{{plugin_root}}`.
 
 A case's optional

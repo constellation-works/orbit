@@ -65,6 +65,20 @@ impl Sentinel {
         let mut command = isolated_orbit(&work, &home);
         run_ok(
             &mut command,
+            &[
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "ambient-sentinel-host",
+                "--task-prefix",
+                "SEN",
+            ],
+            "initialize sentinel machine identity",
+        );
+        let mut command = isolated_orbit(&work, &home);
+        run_ok(
+            &mut command,
             &["workspace", "init", "--name", "orb-11300-sentinel"],
             "initialize sentinel workspace",
         );
@@ -170,6 +184,20 @@ impl Fixture {
             home,
             work,
         };
+        let mut command = fixture.orbit(sentinel);
+        run_ok(
+            &mut command,
+            &[
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "ambient-fixture-host",
+                "--task-prefix",
+                "FIX",
+            ],
+            "initialize fixture machine identity",
+        );
         let mut command = fixture.orbit(sentinel);
         run_ok(
             &mut command,

@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::PR_BASE_INHERITED_REFRESH_CAUSE;
 use crate::plugin::is_full_commit_id;
-use crate::task::TaskHistoryEntry;
+use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// Persisted before the authenticated expected-head update, including lost replies.
 pub const PR_BASE_UPDATE_RESERVED_EVENT: &str = "pr_base_update_reserved";
@@ -102,7 +102,13 @@ pub enum PrBaseUpdateAdmission {
     Refused(PrBaseUpdateRefusal),
 }
 
-/// Malformed history refuses instead of granting a fresh budget.
+/// Read every base-update reservation without ignoring malformed or mismatched
+/// durable entries.
+///
+/// Prefers [`TaskDecision::PrBaseUpdateReserved`] when present even if the note
+/// disagrees or is absent. Decodes the JSON note only for legacy entries with no
+/// decision. Refuses any other decision or any invalid reservation without
+/// granting a fresh budget.
 pub fn pr_base_update_reservations(
     history: &[TaskHistoryEntry],
 ) -> Result<Vec<PrBaseUpdateReservation>, String> {
@@ -110,12 +116,18 @@ pub fn pr_base_update_reservations(
         .iter()
         .filter(|row| row.event == PR_BASE_UPDATE_RESERVED_EVENT)
         .map(|row| {
-            let reservation: PrBaseUpdateReservation = serde_json::from_str(
-                row.note
-                    .as_deref()
-                    .ok_or("base update reservation lacks evidence")?,
-            )
-            .map_err(|error| format!("unreadable base update reservation: {error}"))?;
+            let reservation = match &row.decision {
+                Some(TaskDecision::PrBaseUpdateReserved(reservation)) => reservation.clone(),
+                Some(_) => {
+                    return Err("base update reservation carries a mismatched decision".into());
+                }
+                None => serde_json::from_str(
+                    row.note
+                        .as_deref()
+                        .ok_or("base update reservation lacks evidence")?,
+                )
+                .map_err(|error| format!("unreadable base update reservation: {error}"))?,
+            };
             validate(&reservation).map_err(|refusal| refusal.to_string())?;
             Ok(reservation)
         })

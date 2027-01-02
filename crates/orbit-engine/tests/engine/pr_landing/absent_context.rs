@@ -291,6 +291,133 @@ fn label_gated_macos_workflow_preserves_sibling_emission_recovery() {
 }
 
 #[test]
+fn skipped_only_label_gated_workflow_run_returns_no_emission_proof() {
+    isolated(
+        "absent_context::skipped_only_label_gated_workflow_run_returns_no_emission_proof",
+        |sandbox| {
+            let macos = fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci-macos.yml"),
+            )
+            .unwrap();
+            let emission_evidence = |fx: &Fixture| {
+                orbit_engine::run_private_vcs_operation(
+                    &orbit_common::Env::capture(),
+                    "ci.emission_evidence",
+                    &json!({
+                        "workspace_path": fx.repo,
+                        "pr": PR_NUMBER,
+                        "head_sha": fx.candidate,
+                        "head_branch": BRANCH,
+                        "base_branch": BASE,
+                        "accepted_base": fx.base_sha,
+                        "deadline_ms": 1_030_000,
+                    }),
+                )
+            };
+            let setup_skipped_only = |row: &Path, advance_base: bool| {
+                let (fx, host) = setup_with_sibling(
+                    row,
+                    NEW,
+                    "Protected (rust)",
+                    Some((".github/workflows/ci-macos.yml", &macos)),
+                );
+                fs::write(fx.forge.join("macos-workflow"), "registered").unwrap();
+                fs::write(fx.forge.join("macos-run-only"), "only-skipped").unwrap();
+                fs::write(fx.forge.join("review-approved"), "approved").unwrap();
+                if !advance_base {
+                    git(
+                        &fx.repo,
+                        &[
+                            "--git-dir",
+                            path_str(&fx.forge.join("orbit/test.git")),
+                            "update-ref",
+                            &format!("refs/heads/{BASE}"),
+                            &fx.base_sha,
+                        ],
+                    );
+                }
+                (fx, host)
+            };
+            // Direct ci.emission_evidence returns null evidence both when the
+            // base has advanced and when it has not.
+            for (case, advance_base) in [("base_advanced", true), ("base_not_advanced", false)] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, _host) = setup_skipped_only(row, advance_base);
+                    let proof = orbit_engine::test_support::with_prerequisite_clock(
+                        || 1_000_000,
+                        |_, _| {},
+                        || emission_evidence(&fx),
+                    )
+                    .unwrap_or_else(|error| panic!("{case}: {error}"));
+                    assert_eq!(proof["evidence"], Value::Null, "{case}");
+                });
+            }
+            // pr_complete neither updates/merges nor aborts with
+            // WorkflowEvidenceUnavailable when only the skipped label-gated
+            // run is present.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup_skipped_only(row, true);
+                let mut input = fx.complete_input();
+                input["auto_fix"] = json!(true);
+                input["max_wait_seconds"] = json!(1);
+                let failure = action(&host, "pr_complete", &input)
+                    .expect_err("skipped-only workflow run must not refresh or merge")
+                    .to_string();
+                assert!(
+                    !failure.contains("base is not a fresh descendant advance")
+                        && !failure
+                            .contains("missing context has no unique old/new emission proof"),
+                    "unexpected emission-proof abort: {failure}"
+                );
+                assert!(!fx.forge.join("mutations").exists());
+                assert!(
+                    !host
+                        .history(TASK_ID)
+                        .iter()
+                        .any(|row| row.event == "pr_base_update_reserved")
+                );
+                assert!(
+                    pr_auto_fix_attempts(&host.history(TASK_ID), PR_NUMBER)
+                        .unwrap()
+                        .is_empty()
+                );
+            });
+            // handoff_land likewise refuses to update/merge or reserve a base
+            // update without a successful prior PR workflow run.
+            in_fresh_row(sandbox, |row| {
+                let (fx, host) = setup_skipped_only(row, true);
+                let host = accepted_landing(&fx, host);
+                let failure = execute_deterministic_action(
+                    &host,
+                    "handoff_land",
+                    &json!({}),
+                    &json!({"handoff_id":"accepted-fixture","run_id":RUN_ID,"max_wait_seconds":1}),
+                    false,
+                    &HashMap::new(),
+                    None,
+                )
+                .expect_err("skipped-only workflow run must not refresh or merge")
+                .to_string();
+                assert!(
+                    !failure.contains("base is not a fresh descendant advance")
+                        && !failure
+                            .contains("missing context has no unique old/new emission proof"),
+                    "unexpected emission-proof abort: {failure}"
+                );
+                assert!(!fx.forge.join("mutations").exists());
+                assert!(
+                    !host
+                        .host
+                        .history(TASK_ID)
+                        .iter()
+                        .any(|row| row.event == "pr_base_update_reserved")
+                );
+            });
+        },
+    );
+}
+
+#[test]
 fn workflow_source_bounds_are_checked_during_emission_proof() {
     isolated(
         "absent_context::workflow_source_bounds_are_checked_during_emission_proof",

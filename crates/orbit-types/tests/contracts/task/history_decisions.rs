@@ -30,13 +30,18 @@ use orbit_types::workflow::{
     ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE, FLAKY_VALIDATION_EVENT, FlakyValidation,
     HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, MERGE_QUOTA_RECOVERY_EVENT,
     MergeQuotaRecoveryRecord, OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
-    PUBLISHED_OWNER_REQUEUED_EVENT, PostDeployOutcome, PostDeployOwed, PostDeployResult,
-    PreservedPublication, ReviewAdmission, ReviewBudget, ReviewTiming, SOURCE_REPAIR_LINKED,
-    SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED, SourceRepairAdmission, SourceRepairBinding,
-    SourceRepairLink, SourceRepairReconciliation, TASK_BLOCKED_BY_AGENT_EVENT,
+    PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_BASE_UPDATE_RESERVED_EVENT,
+    PR_INFRASTRUCTURE_RESERVED_EVENT, PUBLISHED_OWNER_REQUEUED_EVENT, PostDeployOutcome,
+    PostDeployOwed, PostDeployResult, PrAutoFixNoEditRerun, PrBaseUpdateAdmission,
+    PrBaseUpdateRefusal, PrBaseUpdateReservation, PrFailedWorkflowRun, PrInfrastructureAdmission,
+    PrInfrastructureEvidence, PrInfrastructureFailure, PrInfrastructureReservation, PrLedgerError,
+    PreservedPublication, RequiredGate, ReviewAdmission, ReviewBudget, ReviewTiming,
+    SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED, SourceRepairAdmission,
+    SourceRepairBinding, SourceRepairLink, SourceRepairReconciliation, TASK_BLOCKED_BY_AGENT_EVENT,
     TASK_BLOCKED_BY_AGENT_MARKER, TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT,
-    TransientInfraBlock, TransientInfraRequeue, TransientInfrastructure,
-    source_repair_authorizations, source_repair_reservations,
+    TransientInfraBlock, TransientInfraRequeue, TransientInfrastructure, decide_pr_base_update,
+    decide_pr_infrastructure, pr_auto_fix_no_edit_reruns, pr_base_update_reservations,
+    pr_infrastructure_reservations, source_repair_authorizations, source_repair_reservations,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1997,9 +2002,12 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::MergeQuotaRecovery(_)
         | TaskDecision::PrAutoFixOutOfRunStart(_)
         | TaskDecision::PrAutoFixAdmitted(_)
+        | TaskDecision::PrAutoFixNoEditRerun(_)
         | TaskDecision::PrChecksRetrigger(_)
         | TaskDecision::PullRequestDelivered(_)
-        | TaskDecision::ReviewVerdict(_) => true,
+        | TaskDecision::ReviewVerdict(_)
+        | TaskDecision::PrBaseUpdateReserved(_)
+        | TaskDecision::PrInfrastructureReserved(_) => true,
     };
     assert!(!is_known_variant);
 
@@ -2726,5 +2734,341 @@ fn a_recovery_selector_is_outstanding_until_it_is_released_or_taken_over() {
     ] {
         let outstanding = outstanding_recovery_selectors(&history);
         assert_eq!(outstanding.map(|found| found.len()), expected, "{case}");
+    }
+}
+
+/// Cumulative pull-request base-update and infrastructure reservations persist
+/// typed [`TaskDecision`] variants beside their JSON notes, prefer matching
+/// decisions over notes, replay legacy decisionless notes, refuse mismatched
+/// or invalid evidence, and survive older-reader `Unknown` round-tripping.
+#[test]
+fn pr_recovery_reservations_prefer_typed_decisions_and_replay_legacy_notes() {
+    let base_request = PrBaseUpdateReservation {
+        execution: "run-1".into(),
+        repository: "orbit/test".into(),
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        head_branch: "candidate".into(),
+        base_branch: "agent-main".into(),
+        base_sha: "b".repeat(40),
+        deadline_ms: 12_345,
+        evidence: json!({"cause": "absent", "policy": "frozen"}),
+    };
+    let base_note = serde_json::to_string(&base_request).unwrap();
+    let legacy_base: TaskHistoryEntry = serde_json::from_value(json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": PR_BASE_UPDATE_RESERVED_EVENT,
+        "note": base_note,
+    }))
+    .unwrap();
+    assert_eq!(
+        pr_base_update_reservations(std::slice::from_ref(&legacy_base)).unwrap(),
+        vec![base_request.clone()]
+    );
+    assert_eq!(
+        decide_pr_base_update(std::slice::from_ref(&legacy_base), &base_request),
+        PrBaseUpdateAdmission::Observe(Box::new(base_request.clone()))
+    );
+
+    let typed_base = entry(
+        PR_BASE_UPDATE_RESERVED_EVENT,
+        base_note.clone(),
+        Some(TaskDecision::PrBaseUpdateReserved(base_request.clone())),
+    );
+    let persisted_base = persisted(&typed_base, "pr_base_update_reserved");
+    assert_eq!(persisted_base["note"], base_note);
+    let mut expected_base_decision: Value = serde_json::from_str(&base_note).unwrap();
+    expected_base_decision["kind"] = json!("pr_base_update_reserved");
+    assert_eq!(persisted_base["decision"], expected_base_decision);
+
+    let disagreeing_base = serde_json::to_string(&PrBaseUpdateReservation {
+        head_sha: "c".repeat(40),
+        ..base_request.clone()
+    })
+    .unwrap();
+    for note in [
+        Some(base_note.as_str()),
+        Some(disagreeing_base.as_str()),
+        Some("not-json"),
+        None,
+    ] {
+        let row = TaskHistoryEntry::new(Utc::now(), "system", PR_BASE_UPDATE_RESERVED_EVENT)
+            .with_note(note.map(str::to_string))
+            .with_decision(Some(TaskDecision::PrBaseUpdateReserved(
+                base_request.clone(),
+            )));
+        assert_eq!(
+            pr_base_update_reservations(std::slice::from_ref(&row)).unwrap(),
+            vec![base_request.clone()],
+            "typed decision wins over note {note:?}"
+        );
+    }
+
+    let invalid_typed_base =
+        TaskHistoryEntry::new(Utc::now(), "system", PR_BASE_UPDATE_RESERVED_EVENT)
+            .with_note(Some(base_note.clone()))
+            .with_decision(Some(TaskDecision::PrBaseUpdateReserved(
+                PrBaseUpdateReservation {
+                    deadline_ms: 0,
+                    ..base_request.clone()
+                },
+            )));
+    assert!(matches!(
+        decide_pr_base_update(std::slice::from_ref(&invalid_typed_base), &base_request),
+        PrBaseUpdateAdmission::Refused(PrBaseUpdateRefusal::UnreadableHistory(_))
+    ));
+
+    let foreign = TaskDecision::RunTransition {
+        run_id: "run-1".into(),
+        failure: None,
+    };
+    let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
+
+    let infra_evidence = |failure: PrInfrastructureFailure| PrInfrastructureEvidence {
+        repository: "orbit/test".into(),
+        repository_id: 500,
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        head_branch: "candidate".into(),
+        base_branch: "agent-main".into(),
+        base_sha: "b".repeat(40),
+        required: vec![RequiredGate {
+            context: "protected".into(),
+            app_id: Some(900),
+        }],
+        missing: RequiredGate {
+            context: "protected".into(),
+            app_id: Some(900),
+        },
+        app_id: 900,
+        workflow_id: 600,
+        workflow_path: ".github/workflows/ci.yml".into(),
+        workflow_source: "jobs: {}".into(),
+        workflow_blob: "c".repeat(40),
+        failure,
+        run_id: 700,
+        run_attempt: 1,
+        event: "pull_request".into(),
+        policy: json!({"effective_rules": []}),
+        provider: json!({}),
+        run: json!({"id": 700}),
+        jobs: json!({"total_count": 1}),
+        log: "gh: Service Unavailable (HTTP 503)".into(),
+    };
+    let infra_cases = [
+        PrInfrastructureReservation {
+            execution: "run-1".into(),
+            evidence: infra_evidence(PrInfrastructureFailure::Prerequisite {
+                workflow_job: "protected".into(),
+                prerequisite: "state".into(),
+                prerequisite_job_id: 1000,
+            }),
+        },
+        PrInfrastructureReservation {
+            execution: "run-2".into(),
+            evidence: infra_evidence(PrInfrastructureFailure::WorkflowRun {
+                failed_workflow_run: PrFailedWorkflowRun {
+                    candidate_owned: false,
+                    provider_message: Some("workflow file issue".into()),
+                },
+            }),
+        },
+    ];
+
+    for mismatched in [
+        foreign.clone(),
+        unknown.clone(),
+        TaskDecision::PrInfrastructureReserved(Box::new(infra_cases[0].clone())),
+    ] {
+        let row = entry(
+            PR_BASE_UPDATE_RESERVED_EVENT,
+            base_note.clone(),
+            Some(mismatched),
+        );
+        assert!(pr_base_update_reservations(std::slice::from_ref(&row)).is_err());
+        assert!(matches!(
+            decide_pr_base_update(std::slice::from_ref(&row), &base_request),
+            PrBaseUpdateAdmission::Refused(PrBaseUpdateRefusal::UnreadableHistory(_))
+        ));
+    }
+
+    let mut unknown_base_json = persisted_base;
+    unknown_base_json["decision"]["kind"] = json!("pr_base_update_reserved_unknown");
+    let loaded_base: TaskHistoryEntry = serde_json::from_value(unknown_base_json.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&loaded_base).unwrap(),
+        unknown_base_json
+    );
+    assert!(matches!(
+        loaded_base.decision,
+        Some(TaskDecision::Unknown(_))
+    ));
+    let decoded_base_note: PrBaseUpdateReservation =
+        serde_json::from_str(loaded_base.note.as_deref().unwrap()).unwrap();
+    assert_eq!(decoded_base_note, base_request);
+
+    for reservation in &infra_cases {
+        let note = serde_json::to_string(reservation).unwrap();
+        let legacy: TaskHistoryEntry = serde_json::from_value(json!({
+            "at": "2026-12-20T00:00:00Z",
+            "by": "system",
+            "event": PR_INFRASTRUCTURE_RESERVED_EVENT,
+            "note": note,
+        }))
+        .unwrap();
+        assert_eq!(
+            pr_infrastructure_reservations(std::slice::from_ref(&legacy)).unwrap(),
+            vec![reservation.clone()]
+        );
+        assert_eq!(
+            decide_pr_infrastructure(
+                std::slice::from_ref(&legacy),
+                "resumed-run",
+                &reservation.evidence
+            ),
+            PrInfrastructureAdmission::Observe(reservation.clone())
+        );
+
+        let typed = entry(
+            PR_INFRASTRUCTURE_RESERVED_EVENT,
+            note.clone(),
+            Some(TaskDecision::PrInfrastructureReserved(Box::new(
+                reservation.clone(),
+            ))),
+        );
+        let persisted_infra = persisted(&typed, "pr_infrastructure_reserved");
+        assert_eq!(persisted_infra["note"], note);
+        let mut expected_infra_decision: Value = serde_json::from_str(&note).unwrap();
+        expected_infra_decision["kind"] = json!("pr_infrastructure_reserved");
+        assert_eq!(persisted_infra["decision"], expected_infra_decision);
+
+        for beside in [Some(note.as_str()), Some("not-json"), None] {
+            let row = TaskHistoryEntry::new(Utc::now(), "system", PR_INFRASTRUCTURE_RESERVED_EVENT)
+                .with_note(beside.map(str::to_string))
+                .with_decision(Some(TaskDecision::PrInfrastructureReserved(Box::new(
+                    reservation.clone(),
+                ))));
+            assert_eq!(
+                pr_infrastructure_reservations(std::slice::from_ref(&row)).unwrap(),
+                vec![reservation.clone()],
+                "typed decision wins over note {beside:?}"
+            );
+        }
+
+        let mut unknown_infra_json = persisted_infra;
+        unknown_infra_json["decision"]["kind"] = json!("pr_infrastructure_reserved_unknown");
+        let loaded_infra: TaskHistoryEntry =
+            serde_json::from_value(unknown_infra_json.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&loaded_infra).unwrap(),
+            unknown_infra_json
+        );
+        assert!(matches!(
+            loaded_infra.decision,
+            Some(TaskDecision::Unknown(_))
+        ));
+        let decoded_infra_note: PrInfrastructureReservation =
+            serde_json::from_str(loaded_infra.note.as_deref().unwrap()).unwrap();
+        assert_eq!(&decoded_infra_note, reservation);
+    }
+
+    let infra_note = serde_json::to_string(&infra_cases[0]).unwrap();
+    for mismatched in [
+        foreign,
+        unknown,
+        TaskDecision::PrBaseUpdateReserved(base_request),
+    ] {
+        let row = entry(
+            PR_INFRASTRUCTURE_RESERVED_EVENT,
+            infra_note.clone(),
+            Some(mismatched),
+        );
+        assert!(pr_infrastructure_reservations(std::slice::from_ref(&row)).is_err());
+        assert!(matches!(
+            decide_pr_infrastructure(
+                std::slice::from_ref(&row),
+                "later-run",
+                &infra_cases[0].evidence
+            ),
+            PrInfrastructureAdmission::Refused(_)
+        ));
+    }
+}
+
+/// No-edit auto-fix rerun entries persist `TaskDecision::PrAutoFixNoEditRerun`
+/// beside the unchanged JSON note, prefer the typed decision over a differing
+/// note, replay legacy decisionless notes, refuse foreign decisions and
+/// unreadable legacy notes with `PrLedgerError`, and survive unknown-kind
+/// round-tripping.
+#[test]
+fn pr_auto_fix_no_edit_rerun_prefers_typed_decision_and_replays_legacy_note() {
+    let record = PrAutoFixNoEditRerun {
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        run_id: "jrun-no-edit".into(),
+        attempt: 1,
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let raw = system_row(
+        "2026-12-20T00:00:00Z",
+        PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+        &note,
+    );
+    let stored = read_both(
+        &raw,
+        TaskDecision::PrAutoFixNoEditRerun(record.clone()),
+        &vec![record.clone()],
+        |row| pr_auto_fix_no_edit_reruns(std::slice::from_ref(row), "42").unwrap(),
+        "pr_auto_fix_no_edit_rerun",
+    );
+    let mut expected_decision: Value = serde_json::from_str(&note).unwrap();
+    expected_decision["kind"] = json!("pr_auto_fix_no_edit_rerun");
+    assert_eq!(stored, expected_decision);
+
+    let disagreeing = serde_json::to_string(&PrAutoFixNoEditRerun {
+        head_sha: "b".repeat(40),
+        ..record.clone()
+    })
+    .unwrap();
+    for beside in [
+        Some(note.as_str()),
+        Some(disagreeing.as_str()),
+        Some("not-json"),
+        None,
+    ] {
+        let row = entry(
+            PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+            beside.map(str::to_string),
+            Some(TaskDecision::PrAutoFixNoEditRerun(record.clone())),
+        );
+        assert_eq!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42").unwrap(),
+            vec![record.clone()],
+            "typed decision wins over note {beside:?}"
+        );
+    }
+
+    let foreign = other_kind();
+    let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
+    for decision in [foreign, unknown] {
+        let row = entry(
+            PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+            note.clone(),
+            Some(decision),
+        );
+        assert!(matches!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42"),
+            Err(PrLedgerError::MismatchedDecision { ref event, at })
+                if event == PR_AUTO_FIX_NO_EDIT_RERUN_EVENT && at == row.at
+        ));
+    }
+
+    for bad_note in [None, Some("{".to_string()), Some("{}".to_string())] {
+        let row = entry(PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, bad_note, None);
+        assert!(matches!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42"),
+            Err(PrLedgerError::MissingNote { .. } | PrLedgerError::MalformedNote { .. })
+        ));
     }
 }

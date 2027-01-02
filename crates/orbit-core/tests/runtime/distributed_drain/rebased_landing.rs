@@ -1050,6 +1050,23 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         .unwrap(),
         PrBaseUpdateAdmission::Reserved
     ));
+    let reserved_entry = task::get_task_history(owner.stored(), &accepted.handoff.task_id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == orbit_types::workflow::PR_BASE_UPDATE_RESERVED_EVENT)
+        .expect("claim journal persisted base update reservation");
+    assert_eq!(
+        reserved_entry.decision,
+        Some(orbit_types::task::TaskDecision::PrBaseUpdateReserved(
+            request.clone()
+        )),
+        "claim journal persists the typed decision atomically on the reservation event"
+    );
+    assert_eq!(
+        reserved_entry.note.as_deref(),
+        Some(serde_json::to_string(&request).unwrap().as_str()),
+        "claim journal retains the exact JSON note beside the typed decision"
+    );
     assert!(
         matches!(
             ReviewGate::admit_handoff_base_update(

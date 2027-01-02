@@ -48,7 +48,7 @@ impl TaskBundleStoreV2 {
         let path = self.bundle_path(id)?;
         with_exclusive_file_lock(&bundle_lock_target(&path), "task action admission", || {
             // Re-entrant read under the same lock as lifecycle writes.
-            if let Ok(existing) = read_bundle_consistently(&path) {
+            if let Ok(existing) = read_bundle_consistently(&path, None) {
                 self.registry
                     .register_task_bundle(id, &self.workspace_id, &path)?;
                 return Ok((existing, true));

@@ -3,10 +3,15 @@ use orbit_common::process::Launch;
 use std::fs::File;
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::process::{Child, Command};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::process::Child;
+#[cfg(unix)]
+use std::process::Command;
 use std::sync::Arc;
 
 use super::types::LinuxBwrapSpawnRequest;
+#[cfg(unix)]
 use super::wrapper::verified_bwrap_path;
 
 #[cfg(unix)]
@@ -30,8 +35,6 @@ pub(super) fn prepare_mount_source(_source: Arc<File>) -> Result<Arc<File>, Orbi
 
 #[cfg(unix)]
 pub(super) fn inherit_mount_sources(command: &mut Command, mount_sources: &[Arc<File>]) {
-    use std::os::unix::process::CommandExt;
-
     let source_fds = mount_sources
         .iter()
         .map(AsRawFd::as_raw_fd)
@@ -57,6 +60,7 @@ pub fn spawn_under_linux_bwrap(request: LinuxBwrapSpawnRequest<'_>) -> Result<Ch
 }
 
 /// As [`spawn_under_linux_bwrap`], started through `launch`.
+#[cfg(unix)]
 pub fn launch_under_linux_bwrap(
     request: LinuxBwrapSpawnRequest<'_>,
     launch: Launch<'_>,
@@ -88,16 +92,24 @@ pub fn launch_under_linux_bwrap(
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        inherit_mount_sources(&mut command, &plan.mount_sources);
-        command.process_group(0);
-    }
+    inherit_mount_sources(&mut command, &plan.mount_sources);
+    command.process_group(0);
     launch.spawn(command).map_err(|error| {
         OrbitError::Execution(format!(
             "failed to spawn trusted Bubblewrap `{}`: {error}",
             wrapper.display()
         ))
     })
+}
+
+/// Refuse the launch: this platform has no Bubblewrap, and the program never
+/// starts without it.
+#[cfg(not(unix))]
+pub fn launch_under_linux_bwrap(
+    _request: LinuxBwrapSpawnRequest<'_>,
+    _launch: Launch<'_>,
+) -> Result<Child, OrbitError> {
+    Err(crate::sandbox_error::unsupported_platform(
+        "Linux Bubblewrap",
+    ))
 }
