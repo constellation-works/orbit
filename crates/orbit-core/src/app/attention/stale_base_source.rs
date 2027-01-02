@@ -11,6 +11,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use super::attention_age_bumps;
 use super::source::{
     AttentionCandidates, AttentionSourceContext, attention_reason_parts, workspace_degraded,
 };
@@ -214,37 +215,26 @@ fn observe(
     };
     let (reason, reason_full) = attention_reason_parts(&reason);
     let mut item = AttentionItem {
-        id: cursor::attention_item_id(KIND, &context.host.machine_id, &context.workspace.id, &refs),
-        kind: KIND,
-        awaits: Default::default(),
-        severity: AttentionSeverity::Medium,
-        workspace: context.workspace.clone(),
-        host: context.host.clone(),
-        refs,
-        task: None,
-        since: Some(since),
-        age_seconds: Some((context.now - since).num_seconds().max(0) as u64),
-        expires_at: None,
-        reason,
         reason_full,
-        detail: detail.clone(),
-        next: AttentionNext {
-            summary: concat!(
-                "Preserve owner-only commits and tracked changes, ",
-                "reconcile the base with origin, then retry delivery"
-            )
-            .into(),
-            tool: None,
-            input: None,
-            command,
-            needs: vec![],
-            also: vec![],
-        },
-        cause: None,
-        answers: Vec::new(),
-        fingerprint: String::new(),
+        ..AttentionItem::new(
+            cursor::attention_item_id(KIND, &context.host.machine_id, &context.workspace.id, &refs),
+            KIND,
+            (context.workspace.clone(), context.host.clone()),
+            refs,
+            reason,
+            detail.clone(),
+            AttentionNext::command(
+                concat!(
+                    "Preserve owner-only commits and tracked changes, ",
+                    "reconcile the base with origin, then retry delivery"
+                ),
+                command,
+            ),
+        )
+        .with_age(since, context.now)
     };
-    if item.age_seconds.is_some_and(|age| age >= 24 * 3600) {
+    // A stale base starts at medium and reaches high at the first threshold (24h).
+    if attention_age_bumps(item.age_seconds) >= 1 {
         item.severity = AttentionSeverity::High;
     }
     item.fingerprint = cursor::attention_fingerprint(&item, detail);

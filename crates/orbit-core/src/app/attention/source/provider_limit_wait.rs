@@ -166,12 +166,13 @@ fn provider_limit_next(subject: &Subject<'_>, wait: &ProviderLimitWait) -> Atten
     let id = &subject.task.id;
     let reset = wait.resets_at.format("%Y-%m-%d %H:%M:%SZ");
     let set_crew = AttentionNext {
-        summary: format!("Set another crew, or wait for the reset at {reset}"),
-        tool: Some("orbit.task.update".into()),
-        input: Some(json!({"id": id, "workspace": workspace})),
-        command: format!("orbit --workspace '{workspace}' task update {id} --crew '<crew>'"),
         needs: vec!["crew".into()],
-        also: Vec::new(),
+        ..AttentionNext::tool_call(
+            format!("Set another crew, or wait for the reset at {reset}"),
+            "orbit.task.update",
+            json!({"id": id, "workspace": workspace}),
+            format!("orbit --workspace '{workspace}' task update {id} --crew '<crew>'"),
+        )
     };
     if !wait.pool_drawn {
         let mut next = set_crew;
@@ -179,13 +180,15 @@ fn provider_limit_next(subject: &Subject<'_>, wait: &ProviderLimitWait) -> Atten
         return next;
     }
     AttentionNext {
-        summary: format!(
-            "Clear the crew so the next pass draws again from its pool, or wait for the reset at {reset}"
-        ),
-        tool: Some("orbit.task.update".into()),
-        input: Some(json!({"id": id, "workspace": workspace, "crew": ""})),
-        command: format!("orbit --workspace '{workspace}' task update {id} --crew ''"),
-        needs: Vec::new(),
         also: vec![set_crew, subject.show_next()],
+        ..AttentionNext::tool_call(
+            format!(
+                "Clear the crew so the next pass draws again from its pool, \
+                 or wait for the reset at {reset}"
+            ),
+            "orbit.task.update",
+            json!({"id": id, "workspace": workspace, "crew": ""}),
+            format!("orbit --workspace '{workspace}' task update {id} --crew ''"),
+        )
     }
 }

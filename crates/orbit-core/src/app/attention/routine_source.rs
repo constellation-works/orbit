@@ -37,29 +37,20 @@ pub(super) fn routine_tripped_items(
         let name = &breaker.routine_name;
         let class = breaker.error_class.as_deref().unwrap_or("failed");
         let next = AttentionNext {
-            summary: "Fix the cause, then reset the routine's breaker".into(),
-            tool: None,
-            input: None,
-            command: format!("orbit routine breaker reset {name}"),
-            needs: Vec::new(),
             also: vec![
-                AttentionNext {
-                    summary: "Inspect the routine and its recent fires".into(),
-                    tool: None,
-                    input: None,
-                    command: format!("orbit routine show {name}"),
-                    needs: Vec::new(),
-                    also: Vec::new(),
-                },
-                AttentionNext {
-                    summary: "Fire it once now to test a fix".into(),
-                    tool: None,
-                    input: None,
-                    command: format!("orbit routine breaker bypass {name}"),
-                    needs: Vec::new(),
-                    also: Vec::new(),
-                },
+                AttentionNext::command(
+                    "Inspect the routine and its recent fires",
+                    format!("orbit routine show {name}"),
+                ),
+                AttentionNext::command(
+                    "Fire it once now to test a fix",
+                    format!("orbit routine breaker bypass {name}"),
+                ),
             ],
+            ..AttentionNext::command(
+                "Fix the cause, then reset the routine's breaker",
+                format!("orbit routine breaker reset {name}"),
+            )
         };
         let detail = json!({
             "routine": name,
@@ -72,29 +63,23 @@ pub(super) fn routine_tripped_items(
             "Routine {name} stopped firing after repeated {class} failures"
         ));
         let mut item = AttentionItem {
-            id: cursor::attention_item_id(
-                AttentionKind::RoutineTripped,
-                &host.machine_id,
-                &workspace.id,
-                &json!(name),
-            ),
-            kind: AttentionKind::RoutineTripped,
-            awaits: Default::default(),
             severity: AttentionSeverity::High,
-            workspace: workspace.clone(),
-            host: host.clone(),
-            refs: json!({"routine": name, "run_id": breaker.last_run_id}),
-            task: None,
-            since: Some(since),
-            age_seconds: Some((now - since).num_seconds().max(0) as u64),
-            expires_at: None,
-            reason,
             reason_full,
-            detail,
-            next,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
+            ..AttentionItem::new(
+                cursor::attention_item_id(
+                    AttentionKind::RoutineTripped,
+                    &host.machine_id,
+                    &workspace.id,
+                    &json!(name),
+                ),
+                AttentionKind::RoutineTripped,
+                (workspace.clone(), host.clone()),
+                json!({"routine": name, "run_id": breaker.last_run_id}),
+                reason,
+                detail,
+                next,
+            )
+            .with_age(since, now)
         };
         item.fingerprint = cursor::attention_fingerprint(
             &item,

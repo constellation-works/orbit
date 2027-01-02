@@ -146,35 +146,35 @@ fn held_ready_next(subject: &Subject<'_>, recorded: bool) -> AttentionNext {
     let workspace = &subject.workspace.id;
     let id = &subject.task.id;
     let mut also = vec![
-        AttentionNext {
-            summary: "Run the task once; the hold stays".into(),
-            tool: Some("orbit.workflow".into()),
-            input: Some(json!({"action": "ship", "task_ids": [id], "workspace": workspace})),
-            command: format!("orbit --workspace '{workspace}' run ship {id}"),
-            needs: Vec::new(),
-            also: Vec::new(),
-        },
+        AttentionNext::tool_call(
+            "Run the task once; the hold stays",
+            "orbit.workflow",
+            json!({"action": "ship", "task_ids": [id], "workspace": workspace}),
+            format!("orbit --workspace '{workspace}' run ship {id}"),
+        ),
         subject.show_next(),
     ];
     if !recorded {
         also.push(AttentionNext {
-            summary: "Record why the task is held and what releases it".into(),
-            tool: Some("orbit.task.update".into()),
-            input: Some(json!({"id": id, "workspace": workspace})),
-            command: format!(
-                "orbit --workspace '{workspace}' task update {id} \
-                 --hold-reason '<reason>' --hold-until '<until>'"
-            ),
             needs: vec!["hold.reason".into(), "hold.until".into()],
-            also: Vec::new(),
+            ..AttentionNext::tool_call(
+                "Record why the task is held and what releases it",
+                "orbit.task.update",
+                json!({"id": id, "workspace": workspace}),
+                format!(
+                    "orbit --workspace '{workspace}' task update {id} \
+                     --hold-reason '<reason>' --hold-until '<until>'"
+                ),
+            )
         });
     }
     AttentionNext {
-        summary: "Release the hold so a drain can admit the task".into(),
-        tool: Some("orbit.task.update".into()),
-        input: Some(json!({"id": id, "workspace": workspace, "hold": {}})),
-        command: format!("orbit --workspace '{workspace}' task update {id} --release-hold"),
-        needs: Vec::new(),
         also,
+        ..AttentionNext::tool_call(
+            "Release the hold so a drain can admit the task",
+            "orbit.task.update",
+            json!({"id": id, "workspace": workspace, "hold": {}}),
+            format!("orbit --workspace '{workspace}' task update {id} --release-hold"),
+        )
     }
 }

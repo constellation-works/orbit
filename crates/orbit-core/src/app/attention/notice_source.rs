@@ -84,52 +84,49 @@ pub(super) fn notice_attention_items(
         });
         let ws = workspace.id.replace('\'', "'\\''");
         let show = AttentionNext {
-            summary: "Show the notice".into(),
-            tool: Some("orbit.notice.show".into()),
-            input: Some(json!({"id": notice.id, "workspace": workspace.id})),
-            command: format!("orbit --workspace '{ws}' notice show {}", notice.id),
-            needs: Vec::new(),
             also: vec![AttentionNext {
-                summary: "Close the notice".into(),
-                tool: Some("orbit.notice.close".into()),
-                input: Some(json!({"id": notice.id, "workspace": workspace.id})),
-                command: format!(
-                    "orbit --workspace '{ws}' notice close {} --reason '<reason>'",
-                    notice.id
-                ),
                 needs: vec!["reason".into()],
-                also: Vec::new(),
+                ..AttentionNext::tool_call(
+                    "Close the notice",
+                    "orbit.notice.close",
+                    json!({"id": notice.id, "workspace": workspace.id}),
+                    format!(
+                        "orbit --workspace '{ws}' notice close {} --reason '<reason>'",
+                        notice.id
+                    ),
+                )
             }],
+            ..AttentionNext::tool_call(
+                "Show the notice",
+                "orbit.notice.show",
+                json!({"id": notice.id, "workspace": workspace.id}),
+                format!("orbit --workspace '{ws}' notice show {}", notice.id),
+            )
         };
         let (reason, reason_full) = attention_reason_parts(&notice.title);
         let mut item = AttentionItem {
-            id: cursor::attention_item_id(
-                AttentionKind::NoticeOpen,
-                &host.machine_id,
-                &notice.workspace.id,
-                &json!(notice.id),
-            ),
-            kind: AttentionKind::NoticeOpen,
-            awaits: Default::default(),
             severity,
-            workspace: workspace.clone(),
-            host: host.clone(),
-            refs,
             task,
-            since: Some(notice.opened_at),
-            age_seconds: Some((now - notice.opened_at).num_seconds().max(0) as u64),
-            expires_at: None,
-            reason,
             reason_full,
-            detail: json!({
-                "notice_kind": notice.kind,
-                "scope": notice.scope,
-                "expires_at": notice.expires_at,
-            }),
-            next: show,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
+            ..AttentionItem::new(
+                cursor::attention_item_id(
+                    AttentionKind::NoticeOpen,
+                    &host.machine_id,
+                    &notice.workspace.id,
+                    &json!(notice.id),
+                ),
+                AttentionKind::NoticeOpen,
+                (workspace.clone(), host.clone()),
+                refs,
+                reason,
+                json!({
+                    "notice_kind": notice.kind,
+                    "scope": notice.scope,
+                    "expires_at": notice.expires_at,
+                }),
+                show,
+            )
+            .with_age(notice.opened_at, now)
         };
         item.fingerprint = cursor::attention_fingerprint(
             &item,
@@ -169,54 +166,44 @@ pub(super) fn friction_attention_items(
             &record.id,
         );
         let ws = workspace.id.replace('\'', "'\\''");
-        let next = AttentionNext {
-            summary: "Triage the friction record".into(),
-            tool: Some("orbit.friction".into()),
-            input: Some(
-                json!({"action": "update", "id": record.id, "workspace": workspace.id, "status": "triaged"}),
-            ),
-            command: format!(
+        let next = AttentionNext::tool_call(
+            "Triage the friction record",
+            "orbit.friction",
+            json!({
+                "action": "update",
+                "id": record.id,
+                "workspace": workspace.id,
+                "status": "triaged"
+            }),
+            format!(
                 "orbit --workspace '{ws}' friction update {} --status triaged",
                 record.id
             ),
-            needs: Vec::new(),
-            also: Vec::new(),
+        );
+        let (reason, reason_full) = attention_reason_parts(&title);
+        let mut item = AttentionItem {
+            reason_full,
+            ..AttentionItem::new(
+                cursor::attention_item_id(
+                    AttentionKind::FrictionUntriaged,
+                    &host.machine_id,
+                    &workspace.id,
+                    &json!(record.id),
+                ),
+                AttentionKind::FrictionUntriaged,
+                (workspace.clone(), host.clone()),
+                json!({"friction_id": record.id}),
+                reason,
+                json!({"status": "open", "tags": record.tags}),
+                next,
+            )
+            .with_age(record.created_at, now)
         };
-        let age = (now - record.created_at).num_seconds().max(0) as u64;
-        let bumps = super::ATTENTION_AGE_BUMP_HOURS
-            .iter()
-            .filter(|hours| age >= u64::from(**hours) * 3600)
-            .count();
-        let severity = if bumps >= 1 {
+        // Untriaged friction starts low and reaches medium at the first threshold.
+        item.severity = if super::attention_age_bumps(item.age_seconds) >= 1 {
             AttentionSeverity::Medium
         } else {
             AttentionSeverity::Low
-        };
-        let (reason, reason_full) = attention_reason_parts(&title);
-        let mut item = AttentionItem {
-            id: cursor::attention_item_id(
-                AttentionKind::FrictionUntriaged,
-                &host.machine_id,
-                &workspace.id,
-                &json!(record.id),
-            ),
-            kind: AttentionKind::FrictionUntriaged,
-            awaits: Default::default(),
-            severity,
-            workspace: workspace.clone(),
-            host: host.clone(),
-            refs: json!({"friction_id": record.id}),
-            task: None,
-            since: Some(record.created_at),
-            age_seconds: Some(age),
-            expires_at: None,
-            reason,
-            reason_full,
-            detail: json!({"status": "open", "tags": record.tags}),
-            next,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
         };
         item.fingerprint = cursor::attention_fingerprint(
             &item,
@@ -347,36 +334,29 @@ pub(super) fn resident_stalled_items(
     if let Some(unfilled) = resident::ResidentSeats(runtime).unfilled_seat_stall()? {
         let ws = workspace.id.replace('\'', "'\\''");
         let seat_escaped = unfilled.seat.replace('\'', "'\\''");
-        let age = (now - unfilled.since).num_seconds().max(0) as u64;
-        let bumps = super::ATTENTION_AGE_BUMP_HOURS
-            .iter()
-            .filter(|hours| age >= u64::from(**hours) * 3600)
-            .count();
-        let severity = if bumps >= 1 {
-            AttentionSeverity::High
-        } else {
-            AttentionSeverity::Medium
-        };
         let next = AttentionNext {
-            summary: "Inspect the unfilled resident seat".into(),
-            tool: Some("orbit.resident.show".into()),
-            input: Some(json!({"task_id": unfilled.seat, "workspace": workspace.id})),
-            command: format!("orbit --workspace '{ws}' resident show '{seat_escaped}'"),
-            needs: Vec::new(),
             also: vec![AttentionNext {
-                summary: "Pause the seat until its configuration is fixed".into(),
-                tool: Some("orbit.resident.control".into()),
-                input: Some(json!({
-                    "task_id": unfilled.seat,
-                    "workspace": workspace.id,
-                    "action": "pause",
-                })),
-                command: format!(
-                    "orbit --workspace '{ws}' resident control '{seat_escaped}' pause --reason '<reason>'"
-                ),
                 needs: vec!["reason".into()],
-                also: Vec::new(),
+                ..AttentionNext::tool_call(
+                    "Pause the seat until its configuration is fixed",
+                    "orbit.resident.control",
+                    json!({
+                        "task_id": unfilled.seat,
+                        "workspace": workspace.id,
+                        "action": "pause",
+                    }),
+                    format!(
+                        "orbit --workspace '{ws}' resident control '{seat_escaped}' \
+                         pause --reason '<reason>'"
+                    ),
+                )
             }],
+            ..AttentionNext::tool_call(
+                "Inspect the unfilled resident seat",
+                "orbit.resident.show",
+                json!({"task_id": unfilled.seat, "workspace": workspace.id}),
+                format!("orbit --workspace '{ws}' resident show '{seat_escaped}'"),
+            )
         };
         let detail = json!({
             "kind": "seat_unfilled",
@@ -390,29 +370,28 @@ pub(super) fn resident_stalled_items(
             unfilled.seat, unfilled.reason
         ));
         let mut item = AttentionItem {
-            id: cursor::attention_item_id(
-                AttentionKind::ResidentStalled,
-                &host.machine_id,
-                &workspace.id,
-                &json!({"seat": unfilled.seat}),
-            ),
-            kind: AttentionKind::ResidentStalled,
-            awaits: Default::default(),
-            severity,
-            workspace: workspace.clone(),
-            host: host.clone(),
-            refs: json!({"seat": unfilled.seat}),
-            task: None,
-            since: Some(unfilled.since),
-            age_seconds: Some(age),
-            expires_at: None,
-            reason,
             reason_full,
-            detail,
-            next,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
+            ..AttentionItem::new(
+                cursor::attention_item_id(
+                    AttentionKind::ResidentStalled,
+                    &host.machine_id,
+                    &workspace.id,
+                    &json!({"seat": unfilled.seat}),
+                ),
+                AttentionKind::ResidentStalled,
+                (workspace.clone(), host.clone()),
+                json!({"seat": unfilled.seat}),
+                reason,
+                detail,
+                next,
+            )
+            .with_age(unfilled.since, now)
+        };
+        // An unfilled seat starts at medium and reaches high at the first threshold.
+        item.severity = if super::attention_age_bumps(item.age_seconds) >= 1 {
+            AttentionSeverity::High
+        } else {
+            AttentionSeverity::Medium
         };
         item.fingerprint = cursor::attention_fingerprint(
             &item,

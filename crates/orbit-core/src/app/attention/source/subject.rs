@@ -8,7 +8,7 @@ use orbit_types::task::{
 };
 use orbit_types::tool::{
     AttentionAnswer, AttentionCause, AttentionCauseTask, AttentionHost, AttentionItem,
-    AttentionKind, AttentionNext, AttentionSeverity, AttentionWorkspace,
+    AttentionKind, AttentionNext, AttentionWorkspace,
 };
 use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewAttemptState, ReviewCertificate};
 use serde_json::{Value, json};
@@ -63,24 +63,18 @@ impl Subject<'_> {
     ) -> AttentionItem {
         let (reason, reason_full) = item::attention_reason_parts(reason);
         AttentionItem {
-            id: cursor::attention_item_id(kind, &self.host.machine_id, &self.workspace.id, subject),
-            kind,
-            awaits: Default::default(),
-            severity: AttentionSeverity::Medium,
-            workspace: self.workspace.clone(),
-            host: self.host.clone(),
-            refs: json!({"task_id": self.task.id}),
             task: Some(item::attention_task(self.task)),
-            since: Some(since),
-            age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
-            expires_at: None,
-            reason,
             reason_full,
-            detail,
-            next,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
+            ..AttentionItem::new(
+                cursor::attention_item_id(kind, &self.host.machine_id, &self.workspace.id, subject),
+                kind,
+                (self.workspace.clone(), self.host.clone()),
+                json!({"task_id": self.task.id}),
+                reason,
+                detail,
+                next,
+            )
+            .with_age(since, self.now)
         }
     }
 
@@ -90,11 +84,11 @@ impl Subject<'_> {
     /// caller invokes.
     pub(in crate::app::attention) fn tool_next(&self, tool: &str, summary: &str) -> AttentionNext {
         let input = json!({"id": self.task.id, "workspace": self.workspace.id});
-        AttentionNext {
-            summary: summary.into(),
-            tool: Some(tool.into()),
-            input: Some(input),
-            command: format!(
+        AttentionNext::tool_call(
+            summary,
+            tool,
+            input,
+            format!(
                 "orbit --workspace '{}' {} {}",
                 self.workspace.id,
                 tool.strip_prefix("orbit.")
@@ -102,9 +96,7 @@ impl Subject<'_> {
                     .replace('.', " "),
                 self.task.id
             ),
-            needs: Vec::new(),
-            also: Vec::new(),
-        }
+        )
     }
 
     pub(super) fn show_next(&self) -> AttentionNext {
@@ -117,18 +109,19 @@ impl Subject<'_> {
         summary: &str,
     ) -> AttentionNext {
         AttentionNext {
-            summary: summary.into(),
-            tool: Some("orbit.task.recover".into()),
-            input: Some(json!({
-                "action": "recover_claim",
-                "claim_id": claim_id,
-                "workspace": self.workspace.id,
-                "expected_phase": "handed_off",
-                "status": "done",
-            })),
-            command: recover_handed_off_claim_command(&self.workspace.id, claim_id),
             needs: vec!["reason".into(), "request_key".into()],
-            also: vec![],
+            ..AttentionNext::tool_call(
+                summary,
+                "orbit.task.recover",
+                json!({
+                    "action": "recover_claim",
+                    "claim_id": claim_id,
+                    "workspace": self.workspace.id,
+                    "expected_phase": "handed_off",
+                    "status": "done",
+                }),
+                recover_handed_off_claim_command(&self.workspace.id, claim_id),
+            )
         }
     }
 
@@ -147,17 +140,16 @@ impl Subject<'_> {
         extra: &str,
     ) -> AttentionNext {
         AttentionNext {
-            summary: summary.into(),
-            tool: Some(family.into()),
-            input: Some(
-                json!({"action": action, "id": self.task.id, "workspace": self.workspace.id}),
-            ),
-            command: format!(
-                "orbit --workspace '{}' {} {}{extra}",
-                self.workspace.id, cli_verb, self.task.id
-            ),
             needs: needs.iter().map(|need| (*need).to_string()).collect(),
-            also: Vec::new(),
+            ..AttentionNext::tool_call(
+                summary,
+                family,
+                json!({"action": action, "id": self.task.id, "workspace": self.workspace.id}),
+                format!(
+                    "orbit --workspace '{}' {} {}{extra}",
+                    self.workspace.id, cli_verb, self.task.id
+                ),
+            )
         }
     }
 
@@ -194,18 +186,6 @@ impl Subject<'_> {
                 recover
             } else {
                 AttentionNext {
-                    summary: match held {
-                        Some(held) => format!(
-                            "Merge the pull request, then settle the merged task on the owner to clear the held criteria ({})",
-                            held.summary
-                        ),
-                        None => "Merge the pull request, then settle the merged task on the owner"
-                            .into(),
-                    },
-                    tool: None,
-                    input: None,
-                    command: settle_merged_command(&self.workspace.id, &self.task.id),
-                    needs: vec![],
                     also: vec![
                         self.recover_handed_off_claim_next(
                             &claim.claim_id,
@@ -213,26 +193,41 @@ impl Subject<'_> {
                         ),
                         self.show_next(),
                     ],
+                    ..AttentionNext::command(
+                        match held {
+                            Some(held) => format!(
+                                "Merge the pull request, then settle the merged \
+                                 task on the owner to clear the held criteria ({})",
+                                held.summary
+                            ),
+                            None => {
+                                "Merge the pull request, then settle the merged task on the owner"
+                                    .into()
+                            }
+                        },
+                        settle_merged_command(&self.workspace.id, &self.task.id),
+                    )
                 }
             };
             return Ok((next, Some(claim)));
         }
         Ok((
             AttentionNext {
-                summary: summary.into(),
-                tool: Some("orbit.task.update".into()),
-                input: Some(json!({
-                    "id": self.task.id,
-                    "workspace": self.workspace.id,
-                    "status": "done",
-                })),
-                command: format!(
-                    "orbit --workspace {} task update {} --approve",
-                    quote_posix_arg(&self.workspace.id),
-                    quote_posix_arg_if_needed(&self.task.id),
-                ),
-                needs: vec![],
                 also: vec![self.show_next()],
+                ..AttentionNext::tool_call(
+                    summary,
+                    "orbit.task.update",
+                    json!({
+                        "id": self.task.id,
+                        "workspace": self.workspace.id,
+                        "status": "done",
+                    }),
+                    format!(
+                        "orbit --workspace {} task update {} --approve",
+                        quote_posix_arg(&self.workspace.id),
+                        quote_posix_arg_if_needed(&self.task.id),
+                    ),
+                )
             },
             None,
         ))
@@ -319,18 +314,16 @@ pub(super) fn decision_answers(
 ) -> Vec<AttentionNext> {
     offered_answers(request)
         .into_iter()
-        .map(|answer| AttentionNext {
-            summary: shown_answer(request, answer).0.into_owned(),
-            tool: None,
-            input: None,
-            command: format!(
-                "orbit --workspace '{}' decision answer {} '{}'",
-                subject.workspace.id,
-                request.id,
-                answer.id.replace('\'', "'\\''")
-            ),
-            needs: Vec::new(),
-            also: Vec::new(),
+        .map(|answer| {
+            AttentionNext::command(
+                shown_answer(request, answer).0.into_owned(),
+                format!(
+                    "orbit --workspace '{}' decision answer {} '{}'",
+                    subject.workspace.id,
+                    request.id,
+                    answer.id.replace('\'', "'\\''")
+                ),
+            )
         })
         .collect()
 }
@@ -863,19 +856,22 @@ fn derive_settled_review_certificate(
     } else {
         (
             AttentionNext {
-                summary: "Reset the exhausted review budget".into(),
-                tool: Some("orbit.task.recover".into()),
-                input: Some(json!({
-                    "action": "review_reset",
-                    "id": task.id,
-                    "workspace": subject.workspace.id,
-                })),
-                command: format!(
-                    "orbit --workspace '{}' task review-reset {} --lineage '<lineage>' --reason '<reason>'",
-                    subject.workspace.id, task.id
-                ),
                 needs: vec!["lineage_key".into(), "reason".into()],
                 also: vec![subject.show_next()],
+                ..AttentionNext::tool_call(
+                    "Reset the exhausted review budget",
+                    "orbit.task.recover",
+                    json!({
+                        "action": "review_reset",
+                        "id": task.id,
+                        "workspace": subject.workspace.id,
+                    }),
+                    format!(
+                        "orbit --workspace '{}' task review-reset {} \
+                         --lineage '<lineage>' --reason '<reason>'",
+                        subject.workspace.id, task.id
+                    ),
+                )
             },
             None,
         )

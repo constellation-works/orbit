@@ -68,20 +68,6 @@ impl RuntimeAttention<'_> {
             let recover = AttentionNext {
                 // Operator-only, except for a resident cycle holding
                 // `recover` once the reservation expired with no live run.
-                summary: "Recover the possibly stale claim after inspection (needs an operator, \
-                          or a resident cycle with `recover` once the reservation expired and \
-                          the claiming host reports no live run)"
-                    .into(),
-                tool: Some("orbit.task.recover".into()),
-                input: Some(json!({
-                    "action": "recover_claim",
-                    "claim_id": claim.claim_id,
-                    "workspace": self.workspace.id,
-                })),
-                command: format!(
-                    "orbit --workspace '{}' task recover-claim {} --reason '<reason>' --request '<request_key>' --phase '<expected_phase>' --status '<status>'",
-                    self.workspace.id, claim.claim_id
-                ),
                 needs: vec![
                     "reason".into(),
                     "request_key".into(),
@@ -90,21 +76,38 @@ impl RuntimeAttention<'_> {
                 ],
                 also: self
                     .claim_inspection
-                    .map(|access| AttentionNext {
-                        summary: "Inspect current claims and their observed phases".into(),
-                        tool: Some("orbit.drain.claims".into()),
-                        input: Some(claims_input.clone()),
-                        command: format!(
-                            "{} --workspace '{}' tool run orbit.drain.claims --input '{}'",
-                            access.command_prefix(),
-                            self.workspace.id,
-                            claims_input
-                        ),
-                        needs: vec![],
-                        also: vec![],
+                    .map(|access| {
+                        AttentionNext::tool_call(
+                            "Inspect current claims and their observed phases",
+                            "orbit.drain.claims",
+                            claims_input.clone(),
+                            format!(
+                                "{} --workspace '{}' tool run orbit.drain.claims --input '{}'",
+                                access.command_prefix(),
+                                self.workspace.id,
+                                claims_input
+                            ),
+                        )
                     })
                     .into_iter()
                     .collect(),
+                ..AttentionNext::tool_call(
+                    "Recover the possibly stale claim after inspection (needs an operator, \
+                     or a resident cycle with `recover` once the reservation expired and \
+                     the claiming host reports no live run)",
+                    "orbit.task.recover",
+                    json!({
+                        "action": "recover_claim",
+                        "claim_id": claim.claim_id,
+                        "workspace": self.workspace.id,
+                    }),
+                    format!(
+                        "orbit --workspace '{}' task recover-claim {} \
+                         --reason '<reason>' --request '<request_key>' \
+                         --phase '<expected_phase>' --status '<status>'",
+                        self.workspace.id, claim.claim_id
+                    ),
+                )
             };
             // A reservation can run out under a run that is still working, and
             // recovering the claim would discard that work.

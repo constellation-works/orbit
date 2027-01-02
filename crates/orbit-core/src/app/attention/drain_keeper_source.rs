@@ -120,50 +120,41 @@ fn keeper_item(
     keeper: KeeperItem,
 ) -> AttentionItem {
     let next = AttentionNext {
-        summary: keeper.summary.into(),
-        tool: Some("orbit.workflow".into()),
-        input: Some(json!({
-            "action": "auto",
-            "mode": "start",
-            "for_seconds": 86_400,
-            "workspace": workspace.id,
-        })),
-        command: "orbit run auto --for 24h".into(),
-        needs: Vec::new(),
-        also: vec![AttentionNext {
-            summary: "Show the drain intent and the keeper's last decision".into(),
-            tool: None,
-            input: None,
-            command: "orbit run readiness".into(),
-            needs: Vec::new(),
-            also: Vec::new(),
-        }],
+        also: vec![AttentionNext::command(
+            "Show the drain intent and the keeper's last decision",
+            "orbit run readiness",
+        )],
+        ..AttentionNext::tool_call(
+            keeper.summary,
+            "orbit.workflow",
+            json!({
+                "action": "auto",
+                "mode": "start",
+                "for_seconds": 86_400,
+                "workspace": workspace.id,
+            }),
+            "orbit run auto --for 24h",
+        )
     };
     let (reason, reason_full) = attention_reason_parts(&keeper.reason);
     let mut item = AttentionItem {
-        id: cursor::attention_item_id(
-            keeper.kind,
-            &host.machine_id,
-            &workspace.id,
-            &json!("standing_drain"),
-        ),
-        kind: keeper.kind,
-        awaits: Default::default(),
         severity: keeper.severity,
-        workspace: workspace.clone(),
-        host: host.clone(),
-        refs: json!({}),
-        task: None,
-        since: Some(keeper.since),
-        age_seconds: Some((now - keeper.since).num_seconds().max(0) as u64),
-        expires_at: None,
-        reason,
         reason_full,
-        detail: keeper.detail,
-        next,
-        cause: None,
-        answers: Vec::new(),
-        fingerprint: String::new(),
+        ..AttentionItem::new(
+            cursor::attention_item_id(
+                keeper.kind,
+                &host.machine_id,
+                &workspace.id,
+                &json!("standing_drain"),
+            ),
+            keeper.kind,
+            (workspace.clone(), host.clone()),
+            json!({}),
+            reason,
+            keeper.detail,
+            next,
+        )
+        .with_age(keeper.since, now)
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!({"since": keeper.since}));
     item

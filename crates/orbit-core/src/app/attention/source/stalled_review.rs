@@ -194,21 +194,16 @@ fn stalled_item(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atten
             format!("No Orbit step fits a cancelled delivery before review. {action}")
         };
         AttentionNext {
-            summary,
-            tool: None,
-            input: None,
-            command: task::inspect_pull_request_command(stalled.number),
-            needs: Vec::new(),
             also: vec![subject.show_next()],
+            ..AttentionNext::command(summary, task::inspect_pull_request_command(stalled.number))
         }
     } else {
         AttentionNext {
-            summary: format!("Inspect and repair PR #{}", stalled.number),
-            tool: None,
-            input: None,
-            command: task::inspect_pull_request_command(stalled.number),
-            needs: Vec::new(),
             also: vec![subject.show_next()],
+            ..AttentionNext::command(
+                format!("Inspect and repair PR #{}", stalled.number),
+                task::inspect_pull_request_command(stalled.number),
+            )
         }
     };
     let mut detail = json!({
@@ -266,12 +261,14 @@ fn retry_landing(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atte
         }
         needs.extend(["reason", "request_key"]);
         return AttentionNext {
-            summary,
-            tool: Some("orbit.task.recover".into()),
-            input: Some(input),
-            command: task::retry_handoff_command(workspace, landing.as_ref()),
             needs: needs.into_iter().map(str::to_owned).collect(),
             also: vec![subject.show_next()],
+            ..AttentionNext::tool_call(
+                summary,
+                "orbit.task.recover",
+                input,
+                task::retry_handoff_command(workspace, landing.as_ref()),
+            )
         };
     }
     let id = subject.task.job_run_id.as_deref();
@@ -280,18 +277,20 @@ fn retry_landing(subject: &Subject<'_>, stalled: &StalledReviewDelivery) -> Atte
         input["id"] = json!(id);
     }
     AttentionNext {
-        summary,
-        tool: Some("orbit.run".into()),
-        input: Some(input),
-        command: format!(
-            "orbit --workspace '{workspace}' job resume '{}'",
-            id.unwrap_or("<delivery-run>")
-        ),
         needs: if id.is_some() {
             Vec::new()
         } else {
             vec!["id".into()]
         },
         also: vec![subject.show_next()],
+        ..AttentionNext::tool_call(
+            summary,
+            "orbit.run",
+            input,
+            format!(
+                "orbit --workspace '{workspace}' job resume '{}'",
+                id.unwrap_or("<delivery-run>")
+            ),
+        )
     }
 }

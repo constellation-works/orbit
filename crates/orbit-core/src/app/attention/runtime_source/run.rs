@@ -183,46 +183,35 @@ impl RuntimeAttention<'_> {
                 );
                 if superseded {
                     let id = task_id.as_deref().unwrap_or_default();
-                    next = AttentionNext {
-                        summary: "Inspect the current task".into(),
-                        tool: Some("orbit.task.show".into()),
-                        input: Some(json!({"id": id, "workspace": self.workspace.id})),
-                        command: format!(
-                            "orbit --workspace '{}' task show {}",
-                            self.workspace.id, id
-                        ),
-                        needs: Vec::new(),
-                        also: Vec::new(),
-                    };
+                    next = AttentionNext::tool_call(
+                        "Inspect the current task",
+                        "orbit.task.show",
+                        json!({"id": id, "workspace": self.workspace.id}),
+                        format!("orbit --workspace '{}' task show {}", self.workspace.id, id),
+                    );
                 }
                 if kind == AttentionKind::RunFailed {
-                    next.also.push(AttentionNext {
-                        summary: "Read the run logs".into(),
-                        tool: None,
-                        input: None,
-                        command: format!(
+                    next.also.push(AttentionNext::command(
+                        "Read the run logs",
+                        format!(
                             "orbit --workspace '{}' run logs {}",
                             self.workspace.id, run.run_id
                         ),
-                        needs: vec![],
-                        also: vec![],
-                    });
+                    ));
                 } else {
-                    next.also.push(AttentionNext {
-                        summary: "Cancel the run after inspection".into(),
-                        tool: Some("orbit.pipeline.cancel".into()),
-                        input: Some(json!({
+                    next.also.push(AttentionNext::tool_call(
+                        "Cancel the run after inspection",
+                        "orbit.pipeline.cancel",
+                        json!({
                             "run_id": run.run_id,
                             "confirm": true,
                             "workspace": self.workspace.id,
-                        })),
-                        command: format!(
+                        }),
+                        format!(
                             "orbit --workspace '{}' run cancel {}",
                             self.workspace.id, run.run_id
                         ),
-                        needs: vec![],
-                        also: vec![],
-                    });
+                    ));
                 }
                 let mut refs = json!({"run_id": run.run_id});
                 if let Some(id) = task_id {
@@ -312,28 +301,25 @@ impl RuntimeAttention<'_> {
     }
 
     fn run_next(&self, run: &JobRun, resume: bool) -> AttentionNext {
-        AttentionNext {
-            summary: if resume {
+        AttentionNext::tool_call(
+            if resume {
                 "Resume from stored checkpoints"
             } else {
                 "Inspect the run"
-            }
-            .into(),
-            tool: Some("orbit.run".into()),
-            input: Some(json!({
+            },
+            "orbit.run",
+            json!({
                 "action": if resume { "resume" } else { "show" },
                 "id": run.run_id,
                 "workspace": self.workspace.id,
-            })),
-            command: format!(
+            }),
+            format!(
                 "orbit --workspace '{}' {} {}",
                 self.workspace.id,
                 if resume { "job resume" } else { "run show" },
                 run.run_id
             ),
-            needs: Vec::new(),
-            also: Vec::new(),
-        }
+        )
     }
 
     fn run_claim_state(&self, run: &JobRun) -> Result<(bool, bool), OrbitError> {

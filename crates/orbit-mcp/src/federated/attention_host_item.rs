@@ -32,12 +32,12 @@ pub(super) fn unhealthy_item(
     owns: bool,
 ) -> AttentionItem {
     let first_line = message.lines().next().unwrap_or_default();
-    let mut also = vec![next_step(
+    let mut also = vec![AttentionNext::command(
         "Re-probe every registered host",
-        "orbit host list".into(),
+        "orbit host list",
     )];
     if cause == TOOL_MISSING {
-        also.push(next_step(
+        also.push(AttentionNext::command(
             "Update Orbit on this host to a build that serves orbit.attention, then restart its \
              long-lived processes",
             format!("orbit host show '{}'", host.name),
@@ -111,9 +111,9 @@ pub(super) fn skew_item(
             "work_stopped": pulls && !same_protocol,
         }),
         severity(owns),
-        vec![next_step(
+        vec![AttentionNext::command(
             "Deploy matching Orbit builds on both hosts and restart their long-lived processes",
-            "orbit host list".into(),
+            "orbit host list",
         )],
     ))
 }
@@ -128,45 +128,29 @@ fn host_item(
 ) -> AttentionItem {
     let kind = AttentionKind::HostUnhealthy;
     let (reason, reason_full) = attention_line_parts(&reason);
+    let awaits = host_unhealthy(&detail);
     let mut item = AttentionItem {
-        id: cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
-        kind,
-        awaits: host_unhealthy(&detail),
+        awaits,
         severity,
-        workspace: AttentionWorkspace::none(),
-        host: host.clone(),
-        refs: json!({}),
-        task: None,
-        since: None,
-        age_seconds: None,
-        expires_at: None,
-        reason,
         reason_full,
-        detail,
-        next: AttentionNext {
-            also,
-            ..next_step(
-                "Diagnose the host",
-                format!("orbit host show '{}'", host.name),
-            )
-        },
-        cause: None,
-        answers: Vec::new(),
-        fingerprint: String::new(),
+        ..AttentionItem::new(
+            cursor::attention_item_id(kind, &host.machine_id, "", &json!(cause)),
+            kind,
+            (AttentionWorkspace::none(), host.clone()),
+            json!({}),
+            reason,
+            detail,
+            AttentionNext {
+                also,
+                ..AttentionNext::command(
+                    "Diagnose the host",
+                    format!("orbit host show '{}'", host.name),
+                )
+            },
+        )
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!({"cause": cause}));
     item
-}
-
-fn next_step(summary: &str, command: String) -> AttentionNext {
-    AttentionNext {
-        summary: summary.into(),
-        tool: None,
-        input: None,
-        command,
-        needs: Vec::new(),
-        also: Vec::new(),
-    }
 }
 
 fn truncate_line_chars(line: &str, max_chars: usize) -> String {
