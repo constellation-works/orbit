@@ -594,8 +594,10 @@ reports that same hold across different startup environments (`eligible: false`,
 admission because task <id> cannot be read: <error>`), so a held task is not projected as ready
 and does not take a slot from work the drain will start.
 
-A task update after the failed leaf ended (`task.updated_at > finished_at`) lifts any of the
-holds, and a new drain carries no hold from an earlier one. A setup hold that names an unreadable
+A task update after the failed leaf ended (`task.updated_at > finished_at`) lifts a job-load or
+startup-configuration hold; for a setup hold, the comparison uses the delivery run's
+`step.finished` timestamp for the refusal so an edit made before the gate and wrapper finish
+unwinding still lifts it. A new drain carries no hold from an earlier one. A setup hold that names an unreadable
 task also lifts, without an edit, once that task can be read: each pass and each readiness read
 asks for it the way setup does. A setup hold with no such task, such as one for an unusable branch
 name, waits for the task update or a new drain even when configuration was the cause. Admission and readiness compare the recorded
