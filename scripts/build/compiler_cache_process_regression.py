@@ -565,18 +565,25 @@ def _read_bounded_text(path, limit=1024 * 1024):
 
 def _run_hold_entrypoint(cmd, env, stdout_path, stderr_path, timeout,
                          grace_seconds=1.0, reap_seconds=3.0,
-                         before_terminate=None):
+                         before_terminate=None, ready=None,
+                         startup_seconds=60.0, clock=time.monotonic):
     """Run the namespace entrypoint in its own session and reap its full tree.
 
     On timeout or error, terminate the process group (SIGTERM -> grace ->
     SIGKILL) and adopt/reap any reparented descendants (such as payload shells,
     waiters, and group anchors that supervisors started in separate groups)
     before returning or raising TimeoutExpired (STD-03 §R11, §R12, §R13, §R18).
+
+    With ``ready``, ``timeout`` starts when ``ready()`` first returns true.
+    Until then ``startup_seconds`` bounds the wait, and an entrypoint that exits
+    or overruns it raises AssertionError after the same cleanup (STD-03 §R17).
+    ``clock`` drives these two deadlines only; cleanup uses real time.
     """
     subreaper = _enable_subreaper()
     preexisting = set(_direct_children(os.getpid()))
     use_waitid = hasattr(os, "waitid") and hasattr(os, "WNOWAIT") and hasattr(os, "CLD_EXITED")
     timed_out = False
+    setup_failure = None
     returncode = None
     reaped_clean = False
 
@@ -585,12 +592,21 @@ def _run_hold_entrypoint(cmd, env, stdout_path, stderr_path, timeout,
             process = subprocess.Popen(
                 cmd, env=env, stdout=out_f, stderr=err_f, start_new_session=True)
             try:
-                deadline = time.monotonic() + timeout
+                deadline = None if ready is not None else clock() + timeout
+                startup_deadline = clock() + startup_seconds
                 while True:
                     returncode = _leader_exit_status(process, use_waitid)
                     if returncode is not None:
+                        if deadline is None:
+                            setup_failure = f"entrypoint exited with status {returncode}"
                         break
-                    if time.monotonic() >= deadline:
+                    if deadline is None:
+                        if ready():
+                            deadline = clock() + timeout
+                        elif clock() >= startup_deadline:
+                            setup_failure = f"not ready within {startup_seconds:g}s"
+                            break
+                    elif clock() >= deadline:
                         timed_out = True
                         if before_terminate is not None:
                             before_terminate(process.pid)
@@ -677,6 +693,10 @@ def _run_hold_entrypoint(cmd, env, stdout_path, stderr_path, timeout,
 
     stdout = _read_bounded_text(stdout_path)
     stderr = _read_bounded_text(stderr_path)
+    if setup_failure:
+        raise AssertionError(
+            f"hold-payload fixture setup was not reached: {setup_failure}\n"
+            f"stdout:\n{stdout}\nstderr:\n{stderr}")
     if timed_out:
         raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
@@ -697,7 +717,9 @@ def hold_payload_regression(root, scratch, home):
     - When the entrypoint outlives the fixture timeout (for example when a
       peer marker never appears), TimeoutExpired is still raised and every
       supervisor, payload shell, waiter, and anchor is terminated and reaped
-      before the fixture returns (STD-03 §R11, §R12, §R18).
+      before the fixture returns (STD-03 §R11, §R12, §R18). That timeout starts
+      once both hold waiters are ready, and setup that never gets there fails
+      as a setup failure (STD-03 §R17).
     """
     source_path = root / "scripts/build/test-compiler-cache-namespaces.sh"
     source = source_path.read_text()
@@ -757,7 +779,7 @@ def hold_payload_regression(root, scratch, home):
 
     def run_entrypoint(label, wait_seconds, fail_stage="", fail_participant="",
                        fail_exit="0", peer_delay="0", timeout=20,
-                       break_waiter_marker=False, before_terminate=None):
+                       break_waiter_marker=False, **hold_options):
         case_dir = scratch / f"hold-payload-{label}"
         outer_bin = case_dir / "outer-bin"
         payload_bin = case_dir / "payload-bin"
@@ -926,7 +948,7 @@ def hold_payload_regression(root, scratch, home):
             stdout_path=stdout_path,
             stderr_path=stderr_path,
             timeout=timeout,
-            before_terminate=before_terminate,
+            **hold_options,
         )
         events = [json.loads(line) for line in events_path.read_text().splitlines()] if events_path.exists() else []
         trace = trace_path.read_text().splitlines() if trace_path.exists() else []
@@ -983,6 +1005,22 @@ def hold_payload_regression(root, scratch, home):
         assert fail_stop > peer_done, f"{failing} released its daemon before {peer} finished: {trace}"
         print(f"hold-payload: client-side-fail-{failing} (exit={status}, held for {peer}) passed")
 
+    # Setup that is never reached is reported as such, not as the fixture timeout.
+    for label, script, startup_seconds, reason in (
+            ("exit", "exit 7", 60, "entrypoint exited with status 7"),
+            ("deadline", "exec sleep 30", 0, "not ready within 0s")):
+        try:
+            _run_hold_entrypoint(
+                ["/bin/sh", "-c", script], env={"PATH": "/usr/bin:/bin"},
+                stdout_path=scratch / f"hold-setup-{label}.out",
+                stderr_path=scratch / f"hold-setup-{label}.err",
+                timeout=5, ready=lambda: False, startup_seconds=startup_seconds)
+        except AssertionError as error:
+            assert f"setup was not reached: {reason}" in str(error), error
+        else:
+            raise AssertionError(f"{label}: unreached fixture setup did not fail")
+        print(f"hold-payload: setup-{label} failure reported")
+
     # Case E: when a peer marker never appears and the entrypoint outlives the
     #         fixture timeout, TimeoutExpired must still be raised and every
     #         supervisor, payload shell, waiter, and anchor must be terminated
@@ -990,12 +1028,36 @@ def hold_payload_regression(root, scratch, home):
     timeout_pids_path = scratch / "hold-payload-peer-marker-timeout" / "pids.log"
     snapshot = {"records": [], "anchors": [], "live_at_timeout": []}
 
-    def record_live_tree(_leader_pid):
+    def read_records():
         records = []
         if timeout_pids_path.exists():
-            for line in timeout_pids_path.read_text().splitlines():
-                role, stage, pid_str = line.split()
-                records.append((role, stage, int(pid_str)))
+            for line in timeout_pids_path.read_text().splitlines(keepends=True):
+                if line.endswith("\n"):  # A participant may still be appending.
+                    role, stage, pid_str = line.split()
+                    records.append((role, stage, int(pid_str)))
+        return records
+
+    # Control startup on the fixture's clock: the first poll moves it past the
+    # whole timeout, so readiness always arrives after a launch-relative cut-off.
+    timeout_seconds = 5
+    startup = {"skew": 0.0, "ready_at": None}
+
+    def fixture_clock():
+        return time.monotonic() + startup["skew"]
+
+    def hold_waiters_ready():
+        if not startup["skew"]:
+            startup["skew"] = timeout_seconds + 1.0
+            return False
+        waiters = [pid for role, stage, pid in read_records()
+                   if role == "waiter" and stage == "client-side-shared-tcp"]
+        if len(waiters) < 2:
+            return False
+        startup["ready_at"] = time.monotonic()
+        return True
+
+    def record_live_tree(_leader_pid):
+        records = read_records()
         snapshot["records"] = records
         payload_pids = {pid for role, _stage, pid in records if role == "payload"}
         anchors = []
@@ -1013,23 +1075,25 @@ def hold_payload_regression(root, scratch, home):
             and Path(f"/proc/{pid}").exists()
         ]
 
-    started = time.monotonic()
     timed_out = False
     try:
         run_entrypoint("peer-marker-timeout", wait_seconds=600,
-                       timeout=5, break_waiter_marker=True,
-                       before_terminate=record_live_tree)
+                       timeout=timeout_seconds, break_waiter_marker=True,
+                       before_terminate=record_live_tree,
+                       ready=hold_waiters_ready, clock=fixture_clock)
     except subprocess.TimeoutExpired:
         timed_out = True
-    elapsed = time.monotonic() - started
     assert timed_out, "never-arriving peer marker did not raise TimeoutExpired"
-    assert elapsed < 12, f"timeout cleanup exceeded finite bound: {elapsed:.3f}s"
+    finished = time.monotonic()
 
     cs_records = [r for r in snapshot["records"] if r[1] == "client-side-shared-tcp"]
     for expected_role in ("supervisor", "payload", "waiter"):
         role_pids = [pid for role, _stage, pid in cs_records if role == expected_role]
         assert len(role_pids) == 2, (
             f"expected 2 client-side {expected_role} processes before timeout, got {role_pids}: {cs_records}")
+    elapsed = finished - startup["ready_at"]
+    assert elapsed >= timeout_seconds, f"timeout did not start at readiness: {elapsed:.3f}s"
+    assert elapsed < 12, f"timeout cleanup exceeded finite bound: {elapsed:.3f}s"
     if sys.platform == "linux":
         assert len(snapshot["anchors"]) == 2, (
             f"expected 2 client-side anchor processes before timeout, got {snapshot['anchors']}")
