@@ -23,7 +23,8 @@ impl<'a> TaskAccess<'a> {
     /// [`Self::metadata_for_ids`] from the settled snapshot, for display
     /// labels. Local: one keyed envelope read per id with no commit-boundary
     /// section or recovery; an id whose bundle is in flight is absent. Owner:
-    /// the same bounded `task_metadata` ID selections.
+    /// bounded `task_metadata` ID selections, which the owner answers the same
+    /// way.
     pub fn observe_metadata_for_ids(
         &self,
         ids: &BTreeSet<String>,
@@ -200,7 +201,8 @@ impl<'a> TaskAccess<'a> {
     }
 
     /// [`Self::metadata`] for the listed `ids` only. Local: one keyed envelope
-    /// read per id. Owner: bounded `task_metadata` ID selections.
+    /// read per id. Owner: bounded `task_metadata` ID selections, answered from
+    /// its settled snapshot, so an in-flight task is absent there.
     pub fn metadata_for_ids(&self, ids: &BTreeSet<String>) -> Result<Vec<Task>, OrbitError> {
         match self.visible_read() {
             None => Ok(Vec::new()),

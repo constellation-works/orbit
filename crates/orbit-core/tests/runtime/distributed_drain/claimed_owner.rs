@@ -1028,9 +1028,9 @@ fn claim_evidence_is_searchable_without_reindex() {
     );
 }
 
-/// A claimed worker's tasks are its owner's, and the owner's task reads recover
-/// an interrupted commit. A delivery-hold readout on the worker leaves the
-/// owner's pending journal alone and still names the `in-progress` routes.
+/// A claimed worker's tasks are its owner's. A delivery-hold readout on the
+/// worker leaves the owner's pending journal alone and still names the
+/// `in-progress` routes.
 fn a_claimed_workers_delivery_hold_readout_leaves_the_owners_pending_journal() {
     let local = Pair::new(1);
     let drain = local.run_drain();
@@ -1099,10 +1099,13 @@ fn a_claimed_workers_delivery_hold_readout_leaves_the_owners_pending_journal() {
         )
         .unwrap();
 
-    let waited = orbit_core::adapter::tool_execution::run_tool(
+    // The readout alone: a tool call would first read the task to name its actor.
+    let waited = orbit_core::app::run::wait_pipeline_runs(
         &bound,
-        "orbit.pipeline.wait",
-        json!({"run_ids": [run.run_id], "timeout_seconds": 0}),
+        std::slice::from_ref(&run.run_id),
+        0,
+        1,
+        None,
     )
     .expect("the worker reads its own run");
 
@@ -1117,9 +1120,9 @@ fn a_claimed_workers_delivery_hold_readout_leaves_the_owners_pending_journal() {
         state, "prepared",
         "the readout must not make the owner recover its pending commit"
     );
-    let next = waited["results"][0]["delivery_holds"][0]["next"]
+    let next = waited.results[0].delivery_holds[0]["next"]
         .as_str()
-        .unwrap_or_else(|| panic!("no hold guidance: {waited}"));
+        .expect("hold guidance");
     assert!(
         next.contains("`orbit task requeue <task-id> --discard-candidate --reason '<why>'`"),
         "{next}"

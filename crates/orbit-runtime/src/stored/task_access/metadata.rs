@@ -136,13 +136,22 @@ fn owner_metadata_page(runtime: &Stored, input: &Value) -> Result<Value, OrbitEr
     }
     let store = runtime.stores().tasks();
     let workspace = runtime.base().workspace_id()?;
+    if request.ids.is_some() {
+        // A claimed worker names tasks only to show them; whatever decides or
+        // writes is refused to it. So the settled snapshot answers, outside the
+        // commit boundary, and the read recovers no interrupted commit here.
+        return encode_page(build_metadata_page(store, &workspace, &request)?);
+    }
     let mut result = None;
     store.in_read_section(&mut || {
         result = Some(build_metadata_page(store, &workspace, &request)?);
         Ok(())
     })?;
-    serde_json::to_value(result.ok_or_else(|| invalid_metadata("read section returned no page"))?)
-        .map_err(|_| invalid_metadata("could not encode page"))
+    encode_page(result.ok_or_else(|| invalid_metadata("read section returned no page"))?)
+}
+
+fn encode_page(page: MetadataPage) -> Result<Value, OrbitError> {
+    serde_json::to_value(page).map_err(|_| invalid_metadata("could not encode page"))
 }
 
 fn build_metadata_page(
@@ -155,7 +164,7 @@ fn build_metadata_page(
     let (items, total, remaining) = if let Some(ids) = &request.ids {
         // A bounded keyed selection, including missing ids in its identity;
         // no workspace scan even when every requested id is missing.
-        let mut envelopes = store.task_envelopes_for_ids(ids)?;
+        let mut envelopes = store.observe_task_envelopes_for_ids(ids)?;
         envelopes.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
         identity.update(&encode_metadata(&envelopes)?);
         let total = envelopes.len();
