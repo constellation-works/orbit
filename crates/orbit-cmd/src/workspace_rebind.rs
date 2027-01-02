@@ -447,8 +447,8 @@ fn finish_rebind_decision(
         global_root.join(PENDING_REBIND),
         history.join(format!("{}.json", decision.execution_id)),
     )?;
-    orbit_common::fs::io::sync_parent_dir(&std::fs::File::open(&history)?)?;
-    orbit_common::fs::io::sync_parent_dir(&std::fs::File::open(global_root)?)?;
+    orbit_common::fs::io::sync_dir(&history)?;
+    orbit_common::fs::io::sync_dir(global_root)?;
     Ok(())
 }
 

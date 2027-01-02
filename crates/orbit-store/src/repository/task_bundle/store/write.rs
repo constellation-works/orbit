@@ -3,14 +3,14 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
-    atomic_write_text, atomic_write_text_volatile, sync_parent_dir, with_exclusive_file_lock,
+    atomic_write_text, atomic_write_text_volatile, sync_dir, with_exclusive_file_lock,
 };
 use orbit_types::task::{
     ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME,
     TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskCommentRowV2, TaskEnvelopeV2,
     TaskEventRowV2,
 };
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::read::read_bundle_consistently;
@@ -276,8 +276,7 @@ fn sync_parent_path(path: &Path) -> Result<(), OrbitError> {
     let parent = path.parent().ok_or_else(|| {
         OrbitError::Store(format!("path has no parent directory: {}", path.display()))
     })?;
-    let parent_dir = File::open(parent).map_err(|err| OrbitError::from_write_io(path, err))?;
-    sync_parent_dir(&parent_dir).map_err(|err| OrbitError::from_write_io(path, err))
+    sync_dir(parent).map_err(|err| OrbitError::from_write_io(path, err))
 }
 
 /// A published deletion is retained here until registry/projection removal and

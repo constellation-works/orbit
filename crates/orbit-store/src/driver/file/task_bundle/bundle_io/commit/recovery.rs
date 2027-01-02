@@ -2,9 +2,9 @@
 //! rollback truncation.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, sync_parent_dir, with_exclusive_file_lock};
+use orbit_common::fs::io::{atomic_write_text, sync_dir, with_exclusive_file_lock};
 use orbit_types::task::{TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::path::Path;
 
 use super::guard::BundleWriteLedger;
@@ -73,8 +73,7 @@ pub(crate) fn recover_pending_write(
             // published file durable before discarding its recovery record.
             let path = pending.commit_file.path(bundle_dir);
             let parent = path.parent().unwrap_or(bundle_dir);
-            let dir = File::open(parent).map_err(|err| OrbitError::from_write_io(parent, err))?;
-            sync_parent_dir(&dir).map_err(|err| OrbitError::from_write_io(parent, err))?;
+            sync_dir(parent).map_err(|err| OrbitError::from_write_io(parent, err))?;
             store_receipt(ledger, &pending, Verdict::Committed)?;
             remove_pending_file(bundle_dir)
         }

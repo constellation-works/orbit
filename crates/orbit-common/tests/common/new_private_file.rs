@@ -91,3 +91,47 @@ fn a_creator_that_loses_the_race_reads_the_winners_complete_file() {
     }
     assert_eq!(entries(temp.path()), ["marker"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_opened_for_sync_fails_before_anything_is_published() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path().join("state");
+    std::fs::create_dir(&dir).unwrap();
+    // Writable and searchable but not readable: a name can be published here,
+    // and the directory cannot be opened.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let opened = std::fs::File::open(&dir).map(drop);
+
+    let result = write_new_private_text(&dir.join("marker"), "content\n");
+
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(opened.is_err(), "needs a user that directory modes bind, not root");
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    assert_eq!(
+        entries(&dir),
+        Vec::<String>::new(),
+        "a write that reports failure publishes nothing"
+    );
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn a_sync_failure_after_publication_is_not_reported_as_a_failed_write() {
+    let temp = TempDir::new().unwrap();
+    let path = temp.path().canonicalize().unwrap().join("marker");
+    orbit_common::fs::io::fail_next_staged_commit(path.clone(), true);
+
+    let error = write_new_private_text(&path, "content\n").unwrap_err();
+
+    assert!(orbit_common::fs::io::is_published_not_synced(&error), "{error}");
+    assert_ne!(error.kind(), ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "content\n");
+    assert_eq!(entries(temp.path()), ["marker"]);
+
+    // A refusal that published nothing is not mistaken for one.
+    let refused = write_new_private_text(&path, "other\n").unwrap_err();
+    assert!(!orbit_common::fs::io::is_published_not_synced(&refused));
+}

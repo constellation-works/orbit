@@ -6,8 +6,9 @@
 //! - the former `orbit-knowledge` durable write (parent-dir fsync), since removed
 //!
 //! The durable variant is the canonical one: rename-into-place plus
-//! parent-directory fsync so the rename itself is flushed. Volatile is
-//! offered for hot paths where the caller accepts post-crash inconsistency.
+//! parent-directory sync so the rename itself is flushed. Windows has no such
+//! sync: [`SyncDir`] states what each platform guarantees. Volatile is offered
+//! for hot paths where the caller accepts post-crash inconsistency.
 //!
 //! All functions return `io::Result`; callers map to their domain error type
 //! (`OrbitError`, `KnowledgeError`, etc.) at the boundary. Keeping this
@@ -16,6 +17,7 @@
 
 mod atomic;
 mod beneath;
+mod dir_sync;
 mod lock;
 mod private;
 
@@ -34,11 +36,12 @@ pub use atomic::{
     atomic_write_private_text_no_follow, atomic_write_text, atomic_write_text_volatile,
     durability_syncs_relaxed, durability_syncs_requested, init_durability,
     relaxed_durability_requested, remove_path_if_exists, sqlite_synchronous, sync_file,
-    sync_file_data, sync_parent_dir, write_new_private_text, write_private_bytes_beneath,
+    sync_file_data, write_new_private_text, write_private_bytes_beneath,
     write_private_text_beneath, write_text_with_parent,
 };
 #[cfg(unix)]
 pub use beneath::open_read_only_beneath;
+pub use dir_sync::{SyncDir, is_published_not_synced, open_dir_for_sync, sync_dir};
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
     with_exclusive_file_lock, with_exclusive_file_lock_options, with_shared_file_lock,

@@ -19,7 +19,7 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock,
     atomic_write_private_text_no_follow, create_private_dir_chain, open_read_only_no_follow,
-    sync_parent_dir,
+    sync_dir,
 };
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
@@ -546,9 +546,7 @@ fn sync_store_dir(path: &Path) -> Result<(), OrbitError> {
             observer(path);
         }
     });
-    std::fs::File::open(path)
-        .and_then(|dir| sync_parent_dir(&dir))
-        .map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
+    sync_dir(path).map_err(|error| OrbitError::Io(format!("sync {}: {error}", path.display())))
 }
 
 #[cfg(unix)]
