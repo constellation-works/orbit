@@ -350,21 +350,6 @@ impl TaskV2Store {
             .map(Some)
     }
 
-    pub(in crate::task) fn select_usable_index_candidates(
-        &self,
-        filter: &TaskListFilter,
-        limit: usize,
-        usable: &IndexUsable,
-        overrides: Option<&[TaskEnvelopeV2]>,
-    ) -> Result<TaskCandidates, OrbitError> {
-        match overrides {
-            Some(overrides) => {
-                self.indexed_candidates_with_overrides(filter, limit, usable, overrides)
-            }
-            None => self.indexed_candidates(filter, limit, usable.unsettled.clone()),
-        }
-    }
-
     /// Select candidates from an index accepted by a freshness scan, merging
     /// any stale or in-flight rows without scanning the workspace.
     pub(super) fn candidates_from_usable_index(
@@ -376,101 +361,8 @@ impl TaskV2Store {
     ) -> Result<(TaskCandidates, Vec<TaskEnvelopeV2>), OrbitError> {
         let overrides = self.resolve_usable_overrides(usable, repair_stale)?;
         let candidates =
-            self.select_usable_index_candidates(filter, limit, usable, overrides.as_deref())?;
+            self.indexed_candidates(filter, limit, usable, overrides.as_deref().unwrap_or(&[]))?;
         Ok((candidates, overrides.unwrap_or_default()))
-    }
-
-    /// Selection over a validated index. SQL answers every predicate it
-    /// projects, the ordering, and — when nothing is left for `matches` —
-    /// the limit and the total, so only the selected envelopes leave the
-    /// cache. Otherwise the index narrows the candidates and the remaining
-    /// predicates run over those envelopes before the limit.
-    fn indexed_candidates(
-        &self,
-        filter: &TaskListFilter,
-        limit: usize,
-        unsettled: Vec<String>,
-    ) -> Result<TaskCandidates, OrbitError> {
-        if filter.statuses.as_ref().is_some_and(Vec::is_empty) {
-            return Ok(TaskCandidates::default());
-        }
-        let bounded = filter.is_fully_indexed();
-        // Non-indexed predicates need the pre-cursor match set so
-        // `total_without_cursor` is the untruncated count. Fully indexed
-        // pages keep SQL `LIMIT` and COUNT the unbounded total separately
-        // when a cursor is present.
-        let unbounded = filter.without_cursor();
-        let index_source = if bounded { filter } else { &unbounded };
-        let selection = self.registry.indexed_task_selection(
-            &self.workspace_id,
-            &index_source.index_filter(unsettled.clone()),
-            filter.terminal_last,
-            (bounded && limit < usize::MAX).then_some(limit),
-        )?;
-        let total_without_cursor = if !bounded {
-            0
-        } else if filter.scan_before.is_none() {
-            selection.total
-        } else {
-            self.registry
-                .indexed_task_selection(
-                    &self.workspace_id,
-                    &unbounded.index_filter(unsettled),
-                    filter.terminal_last,
-                    Some(0),
-                )?
-                .total
-        };
-        // A row that no longer matches was rewritten after the scan; leaving
-        // it out here keeps every returned candidate true to the filter, and
-        // hydration re-checks the selected page against the bundle anyway.
-        let mut envelopes = Vec::with_capacity(selection.rows.len());
-        for row in &selection.rows {
-            if let Some(envelope) = self.selected_envelope(&row.task_id)?
-                && index_source.matches(&envelope)
-            {
-                envelopes.push(envelope);
-            }
-        }
-        if bounded {
-            return Ok(TaskCandidates {
-                items: envelopes,
-                total: selection.total,
-                total_without_cursor,
-            });
-        }
-        Ok(select_candidates(envelopes, filter, limit))
-    }
-
-    /// Resolve the current envelopes for rows that disagreed with the index:
-    /// in-flight writers reuse the volatile envelope already cached during the
-    /// freshness scan (without waiting on the bundle lock), while settled stale
-    /// rows are read from their bundles with full task-field checks.
-    fn resolve_override_envelopes(
-        &self,
-        usable: &IndexUsable,
-        repair_stale: bool,
-    ) -> Result<Vec<TaskEnvelopeV2>, OrbitError> {
-        let mut envelopes = Vec::with_capacity(usable.in_flight.len() + usable.stale.len());
-        for task_id in &usable.in_flight {
-            if let Some(envelope) = self.selected_envelope(task_id)? {
-                envelopes.push(envelope);
-            }
-        }
-        let can_repair = repair_stale && !self.registry.is_read_only()?;
-        for task_id in &usable.stale {
-            let envelope = if can_repair {
-                self.read_and_repair_stale_task_envelope(task_id)?
-            } else {
-                self.bundle_store
-                    .read_bundle_if_settled(task_id)?
-                    .map(|bundle| bundle.envelope)
-            };
-            if let Some(envelope) = envelope {
-                envelopes.push(envelope);
-            }
-        }
-        Ok(envelopes)
     }
 
     /// Selection over an index that a freshness scan accepted apart from
@@ -478,7 +370,7 @@ impl TaskV2Store {
     /// other task (bounded by SQL `LIMIT` when the filter is fully indexed);
     /// the disagreeing tasks' envelopes are merged in memory so a stale or
     /// mid-commit row can neither drop nor add a task.
-    fn indexed_candidates_with_overrides(
+    pub(in crate::task) fn indexed_candidates(
         &self,
         filter: &TaskListFilter,
         limit: usize,
@@ -516,18 +408,8 @@ impl TaskV2Store {
             envelopes.extend(override_envelopes.iter().cloned());
             return Ok(select_candidates(envelopes, filter, limit));
         }
-        let healthy_total_without_cursor = if filter.scan_before.is_none() {
-            selection.total
-        } else {
-            self.registry
-                .indexed_task_selection(
-                    &self.workspace_id,
-                    &unbounded.index_filter(excluded),
-                    filter.terminal_last,
-                    Some(0),
-                )?
-                .total
-        };
+        let healthy_total_without_cursor =
+            self.indexed_total_without_cursor(filter, &excluded, selection.total)?;
         let mut override_total_without_cursor = 0usize;
         let mut override_total = 0usize;
         for envelope in override_envelopes {
@@ -539,13 +421,66 @@ impl TaskV2Store {
                 }
             }
         }
-        filter.sort_snapshot(&mut envelopes);
-        envelopes.truncate(limit);
+        if !override_envelopes.is_empty() {
+            filter.sort_snapshot(&mut envelopes);
+            envelopes.truncate(limit);
+        }
         Ok(TaskCandidates {
             items: envelopes,
             total: selection.total + override_total,
             total_without_cursor: healthy_total_without_cursor + override_total_without_cursor,
         })
+    }
+
+    pub(super) fn indexed_total_without_cursor(
+        &self,
+        filter: &TaskListFilter,
+        excluded: &[String],
+        total: usize,
+    ) -> Result<usize, OrbitError> {
+        if filter.scan_before.is_none() {
+            return Ok(total);
+        }
+        Ok(self
+            .registry
+            .indexed_task_selection(
+                &self.workspace_id,
+                &filter.without_cursor().index_filter(excluded.to_vec()),
+                filter.terminal_last,
+                Some(0),
+            )?
+            .total)
+    }
+
+    /// Resolve the current envelopes for rows that disagreed with the index:
+    /// in-flight writers reuse the volatile envelope already cached during the
+    /// freshness scan (without waiting on the bundle lock), while settled stale
+    /// rows are read from their bundles with full task-field checks.
+    fn resolve_override_envelopes(
+        &self,
+        usable: &IndexUsable,
+        repair_stale: bool,
+    ) -> Result<Vec<TaskEnvelopeV2>, OrbitError> {
+        let mut envelopes = Vec::with_capacity(usable.in_flight.len() + usable.stale.len());
+        for task_id in &usable.in_flight {
+            if let Some(envelope) = self.selected_envelope(task_id)? {
+                envelopes.push(envelope);
+            }
+        }
+        let can_repair = repair_stale && !self.registry.is_read_only()?;
+        for task_id in &usable.stale {
+            let envelope = if can_repair {
+                self.read_and_repair_stale_task_envelope(task_id)?
+            } else {
+                self.bundle_store
+                    .read_bundle_if_settled(task_id)?
+                    .map(|bundle| bundle.envelope)
+            };
+            if let Some(envelope) = envelope {
+                envelopes.push(envelope);
+            }
+        }
+        Ok(envelopes)
     }
 }
 

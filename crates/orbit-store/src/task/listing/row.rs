@@ -14,13 +14,24 @@ use crate::contract::{
 use crate::driver::file::task_bundle;
 use crate::driver::file::task_bundle::bundle_io;
 use crate::repository::task_bundle::{
-    IndexScope, TaskBundleV2, task_and_events_from_bundle, task_comment_from_row,
+    IndexScope, IndexUsable, TaskBundleV2, task_and_events_from_bundle, task_comment_from_row,
     task_history_from_events,
 };
 use crate::repository::task_index::ID_CHUNK;
 use crate::task::TaskV2Store;
 
 impl TaskV2Store {
+    pub(in crate::task) fn page_selection_filter(
+        filter: &TaskListFilter,
+        residual: TaskResidualFilter<'_>,
+    ) -> TaskListFilter {
+        if residual.is_some() {
+            filter.without_cursor()
+        } else {
+            filter.clone()
+        }
+    }
+
     pub(crate) fn query_task_rows_bare(
         &self,
         filter: &TaskListFilter,
@@ -29,11 +40,7 @@ impl TaskV2Store {
         hydration: TaskListHydration,
     ) -> Result<TaskPage, OrbitError> {
         let filter = filter.normalized();
-        let selection_filter = if residual.is_some() {
-            filter.without_cursor()
-        } else {
-            filter.clone()
-        };
+        let selection_filter = Self::page_selection_filter(&filter, residual);
         let (candidates, overrides) = self.select_task_candidates_bare(
             &selection_filter,
             Self::selection_limit(limit, residual),
@@ -107,29 +114,36 @@ impl TaskV2Store {
         pages
             .iter()
             .map(|(filter, limit)| {
-                let filter = filter.normalized();
-                let selection_filter = if residual.is_some() {
-                    filter.without_cursor()
-                } else {
-                    filter.clone()
-                };
-                let selection_limit = Self::selection_limit(*limit, residual);
-                let candidates = self.select_usable_index_candidates(
-                    &selection_filter,
-                    selection_limit,
-                    &usable,
-                    overrides.as_deref(),
-                )?;
-                self.page_from_candidates(
-                    &filter,
+                self.page_from_usable_index(
+                    filter,
                     *limit,
                     residual,
                     hydration,
-                    candidates,
+                    &usable,
                     overrides.as_deref().unwrap_or(&[]),
                 )
             })
             .collect()
+    }
+
+    pub(in crate::task) fn page_from_usable_index(
+        &self,
+        filter: &TaskListFilter,
+        limit: usize,
+        residual: TaskResidualFilter<'_>,
+        hydration: TaskListHydration,
+        usable: &IndexUsable,
+        overrides: &[TaskEnvelopeV2],
+    ) -> Result<TaskPage, OrbitError> {
+        let filter = filter.normalized();
+        let selection_filter = Self::page_selection_filter(&filter, residual);
+        let candidates = self.indexed_candidates(
+            &selection_filter,
+            Self::selection_limit(limit, residual),
+            usable,
+            overrides,
+        )?;
+        self.page_from_candidates(&filter, limit, residual, hydration, candidates, overrides)
     }
 
     pub(super) fn scan_task_page(
