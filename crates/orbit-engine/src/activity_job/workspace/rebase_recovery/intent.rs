@@ -19,11 +19,12 @@
 //! for another invocation, run, base or task, can carry it. Without a
 //! verified intent, content equal to a side is still the untouched stop.
 
+use orbit_common::fs::recovery_slot::{self, SlotError};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::activity_job::workspace::DispatchError;
@@ -36,9 +37,6 @@ const SLOT_COMPONENTS: [&str; 3] = [".orbit", "tmp", "rebase-resolution"];
 
 /// An intent names a handful of paths; anything larger is not one.
 const MAX_INTENT_BYTES: u64 = 64 * 1024;
-
-/// Longest step-id or run-id fragment kept in the file name.
-const MAX_NAME_FRAGMENT: usize = 48;
 
 /// The nonce is 16 random bytes, hex-encoded.
 const NONCE_BYTES: usize = 16;
@@ -166,12 +164,14 @@ impl ResolutionIntentSlot {
                 "the resolution intent slot does not name this run, step and pinned base".into(),
             );
         }
-        let expected = slot.real_slot_dir()?.join(slot_file_name(
-            &slot.run_id,
-            &slot.failed_step_id,
-            slot.attempt,
-            &slot.nonce,
-        ));
+        let expected = recovery_slot::check_dir(&slot.root, &SLOT_COMPONENTS)
+            .map_err(slot_error)?
+            .join(recovery_slot::file_name(
+                &slot.run_id,
+                &slot.failed_step_id,
+                slot.attempt,
+                &slot.nonce,
+            ));
         if slot.path != expected {
             return Err("the resolution intent slot is not at its allocated path".into());
         }
@@ -187,33 +187,13 @@ impl ResolutionIntentSlot {
     /// file, an unparseable body, a binding for another invocation, or a
     /// path named twice is refused.
     pub(in crate::activity_job::workspace) fn read(&self) -> Result<Vec<ResolutionIntent>, String> {
-        self.real_slot_dir()?;
-        let before = match fs::symlink_metadata(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(format!("inspect the resolution intent: {error}")),
-            Ok(metadata) => metadata,
-        };
-        if !before.file_type().is_file() {
-            return Err("the resolution intent is a link or not a regular file".into());
-        }
-        let mut file = orbit_common::fs::open_read_only_no_follow(&self.path)
-            .map_err(|error| format!("open the resolution intent: {error}"))?;
-        let opened = file
-            .metadata()
-            .map_err(|error| format!("inspect the opened resolution intent: {error}"))?;
-        if !opened.is_file() || !same_file(&before, &opened) {
-            return Err("the resolution intent was replaced while it was being opened".into());
-        }
-        let mut bytes = Vec::new();
-        (&mut file)
-            .take(MAX_INTENT_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| format!("read the resolution intent: {error}"))?;
-        if bytes.len() as u64 > MAX_INTENT_BYTES {
-            return Err(format!(
-                "the resolution intent exceeds {MAX_INTENT_BYTES} bytes"
-            ));
-        }
+        let bytes =
+            match recovery_slot::read(&self.root, &SLOT_COMPONENTS, &self.path, MAX_INTENT_BYTES)
+                .map_err(slot_error)?
+            {
+                Some(bytes) => bytes,
+                None => return Ok(Vec::new()),
+            };
         let intent: IntentFile = serde_json::from_slice(&bytes)
             .map_err(|error| format!("the resolution intent is malformed: {error}"))?;
         for (field, matches) in [
@@ -251,31 +231,6 @@ impl ResolutionIntentSlot {
         }
         Ok(intent.resolutions)
     }
-
-    /// The slot directory, refused when a component is a link or not a
-    /// directory, so the slot cannot be redirected out of the worktree.
-    fn real_slot_dir(&self) -> Result<PathBuf, String> {
-        let mut dir = self.root.clone();
-        for component in SLOT_COMPONENTS {
-            dir.push(component);
-            match fs::symlink_metadata(&dir) {
-                Ok(metadata) if metadata.file_type().is_dir() => {}
-                Ok(_) => {
-                    return Err(format!(
-                        "'{}' was replaced by a link or non-directory",
-                        dir.display()
-                    ));
-                }
-                Err(error) => {
-                    return Err(format!(
-                        "inspect the resolution intent directory '{}': {error}",
-                        dir.display()
-                    ));
-                }
-            }
-        }
-        Ok(dir)
-    }
 }
 
 /// Allocate this invocation's intent slot and return the binding to name in
@@ -305,14 +260,11 @@ pub(crate) fn allocate_resolution_intent(
     else {
         return Ok(None);
     };
-    let dir = orbit_common::fs::io::create_private_dir_chain(
-        &root,
-        &SLOT_COMPONENTS.iter().collect::<PathBuf>(),
-    )
-    .map_err(|error| intent_error(&error.to_string()))?;
+    let dir = recovery_slot::create_dir(&root, &SLOT_COMPONENTS)
+        .map_err(|error| intent_error(&error.to_string()))?;
     let nonce = orbit_common::security::token::random_hex(NONCE_BYTES)
         .map_err(|error| intent_error(&error.to_string()))?;
-    let path = dir.join(slot_file_name(
+    let path = dir.join(recovery_slot::file_name(
         run_id,
         failed_step_id,
         attempt.into(),
@@ -352,45 +304,12 @@ fn recovery_task_ids(input: &Value) -> Vec<String> {
     }
 }
 
-fn slot_file_name(run_id: &str, failed_step_id: &str, attempt: u64, nonce: &str) -> String {
-    format!(
-        "{}-{}-a{attempt}-{nonce}.json",
-        name_fragment(run_id),
-        name_fragment(failed_step_id),
-    )
-}
-
-/// A readable, filesystem-safe fragment of an identifier for the file name.
-/// The binding check uses the full identifiers, never this fragment.
-fn name_fragment(value: &str) -> String {
-    let fragment: String = value
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .take(MAX_NAME_FRAGMENT)
-        .collect();
-    if fragment.is_empty() {
-        "_".to_string()
-    } else {
-        fragment
+fn slot_error(error: SlotError) -> String {
+    match error {
+        SlotError::Refused(reason) | SlotError::Io(reason) => {
+            reason.replace("the slot", "the resolution intent")
+        }
     }
-}
-
-#[cfg(unix)]
-fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    (before.dev(), before.ino()) == (after.dev(), after.ino())
-}
-
-#[cfg(not(unix))]
-fn same_file(_before: &fs::Metadata, _after: &fs::Metadata) -> bool {
-    true
 }
 
 fn intent_error(detail: &str) -> DispatchError {
