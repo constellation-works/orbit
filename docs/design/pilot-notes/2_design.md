@@ -237,11 +237,36 @@ sandbox blocks registration of the nested worker. That is run evidence, not a te
 
 **The live-claim fence on pilot writes.** Apply checks each task under its lock before it writes.
 `superseded_with_current` (`crates/orbit-core/src/app/task/pilot/persist/reports.rs`) is called from
-`persist/apply_task.rs`, `apply/task.rs` and `apply/unresolved.rs`. It settles the write as
-`superseded`, reason `execution_claim`, when the task is `in-progress` or `review` and a
-footprint-protecting execution claim holds it.
-The clause needs a live claim. The test `follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes`
-(`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) asserts that outcome and that the pipeline still succeeds.
+`persist/apply_task.rs`, `apply/task.rs` and `apply/unresolved.rs`. It reads two statuses, and a claim
+taken after preparation makes them differ. The fence below was checked against base `cd6edc0dca`; its
+test was read, not run here.
+
+- **The status prepare captured** is the snapshot's `status` (`PreparedTaskSnapshot` in
+  `crates/orbit-core/src/app/task/pilot/apply/admission.rs`). Prepare selects a task only in `proposed`,
+  `backlog` or `review`: an explicit selection uses `explicit_pilot_assessable_status`
+  (`crates/orbit-core/src/app/task/pilot/mod.rs`), and automatic discovery admits only `proposed` and
+  `backlog` (`automatic_exclusion_reason`, `crates/orbit-core/src/app/task/pilot/prepare/exclusion.rs`).
+  So it never captures `in-progress`.
+- **The status apply reads under the lock** is the task's current `status`. Owner pull admission
+  (`admit_locked` in `crates/orbit-store/src/claim/admission/admit.rs`) admits only a `backlog` task and
+  writes its execution claim in the same locked commit that moves the task to `in-progress`. Apply
+  therefore reads `in-progress` where prepare read `backlog`.
+
+The fence settles the write as `superseded`, reason `execution_claim`, when the current status is
+`in-progress` or `review` and a footprint-protecting claim holds the task (`protects_footprint` in
+`crates/orbit-store/src/contract/task/coordination/claim.rs`). In `persist/apply_task.rs` it runs before
+the drift check (`task_snapshot_drift`), so a status change that the claim caused is reported as
+`superseded`, not as drift.
+
+**The supported post-prepare outcome.** A backlog task that is prepared, then admitted by the owner's
+pull, gets no assessment written. Apply returns `superseded`, reason `execution_claim`, with zero applied
+and zero unresolved assessments. The owner task is unchanged, and the pipeline still succeeds. The test
+`follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes`
+(`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) runs that sequence through the owner's
+tool boundary (prepare, start the drain, bind the leaf's claim, apply) and asserts each of those results.
+The clause reads the status and the claim, not how the claim was made, so it also covers a repair claim
+committed on an `in-progress` task (`commit_repair_claim` in `crates/orbit-store/src/claim/repair.rs`).
+The fixture exercises only the backlog admission.
 
 **CLI submission, execution and application are separate steps.**
 
@@ -318,12 +343,11 @@ The clause needs a live claim. The test `follower_claim_supersedes_a_prepared_as
   In the traced path, the sandbox's authority-root deny is the only barrier. A leaf launch that
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
-- **A claim taken on a backlog task after prepare is not fenced at apply.** Prepare's explicit
-  branch excludes a task with a live execution claim (`select_explicit` in
-  `crates/orbit-core/src/app/task/pilot/prepare/select.rs`), but the apply fence
-  (`superseded_with_current` in `crates/orbit-core/src/app/task/pilot/persist/reports.rs`) covers
-  only in-progress and review tasks. Whether a claimed task can be in backlog was not traced. This
-  matters only if the registration block is absent.
+- **The fence depends on a claim moving the task out of `backlog`.** Apply fences a write only when the
+  current status is `in-progress` or `review` (§6). A claim written against a `backlog` or `proposed`
+  task would not be fenced, and no test covers one. The traced claim paths do not create one: owner
+  pull admission and repair admission both commit the claim with the task `in-progress`. A new claim
+  path must keep that, or bring its own fence.
 - **The CLI explicit path has no replica refusal.** `PilotRequest::submit` and `dispatch_pilot`
   do not call the replica guard in `submit_explicit_task_pilot_in_mode` and `check_task_pilot_request`
   (`crates/orbit-core/src/app/run/submit/pilot_submit.rs`). Nothing else on
