@@ -7,12 +7,12 @@
 //! itself after it was checked cannot redirect a permission change, traversal
 //! or unlink outside the held tree.
 
+use orbit_common::fs::io::dir_at;
 use std::ffi::{CStr, CString, OsStr};
 #[cfg(target_os = "linux")]
 use std::fs;
 use std::io;
-use std::mem::MaybeUninit;
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
@@ -59,7 +59,7 @@ impl HeldDirectory {
     /// Open an absolute path from `/`, one component at a time, without
     /// following a symlink anywhere along it.
     pub(super) fn open(path: &Path) -> io::Result<Self> {
-        let mut held = Self::from_fd(open_at(libc::AT_FDCWD, c"/", HELD_FLAGS)?)?;
+        let mut held = Self::from_fd(dir_at::open_at(libc::AT_FDCWD, c"/", HELD_FLAGS)?)?;
         for component in path.components() {
             match component {
                 Component::RootDir => {}
@@ -81,7 +81,7 @@ impl HeldDirectory {
 
     /// Open a child directory. A symlink is refused (`ELOOP`), never followed.
     pub(super) fn open_child(&self, name: &CStr) -> io::Result<Self> {
-        Self::from_fd(open_at(self.fd.as_raw_fd(), name, HELD_FLAGS)?)
+        Self::from_fd(dir_at::open_at(self.fd.as_raw_fd(), name, HELD_FLAGS)?)
     }
 
     /// Open a child directory only while it is still the observed one.
@@ -95,7 +95,7 @@ impl HeldDirectory {
 
     /// Stat one entry without following it.
     pub(super) fn entry(&self, name: &CStr) -> io::Result<Entry> {
-        let metadata = stat_at(self.fd.as_raw_fd(), name)?;
+        let metadata = dir_at::fstat_at_no_follow(self.fd.as_raw_fd(), name)?;
         Ok(Entry {
             identity: identity(&metadata),
             is_directory: metadata.st_mode & libc::S_IFMT == libc::S_IFDIR,
@@ -104,49 +104,16 @@ impl HeldDirectory {
 
     /// The names of this directory's entries, without `.` and `..`.
     pub(super) fn names(&self) -> io::Result<Vec<CString>> {
-        // Opening `.` gives the stream its own offset and descriptor, which
-        // the stream then owns and closes.
-        let fd = open_at(self.fd.as_raw_fd(), c".", LIST_FLAGS)?;
-        // SAFETY: fd is a live directory descriptor; on success the stream
-        // takes ownership of it.
-        let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
-        if stream.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let _ = fd.into_raw_fd();
-        let stream = DirectoryStream(stream);
-        let mut names = Vec::new();
-        loop {
-            // SAFETY: errno is this thread's and the stream is live. The name
-            // is copied before the next readdir invalidates the entry.
-            unsafe {
-                #[cfg(target_os = "linux")]
-                let errno = libc::__errno_location();
-                #[cfg(target_os = "macos")]
-                let errno = libc::__error();
-                *errno = 0;
-                let entry = libc::readdir(stream.0);
-                if entry.is_null() {
-                    let error = *errno;
-                    return if error == 0 {
-                        Ok(names)
-                    } else {
-                        Err(io::Error::from_raw_os_error(error))
-                    };
-                }
-                let name = CStr::from_ptr((*entry).d_name.as_ptr());
-                if name != c"." && name != c".." {
-                    names.push(name.to_owned());
-                }
-            }
-        }
+        // Opening `.` gives the read its own offset and descriptor. `.` is
+        // never a symlink, so this open does not pass `O_NOFOLLOW`.
+        dir_at::read_dir_names_at(self.fd.as_raw_fd(), c".", LIST_FLAGS)
     }
 
     /// The summed size of every entry beneath this directory.
     pub(super) fn contents_bytes(&self) -> io::Result<u64> {
         let mut total = 0u64;
         for name in self.names()? {
-            let metadata = stat_at(self.fd.as_raw_fd(), &name)?;
+            let metadata = dir_at::fstat_at_no_follow(self.fd.as_raw_fd(), &name)?;
             total = total.saturating_add(u64::try_from(metadata.st_size).unwrap_or(0));
             if metadata.st_mode & libc::S_IFMT == libc::S_IFDIR {
                 let child = self.open_entry(&name, identity(&metadata))?;
@@ -198,17 +165,17 @@ impl HeldDirectory {
             } else {
                 // A type swap to a directory fails rather than switching to
                 // directory removal; a symlink is unlinked, not followed.
-                unlink_at(directory.fd.as_raw_fd(), &child, 0)?;
+                dir_at::unlink_at(directory.fd.as_raw_fd(), &child, 0)?;
             }
         }
         if self.entry(name)?.identity != expected {
             return Err(replaced(name));
         }
-        unlink_at(self.fd.as_raw_fd(), name, libc::AT_REMOVEDIR)
+        dir_at::unlink_at(self.fd.as_raw_fd(), name, libc::AT_REMOVEDIR)
     }
 
     fn from_fd(fd: OwnedFd) -> io::Result<Self> {
-        let metadata = stat_fd(fd.as_raw_fd())?;
+        let metadata = dir_at::fstat_fd(fd.as_raw_fd())?;
         Ok(Self {
             fd,
             identity: identity(&metadata),
@@ -217,16 +184,7 @@ impl HeldDirectory {
     }
 }
 
-struct DirectoryStream(*mut libc::DIR);
-
-impl Drop for DirectoryStream {
-    fn drop(&mut self) {
-        // SAFETY: fdopendir created this stream and it is closed only here.
-        unsafe { libc::closedir(self.0) };
-    }
-}
-
-/// One path component as the C string the `*at` calls take.
+/// One path component as the C string the descriptor-relative calls take.
 pub(super) fn entry_name(name: &OsStr) -> io::Result<CString> {
     CString::new(name.as_bytes())
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
@@ -245,53 +203,4 @@ fn identity(metadata: &libc::stat) -> Identity {
         device: metadata.st_dev,
         inode: metadata.st_ino,
     }
-}
-
-fn open_at(parent: RawFd, name: &CStr, flags: libc::c_int) -> io::Result<OwnedFd> {
-    // SAFETY: name is NUL-terminated and parent is AT_FDCWD or a live fd.
-    let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
-    if fd < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        // SAFETY: openat returned a new descriptor owned by this caller.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-    }
-}
-
-fn stat_at(parent: RawFd, name: &CStr) -> io::Result<libc::stat> {
-    let mut metadata = MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: parent is live, name is NUL-terminated, and fstatat writes the
-    // stat only on success. AT_SYMLINK_NOFOLLOW stats a link itself.
-    if unsafe {
-        libc::fstatat(
-            parent,
-            name.as_ptr(),
-            metadata.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    } < 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: fstatat succeeded and initialized metadata.
-    Ok(unsafe { metadata.assume_init() })
-}
-
-fn stat_fd(fd: RawFd) -> io::Result<libc::stat> {
-    let mut metadata = MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: fd is live and fstat writes the stat only on success.
-    if unsafe { libc::fstat(fd, metadata.as_mut_ptr()) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: fstat succeeded and initialized metadata.
-    Ok(unsafe { metadata.assume_init() })
-}
-
-fn unlink_at(parent: RawFd, name: &CStr, flags: libc::c_int) -> io::Result<()> {
-    // SAFETY: unlinkat addresses a single entry of a live parent descriptor
-    // and removes a symlink itself, never its target.
-    if unsafe { libc::unlinkat(parent, name.as_ptr(), flags) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }

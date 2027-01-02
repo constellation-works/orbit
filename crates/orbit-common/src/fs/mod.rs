@@ -1,4 +1,5 @@
-//! Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives;
+//! Shared filesystem, locking, path-safety, atomic I/O, Unix descriptor-relative
+//! directory traversal, Git, glob, and selector primitives;
 //! re-exports the lock-timeout evidence and access classifiers that `error` owns; imports `env`,
 //! `env_vars`, `error`, `process`, and `orbit-types`.
 
