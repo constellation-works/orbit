@@ -21,7 +21,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use super::drain_promotion::{ExplicitAssessmentReuse, PromotionPolicy, classify_reuse};
-use super::feasibility::{CLAIMED_DECISION_ROUTE, SANDBOXED_GIT_METADATA};
+use super::utility_warning::UtilityHold;
 use super::{CONTRACT_CONFLICTS, VALIDATION_TOOL_WARNINGS};
 use crate::app::task::get_task_history;
 use crate::app::task::has_open_plugin_decision;
@@ -45,19 +45,6 @@ pub(super) const WARNING_FIELDS: [&str; 7] = [
     "surface_warnings",
     VALIDATION_TOOL_WARNINGS,
 ];
-
-/// The `hold` marker on the `utility_warnings` finding the apply boundary
-/// writes when the pilot could not establish a task's lock footprint and so
-/// returned `unassessed` for a task that keeps its assessed tier [ORB-22153].
-/// The finding is independent of the tier and of the selectors, so it holds
-/// promotion however either is set.
-pub(crate) const FOOTPRINT_UNRESOLVED: &str = "footprint_unresolved";
-
-/// The `hold` marker on the `utility_warnings` finding apply writes when the
-/// description leaves an ownership or policy choice, or an unenumerated
-/// surface a stop rule reaches, undecided [ORB-23255]. The finding holds
-/// even when its text names a done or dependency task.
-pub(crate) const UNDECIDED_CONSEQUENTIAL_DECISION: &str = "undecided_consequential_decision";
 
 /// Findings whose named prerequisites may already be enforced or completed.
 const PREREQUISITE_FIELDS: [&str; 3] = ["blocked_by", "utility_warnings", "surface_warnings"];
@@ -323,49 +310,18 @@ pub(super) fn has_warning_entries(assessment: &Value) -> bool {
     })
 }
 
-/// The structured unresolved-footprint hold in an applied assessment.
-pub(super) fn footprint_hold(assessment: &Value) -> Option<&Value> {
-    footprint_marker(assessment)
-}
-
-/// The structured footprint hold marker in an assessment (`hold:
-/// "footprint_unresolved"`).
-pub(super) fn footprint_marker(assessment: &Value) -> Option<&Value> {
-    assessment
-        .get("utility_warnings")
-        .and_then(Value::as_array)?
-        .iter()
-        .find(|finding| declares_unresolved_footprint("utility_warnings", finding))
-}
-
-/// Whether a finding carries the structured `footprint_unresolved` hold field.
-fn declares_unresolved_footprint(field: &str, finding: &Value) -> bool {
-    field == "utility_warnings"
-        && finding.get("hold").and_then(Value::as_str) == Some(FOOTPRINT_UNRESOLVED)
-}
-
 /// Only surface and utility findings may explicitly be advisory. Legacy
 /// strings and malformed findings hold by default; prerequisite, conflict,
 /// typed hold and deterministic validation findings cannot opt out through
 /// this flag.
 pub(super) fn finding_holds_promotion(field: &str, finding: &Value) -> bool {
-    declares_sandboxed_git_metadata(field, finding)
-        || declares_claimed_decision_route(field, finding)
-        || declares_unresolved_footprint(field, finding)
+    UtilityHold::declared(field, finding).is_some_and(UtilityHold::overrides_advisory)
         || !(matches!(field, "surface_warnings" | "utility_warnings")
             && finding.get("holds_promotion").and_then(Value::as_bool) == Some(false)
             && finding
                 .get("text")
                 .and_then(Value::as_str)
                 .is_some_and(|text| !text.trim().is_empty()))
-}
-
-fn declares_sandboxed_git_metadata(field: &str, finding: &Value) -> bool {
-    field == "utility_warnings" && finding["hold"] == SANDBOXED_GIT_METADATA
-}
-
-fn declares_claimed_decision_route(field: &str, finding: &Value) -> bool {
-    field == "utility_warnings" && finding["hold"] == CLAIMED_DECISION_ROUTE
 }
 
 /// Plain or structured finding text, shared with warning normalization.
@@ -432,13 +388,6 @@ pub(super) fn blocked_by_holds_promotion(
             .any(|id| !dependencies.iter().any(|dep| dep == id) && !is_done(id))
 }
 
-/// Whether a finding carries the host marker for an undecided consequential
-/// decision. The marker keeps the hold when the text names a done or
-/// dependency task, the same way [`FOOTPRINT_UNRESOLVED`] does.
-fn declares_undecided_consequential(finding: &Value) -> bool {
-    finding.get("hold").and_then(Value::as_str) == Some(UNDECIDED_CONSEQUENTIAL_DECISION)
-}
-
 /// Whether `field`'s `finding` withholds promotion. Prerequisite, utility and
 /// surface findings share the current dependency and completion exemption.
 fn holds_promotion(
@@ -449,10 +398,7 @@ fn holds_promotion(
 ) -> bool {
     finding_holds_promotion(field, finding)
         && (!PREREQUISITE_FIELDS.contains(&field)
-            || declares_unresolved_footprint(field, finding)
-            || declares_undecided_consequential(finding)
-            || declares_sandboxed_git_metadata(field, finding)
-            || declares_claimed_decision_route(field, finding)
+            || UtilityHold::declared(field, finding).is_some()
             || blocked_by_holds_promotion(finding, dependencies, is_done))
 }
 

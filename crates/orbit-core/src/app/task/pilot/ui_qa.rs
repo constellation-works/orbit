@@ -4,6 +4,7 @@ use orbit_types::task::Task;
 use serde_json::{Value, json};
 
 use super::post_deploy::PostDeployRequirement;
+use super::utility_warning;
 
 const ANOTHER_HOST_PHRASES: [&str; 7] = [
     "another host",
@@ -24,15 +25,9 @@ pub(super) fn drop_false_manual_ui_qa_warnings(assessment: &mut Value, task: &Ta
     if !task.tags.iter().any(|tag| tag == super::UI_TAG) {
         return;
     }
-    let Some(warnings) = assessment
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    warnings.retain(|warning| match super::promotion::warning_text(warning) {
-        Some(text) => !false_manual_ui_qa_tool_warning(text, task),
-        None => true,
+    utility_warning::retain(assessment, |warning| {
+        super::promotion::warning_text(warning)
+            .is_none_or(|text| !false_manual_ui_qa_tool_warning(text, task))
     });
 }
 
@@ -49,13 +44,7 @@ pub(super) fn drop_post_deploy_multi_host_qa_warnings(
     if post_deploy.is_empty() {
         return;
     }
-    let Some(warnings) = assessment
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    warnings.retain(|warning| {
+    utility_warning::retain(assessment, |warning| {
         let Some(text) = super::promotion::warning_text(warning) else {
             return true;
         };
@@ -137,10 +126,7 @@ pub(super) fn attach_multi_host_qa_warnings(
     task: &Task,
     post_deploy: &[PostDeployRequirement],
 ) {
-    let Some(warnings) = assessment
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
+    let Some(warnings) = utility_warning::list_mut(assessment) else {
         return;
     };
     for (index, criterion) in task.acceptance_criteria.iter().enumerate() {

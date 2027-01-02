@@ -70,6 +70,7 @@ mod reuse;
 mod skip;
 mod source;
 mod ui_qa;
+mod utility_warning;
 mod validation_tool;
 
 use chrono::{DateTime, Utc};
@@ -135,11 +136,11 @@ pub(crate) use post_deploy::{PostDeployRequirement, pilot_post_deploy};
 pub(crate) use prepare::prepare;
 pub use promotion::task_pilot_warning_findings;
 pub(crate) use promotion::{
-    APPROVAL_HOLD_TAG, DECISION_PENDING, FOOTPRINT_UNRESOLVED, HeldPilotWarnings,
-    PILOT_HOLD_CLEARANCE_SUMMARY, PromotionFindings, auto_approval_hold, configured_hold_tag,
-    drops_auto_approval_hold, held_pilot_warnings, listed_start_refusal,
-    observe_held_pilot_warnings, observe_task_pilot_warning_findings, promotion_findings,
-    recommendation_has_evidence, resident_promotion_assessment, warning_hold_findings,
+    APPROVAL_HOLD_TAG, DECISION_PENDING, HeldPilotWarnings, PILOT_HOLD_CLEARANCE_SUMMARY,
+    PromotionFindings, auto_approval_hold, configured_hold_tag, drops_auto_approval_hold,
+    held_pilot_warnings, listed_start_refusal, observe_held_pilot_warnings,
+    observe_task_pilot_warning_findings, promotion_findings, recommendation_has_evidence,
+    resident_promotion_assessment, warning_hold_findings,
 };
 pub(crate) use request::PilotRequestMode;
 pub use request::{
@@ -158,6 +159,7 @@ pub(crate) use source::{
     is_commit_id, requested_base_branch, resolve_source_snapshot, tree_of,
     validate_task_pilot_base_branch,
 };
+pub(crate) use utility_warning::FOOTPRINT_UNRESOLVED;
 
 // An entry point a shipped build reaches only through `exec`; fixtures drive it directly.
 #[cfg(feature = "test-support")]
