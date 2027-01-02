@@ -104,6 +104,8 @@ pub use operations::completion_deadline::with_prerequisite_clock;
     feature = "test-support"
 ))]
 pub use worktree::with_host_target_removal_hook;
+#[cfg(all(unix, feature = "test-support"))]
+pub use worktree::{StateReadBoundary, with_state_read_hook};
 
 /// [ORB-26389] The engine-private operation that merges a pull request. A
 /// host answering [`crate::HostEnvironment::run_private_vcs_operation`] audits

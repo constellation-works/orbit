@@ -50,7 +50,7 @@ or `skipped`), the message of the check behind it, and the fix command when that
 check names one. `owner-host` judges the `hosts` check for the selected owner's
 host entry alone.
 
-`orbit doctor`'s `hosts` row judges every registered host, so the two can
+`orbit doctor --check hosts` judges every registered host, so the two can
 disagree. `forge`, `providers`, `clock` and `pull` read the matching `orbit
 doctor` rows (`forge-remote`, `provider-auth`, `clock-unit` and `pull-*`);
 `owner-probe` is the owner preflight `orbit run auto --pull` runs.
@@ -257,9 +257,9 @@ orbit init --non-interactive --machine-name <name> --task-prefix <PREFIX>
 ```
 
 Reserved prefixes are refused; a prefix cannot be renamed. For legacy hosts that
-must share a prefix, `workspace init --task-id-start <N>` and `tasks.id_start`
-set a forward-only numeric floor, not a reserved range or cross-host lock; a
-shared config file shares the floor. The ID space is bounded, so prefer distinct
+must share a prefix, `init --task-id-start <N>` or `workspace init
+--task-id-start <N>` sets a forward-only numeric floor in this host's task
+registry, not a reserved range or cross-host lock. The ID space is bounded, so prefer distinct
 prefixes over guessed disjoint ranges.
 
 ## Register and select a host

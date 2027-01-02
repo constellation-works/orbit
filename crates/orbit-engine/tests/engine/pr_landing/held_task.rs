@@ -54,7 +54,10 @@ fn a_batch_with_one_held_task_sends_no_merge() {
             approve_batch(&fx, &host);
             let mut peer = host.task(TASK_ID);
             peer.id = PEER_TASK.into();
+            peer.job_run_id = Some("another-run".into());
             locked(&host.tasks).insert(PEER_TASK.into(), peer);
+            locked(&host.runs).get_mut(RUN_ID).unwrap().input =
+                Some(json!({"task_ids": [TASK_ID, PEER_TASK]}));
             set_hold(&host, PEER_TASK, true);
             assert_held(&action_err(&host, "git_merge", &batch_merge_input(&fx)));
             assert!(fx.merge_requests().is_empty());

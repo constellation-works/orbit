@@ -185,6 +185,7 @@ pub(super) struct DeliveryMergePin<'a> {
     pub(super) url: Option<&'a str>,
     pub(super) base: &'a str,
     pub(super) publication: Option<&'a task::NativePublicationIdentity>,
+    pub(super) delivery_run: Option<&'a str>,
 }
 
 /// The PRs Orbit recorded for `task` that are still open.
@@ -313,6 +314,10 @@ pub fn land_task_pull_request(
             url: publication.as_ref().and_then(|proof| proof.url.as_deref()),
             base: &expected_base,
             publication: publication.as_ref(),
+            delivery_run: publication
+                .as_ref()
+                .map(|proof| proof.publisher.as_str())
+                .or(candidate.task.job_run_id.as_deref()),
         },
         replacement,
         &super::PullRequestMergeAttribution {
@@ -487,10 +492,13 @@ pub(super) fn refuse_held_delivery(
     head: &str,
     approved_head: Option<&str>,
 ) -> Result<(), OrbitError> {
-    let mut delivered = TaskJob(rt).delivery_run_task_ids(id)?;
+    let mut delivered = TaskJob(rt)
+        .delivery_run_task_ids(id)
+        .map_err(|error| orbit_engine::unread_task_refusal(id, &error))?;
     delivered.insert(id.to_string());
     for task_id in &delivered {
-        let task = task::get_task(rt.stored(), task_id)?;
+        let task = task::get_task(rt.stored(), task_id)
+            .map_err(|error| orbit_engine::unread_task_refusal(task_id, &error))?;
         let history = task::get_task_history(rt.stored(), task_id)?;
         let own = task_id == id;
         let refuse = |hold: String| match own {
@@ -652,7 +660,8 @@ pub(super) fn merge_delivery_pull_request(
     before_merge(&fresh.head_sha)?;
     // The last read before the send. A refusal here sent nothing, and the caller
     // settles whatever intent `before_merge` recorded.
-    let clearance = super::clear_delivery_merge(rt, id)?;
+    let delivery_run = pin.delivery_run.or(attribution.run_id);
+    let clearance = super::clear_delivery_merge(rt, id, delivery_run)?;
     match super::audited_forge_merge(
         rt.stored(),
         forge,

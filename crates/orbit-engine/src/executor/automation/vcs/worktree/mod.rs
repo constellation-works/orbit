@@ -42,6 +42,8 @@ pub(super) use rescue::{pin_rescue_candidate, refuse_distinct_staged_candidate, 
     feature = "test-support"
 ))]
 pub use gc::with_host_target_removal_hook;
+#[cfg(all(unix, feature = "test-support"))]
+pub use gc::{StateReadBoundary, with_state_read_hook};
 
 #[cfg(test)]
 mod tests;

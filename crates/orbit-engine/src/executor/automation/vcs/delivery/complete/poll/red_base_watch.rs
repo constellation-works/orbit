@@ -14,8 +14,14 @@
 //! base refresh or repair follows from it: any difference, anything that could
 //! not be read, a head-moved or truncated answer, and every
 //! [`REREAD_AFTER_MS`] sends the same poll through the full evidence path.
+//!
+//! A hold for another pull request's repair of the same failure waits the same
+//! way. Its leader's task and run are read instead of taking a passing base as
+//! its end: that base can pass the check all along, because the failure is in
+//! what both heads carry and not in what the base last ran.
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::{PrAutoFixLeadState, PrAutoFixLeadingRepair};
 
 use super::state::PollDriver;
 use crate::context::{HostEnvironment, RunLifecycle};
@@ -68,12 +74,6 @@ impl RedBaseSight {
             && self.auto_merge_enabled == status.auto_merge_enabled
             && self.review == status.review_decision
     }
-
-    /// Whether the tip passes every check that failed on the head. The hold
-    /// is then about to end, so such a tip is always read in full.
-    fn tip_passes(&self, failed_names: &[String]) -> bool {
-        tip_passes_names(&self.tip_checks, failed_names)
-    }
 }
 
 /// Outcome of probing an established red-base hold before reading full status.
@@ -96,6 +96,9 @@ pub(super) enum HoldPoll {
 /// A red-base hold the last full read established.
 pub(in crate::executor::automation::vcs::delivery::complete) struct RedBaseHold {
     reason: String,
+    /// The repair of another pull request this hold waits for, if that and
+    /// not the base is what it waits for.
+    leader: Option<PrAutoFixLeadingRepair>,
     /// What the poll saw just before it read that evidence. Absent for the
     /// first hold: the next poll then looks first and reads in full once more,
     /// so a change between the evidence and the look cannot be missed.
@@ -109,11 +112,13 @@ pub(in crate::executor::automation::vcs::delivery::complete) struct RedBaseHold 
 impl RedBaseHold {
     pub(super) fn new(
         reason: String,
+        leader: Option<PrAutoFixLeadingRepair>,
         sight: Option<RedBaseSight>,
         observation: Option<PendingPollObservation>,
     ) -> Result<Self, OrbitError> {
         Ok(Self {
             reason,
+            leader,
             sight,
             observation,
             read_at_ms: now_ms()?,
@@ -122,6 +127,22 @@ impl RedBaseHold {
 
     pub(super) fn reread_at_ms(&self) -> u64 {
         self.read_at_ms.saturating_add(REREAD_AFTER_MS)
+    }
+
+    /// Whether the tip passes every check that failed on the head. A red-base
+    /// hold is then about to end, so such a tip is always read in full.
+    fn ended_by_tip(&self, tip_checks: &[CommitCheckRun], failed_names: &[String]) -> bool {
+        self.leader.is_none() && tip_passes_names(tip_checks, failed_names)
+    }
+
+    /// Whether the repair this hold waits for, if any, still runs. A leader
+    /// that cannot be read is not known to, and is then read in full.
+    fn leader_repairs<H: RunLifecycle + ?Sized>(&self, host: &H) -> bool {
+        self.leader.as_ref().is_none_or(|leader| {
+            let task = host.get_task(&leader.task_id).ok().map(|task| task.status);
+            let run = host.job_run_state(&leader.run_id).ok().flatten();
+            PrAutoFixLeadState::of(task, run) == PrAutoFixLeadState::Repairing
+        })
     }
 
     fn can_probe(&self, merge_requested: bool) -> Result<bool, OrbitError> {
@@ -166,13 +187,17 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         &self,
         status: &PullRequestStatus,
         sight: Option<&RedBaseSight>,
-    ) -> Result<Option<(String, PendingPollObservation)>, OrbitError> {
+    ) -> Result<Option<(String, PendingPollObservation)>, OrbitError>
+    where
+        H: RunLifecycle,
+    {
         let (Some(hold), Some(sight)) = (self.checks.red_base_hold.as_ref(), sight) else {
             return Ok(None);
         };
         if self.merge.requested()
             || hold.sight.as_ref() != Some(sight)
-            || sight.tip_passes(&sight.failed_names)
+            || hold.ended_by_tip(&sight.tip_checks, &sight.failed_names)
+            || !hold.leader_repairs(self.scope.host)
             || now_ms()? >= hold.reread_at_ms()
         {
             return Ok(None);
@@ -228,6 +253,17 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         };
         if !can_probe {
             return Ok(HoldPoll::Inactive);
+        }
+        if self
+            .checks
+            .red_base_hold
+            .as_ref()
+            .is_some_and(|hold| !hold.leader_repairs(self.scope.host))
+        {
+            return Ok(HoldPoll::ReadFull {
+                status: None,
+                sight: None,
+            });
         }
         self.budget.catch_up()?;
         self.mutated = self.merge.requested() || self.refresh.attempted();
@@ -296,7 +332,8 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                     tip,
                     tip_checks,
                 };
-                if &sight != hold_sight || sight.tip_passes(&sight.failed_names) {
+                if &sight != hold_sight || hold.ended_by_tip(&sight.tip_checks, &sight.failed_names)
+                {
                     return Ok(HoldPoll::ReadFull {
                         status: Some(Box::new(status)),
                         sight: Some(sight),
@@ -321,7 +358,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 };
                 if tip != hold_sight.tip
                     || tip_checks != hold_sight.tip_checks
-                    || tip_passes_names(&tip_checks, &hold_sight.failed_names)
+                    || hold.ended_by_tip(&tip_checks, &hold_sight.failed_names)
                 {
                     return Ok(HoldPoll::ReadFull {
                         status: None,

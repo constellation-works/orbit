@@ -94,7 +94,7 @@ On macOS, `machine.worker_containment = "strict"` refuses every script step. Pri
 
 ### Host ceilings
 
-A script's timeout and scratch directory are capped at the host's `machine.script_timeout_max_seconds` (default 3600 seconds) and `machine.script_scratch_max_bytes` (default 1 GiB), even when the grant records more. See [Configuration](/reference/config/#this-machine).
+A script's timeout and scratch directory are capped at 3600 seconds and 1 GiB, even when the grant records more.
 
 ### Stdin, stdout, and exit status
 

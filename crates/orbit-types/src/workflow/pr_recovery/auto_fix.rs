@@ -119,6 +119,11 @@ pub struct PrAutoFixBaseRed {
     pub checks: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The head's failures the base was found failing too. While the head
+    /// still fails this way, only a base that passes them ends the hold.
+    /// Empty on a record written before they were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<PrAutoFixFailedCheck>,
 }
 
 impl PrAutoFixBaseRed {
@@ -134,6 +139,7 @@ impl PrAutoFixBaseRed {
             source: None,
             checks: None,
             path: None,
+            failures: Vec::new(),
         }
     }
 
@@ -304,6 +310,14 @@ pub struct PrAutoFixFailedCheck {
     pub signature: String,
 }
 
+impl PrAutoFixFailedCheck {
+    /// Whether `other` is the same check failing with the same diagnostic.
+    #[must_use]
+    pub fn same_failure(&self, other: &Self) -> bool {
+        self.check == other.check && self.signature == other.signature
+    }
+}
+
 /// The failure of a pull request head that auto-fix handed to a check
 /// repair, kept on the task so it outlives the run that read it.
 ///
@@ -320,6 +334,11 @@ pub struct PrAutoFixHeadFailure {
     /// The auto-fix run that admitted the repair.
     pub run_id: String,
     pub checks: Vec<PrAutoFixFailedCheck>,
+    /// Every failed check names its own diagnostic, and none cites a file the
+    /// candidate changed: another pull request can fail the same way, so one
+    /// repair can serve both. Absent on a record written before it was read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outside_candidate: bool,
 }
 
 impl PrAutoFixHeadFailure {
@@ -333,6 +352,12 @@ impl PrAutoFixHeadFailure {
             Some(TaskDecision::PrAutoFixHeadFailure(record)) => Some(record.clone()),
             _ => None,
         }
+    }
+
+    /// Whether one repair of this failure can serve other pull requests.
+    #[must_use]
+    pub fn can_share_repair(&self) -> bool {
+        self.outside_candidate && !self.checks.is_empty()
     }
 
     /// The one-line history note; the full record lives in the decision.

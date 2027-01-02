@@ -18,6 +18,7 @@ fn rich(job_log: &str) -> PrAutoFixBaseRed {
         checks: Some(vec![json!({"failed_job": job, "base_job": job,
             "log_excerpt": job_log.repeat(500)})]),
         path: Some("known_red_base".into()),
+        failures: Vec::new(),
     }
 }
 

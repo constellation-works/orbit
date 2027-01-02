@@ -244,3 +244,57 @@ fn review_timing_settings_list_each_value_once_and_older_spellings_still_load() 
         assert_eq!(row.value, serde_json::json!(canonical), "{spelling}");
     }
 }
+
+/// Each removed key keeps loading, changes nothing, is diagnosed as
+/// removed rather than unknown, and can no longer be read or written.
+#[test]
+fn removed_keys_load_without_effect_and_are_refused() {
+    let removed = [
+        ("machine.github_quota.agent_reserve_percent", "0"),
+        ("machine.github_quota.background_reserve_percent", "0"),
+        ("machine.github_quota.delivery_reserve_percent", "0"),
+        ("machine.github_quota.refresh_interval_seconds", "10"),
+        ("machine.script_timeout_max_seconds", "7200"),
+        ("machine.script_scratch_max_bytes", "1"),
+        ("workflow.ci_infrastructure_retry.max_attempts", "0"),
+        ("workflow.ci_infrastructure_retry.backoff_seconds", "1"),
+        ("workflow.ci_sweep_resolution_runs", "0"),
+        ("workflow.final_recovery_wait_hours", "1"),
+        ("decision_channel.notice_after", "\"off\""),
+        ("pr.publish_held_task_text", "true"),
+        ("tasks.id_start", "10000"),
+    ];
+    let body: String = removed
+        .iter()
+        .map(|(key, value)| format!("{key} = {value}\n"))
+        .collect();
+    let global = tempdir().expect("global tempdir");
+    let workspace = tempdir().expect("workspace tempdir");
+    let roots = ConfigRoots::new(global.path(), workspace.path());
+    let env = orbit_common::Env::capture();
+    review_layers_write_config(global.path(), "");
+    let without = ResolvedConfig::load(&env, &roots).expect("load without the keys");
+    review_layers_write_config(global.path(), &body);
+    let with = ResolvedConfig::load(&env, &roots).expect("removed keys still load");
+    assert_eq!(
+        format!("{:?}", with.snapshot),
+        format!("{:?}", without.snapshot)
+    );
+    assert_eq!(with.pr, without.pr);
+
+    let path = global.path().join("config.toml");
+    let found = orbit_config::compatibility_config_keys_at(&path).expect("diagnose");
+    for (key, _) in removed {
+        assert!(
+            found.iter().any(|entry| entry.key == key
+                && entry.disposition == orbit_config::CompatibilityConfigKeyDisposition::Removed),
+            "{key}: {found:?}"
+        );
+        let error = orbit_config::admit_config_key(key)
+            .expect_err("a removed key is refused")
+            .to_string();
+        assert!(error.contains("was removed and is ignored"), "{error}");
+    }
+    let unknown = orbit_config::unknown_config_keys_at(&path).expect("diagnose unknown");
+    assert!(unknown.is_empty(), "{unknown:?}");
+}

@@ -63,10 +63,10 @@ fn approval_hold_tags_take_the_persisted_task_tag_form() {
     );
 }
 
-/// Pull requests leave out the text of a task the list holds, unless
-/// `pr.publish_held_task_text` says otherwise.
+/// Pull requests leave out the text of a task the list holds, and a file that
+/// still sets the removed `pr.publish_held_task_text` cannot publish it.
 #[test]
-fn held_task_text_is_withheld_from_pull_requests_by_default() {
+fn held_task_text_is_always_withheld_from_pull_requests() {
     let global = tempfile::tempdir().expect("global tempdir");
     let workspace = tempfile::tempdir().expect("workspace tempdir");
     let roots = ConfigRoots::new(global.path(), workspace.path());
@@ -83,5 +83,5 @@ fn held_task_text_is_withheld_from_pull_requests_by_default() {
     let listed = "[workflow]\napproval_hold_tags = [\"billing\"]\n";
     assert_eq!(withholds(listed), [false, false, false, true]);
     let published = "[pr]\npublish_held_task_text = true\n";
-    assert_eq!(withholds(published), [false, false, false, false]);
+    assert_eq!(withholds(published), [true, true, true, false]);
 }

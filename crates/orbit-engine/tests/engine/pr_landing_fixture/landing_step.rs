@@ -292,6 +292,8 @@ pub(super) fn batch_merge_input(fx: &Fixture) -> Value {
 /// Open the candidate's pull request, promote it into review, and approve it, as the pipeline
 /// leaves a batch before `git_merge` runs.
 pub(super) fn approve_batch(fx: &Fixture, host: &DeliveryHost) {
+    host.record_run_state(RUN_ID, orbit_types::workflow::JobRunState::Running);
+    locked(&host.runs).get_mut(RUN_ID).unwrap().input = Some(json!({"task_ids": [TASK_ID]}));
     let mut input = open_in(fx);
     let opened = pr_open_ok(host, &input);
     (input["pr_number"], input["pr_url"]) = (opened["pr_number"].clone(), opened["pr_url"].clone());

@@ -139,7 +139,9 @@ the owner then rechecks eligibility and completion rules.
 
 Orbit checks every delivered task again immediately before sending a merge,
 including an operator's manual landing, and stops on a hold or an
-unreadable task. A hold set after that read comes too late. Orbit cannot
+unreadable task. It also stops when the delivery's run has no record on this
+host; [merge and settle that pull request yourself](../config/30-validation-holds.md#delivery_task_held).
+A hold set after that read comes too late. Orbit cannot
 cancel a merge the forge has already accepted or prevent a merge made
 directly on the forge, including GitHub auto-merge.
 
@@ -156,14 +158,16 @@ When a pull request's hosted check fails, landing classifies each failed job fro
 
 | Class | When it applies | What landing does |
 |---|---|---|
-| **inherited** | Same signature fails on the base, or passes on a newer landing-branch tip | Updates the PR branch (no agent runs) or waits for the base |
-| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to `max_attempts` with backoff |
+| **inherited** | Same signature fails on the base, or passes on a newer landing-branch tip | Stops without updating an approved held handoff; otherwise updates the PR branch (no agent runs) or waits for the base |
+| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to 3 times per PR head, with backoff |
 | **base-suspect** | Log cites repo files all outside the candidate's changed paths, with no matching base failure | Runs one unchanged-head rerun if a base push passed, or holds to recheck |
 | **candidate** | Any other failure, or an aggregate check citing only candidate-changed files | Returns the task to `backlog` with its candidate for repair |
 
 ### Inherited failures
 
 Landing treats a failure as **inherited** when the same signature fails on the candidate's base commit. It also does so when the landing branch moved past that base and the same job passes on its tip. Landing updates the pull request's branch from the landing branch and waits for checks on the new head. No agent runs.
+
+For an approved held handoff, recovery stops before reserving or sending a branch update because updating would create an unapproved version. Store base-update admission also refuses to reserve an update for an approved held pull request.
 
 A failure that survives the update while the base stays red records `landing_waiting_for_base` in task history with the reason, head, and landing deadline, and landing keeps polling. When the same jobs pass on a newer base commit, it updates again and rechecks, up to three cumulative updates per handoff across polls, restarts, and retries.
 
@@ -175,7 +179,7 @@ A repair that is already spent returns the task to `backlog` instead. A base tha
 
 - **Matching inherited failure.** If the base still fails a required check with the same diagnostic signature (and not behind a running job), completion preserves the `base_red` hold on the moved tip, spends no repair attempt, and waits out its completion deadline.
 - **Decisive green result.** If every non-candidate-owned required failure succeeds on the moved tip (or on a qualifying earlier first-parent commit that proves the fix, with no known-red sibling), completion ends any recorded `base_red` hold. When the head is behind, it takes the base-refresh path (or proceeds to check repair when the head already contains that base or the failure is candidate-owned).
-- **No decisive result.** When the current-tip comparison yields no verdict and the failure already matched the head's fork point (with the moved tip not yet contained in the head), completion retains the `base_red` hold if the tip's jobs cannot be read, if any matching job has not concluded, or if none of the matching jobs ran to `success` or `failure`—including a listing with no matching job, or only skipped, cancelled, neutral, timed-out, or other non-decisive conclusions. That hold clears only when every failed check's matching jobs on the moved tip have concluded and at least one ran to `success` or `failure` (for example, a failure with a different signature takes the ordinary repair path). Once a head has a recorded `base_red` hold, a later poll that cannot read base evidence keeps waiting instead of admitting a repair.
+- **No decisive result.** When the current-tip comparison yields no verdict and the failure already matched the head's fork point (with the moved tip not yet contained in the head), completion retains the `base_red` hold if the tip's jobs cannot be read, if any matching job has not concluded, or if none of the matching jobs ran to `success` or `failure`—including a listing with no matching job, or only skipped, cancelled, neutral, timed-out, or other non-decisive conclusions. That hold clears only when every failed check's matching jobs on the moved tip have concluded and at least one ran to `success` or `failure` (for example, a failure with a different signature takes the ordinary repair path). Once a head has a recorded `base_red` hold, a later poll that cannot read base evidence keeps waiting instead of admitting a repair. While the head still fails with the recorded diagnostic, that hold also outlasts a rerun of the red job, a newer tip without a result and a base that fails another way. It ends when the base passes the check on its tip, or on a commit that contains every base commit recorded red.
 
 See [A wait while the base may be fixed](../config/28-crew-recovery-details.md#a-wait-while-the-base-may-be-fixed) for walk limits and history-matching edge cases.
 
@@ -183,7 +187,7 @@ The owner merges that head only when it is a clean merge of the accepted candida
 
 ### Transient failures
 
-When the log shows the network or runner giving out, landing reruns the failed jobs within `workflow.ci_infrastructure_retry.max_attempts` (default 3) with exponential backoff from `workflow.ci_infrastructure_retry.backoff_seconds` (default 60). Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
+When the log shows the network or runner giving out, landing reruns the failed jobs up to 3 times per PR head, with exponential backoff from 60 seconds. Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
 
 ### Base-suspect failures
 
@@ -206,7 +210,7 @@ When the unchanged-head rerun's evidence cannot be read or authenticated for `ma
 
 For a candidate set with no cause evidence (no aggregate, no changed-file citation, and no transient, inherited, unknown, or inconclusive job), an eligible set on a head with no prior rerun first gets one classification rerun on the unchanged head. `ci_check_rerun_reserved` spends the shared once-per-head budget before sending, and a repeat candidate failure returns the task to `backlog`.
 
-Other candidate failures keep their requeue route, and inherited failures keep their base update or wait route. Other classes stop in `review` naming the read failure rather than `waiting_for_base`.
+Other candidate failures keep their requeue route. Inherited failures keep their base update or wait route, except an approved held handoff, which stops before reserving or sending a branch update. Other classes stop in `review` naming the read failure rather than `waiting_for_base`.
 
 Without decisive evidence, `handoff_land` holds the candidate in `review` as `delivery_base_checks_pending` after `max_base_ci_cycles` (default 3) observation cycles or the `max_wait_seconds` deadline (default 3600 seconds), whichever comes first. A cycle is one landing poll that rechecks the same failed job against the accepted base ancestry.
 
@@ -366,7 +370,8 @@ An older published head can also lack a currently required context while every r
 - The adapter supports literal PR synchronize triggers, literal branch lists, and unconditional jobs on supported literal hosted runners and its bounded single-axis literal matrix names.
 - It recognizes the adapter's finite live-PR-state REST projection with its exact open-state dependent condition, or the fixed fail-soft read emitting `unknown` on failure with an exact open-or-unknown dependent condition (fallbacks inferring state from the event payload are unsupported).
 - A job may also be narrowed by the exact `Change scope` job of `ci.yml`, and a job in that gate's full (non-docs) form may additionally need one to four distinct sibling jobs in the same form with no further needs.
-- Path-filtered (`paths` or `paths-ignore`) PR workflows and label-gated jobs (no `needs` or `uses`, exact literal label condition with optional `workflow_dispatch` prefix) contribute no guaranteed contexts without refusing sibling job or workflow proofs; a prior PR run may conclude `skipped` only when its workflow produces no guaranteed PR contexts and at least one other completed prior PR workflow run on the head concluded `success`.
+- Path-filtered (`paths` or `paths-ignore`) PR workflows and label-gated jobs (no `needs` or `uses`, exact literal label condition with optional `workflow_dispatch` prefix) contribute no guaranteed contexts without refusing sibling job or workflow proofs.
+- A prior PR run may conclude `skipped` only when its workflow produces no guaranteed PR contexts and at least one other completed prior PR workflow run on the head concluded `success`.
 - Other needs/conditions, reusable jobs, and dynamic evidence refuse this recovery; a check name or an unrelated successful push is insufficient. Every currently required and owner-owed check must actually succeed on the new head before the normal conditional merge.
 
 This uses the same cumulative base-update reservation as inherited failures. Absent-emission and auto-fix recovery get one update per repository/PR; only inherited handoff recovery may reserve further distinct heads and base tips, up to three updates per handoff, each recorded before mutation.
@@ -509,7 +514,7 @@ If leaf delivery fails because the owner was unreachable when the leaf ended or 
 - After both end, the OS clock sweep (`orbit clock tick`, every minute by default after `orbit clock install`; use `orbit clock enable` to resume a paused clock) retries across the host's replica checkouts only to deliver recorded settlements. It never ends unlaunched work, and delivers a leaf's failure once its dead worker is reconciled.
 - On a host without the clock, flush with `orbit run auto --stop` in the replica checkout once the owner is reachable (safe to repeat, needs no active drain), by starting the next drain, or with `orbit run cancel <drain-run> --confirm` on a drain that already ended.
 - When the drain and its leaves died together (such as a host OOM killing the user systemd manager and clock), the follower's `orbit run history` or `orbit run show` marks dead-worker runs `interrupted`. It then settles dead-leaf failures and unlaunched claim releases that no live drain carries, contacting no owner while any drain or leaf is alive.
-- `orbit doctor` reports a `pull-settlements` warning while any recorded settlement is undelivered (how many wait, how long the oldest has, and `orbit run auto --stop` as the fix), turning `ok` once delivered and on a workspace that never pulled. Every line leaving operator work says what to do next, and `launch_uncertain` still needs deliberate recovery.
+- `orbit doctor --check pull-settlements` reports a warning while any recorded settlement is undelivered (how many wait, how long the oldest has, and `orbit run auto --stop` as the fix), and reports `ok` once delivered or on a workspace that never pulled. Every line leaving operator work says what to do next, and `launch_uncertain` still needs deliberate recovery.
 
 ### Settlements an older binary stranded
 

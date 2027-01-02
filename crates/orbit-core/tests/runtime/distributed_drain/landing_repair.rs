@@ -1293,6 +1293,7 @@ fn to_itself(owner: &Run) -> Arc<Wire> {
         protocol: Mutex::default(),
         fingerprint: Mutex::default(),
         gateless: Mutex::default(),
+        publishes_held_text: Mutex::default(),
         refuse_settle: Mutex::default(),
         leaf_run_override: Mutex::default(),
         predates_late_effort: Mutex::default(),

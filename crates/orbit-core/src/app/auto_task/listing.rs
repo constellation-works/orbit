@@ -5,7 +5,7 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::workflow::AutoTaskSchedule;
+use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 
 use super::crud::require_loaded;
 use super::loader::{AutoTaskCollection, AutoTaskLoadError};
@@ -104,6 +104,25 @@ pub fn auto_task_listing_state_lenient(
 ) -> AutoTaskListing {
     let collection = super::read::collect_readable_auto_tasks(rt.base());
     listing_from(rt, collection, include_inactive_plugins, now)
+}
+
+/// The listing row for one already-loaded definition, sharing the same skip,
+/// cursor and schedule decision as the full listing.
+pub(crate) fn auto_task_listing_row(
+    rt: &Host,
+    definition: AutoTaskDefinition,
+    now: DateTime<Utc>,
+) -> AutoTaskListingRow {
+    let cursors = cursor_store(&cursor_state_path(&rt.base().paths().state_dir))
+        .read()
+        .auto_task()
+        .get();
+    let cursor_state_unavailable = cursors.is_err();
+    let cursor = cursors
+        .ok()
+        .and_then(|state| state.definitions.get(&definition.name).cloned());
+    let listed = super::scheduler::listed_auto_task(rt, definition);
+    listing_row(rt.stored(), listed, cursor, cursor_state_unavailable, now)
 }
 
 fn listing_from(

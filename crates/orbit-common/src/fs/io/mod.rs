@@ -40,7 +40,7 @@ pub use atomic::{
     write_private_text_beneath, write_text_with_parent,
 };
 #[cfg(unix)]
-pub use beneath::open_read_only_beneath;
+pub use beneath::{open_read_only_beneath, open_read_only_beneath_handle};
 pub use dir_sync::{SyncDir, is_published_not_synced, open_dir_for_sync, sync_dir};
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,

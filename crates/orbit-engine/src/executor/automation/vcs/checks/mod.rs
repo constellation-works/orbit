@@ -140,6 +140,7 @@ mod rerun;
 pub(in crate::executor::automation::vcs) mod rerun_diagnostic;
 mod rerun_request;
 mod review_watch;
+mod standing_red;
 mod suspect;
 
 pub(in crate::executor::automation::vcs) use base_tip::{
@@ -173,3 +174,4 @@ pub(in crate::executor::automation::vcs) use rerun::{
     CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_no_edit_repair_rerun,
 };
 pub(in crate::executor::automation::vcs) use review_watch::classify_watched_failures;
+pub(in crate::executor::automation::vcs) use standing_red::standing_red_base;

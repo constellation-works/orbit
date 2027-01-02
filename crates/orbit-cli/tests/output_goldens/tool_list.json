@@ -11,7 +11,7 @@
   },
   {
     "name": "github.pr.delivery",
-    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.",
+    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, the rules its base branch's rulesets apply, and the head branch's latest push.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -700,7 +700,7 @@
   },
   {
     "name": "orbit.auto_task",
-    "description": "List, add, update or mint recurring auto-task definitions.",
+    "description": "List (compact), read one (`list` with `name`), add, update or mint recurring auto-task definitions.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -725,10 +725,19 @@
         "required": false
       },
       {
-        "name": "view",
-        "description": "list: Bounded metadata view; requires `workspace` and operator capability (only value: `bounded`); omit `view` to list without it.",
+        "name": "name",
+        "description": "list: Return one full definition by name; add: Unique name ([a-z0-9][a-z0-9_-]*); update, mint: Definition name.",
         "param_type": "string",
         "required": false
+      },
+      {
+        "name": "view",
+        "description": "list: Bounded operator view; requires `workspace` (omit for compact list).",
+        "param_type": "string",
+        "required": false,
+        "enum": [
+          "bounded"
+        ]
       },
       {
         "name": "offset",
@@ -745,12 +754,6 @@
       {
         "name": "workspace",
         "description": "Workspace selector from orbit_workspace_list.",
-        "param_type": "string",
-        "required": false
-      },
-      {
-        "name": "name",
-        "description": "add: Unique name ([a-z0-9][a-z0-9_-]*); update, mint: Definition name.",
         "param_type": "string",
         "required": false
       },

@@ -2,6 +2,7 @@
 //! commit the worktree will use. A refused dependency creates no checkout.
 
 mod dependency_delivery;
+mod refusal;
 
 use orbit_common::OrbitError;
 use orbit_types::identity::sha256_hex;
@@ -16,7 +17,10 @@ use self::dependency_delivery::{
     DependencyDeliveryMode, dependency_delivery_mode_from_input,
     ensure_dependencies_delivered_into_base,
 };
-use super::git::{GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input};
+use self::refusal::{input_refused, pre_admission_failure};
+use super::git::{
+    GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input, normalize_base_branch,
+};
 use super::worktree::WorktreeIdentity;
 use super::worktree::setup::Setup;
 use crate::context::{ReviewGate, RunLifecycle, RuntimeHostRunSettings, TaskAutomationUpdate};
@@ -29,15 +33,35 @@ pub use dependency_delivery::{
 const DEFAULT_BASE: &str = "main";
 
 /// Prepare the checkout for a task or bundle and link the tasks to the executing job.
+///
+/// A failure of the run's own input before any task is admitted comes back as
+/// [`OrbitError::PreAdmissionSetupFailed`]; every other failure is returned as
+/// it was raised.
 pub(in crate::executor::automation) fn setup_worktree<
     H: RunLifecycle + ReviewGate + RuntimeHostRunSettings + ?Sized,
 >(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
+    let mut admitted = false;
+    prepare_and_admit(host, input, &mut admitted).map_err(|error| {
+        if admitted {
+            error
+        } else {
+            pre_admission_failure(host, input, error)
+        }
+    })
+}
+
+/// `admitted` is set once the first task of the run has been admitted.
+fn prepare_and_admit<H: RunLifecycle + ReviewGate + RuntimeHostRunSettings + ?Sized>(
+    host: &H,
+    input: &Value,
+    admitted: &mut bool,
+) -> Result<Value, OrbitError> {
     // The worktree's identity is derived once, here and in gc, from the same
     // rule (ORB-10427) — never re-spelled per call site.
-    let identity = WorktreeIdentity::from_input(input, None)?;
+    let identity = WorktreeIdentity::from_input(input, None).map_err(input_refused)?;
     let task_ids = &identity.task_ids;
     // `identity.run_id` names the stable checkout. Execution authority stays
     // on the admitted job when the dispatcher supplied `job_run_id`.
@@ -46,8 +70,11 @@ pub(in crate::executor::automation) fn setup_worktree<
     let base = input_string_field(input, "base")
         .or_else(|| input_string_field(input, "base_branch"))
         .unwrap_or_else(|| DEFAULT_BASE.to_string());
-    let base_sync_mode = base_sync_mode_from_input(input)?;
-    let dependency_delivery_mode = dependency_delivery_mode_from_input(input)?;
+    let base_sync_mode = base_sync_mode_from_input(input).map_err(input_refused)?;
+    let dependency_delivery_mode =
+        dependency_delivery_mode_from_input(input).map_err(input_refused)?;
+    // The pin below refuses the same names, among failures a retry can pass.
+    normalize_base_branch(&base).map_err(input_refused)?;
     let landing_mode = match (
         input_string_field(input, "landing_mode"),
         input_string_field(input, "ship_mode"),
@@ -57,7 +84,8 @@ pub(in crate::executor::automation) fn setup_worktree<
         (None, None) => None,
     };
 
-    let _timeout_budget = GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input)?);
+    let _timeout_budget =
+        GitTimeoutBudgetGuard::install(GitTimeoutBudget::from_input(input).map_err(input_refused)?);
     let settings = host.run_settings();
     let repo_root = Path::new(settings.repo_root()?);
     let process_env = &settings.execution.delivery;
@@ -149,9 +177,9 @@ pub(in crate::executor::automation) fn setup_worktree<
             "local" => setup.check_local_base(&base)?,
             "pr" => {}
             other => {
-                return Err(OrbitError::InvalidInput(format!(
+                return Err(input_refused(OrbitError::InvalidInput(format!(
                     "input.{field} must be 'local' or 'pr', got '{other}'"
-                )));
+                ))));
             }
         }
     }
@@ -177,6 +205,7 @@ pub(in crate::executor::automation) fn setup_worktree<
 
     for task_id in task_ids {
         host.admit_task_for_workflow(task_id, "worktree_setup")?;
+        *admitted = true;
         host.apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -286,10 +315,10 @@ fn branch_name_for_tasks<H: RunLifecycle + ?Sized>(
             _ => String::new(),
         });
         if let Some(reason) = unsafe_branch_name_reason(&name) {
-            return Err(OrbitError::InvalidInput(format!(
+            return Err(input_refused(OrbitError::InvalidInput(format!(
                 "branch.name_template renders '{name}' for task {task_id}, and a branch name \
                  {reason}"
-            )));
+            ))));
         }
         return Ok(name);
     }

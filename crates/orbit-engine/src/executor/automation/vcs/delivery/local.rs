@@ -35,6 +35,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
     host: &H,
     input: &Value,
     batch_tasks: &[Task],
+    task_ids: &[String],
 ) -> Result<Value, OrbitError> {
     let _timeout_budget = integration_time_budget(input)?;
     let run_id = require_run_id(input, "merge_batch_worktree_into_base")?;
@@ -49,7 +50,6 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
         EngineDeterministicAction::GitMerge,
         executing.as_deref(),
     )?;
-    let task_ids: Vec<_> = batch_tasks.iter().map(|task| task.id.clone()).collect();
     let request = |before, after| DirectLandingRequest {
         run_id: run_id.into(),
         branch: batch.base.clone(),
@@ -72,7 +72,7 @@ pub(super) fn merge_batch_worktree_into_base<H: RunLifecycle + HostEnvironment +
                 record_intent: &|before, after| {
                     host.record_direct_landing_intent(&request(before, after))
                 },
-                clear: &|| clear_merge(host, &task_ids),
+                clear: &|| clear_merge(host, task_ids),
                 withdraw_intent: &|before, after| {
                     withdraw_unsent_landing(host, &request(before, after));
                 },

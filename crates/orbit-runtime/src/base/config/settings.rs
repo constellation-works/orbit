@@ -21,7 +21,6 @@ pub(crate) struct HostRuntimeSettings {
     pub(crate) resource_throttle: orbit_config::ResourceThrottleSettings,
     pub(crate) auto_concurrency: orbit_config::AutoConcurrencySettings,
     pub(crate) worker_containment: orbit_config::WorkerContainmentSettings,
-    pub(crate) script_ceilings: orbit_config::ScriptCeilingSettings,
     pub(crate) worktree_reclaim: Vec<String>,
     pub(crate) worktree_reclaim_below_free_mib: Option<u64>,
 }
@@ -42,12 +41,10 @@ pub(crate) struct CrewRuntimeSettings {
 /// Workflow, validation, steering, review and task-classification settings.
 pub(crate) struct WorkflowRuntimeSettings {
     pub(crate) workflow_base_branch: String,
-    pub(crate) ci_sweep_resolution_runs: u32,
     pub(crate) workflow_required_validation_commands: Vec<String>,
     pub(crate) review_baseline_commands: Vec<String>,
     pub(crate) validation_env: orbit_exec::ValidationEnvPolicy,
     pub(crate) workflow_distributed_completion: String,
-    pub(crate) final_recovery_wait_hours: u32,
     pub(crate) task_pilot_freshness:
         orbit_types::workflow::automation::members::PreparationFreshness,
     pub(crate) operation: orbit_config::OperationPolicy,
@@ -69,8 +66,6 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) light_delivery_paths: Vec<String>,
     pub(crate) completion_hold: Vec<orbit_types::workflow::CompletionHoldRule>,
     pub(crate) decision_channel_enabled: bool,
-    /// `None` is `off`: a standing-notice routine observes nothing.
-    pub(crate) decision_channel_notice_after: Option<u64>,
     pub(crate) resident_shortfall_deferral_warn_cycles: u32,
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
@@ -97,7 +92,6 @@ pub struct OrbitRuntimeSettings {
     pr_settings: orbit_config::PrSettings,
     /// Config-only `[workflow] base_branch` fallback (default `"main"`).
     workflow_base_branch: String,
-    ci_sweep_resolution_runs: u32,
     resource_throttle: orbit_config::ResourceThrottleSettings,
     /// Initial global `[machine.auto_concurrency]` policy, used as the
     /// admission cache's last-known-good fallback before its first refresh.
@@ -115,7 +109,6 @@ pub struct OrbitRuntimeSettings {
     /// How far this owner takes an accepted distributed handoff: `review` or
     /// `done` (`[workflow] distributed_completion`, default `review`).
     workflow_distributed_completion: String,
-    final_recovery_wait_hours: u32,
     /// `[workflow.task_pilot_freshness]`: the global layer a task-pilot
     /// routine's `trigger.state.freshness` overrides [ORB-13638].
     task_pilot_freshness: orbit_types::workflow::automation::members::PreparationFreshness,
@@ -140,8 +133,6 @@ pub struct OrbitRuntimeSettings {
     operation: orbit_config::OperationPolicy,
     /// Global `machine.worker_*` limits for detached workers [ORB-12903].
     worker_containment: orbit_config::WorkerContainmentSettings,
-    /// Global `machine.script_*` ceilings on sandboxed scripts.
-    script_ceilings: orbit_config::ScriptCeilingSettings,
     /// Existing machine identity's task namespace; ORB for legacy runtimes.
     machine_task_prefix: String,
     /// How close a scheduled shutdown must be before unattended admission
@@ -213,8 +204,6 @@ pub struct OrbitRuntimeSettings {
     regression_layers: Vec<orbit_config::RegressionLayerDefinition>,
     /// `[decision_channel] enabled`: raise decision requests for held work.
     decision_channel_enabled: bool,
-    /// `[decision_channel] notice_after` in seconds. `None` is `off`.
-    decision_channel_notice_after: Option<u64>,
     /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
     resident_shortfall_deferral_warn_cycles: u32,
     /// `experiments.*`: the workspace's experiment policy.
@@ -238,14 +227,12 @@ impl OrbitRuntimeSettings {
             pr_config: delivery.pr_config,
             pr_settings: delivery.pr_settings,
             workflow_base_branch: workflow.workflow_base_branch,
-            ci_sweep_resolution_runs: workflow.ci_sweep_resolution_runs,
             resource_throttle: host.resource_throttle,
             auto_concurrency: host.auto_concurrency,
             workflow_required_validation_commands: workflow.workflow_required_validation_commands,
             review_baseline_commands: workflow.review_baseline_commands,
             validation_env: workflow.validation_env,
             workflow_distributed_completion: workflow.workflow_distributed_completion,
-            final_recovery_wait_hours: workflow.final_recovery_wait_hours,
             task_pilot_freshness: workflow.task_pilot_freshness,
             crews: crews.crews,
             human_crews: crews.human_crews,
@@ -258,7 +245,6 @@ impl OrbitRuntimeSettings {
             provider_limit: crews.provider_limit,
             operation: workflow.operation,
             worker_containment: host.worker_containment,
-            script_ceilings: host.script_ceilings,
             machine_task_prefix: host.machine_task_prefix,
             host_shutdown_hold_minutes: HOST_SHUTDOWN_HOLD_MINUTES,
             worktree_reclaim: host.worktree_reclaim,
@@ -288,17 +274,11 @@ impl OrbitRuntimeSettings {
             task_types: workflow.task_types,
             regression_layers: workflow.regression_layers,
             decision_channel_enabled: delivery.decision_channel_enabled,
-            decision_channel_notice_after: delivery.decision_channel_notice_after,
             resident_shortfall_deferral_warn_cycles: delivery
                 .resident_shortfall_deferral_warn_cycles,
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
         }
-    }
-
-    /// Consecutive base workflow runs that must pass each CI-sweep repair job.
-    pub fn ci_sweep_resolution_runs(&self) -> u32 {
-        self.ci_sweep_resolution_runs
     }
 
     /// All configured per-activity CLI wall-clock budget overrides, in seconds.
@@ -308,10 +288,6 @@ impl OrbitRuntimeSettings {
 
     pub fn post_sync_check_commands(&self) -> &[String] {
         &self.post_sync_check_commands
-    }
-
-    pub(crate) fn final_recovery_wait_hours(&self) -> u32 {
-        self.final_recovery_wait_hours
     }
 
     pub(crate) fn tag_label_requirements(&self) -> &orbit_types::task::TagLabelRequirements {
@@ -324,11 +300,6 @@ impl OrbitRuntimeSettings {
 
     pub(crate) fn pilot_notes(&self) -> &orbit_config::PilotNoteSettings {
         &self.pilot_notes
-    }
-
-    /// Seconds a warn notice stands before it is observed, or `None` for `off`.
-    pub(crate) fn decision_channel_notice_after(&self) -> Option<u64> {
-        self.decision_channel_notice_after
     }
 
     /// Consecutive cycle deferrals of an eligible partial shortfall before posting one warn.
@@ -436,11 +407,6 @@ impl OrbitRuntimeSettings {
 
     pub fn worker_containment(&self) -> &orbit_config::WorkerContainmentSettings {
         &self.worker_containment
-    }
-
-    /// The host's ceilings on a sandboxed script's timeout and scratch size.
-    pub fn script_ceilings(&self) -> orbit_config::ScriptCeilingSettings {
-        self.script_ceilings
     }
 
     pub fn machine_task_prefix(&self) -> &str {

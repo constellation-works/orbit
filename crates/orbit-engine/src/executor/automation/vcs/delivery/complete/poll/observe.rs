@@ -644,11 +644,22 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                         .flatten();
                     self.wait_for_pending_checks(&status, None)?;
                 }
+                DispatchFlow::WaitForLeader(hold) => {
+                    let reason = hold.reason();
+                    self.checks.pending_check_wait = None;
+                    self.checks.red_base_hold = Some(RedBaseHold::new(
+                        reason.clone(),
+                        Some(hold.leader),
+                        sight,
+                        hold_observation,
+                    )?);
+                    self.wait_for_next_poll(Some(&reason))?;
+                }
                 DispatchFlow::WaitPoll(base_red_reason) => {
                     self.checks.pending_check_wait = None;
                     self.checks.red_base_hold = base_red_reason
                         .clone()
-                        .map(|reason| RedBaseHold::new(reason, sight, hold_observation))
+                        .map(|reason| RedBaseHold::new(reason, None, sight, hold_observation))
                         .transpose()?;
                     self.wait_for_next_poll(base_red_reason.as_deref())?;
                 }

@@ -105,7 +105,7 @@ The retired compatibility keys (`review.before_pr`, `review.before_landing`, `op
 
 To avoid silently weakening an enabled gate, config load and `orbit doctor --fix-retired-config-keys` both refuse (per file, before any backup or write) when a file still sets:
 
-- `operation.review_policy = "before-pr"` or `review.before_pr = true` without `review.timing` explicitly set to `"before_pr"` (preserves before-PR publication order) or `"before_landing"` (explicitly switches to opening the PR first) in the same file.
+- `operation.review_policy = "before-pr"` (or `"before_pr"`) or `review.before_pr = true` without `review.timing` explicitly set to `"before_pr"` (preserves before-PR publication order) or `"before_landing"` (explicitly switches to opening the PR first) in the same file.
 - `review.before_landing = true` without `review.timing = "before_landing"` in the same file.
 
 Safe disabled keys (`operation.review_policy = "none"`, `review.before_pr = false`, `review.before_landing = false`), `operation.review_minutes`, and `operation.review_crew` warn as unknown and are ignored; migrate `operation.review_crew` manually to `workflow.purpose_crews.review` before removing `[operation]`. `operation.review_policy = "after-landing"` still loads but refuses automatic deletion in `orbit doctor --fix-retired-config-keys`; choose `orbit auto-task enable|disable delivery-code-review` explicitly first.
@@ -354,12 +354,12 @@ The owner's landing merges the pull request only after that check reports an exp
 
 Landing recovers or stops as for any failed pull request check. The cases below are for a failure on a pull request the owner is landing.
 
-- **Failure inherited from the base.** Landing updates the branch. The owner waits within the landing deadline for a newer passing base, up to three updates per handoff.
-- **Logged infrastructure or transient failure.** This uses the configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its exponential backoff. It applies when the complete authenticated failed-job set is eligible. A candidate failure in the set vetoes that shared action.
+- **Failure inherited from the base.** For an approved held handoff, recovery stops before reserving or sending a branch update (store base-update admission also refuses it). Other handoffs update the branch and wait within the landing deadline for a newer passing base, up to three updates per handoff.
+- **Logged infrastructure or transient failure.** This uses the fixed budget of 3 reruns per PR head and its exponential backoff. It applies when the complete authenticated failed-job set is eligible. A candidate failure in the set vetoes that shared action.
 - **Flaky failure, or a set transient solely because jobs concluded `cancelled` or `timed_out`.** It keeps one shared rerun.
 - **Untouched-path failure.** A successful same-check push run on the accepted base ancestry authorizes one rerun of the original `pull_request` run. This base run may predate the candidate failure. A base pass alone does not attribute the failure to the candidate.
 - **Set with no cause evidence.** It has no aggregate, no changed-file citation, and no transient, inherited, unknown or inconclusive job. An eligible set on a head with no prior rerun first gets one classification rerun on the unchanged head. A repeated candidate failure returns the task to the backlog.
-- **Other candidate failures and inherited failures.** Candidate failures keep their requeue route. Inherited failures keep their base update and wait route.
+- **Other candidate failures and inherited failures.** Candidate failures keep their requeue route. Inherited failures keep their base update and wait route, except an approved held handoff, which stops before reserving or sending a branch update.
 - **Other failure classes with unreadable retry evidence.** They stop in review naming the read failure.
 
 The changed-file comparison treats a rename as a deletion and an addition.

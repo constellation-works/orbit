@@ -12,6 +12,7 @@
 mod markdown;
 
 use serde_json::{Value, json};
+use std::ops::Range;
 
 use self::markdown::{
     blocks, normalize_whitespace, resolve_underscores, sentences, split_sentences,
@@ -216,35 +217,62 @@ fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
 /// but also ..." affirms the verb and does resolve the choice.
 fn ownership_name(description: &str) -> Option<&'static str> {
     let mut open = Vec::new();
-    let resolved = blocks(description)
-        .into_iter()
-        .map(|block| resolve_underscores(&block));
-    for sentence in resolved.flat_map(|block| split_sentences(&block)) {
-        let lower = sentence.to_ascii_lowercase();
-        // Split only to scope a negation. An ordinary comma can separate
-        // a choice from its open marker ("the retry policy, still unsettled").
-        let has_negation = ownership_negated(&lower);
-        let clauses = lower
-            .split(|character| has_negation && matches!(character, ',' | ';' | '—'))
-            .filter(|clause| !has_negation || !ownership_negated(clause));
-        let sentence_is_open = clauses.clone().any(sentence_has_open_marker);
-        for clause in clauses {
-            let Some(name) = ownership_choice_name(clause) else {
-                continue;
+    for block in blocks(description) {
+        let resolved = resolve_underscores(&block);
+        let text_sentences = split_sentences(&resolved.text);
+        let scan_sentences = split_sentences(&resolved.scan);
+        debug_assert_eq!(text_sentences.len(), scan_sentences.len());
+        for (text_sentence, scan_sentence) in text_sentences.into_iter().zip(scan_sentences) {
+            let text_lower = text_sentence.to_ascii_lowercase();
+            let scan_lower = scan_sentence.to_ascii_lowercase();
+            debug_assert_eq!(text_lower.len(), scan_lower.len());
+            // Split only to scope a negation. An ordinary comma can separate
+            // a choice from its open marker ("the retry policy, still unsettled").
+            let has_negation = ownership_negated(&scan_lower);
+            let ranges: Vec<_> = if has_negation {
+                clause_ranges(&scan_lower)
+                    .into_iter()
+                    .filter(|range| !ownership_negated(&scan_lower[range.clone()]))
+                    .collect()
+            } else {
+                std::iter::once(0..scan_lower.len()).collect()
             };
-            let choice = (name, ownership_choice_identity(clause, name));
-            if sentence_has_open_marker(clause) {
-                if !open.contains(&choice) {
-                    open.push(choice);
+            let sentence_is_open = ranges
+                .iter()
+                .any(|range| sentence_has_open_marker(&scan_lower[range.clone()]));
+            for range in ranges {
+                let scan_clause = &scan_lower[range.clone()];
+                let text_clause = &text_lower[range];
+                let Some(name) = ownership_choice_name(scan_clause) else {
+                    continue;
+                };
+                let choice = (name, ownership_choice_identity(text_clause, name));
+                if sentence_has_open_marker(scan_clause) {
+                    if !open.contains(&choice) {
+                        open.push(choice);
+                    }
+                } else if !sentence_is_open && ownership_resolution(scan_clause) {
+                    open.retain(|current| *current != choice);
                 }
-            } else if !sentence_is_open && ownership_resolution(clause) {
-                open.retain(|current| *current != choice);
             }
         }
     }
     open.into_iter()
         .max_by_key(|(name, _)| rank(name))
         .map(|(name, _)| name)
+}
+
+fn clause_ranges(lower: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (at, character) in lower.char_indices() {
+        if matches!(character, ',' | ';' | '—') {
+            ranges.push(start..at);
+            start = at + character.len_utf8();
+        }
+    }
+    ranges.push(start..lower.len());
+    ranges
 }
 
 fn ownership_negated(lower: &str) -> bool {
@@ -260,19 +288,38 @@ fn sentence_has_open_marker(lower: &str) -> bool {
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
-/// An internal underscore stays, so a snake_case identifier is one modifier.
+/// An internal or literal edge underscore stays, so identifiers remain distinct
+/// from digits. Adjacent inline delimiters (such as a closing backtick and the
+/// following space) do not reset modifiers; clause punctuation still does.
 fn ownership_choice_identity(lower: &str, name: &str) -> String {
     if name == "the ownership choice" {
         return name.to_string();
     }
     let mut modifiers = Vec::new();
-    for word in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+    let mut start = 0;
+    let mut last_end = 0;
+    while start < lower.len() {
+        let Some(offset) =
+            lower[start..].find(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+        else {
+            break;
+        };
+        let word_start = start + offset;
+        if lower[last_end..word_start].contains([',', ';', ':', '—', '(', ')']) {
+            modifiers.clear();
+        }
+        let word_len = lower[word_start..]
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .unwrap_or(lower.len() - word_start);
+        let word = &lower[word_start..word_start + word_len];
+        start = word_start + word_len;
+        last_end = start;
         if matches!(word, "policy" | "policies") {
             break;
         }
         if matches!(
             word,
-            "" | "the"
+            "the"
                 | "a"
                 | "an"
                 | "current"
@@ -323,12 +370,11 @@ fn ownership_resolution(lower: &str) -> bool {
 }
 
 fn resolution_verb_applies(lower: &str, verb: &str) -> bool {
-    let bytes = lower.as_bytes();
     let mut from = 0;
     while let Some(relative) = lower[from..].find(verb) {
         let at = from + relative;
         let end = at + verb.len();
-        let word = !joins_before(bytes, at) && !joins_after(bytes, end);
+        let word = !joins_before(lower, at) && !joins_after(lower, end);
         if word && !resolution_verb_negated(lower, at) {
             return true;
         }
@@ -550,33 +596,34 @@ fn usable_subject(subject: &str) -> bool {
 /// [`resolve_underscores`] has already settled the ones at a word's edge.
 /// Punctuation, hyphens, quotes and backticks bound a term too.
 fn contains_term(haystack: &str, term: &str) -> bool {
-    let bytes = haystack.as_bytes();
     haystack.match_indices(term).any(|(at, matched)| {
         let end = at + matched.len();
-        !joins_before(bytes, at) && !joins_after(bytes, end)
+        !joins_before(haystack, at) && !joins_after(haystack, end)
     })
 }
 
 /// Whether the word continues before `at`, past any run of underscores.
-fn joins_before(bytes: &[u8], at: usize) -> bool {
-    let mut index = at;
-    while index > 0 && bytes[index - 1] == b'_' {
-        index -= 1;
-    }
-    index > 0 && is_word_byte(bytes[index - 1])
+fn joins_before(text: &str, at: usize) -> bool {
+    text[..at]
+        .trim_end_matches('_')
+        .chars()
+        .next_back()
+        .is_some_and(is_word_char)
 }
 
 /// Whether the word continues from `end`, past any run of underscores.
-fn joins_after(bytes: &[u8], end: usize) -> bool {
-    let mut index = end;
-    while index < bytes.len() && bytes[index] == b'_' {
-        index += 1;
-    }
-    index < bytes.len() && is_word_byte(bytes[index])
+fn joins_after(text: &str, end: usize) -> bool {
+    text[end..]
+        .trim_start_matches('_')
+        .chars()
+        .next()
+        .is_some_and(is_word_char)
 }
 
-fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric()
+/// A letter or digit of any alphabet, or the combining accent of a decomposed
+/// letter.
+fn is_word_char(character: char) -> bool {
+    character.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&character)
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

@@ -3,6 +3,7 @@ use orbit_common::{Env, OrbitError};
 use orbit_engine::{CheckState, classify_owed_rollup_context, classify_rollup_context};
 use orbit_exec::ExecRequest;
 use orbit_tools::{github_cli, github_quota};
+use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::rollup::{check_name, contexts, head_rollup};
-use super::{classic_required_contexts, ruleset_required_contexts};
+use super::{
+    classic_required_gates, graphql_ruleset_required_gates, proves, ruleset_required_contexts,
+};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
@@ -37,8 +40,12 @@ pub struct ReviewDeliveryHead {
     pub mergeable: Option<bool>,
     pub failed_required_checks: Vec<String>,
     /// A required check has no result yet, including one classic branch
-    /// protection names that the head has not reported.
-    pub pending_required_checks: bool,
+    /// protection or a ruleset names that the head has not reported. `None`
+    /// when none is seen but GitHub did not say what the rulesets require.
+    pub pending_required_checks: Option<bool>,
+    /// A required check concluded skipped or neutral, which landing does not
+    /// take as a pass.
+    pub inconclusive_required_checks: bool,
     pub base_green: bool,
     pub observed_at: DateTime<Utc>,
     /// The latest ref update that published the observed head SHA.
@@ -225,23 +232,36 @@ fn delivery_from_evidence(
     }
     let rollup = head_rollup(pull).ok_or_else(unreadable)?;
     let (head, checks) = (rollup.head_sha, rollup.contexts);
-    let mut required = classic_required_contexts(pull)
-        .into_iter()
+    let classic = classic_required_gates(pull);
+    let mut required = classic
+        .iter()
+        .map(|gate| gate.context.clone())
         .collect::<BTreeSet<_>>();
     let mut failed_required_checks = Vec::new();
-    // A classic required check the head has not reported is still awaited.
-    let mut pending_required_checks = !required
-        .iter()
-        .all(|name| checks.iter().any(|check| check_name(check) == Some(name)));
+    let unreported = |gate: &RequiredGate| !checks.iter().any(|check| proves(check, gate));
+    // A classic required check the head has not reported from the required
+    // source is still awaited.
+    let mut awaited = classic.iter().any(unreported);
+    let mut inconclusive_required_checks = false;
     for check in rollup.required_checks().ok_or_else(unreadable)? {
         let name = check.name.ok_or_else(unreadable)?;
         required.insert(name.to_owned());
         match check.state {
             Some(CheckState::Failed) => failed_required_checks.push(name.to_owned()),
-            Some(CheckState::Passed) => {}
-            _ => pending_required_checks = true,
+            Some(CheckState::Passed) => {
+                inconclusive_required_checks |= check.owed_state != Some(CheckState::Passed);
+            }
+            _ => awaited = true,
         }
     }
+    // A check only a ruleset requires has no context on the head until it
+    // reports. These names stay out of `base_green`, which judges the checks
+    // the rollups report.
+    let pending_required_checks = if awaited {
+        Some(true)
+    } else {
+        graphql_ruleset_required_gates(pull).map(|gates| gates.iter().any(unreported))
+    };
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
     let is_draft = pull["isDraft"].as_bool();
@@ -289,6 +309,7 @@ fn delivery_from_evidence(
         mergeable,
         failed_required_checks,
         pending_required_checks,
+        inconclusive_required_checks,
         base_green,
         observed_at: Utc::now(),
         pushed_at,

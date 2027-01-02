@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
-    DeliveryRefusal, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixDecision, RunCompletion,
-    run_completion,
+    DeliveryRefusal, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixDecision, PrAutoFixHeadFailure,
+    PrAutoFixSharedRepair, RunCompletion, run_completion,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -65,6 +65,37 @@ impl AutoFix {
     }
 }
 
+/// An admitted repair, or the other pull request's repair that covers it.
+pub(super) enum CheckAdmission {
+    Repair(PrAutoFixAttempt),
+    Shared(PrAutoFixSharedRepair),
+}
+
+/// Ask the host to admit one repair of the failed checks `failure` reads on
+/// `head_sha`. Every refusal is a stop with its diagnostics.
+pub(super) fn admit_checks<H: ReviewGate + ?Sized>(
+    host: &H,
+    auto_fix: &AutoFix,
+    pr_number: &str,
+    head_sha: &str,
+    failure: Option<&PrAutoFixHeadFailure>,
+    landed_repair_applied: bool,
+) -> Result<CheckAdmission, OrbitError> {
+    request(
+        host,
+        &PrAutoFixRequest {
+            run_id: auto_fix.run_id.clone(),
+            task_ids: auto_fix.task_ids.clone(),
+            pr_number: pr_number.to_string(),
+            head_sha: head_sha.to_string(),
+            blocker: PrAutoFixBlocker::FailedChecks,
+            allowed_crews: auto_fix.allowed_crews.clone(),
+            failure: failure.cloned(),
+            landed_repair_applied,
+        },
+    )
+}
+
 /// Ask the host to admit one repair of `head_sha`, returning the attempt
 /// the repair runs as. Every refusal is a stop with its diagnostics.
 pub(in crate::executor::automation::vcs::delivery) fn admit<H: ReviewGate + ?Sized>(
@@ -74,16 +105,43 @@ pub(in crate::executor::automation::vcs::delivery) fn admit<H: ReviewGate + ?Siz
     head_sha: &str,
     blocker: PrAutoFixBlocker,
 ) -> Result<PrAutoFixAttempt, OrbitError> {
-    let admission = host.admit_pr_auto_fix(&PrAutoFixRequest {
-        run_id: auto_fix.run_id.clone(),
-        task_ids: auto_fix.task_ids.clone(),
-        pr_number: pr_number.to_string(),
-        head_sha: head_sha.to_string(),
+    let admitted = request(
+        host,
+        &PrAutoFixRequest {
+            run_id: auto_fix.run_id.clone(),
+            task_ids: auto_fix.task_ids.clone(),
+            pr_number: pr_number.to_string(),
+            head_sha: head_sha.to_string(),
+            blocker,
+            allowed_crews: auto_fix.allowed_crews.clone(),
+            failure: None,
+            landed_repair_applied: false,
+        },
+    )?;
+    match admitted {
+        CheckAdmission::Repair(attempt) => Ok(attempt),
+        // The host shares a repair only for a failure it was given.
+        CheckAdmission::Shared(_) => Err(verdict::stopped(
+            pr_number,
+            "the host shared a repair for a request that names no failed check",
+        )),
+    }
+}
+
+fn request<H: ReviewGate + ?Sized>(
+    host: &H,
+    request: &PrAutoFixRequest,
+) -> Result<CheckAdmission, OrbitError> {
+    let PrAutoFixRequest {
+        pr_number,
+        head_sha,
         blocker,
-        allowed_crews: auto_fix.allowed_crews.clone(),
-    })?;
-    let (decision, source_repairs) = match admission {
+        ..
+    } = request;
+    let blocker = *blocker;
+    let (decision, source_repairs) = match host.admit_pr_auto_fix(request)? {
         PrAutoFixAdmission::Refused(reason) => return Err(verdict::stopped(pr_number, &reason)),
+        PrAutoFixAdmission::Shared(shared) => return Ok(CheckAdmission::Shared(shared)),
         PrAutoFixAdmission::Decided {
             decision,
             source_repairs,
@@ -101,7 +159,7 @@ pub(in crate::executor::automation::vcs::delivery) fn admit<H: ReviewGate + ?Siz
                 crew_source = %attempt.crew_source,
                 "auto_fix: repair admitted"
             );
-            Ok(attempt)
+            Ok(CheckAdmission::Repair(attempt))
         }
         PrAutoFixDecision::Duplicate(previous) => {
             let remedy = if blocker == PrAutoFixBlocker::FailedChecks {

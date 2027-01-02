@@ -2,7 +2,7 @@
 title: Task Migration — Decisions
 owner: claude
 created_date: 2026-09-10
-updated_date: 2026-12-28
+updated_date: 2027-01-01
 last_validated: 2026-12-28
 status: Draft
 feature: task-migration
@@ -87,7 +87,7 @@ unreachable; it never falls back to the local prefix.
 ## Disjoint id ranges (superseded by prefixes)
 
 **Recorded:** 2026-07 · [ORB-00034] · superseded 2026-08 by [ORB-10721]
-**Code anchors:** `crates/orbit-config/src/registry/settings/table/key_head.rs` (`[tasks] id_start`), `crates/orbit-store/src/repository/task_index/allocator.rs`
+**Code anchors:** `crates/orbit-store/src/repository/task_index/allocator.rs`
 
 ### Context
 
@@ -105,7 +105,8 @@ Give each machine a forward-only allocator floor (`--task-id-start` /
 - Cross-machine imports kept their ids for as long as the ranges held.
 - Superseded: `task_prefix` namespaces ids by host, so the ranges no longer
   carry the collision guarantee. The floor remains as a harmless historical
-  artifact; removing it is not worth a migration.
+  artifact, set only by `--task-id-start`. [ORB-44889] removed the
+  `[tasks] id_start` key, which wrote the allocator on every runtime open.
 - Cost: the range was a convention, not a contract — nothing stopped a machine
   from running past its range or a third machine from being added without one.
   That fragility is what prefixes replaced.
@@ -115,5 +116,6 @@ Give each machine a forward-only allocator floor (`--task-id-start` /
 - [ORB-00034] introduced task migration tooling and the `id_start` allocator floor.
 - [ORB-10721] introduced per-host `task_prefix` and its allocator projection.
 - [ORB-12126] implemented the owner-wins cross-host sync policy.
+- [ORB-44889] removed the `tasks.id_start` config key.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

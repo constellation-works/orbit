@@ -429,6 +429,7 @@ pub(super) fn land_waiting_delivery(
                 url: Some(&offer.url),
                 base: &offer.base_branch,
                 publication: None,
+                delivery_run: Some(run_id),
             },
             false,
             &super::PullRequestMergeAttribution {

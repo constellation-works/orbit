@@ -257,6 +257,41 @@ pub(super) fn classic_branch_protection_requires_checks(pull: &Value) -> Option<
     Some(!checks.is_empty())
 }
 
+/// The gates rulesets require on the base branch, with their pinned app, as a
+/// pull request answer's `baseRef.rules` lists them. `None` when the answer
+/// does not name them all: the rules are omitted, truncated or unreadable, an
+/// `integrationId` is unreadable, or a rule requires a workflow, whose checks
+/// have no name here until they report. An absent, `null` or `-1`
+/// `integrationId` accepts any source.
+pub(super) fn graphql_ruleset_required_gates(pull: &Value) -> Option<Vec<RequiredGate>> {
+    let rules = pull.pointer("/baseRef/rules")?;
+    if rules.pointer("/pageInfo/hasNextPage")?.as_bool()? {
+        return None;
+    }
+    let mut configured = Vec::new();
+    for rule in rules.get("nodes")?.as_array()? {
+        match rule.get("type")?.as_str()? {
+            "REQUIRED_STATUS_CHECKS" => {
+                let checks = rule
+                    .pointer("/parameters/requiredStatusChecks")?
+                    .as_array()?;
+                for check in checks {
+                    let context = check.get("context")?.as_str()?.to_owned();
+                    let app_id = match check.get("integrationId") {
+                        None => None,
+                        Some(value) if value.is_null() || value.as_i64() == Some(-1) => None,
+                        Some(value) => Some(value.as_u64().filter(|id| *id > 0)?),
+                    };
+                    configured.push(RequiredGate { context, app_id });
+                }
+            }
+            "WORKFLOWS" | "REQUIRED_WORKFLOW_STATUS_CHECKS" => return None,
+            _ => {}
+        }
+    }
+    Some(configured)
+}
+
 pub(super) fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
     let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
     let mut configured = Vec::new();
@@ -363,7 +398,7 @@ pub(super) fn populate_requires_status_checks(
 /// The gates the GraphQL classic rule requires, with their pinned app. An
 /// entry whose name or app cannot be read is kept under a placeholder no
 /// check reports, so it can never be taken as satisfied.
-fn classic_required_gates(pull: &Value) -> Vec<RequiredGate> {
+pub(super) fn classic_required_gates(pull: &Value) -> Vec<RequiredGate> {
     let Some(checks) = pull
         .pointer("/baseRef/branchProtectionRule/requiredStatusChecks")
         .and_then(Value::as_array)
@@ -435,7 +470,7 @@ fn merge_base(
 /// Whether `context` can prove `gate`. A gate pinned to an app is proved only
 /// by a check run of that app with exactly its name; a legacy status context
 /// never proves it. An unpinned gate is proved by any check of its name.
-fn proves(context: &Value, gate: &RequiredGate) -> bool {
+pub(super) fn proves(context: &Value, gate: &RequiredGate) -> bool {
     let named = super::rollup::check_name(context) == Some(gate.context.as_str());
     match gate.app_id {
         None => named,

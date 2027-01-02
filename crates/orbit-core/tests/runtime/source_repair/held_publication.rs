@@ -885,6 +885,8 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
                 head_sha,
                 blocker: orbit_types::workflow::PrAutoFixBlocker::FailedChecks,
                 allowed_crews: Value::Null,
+                failure: None,
+                landed_repair_applied: false,
             })
             .unwrap()
     };

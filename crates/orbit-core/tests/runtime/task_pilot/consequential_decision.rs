@@ -694,6 +694,106 @@ fn inline_code_edge_underscores_are_literal() {
     }
 }
 
+fn markdown_boundaries_and_literal_underscores_preserve_policy_holds() {
+    let workspace = Workspace::new();
+
+    // Criterion 1: literal underscores in inline-code modifiers stay distinct from digits.
+    for description in [
+        "The `retry_ policy` is undecided. Preserve the current `retry0 policy`.",
+        "The `_retry policy` is undecided. Preserve the current `0retry policy`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+    let same_edge_underscore = filed(
+        &workspace,
+        "The `retry_ policy` is undecided. Preserve the current `retry_ policy`.",
+    );
+    assert_no_consequential_hold(
+        &assess(&workspace, &same_edge_underscore, json!([])),
+        "resolving the same `retry_ policy` must clear its hold",
+    );
+    assert_public_clear(&workspace, &same_edge_underscore);
+
+    // Criterion 2: fenced code blocks isolate literal backticks from following prose.
+    for description in [
+        "~~~text\nA literal ` delimiter.\n~~~\nThe retry policy is _undecided_ beside `example`.",
+        "```text\nA literal ` delimiter.\n```\nThe retry policy is _undecided_ beside `example`.",
+        "```text\nA literal ` delimiter.\n\nMore code.\n```\nThe retry policy is _undecided_ beside `example`.",
+        "````markdown\n```text\nA literal ` delimiter.\n```\n````\nThe retry policy is _undecided_ beside `example`.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+
+    // Criterion 3: separately backticked modifiers stay distinct and match when equal.
+    for description in [
+        "The `retry_` policy is undecided. Preserve the current `cache_` policy.",
+        "The `retry_` policy is undecided. Preserve the current `retry0` policy.",
+        "The `retry` policy is undecided. Preserve the current `cache` policy.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+    for description in [
+        "The `retry_` policy is undecided. Preserve the current `retry_` policy.",
+        "The `retry` policy is undecided. Preserve the current `retry` policy.",
+        "However, retry policy is undecided. Preserve the current retry policy.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+}
+
+fn non_ascii_policy_names_keep_their_internal_underscore() {
+    let workspace = Workspace::new();
+
+    // An underscore beside an accented letter is part of the name, so the name
+    // without it is a different policy. The last spelling is decomposed.
+    for (open, other) in [
+        ("caf\u{e9}_retry", "caf\u{e9}retry"),
+        ("retry_\u{e9}tat", "retry\u{e9}tat"),
+        ("cafe\u{301}_retry", "cafe\u{301}retry"),
+    ] {
+        let description =
+            format!("The {open} policy is undecided. Preserve the current {other} policy.");
+        let task = filed(&workspace, &description);
+        assert_holds(
+            &assess(&workspace, &task, json!([])),
+            "the policy choice",
+            &description,
+        );
+        assert_public_hold(&workspace, &task, "the policy choice");
+    }
+
+    for description in [
+        "The caf\u{e9}_retry policy is undecided. Preserve the current caf\u{e9}_retry policy.",
+        "The _caf\u{e9}_ policy is undecided. Preserve the current caf\u{e9} policy.",
+        // The identifier is one word, so its last part is no policy noun.
+        "The name of the caf\u{e9}_policy helper is undecided.",
+    ] {
+        let task = filed(&workspace, description);
+        assert_no_consequential_hold(&assess(&workspace, &task, json!([])), description);
+        assert_public_clear(&workspace, &task);
+    }
+}
+
 fn filed(workspace: &Workspace, description: &str) -> Task {
     task::add_task(
         &workspace.runtime,
@@ -831,10 +931,12 @@ crate::scenario_table!(
     wrapped_stop_and_report_convention_does_not_hold,
     omitted_subject_stops_at_table_cell_separator,
     unprefixed_markdown_table_rows_do_not_share_resolution_cues,
+    non_ascii_policy_names_keep_their_internal_underscore,
     ambiguous_open_markers_hold_ownership,
     predicative_and_plural_open_policy_phrasing_holds,
     open_ownership_and_policy_choices_hold_when_a_verb_follows,
     snake_case_identifiers_are_one_word,
     underscore_emphasis_keeps_the_hold_and_snake_case_stays_one_word,
     inline_code_edge_underscores_are_literal,
+    markdown_boundaries_and_literal_underscores_preserve_policy_holds,
 );

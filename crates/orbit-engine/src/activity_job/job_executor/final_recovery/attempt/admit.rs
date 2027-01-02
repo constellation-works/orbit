@@ -1,5 +1,6 @@
 //! Admitting a failure for final recovery: the attempt, its checkout snapshot and skip reasons.
 
+use orbit_common::ArtifactPayloadFault;
 use orbit_types::workflow::{
     FaultAttribution, FinalRecoveryDecision, RunCompletion, SYNC_BASE_STEP_ID, WORKTREE_STEP_ID,
     is_claimed_run, run_completion,
@@ -432,15 +433,17 @@ fn is_worktree_setup_dependency_not_found(step_id: &str, error: &DispatchError) 
         && (message.contains("not_found") || message.contains("NotFound"))
 }
 
-/// Whether `error` is a `worktree_setup` failure caused by a corrupt task
-/// bundle whose artifact manifest references a missing blob. Only the step's
-/// own deterministic failure counts; re-running unchanged cannot restore a
-/// missing blob until an operator runs `orbit doctor artifact-blobs`.
+/// Whether `error` is a `worktree_setup` failure caused by a task bundle whose
+/// artifact manifest names a payload that is not stored. Only the step's own
+/// typed failure counts; re-running unchanged cannot restore the payload until
+/// an operator runs `orbit doctor artifact-blobs`.
 fn is_worktree_setup_missing_artifact_blob(step_id: &str, error: &DispatchError) -> bool {
-    if step_id != WORKTREE_STEP_ID {
-        return false;
-    }
-    let message = error.to_string();
-    message.contains("task bundle corrupt for ")
-        && message.contains("artifact manifest references missing file ")
+    step_id == WORKTREE_STEP_ID
+        && matches!(
+            error,
+            DispatchError::WorktreeSetupFailed {
+                payload_fault: Some(ArtifactPayloadFault::Missing),
+                ..
+            }
+        )
 }

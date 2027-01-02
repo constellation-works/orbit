@@ -262,7 +262,11 @@ pub(super) fn paired_escalation_decision<'a>(
 /// run's `error_code` and error text, which the run failure classification
 /// reads; a final-recovery escalation stores its full diagnosis on the paired
 /// `final_recovery_decided` entry while its note holds only a one-line
-/// summary.
+/// summary. For an escalation, a recorded fault other than `unknown` decides
+/// the cause before the diagnosis or note is scanned for infrastructure
+/// phrases: `infrastructure` uses those texts only to name a specific cause
+/// (else `environment`), `unknown` scans them for one (else `run`), and an
+/// escalation with no paired decision falls back to its note.
 pub(crate) fn classify_block(
     entry: &TaskHistoryEntry,
     history: &[TaskHistoryEntry],
@@ -299,16 +303,26 @@ pub(crate) fn classify_block(
         }
         _ => {}
     }
+    if let Some((_, escalation, fault)) = paired_escalation_decision(entry, history) {
+        let diagnosis_cause = || {
+            escalation
+                .and_then(|escalation| infra_cause(&escalation.diagnosis))
+                .or_else(|| infra_cause(text))
+        };
+        return match fault {
+            RecoveryFault::Infrastructure => {
+                BlockCause::Infra(diagnosis_cause().unwrap_or("environment"))
+            }
+            RecoveryFault::Unknown => diagnosis_cause().map_or(BlockCause::Run, BlockCause::Infra),
+            RecoveryFault::Implementer
+            | RecoveryFault::Specification
+            | RecoveryFault::Review
+            | RecoveryFault::Orbit
+            | RecoveryFault::External => BlockCause::Run,
+        };
+    }
     if let Some(cause) = infra_cause(text) {
         return BlockCause::Infra(cause);
-    }
-    if let Some((_, escalation, fault)) = paired_escalation_decision(entry, history) {
-        if let Some(cause) = escalation.and_then(|escalation| infra_cause(&escalation.diagnosis)) {
-            return BlockCause::Infra(cause);
-        }
-        if fault == RecoveryFault::Infrastructure {
-            return BlockCause::Infra("environment");
-        }
     }
     if event == RUN_INTERRUPTED_EVENT {
         return BlockCause::Infra("interrupted");

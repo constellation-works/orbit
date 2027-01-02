@@ -109,6 +109,7 @@ fn red_pr(runtime: &Run, proof: Proof) -> Task {
                     step: "cargo deny".into(),
                     signature: SIGNATURE.into(),
                 }],
+                outside_candidate: false,
             };
             append(
                 runtime,

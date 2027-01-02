@@ -5,6 +5,7 @@
 //! [`super::recovery`] and [`super::dispatch`].
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::PrAutoFixSharedRepairHold;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use serde_json::Value;
 use std::path::Path;
@@ -329,6 +330,8 @@ pub(in crate::executor::automation::vcs::delivery::complete) enum DispatchFlow {
     Deliver(Box<Delivery>),
     WaitForChecks(Box<PullRequestStatus>),
     WaitPoll(Option<String>),
+    /// Wait for the pull request that already repairs this failure.
+    WaitForLeader(PrAutoFixSharedRepairHold),
 }
 
 /// Outcome of the shared red-base step.

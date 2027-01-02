@@ -465,6 +465,25 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for LocalCompletionHost {
+        fn get_job_run(
+            &self,
+            run_id: &str,
+        ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
+            let now = chrono::Utc::now();
+            let run = serde_json::from_value(json!({
+                "run_id": LOCAL_RUN,
+                "job_id": "task_local_pipeline",
+                "attempt": 1,
+                "state": "running",
+                "scheduled_at": now,
+                "started_at": now,
+                "created_at": now,
+                "input": {"task_ids": ["FIXTURE"]},
+            }))
+            .expect("recorded local completion run");
+            Ok((run_id == LOCAL_RUN).then_some(run))
+        }
+
         fn get_task(&self, _: &str) -> Result<orbit_types::task::Task, OrbitError> {
             Ok(self.task())
         }

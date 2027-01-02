@@ -75,7 +75,7 @@ manager delegates the cpu controller (check `cat
 -u).service/cgroup.controllers`); otherwise it is accepted but not enforced. No
 effect on macOS (no systemd scopes).
 
-`orbit doctor` (row `worker-containment`) shows the configured limits.
+`orbit doctor --check worker-containment` shows the configured limits.
 
 Inspect a live run's scope:
 

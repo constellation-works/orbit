@@ -48,9 +48,9 @@ Doctor opens the workspace write-free and upgrades no workspace layout before au
 
 | Store state | What `orbit doctor` does | Next step |
 |---|---|---|
-| A store file is missing (`orbit.db` or `tasks/index.sqlite`) and the task registry is not lost, as described in the lost-registry row below | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor` |
+| A store file is missing (`orbit.db` or `tasks/index.sqlite`) and the task registry is not lost, as described in the lost-registry row below | Reports a `runtime` error row and leaves the stores untouched | Run `orbit task list` once from writable storage to create the missing store, then rerun `orbit doctor --check runtime` |
 | A supported store owes a migration, such as an older ledger | Runs every check, warns that a migration is pending and leaves the stores untouched | Run `orbit migrate --confirm` |
-| The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor` |
+| The task registry predates its ledger and lacks task action keys | Reports a `runtime` error row and leaves the stores untouched | Run `orbit migrate --confirm`, then rerun `orbit doctor --check runtime` |
 | A store uses a schema newer than this binary supports | Fails with the store's own error; a read-only or writable open cannot migrate it | Upgrade the selected Orbit executable |
 | The task registry is missing while task partitions remain (lost, not uncreated), whether or not `orbit.db` is also missing | Reports a `runtime` error row whose message warns against `orbit task list` as recovery: running it recreates the registry empty and does not recover the tasks | Follow the [registry-loss recovery procedure](../design/task-migration/1_overview.md#recovering-a-lost-task-registry) |
 | Workspace job definitions are not installed yet | Opens and reports `pull-protocol` and `pull-gates` as `skipped` | Run `orbit init` |
@@ -113,7 +113,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `pilot-notes` | `[workflow.pilot_notes]` instruction files readable at the workspace base revision | `skipped` when no pilot notes are configured; `warning` when the base branch or revision cannot resolve, or a mapped file is unusable at that revision; `ok` otherwise. Commit a usable file at the named path or switch off the affected entry |
 | `orphan-task-stores` | Host-global task-store partitions, their live, missing, unreachable or absent checkout claims, and unreadable bundle inventories | `skipped` without the task-workspaces directory; `ok` when empty or all claimed; `warning` on findings or error. Reindex, restore access, or run `--fix-orphan-task-stores` with `--confirm` ([details](#reclaim-orphaned-task-stores)). |
 | `tracked-orbit-files` | Git-tracked paths under `.orbit/` | `warning` when tracked (run `git rm -r --cached .orbit`); `ok` when none; `skipped` outside Git or when Git cannot answer. |
-| `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor`. |
+| `plugin-load` | Installed plugins whose record this host refuses at load, with when the refusal began, when it was last met and how many loads met it | `skipped` when no plugin is installed; `ok` when none is refused; `warning` naming each refused plugin and its reason. Take the step the reason names, then rerun `orbit doctor --check plugin-load`. |
 | `plugin-files` | Enabled plugins whose grant records no digest of their files, and programs outside a plugin's folder that changed since they were granted or cannot be read, and followed programs whose current targets are refused or unreadable | `skipped` when no plugin is installed or inside an agent sandbox; `ok` when the checks find no problems; `warning` naming each plugin and the next step. |
 | `plugin-builds` | Provenance and build drift of plugins built from source on this host | `skipped` when no plugin was built from source; `ok` for healthy or intentional findings; `warning` on actionable drift or inspection failure. Follow the row and rerun `orbit plugin doctor`. |
 | `plugin-enablement` | A `[plugin_enablement]` table in the global host `config.toml`, where the layered config refuses it | `error` when misplaced there (the row names the fix); `warning` when the host config cannot be inspected; `ok` when absent |
@@ -123,7 +123,7 @@ Checks with deeper rules link to [Check rules and edge cases](#check-rules-and-e
 | `artifacts-skills`, `artifacts-jobs`, `artifacts-activities`, `artifacts-auto-tasks`, `artifacts-routines` | Missing shipped defaults, stale, forked, deprecated, residual or faulty definitions, plus provider skill discovery links | `skipped` with no files or findings; `ok` when healthy; `error` only for an unloadable or missing shipped default; `warning` otherwise. Run `orbit workspace sync` or the named fix ([details](#definition-artifact-checks)). |
 | `workspace-convergence` | Read-only `--check` of registered checkouts `orbit workspace sync --all` can converge on this host (Git repo plus Orbit data directory) | `skipped` without host identity or eligible checkouts; `ok` when all match; `warning` naming checkouts with pending changes or inspection errors. Run `orbit workspace sync --all`. |
 | `standing-drain` | Drain intent (`off`, `on`, or `paused` with actor and time; [standing drain](./RB-41-standing-drain.md#drain-intent-standing-drain-phase-1)), optional keeper status, and 7-day idle-with-work hours | `skipped` on a replica (the owner reports it); `warning` if the intent, enabled keeper state, or idle measure cannot be read; `ok` otherwise. Informational: nothing acts on it ([details](#standing-drain-and-retention-checks)). |
-| `artifacts` | Fallback row when definition-artifact inspection itself fails | One `warning` replaces the five `artifacts-*` rows. Resolve the runtime or store error and rerun `orbit doctor`. |
+| `artifacts` | Fallback row when definition-artifact inspection itself fails | One `warning` replaces the five `artifacts-*` rows. Resolve the runtime or store error and rerun `orbit doctor --all`. |
 | `seeding-policy` | Shipped default routines and auto-tasks this workspace's `seeding.routines` and `seeding.auto_tasks` leave out | No row under the default policies; `info` naming the left-out counts when non-default (they are not reported missing); `warning` when the workspace seeding policy cannot be read. Fix `seeding.routines` or `seeding.auto_tasks` in `config.toml` |
 | `state-directory-permissions` | Unix group or world write bits on Orbit-owned state directories | `skipped` off Unix; `warning` for writable directories (`orbit doctor --fix-state-directory-permissions`); `error` on resolution or inspection failure; `ok` otherwise ([details](#state-directory-permissions-scan-and-repair)). |
 | `git-protection` | Linux and macOS sandbox scan of `.git` for symlinks, special files and hard links | `skipped` on other platforms; `warning` naming the refused entry and remedy or scan error; `ok` otherwise. Sandboxed drains run the same scan before submission ([details](#git-protection-and-worker-containment)). |
@@ -179,7 +179,7 @@ Copy them into the replica's `.orbit/config.toml` and start a new drain ([distri
 
 Unregistering a target removes generated rows that point to it while the source bundle keeps its canonical edge, so Doctor can report that edge as missing from the index. A rebuild can index the dangling relation as written; the dangling-target warning remains, but the edge is no longer missing from the index.
 
-A bundle held mid-write by a live writer is not audited and is marked `audit incomplete`. Doctor warns even when no dangling edge was found. Rerun `orbit doctor` once the writer settles, because the audit never settles its journal. `ok` requires every bundle to be audited.
+A bundle held mid-write by a live writer is not audited and is marked `audit incomplete`. Doctor warns even when no dangling edge was found. Rerun `orbit doctor --all` once the writer settles, because the audit never settles its journal. `ok` requires every bundle to be audited.
 
 Pre-ledger task registries behave as follows:
 
@@ -234,7 +234,7 @@ It also warns when implementer and reviewer agent sessions resolve `python3`, `g
 
 ### `browser-kit` checks
 
-Many hosts never run UI checks, so a missing headless browser kit reports `info`. Once a kit is present, doctor checks the kit (`browser-kit`), Linux Chromium system libraries (`browser-kit-libraries`), and `node` on both the login-shell and scheduler service `PATH` (`browser-kit-node`).
+Many hosts never run UI checks, so a missing headless browser kit reports `info`. Run `orbit doctor --all` to see the kit (`browser-kit`), Linux Chromium system libraries (`browser-kit-libraries`), and `node` on both the login-shell and scheduler service `PATH` (`browser-kit-node`) checks.
 
 `browser-kit-backlog` adds a `warning` when `ui` backlog tasks this host could otherwise run wait only for a verified kit. Run `orbit config browser-kit install` here, or leave them to a pull-drain follower with a verified kit.
 
@@ -268,7 +268,7 @@ Read the run diagnostic for the affected object and repair that host. For object
 
 `provider:<crew>` omits disabled crews. An executor with no CLI command, or whose `host_os` excludes this OS (`unsupported on this OS`, with no install advice), is `skipped`. Restore a missing crew, executor or CLI, or change routing.
 
-`github-auth` makes GitHub requests only when you run `orbit doctor`; the dashboard and workspace catalog show the row without probing (`skipped`) for a well-formed remote. A `github.com` `origin` that names no `owner/repo` (for example `ssh://git@github.com/owner`) reports `warning` with a remediation on both surfaces, before any identity or permission request. In [App mode](../config/32-github.md), doctor verifies a fresh installation token, reports the bot and clock offset, compares installation grants and checks repository access. In `gh` mode each permission probe is a read and names the feature that needs it (`workflows` is optional and not probed):
+`github-auth` makes GitHub requests in the CLI doctor report. Run `orbit doctor --check github-auth` to see the full row; the dashboard and workspace catalog show it as `skipped` without probing. A `github.com` `origin` that names no `owner/repo` (for example `ssh://git@github.com/owner`) reports `warning` with a remediation on both surfaces, before any identity or permission request. In [App mode](../config/32-github.md), doctor verifies a fresh installation token, reports the bot and clock offset, compares installation grants and checks repository access. In `gh` mode each permission probe is a read and names the feature that needs it (`workflows` is optional and not probed):
 
 - A successful read proves a required read permission (`granted`), while a required write permission reports `read granted only` and stays unverified. When repo metadata reads and every required read probe succeeds with only write permissions `read granted only`, the check reports `info` with no remediation.
 - A refused probe is a refusal. `not found`, a timeout, an unexpected error, or a permission with no read probe is inconclusive and stays unverified, never granted or refused. Any refused permission, unreachable repo metadata, or inconclusive required probe reports `warning` with remediation.
@@ -334,21 +334,29 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
 
 On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
 
-Three cases refuse before either config file is changed or backed up:
+Four cases refuse before either config file is changed or backed up:
 
 - Any layer sets boolean `machine.worker_containment` or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load), or sets deprecated `machine.worker_containment_strict = true` without explicit `machine.worker_containment = "strict"` in the same file (load still warns deprecated and translates `machine.worker_containment_strict` for compatibility, while the repair refuses blind removal until `machine.worker_containment = "strict"` is set).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
+- Any layer sets `tasks.id_start` to a value that is not a whole number from `0` to `4294967295`, the floor cannot be saved to the task registry, or the floor is above `0` on a machine with no `[machine]` identity and no issued task IDs (saving it would fix the task prefix).
+
+A floor above `0` is saved to the task registry before any config file is backed up or edited, so the key is never the only copy of the floor. The repair reads every layer first, so one refusal stops the whole run.
 
 To clear an after-landing refusal:
 
 1. Set the consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Delete `operation.review_policy` from the file manually, then rerun `orbit doctor --fix-retired-config-keys`.
+
+To clear a `tasks.id_start` refusal:
+
+1. Fix the reported registry error, or run `orbit init` first on a machine with no identity. For an invalid value, delete the key by hand, then run `orbit init --task-id-start <N>` if this machine needs a floor. Never delete a valid `tasks.id_start` by hand: leave it for the repair to save.
+2. Rerun `orbit doctor --fix-retired-config-keys`.
 
 ## Read `orbit doctor` output, startup errors and timing
 
@@ -408,7 +416,7 @@ Run `orbit doctor --fix-stale-locks` to acquire the advisory lock, recheck that 
 
 ### Remove retired config keys
 
-`retired-config-keys` warns for keys load accepts only for compatibility, such as `workflow.system_crew` (deprecated, ignored). It also warns for unknown tables with no open recognition window, such as `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
+`retired-config-keys` warns for keys load still recognizes for compatibility, such as `machine.worker_containment_strict` (deprecated, translated on load when `machine.worker_containment` is unset) or removed keys such as `tasks.id_start` and `pr.publish_held_task_text` (removed, ignored). It also warns for unknown keys and tables with no open recognition window, such as `workflow.system_crew`, `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
 
 The repair backs up each edited file to `config.toml.bak` (or `config.toml.bak.N` when taken) before rewriting:
 
@@ -597,7 +605,9 @@ orbit clock tick --json
 orbit doctor
 ```
 
-`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
+`orbit clock status` prints the unit's program path and `--version` beside `platform:` and a separate `launch readiness:` line (`ready`, `degraded` or `unknown`). Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields, `program` (`path`, `version`, `verdict`), and name-only `launch_readiness` (`status`, `checked_env_vars`, `missing_env_vars`, `unverified_env_vars`, `login_auth_providers`, `clock_env`, `service_env`, `summary`). Scheduler `enabled`/`running`/`schedulable` reflect only the native timer unit and are never altered by missing launch-env variables; providers declared in `execution.env.login_auth` and omitted optional variables are not flagged as degraded.
+
+For an idle Linux service, Orbit applies the unit's settings in systemd's order: `Environment=`, each `EnvironmentFile=`, then `UnsetEnvironment=`. The answer is `unknown` when names alone cannot settle it, for example with a file over 64 KB, a file pattern, a value that spans lines, `PassEnvironment=` or `UnsetEnvironment=NAME=value`.
 
 ### Read the pass timing line
 
@@ -659,7 +669,7 @@ On macOS, `~/.orbit/logs/sweep.log` must be within the configured tick interval 
 A failed reload writes `~/.orbit/clock.reload-pending` so rerunning `orbit clock repair` (or `orbit update`) retries `launchctl load` or `systemctl --user restart`, printing `reloaded` once accepted. Explicit `orbit clock enable` and `orbit clock disable` clear `~/.orbit/clock.reload-pending` so your chosen state wins.
 
 - **After `orbit update`:** `orbit update` runs `orbit clock repair` after its workspace steps. On hosts with the bundled Bubblewrap, a final `orbit init --host-prerequisites-only --non-interactive` step follows it ([Upgrade Orbit Safely](./RB-20-upgrades.md#bundled-bubblewrap-step)). Installs via `brew`, `cargo install` or a checkout build need a manual `orbit clock repair`.
-- **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor` or `orbit clock status` to confirm unattended sweeps use the new binary.
+- **Check after upgrading:** `orbit update --check` inspects only `PATH` and cargo installs, not the clock unit. Run `orbit doctor --check clock-unit` or `orbit clock status` to confirm unattended sweeps use the new binary.
 - **Wrong-binary warning:** running `orbit clock tick` from another binary prints one stderr warning naming the unit and both binaries. With `--json`, `--format json` or `--format ndjson` it prints only when the pass exits 0. A pass that fails before it has a report leaves stderr as its one JSON error object; a pass that exits 1 with a report does not (see the next bullet). Scheduled passes never print it.
 - **Workspace load errors:** a sweep that finds workspaces and fails to open *every* one exits nonzero with `sweep.no_workspace_loaded` (version and first error). Partial failures print `load error […]` per workspace and exit 0; a host with no workspaces is a clean no-op. In `--json`, `--format json` or `--format ndjson`, a pass that exits 1 for `sweep.no_workspace_loaded`, or because the deadline ran out, keeps its report on stdout and prints no JSON error object. Its stderr holds only plain-text lines (the `sweep.no_workspace_loaded` row or `load error` lines), as [RB-12](./RB-12-logging.md) and [RB-20](./RB-20-upgrades.md) describe.
 

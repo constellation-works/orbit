@@ -30,6 +30,9 @@ pub(in crate::executor::automation::vcs) enum HeadCheckEvidence {
         /// The workflow-job failures read from their logs, with their
         /// normalized signatures. Annotation-only checks are not listed.
         failures: Vec<PrAutoFixFailedCheck>,
+        /// Every failed check is in `failures` with a diagnostic of its own,
+        /// and none cites a file the candidate changed.
+        outside_candidate: bool,
     },
     /// Not a failure a code repair can clear, or not one this read could
     /// establish, for this reason.
@@ -146,6 +149,7 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
     let mut waits = Vec::new();
     let mut annotations = Vec::new();
     let mut failures = Vec::new();
+    let mut outside_candidate = true;
     // Cancelled and timed-out jobs are not candidate failures. They stop
     // repair only when nothing else in the set is a source failure, so a
     // mixed failure is still classified from its log.
@@ -264,6 +268,20 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
             ),
             _ => (excerpt(&log), String::new()),
         };
+        // A job that only reports the dependency it waited on has no
+        // diagnostic of its own to compare with another pull request's.
+        outside_candidate = outside_candidate
+            && !dependency_only_log(&log)
+            && dependency_context.is_some_and(|(_, accepted_base)| {
+                super::suspect::cites_changed_candidate(
+                    &host.run_settings().execution.delivery,
+                    workspace,
+                    head,
+                    accepted_base.trim(),
+                    &log,
+                )
+                .is_ok_and(|cites| !cites)
+            });
         failures.push(PrAutoFixFailedCheck {
             check: job_label(job),
             step: failed_step(job).to_string(),
@@ -288,6 +306,7 @@ pub(in crate::executor::automation::vcs) fn head_check_evidence<
     HeadCheckEvidence::Repair {
         evidence: details.join("\n"),
         annotations,
+        outside_candidate: outside_candidate && failures.len() == failed.len(),
         failures,
     }
 }

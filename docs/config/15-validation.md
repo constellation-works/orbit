@@ -18,6 +18,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 - [Unknown keys and tables](#unknown-keys-and-tables)
 - [Remove unknown and retired keys with doctor](#remove-unknown-and-retired-keys-with-doctor)
 - [When load or repair refuses](#when-load-or-repair-refuses)
+- [Removed keys](#removed-keys)
 - [Deprecated keys](#deprecated-keys)
 - [Keys that are no longer retired](#keys-that-are-no-longer-retired)
 
@@ -31,7 +32,7 @@ Config is parsed at startup, and invalid entries fail loudly.
 | ``crew `<x>`, which is disabled ([crews.<x>] enabled = false)`` | Run `orbit config set crews.<x>.enabled true`, or select an enabled crew |
 | `invalid type: string "…", expected a boolean` for `enabled` | Write `enabled = true` or `enabled = false`, unquoted |
 | `execution.codex.sandbox has invalid value '<x>'` | Use `read-only`, `workspace-write` or `danger-full-access` |
-| `operation.review_policy (deprecated) has invalid value '<x>'` | Use a supported legacy value or migrate to `[review]` |
+| `review.timing has invalid value '<x>'; expected one of: off, before_pr, before_landing, none, before-pr, before-landing, after_landing, after-landing` | Use `off`, `before_landing`, or deprecated `before_pr` (older aliases `none`, `after_landing`, `after-landing`, `before-pr`, and `before-landing` also parse on load) |
 
 A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 
@@ -54,7 +55,7 @@ Check the list before repairing a file shared with a newer binary. A setting unk
 
 ### What the repair does with unknown and retired keys
 
-Only `machine.worker_containment_strict` remains deprecated (translated on load with a deprecation warning); all other earlier compatibility shims have been removed. `orbit doctor --fix-retired-config-keys` removes unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches) without translating or rewriting values.
+Only `machine.worker_containment_strict` remains deprecated (translated on load with a deprecation warning). The [removed keys](#removed-keys) are ignored with a warning. `orbit doctor --fix-retired-config-keys` removes removed keys and unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches) without translating or rewriting values.
 
 Each edited file keeps an original backup. A second successful run writes nothing.
 
@@ -77,7 +78,7 @@ The behaviour they once selected is now fixed: the login-shell probe, the PATH p
 Config load and `orbit doctor --fix-retired-config-keys` both refuse (per layer, before any backup or write) when a file still sets:
 
 - Boolean `machine.worker_containment` (`true`/`false`): set `machine.worker_containment = "off"`, `"warn"`, or `"strict"` explicitly.
-- `operation.review_policy = "before-pr"` or `review.before_pr = true` without `review.timing = "before_landing"` (recommended) or `"before_pr"` in the same file.
+- `operation.review_policy = "before-pr"` (or `"before_pr"`) or `review.before_pr = true` without `review.timing = "before_landing"` (recommended) or `"before_pr"` in the same file.
 - `review.before_landing = true` without `review.timing = "before_landing"` in the same file.
 
 `orbit doctor --fix-retired-config-keys` also refuses blind deletion of `machine.worker_containment_strict = true` unless `machine.worker_containment = "strict"` is explicitly set in the same file (config load retains read-time compatibility for `machine.worker_containment_strict` with a deprecation warning).
@@ -102,19 +103,41 @@ The repair also refuses, before any write, when removing a workspace file's reti
 1. Set those keys explicitly in the workspace file with `orbit config set <key> <value>`.
 2. Rerun the repair.
 
+### `tasks.id_start` cannot be saved
+
+The repair refuses, before any write to a config file, when it cannot save the `tasks.id_start` floor in the task registry or the value is not a whole number from 0 to 4294967295. It also refuses on a machine that has no identity and has issued no task IDs, because saving a floor would fix the task prefix; run `orbit init` there first.
+
+1. Fix the reported registry error, or delete an invalid value manually. If this machine needs a floor, run `orbit init --task-id-start <N>`.
+2. Rerun the repair.
+
+## Removed keys
+
+These keys load with a removed-key warning and have no effect. `orbit config get` and `set` refuse them with the note below, and `orbit doctor --fix-retired-config-keys` deletes them. A later release treats them as ordinary unknown settings.
+
+| Key | Fixed behavior |
+|---|---|
+| `machine.github_quota.agent_reserve_percent`, `.background_reserve_percent`, `.delivery_reserve_percent`, `.refresh_interval_seconds` | 20%, 10% and 2% reserves, refreshed at most every 60 seconds. See [host GitHub API quota](02-machine.md#reserve-host-github-api-quota) |
+| `machine.script_timeout_max_seconds`, `machine.script_scratch_max_bytes` | 3600 seconds and 1 GiB. See [cap sandboxed scripts](02-machine.md#cap-sandboxed-scripts) |
+| `workflow.ci_infrastructure_retry.max_attempts`, `.backoff_seconds` | 3 reruns per PR head, with a delay that starts at 60 seconds and doubles. `handoff_steps` in the same table stays. See [retry budget and backoff](13-operations.md#retry-budget-and-backoff) |
+| `workflow.ci_sweep_resolution_runs` | 2 consecutive passing base runs |
+| `workflow.final_recovery_wait_hours` | 24 hours |
+| `decision_channel.notice_after` | 60 minutes; `"off"` has no replacement |
+| `pr.publish_held_task_text` | Never published. See [keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request) |
+| `tasks.id_start` | No fixed value: the task registry keeps the floor. Opening Orbit no longer applies the key, so new tasks may take lower numbers until you run the repair on that machine. It saves the floor before it deletes the key, and never lowers the next number. Do not delete the key by hand first. To set a new floor, run `orbit init --task-id-start <N>`. See [task ID floor](13-operations.md#task-id-floor) |
+
 ## Deprecated keys
 
 `machine.worker_containment_strict` remains deprecated and translated on load with a deprecation warning (`true` sets `machine.worker_containment = "strict"` and `false` sets `"warn"` when `machine.worker_containment` is unset; an explicit string mode wins; non-boolean values fail closed; `orbit config get`/`set` refuse it; `orbit doctor --fix-retired-config-keys` refuses blind deletion of `true` unless `machine.worker_containment = "strict"` is set in the same file).
 
 All other earlier compatibility shims (`workflow.system_crew`, `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`, `workflow.final_recovery_crews`, `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`, `review.before_pr`, `review.before_landing`, boolean `machine.worker_containment`, `[workflow.agent_corpus]`, `[consensus]`, `[runtime] backend`, `crews.*.backend`, and the retired backend environment override) have been removed.
 
-Disabled or already-migrated retired keys are ordinary unknown settings, while boolean `machine.worker_containment`, unmigrated enabled review-gate keys (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`), and `agent-invoke` in `machine.mcp.toolsets` fail closed on load. `orbit doctor --fix-retired-config-keys` removes inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys.
+Disabled or already-migrated retired keys are ordinary unknown settings, while boolean `machine.worker_containment`, unmigrated enabled review-gate keys (`operation.review_policy = "before-pr"` or `"before_pr"`, `review.before_pr = true`, `review.before_landing = true`), and `agent-invoke` in `machine.mcp.toolsets` fail closed on load. `orbit doctor --fix-retired-config-keys` removes inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys.
 
 Note: `orbit doctor --fix-retired-config-keys` still refuses automatically removing `operation.review_policy = "after-landing"` so the operator chooses `orbit auto-task enable|disable delivery-code-review` explicitly first.
 
 ## Keys that are no longer retired
 
-**No key is retired at this release.** A key whose window has closed is an ordinary unknown setting, not a retired one. `execution.env.inherit` is one, because inheritance is fixed off.
+A key whose window has closed is an ordinary unknown setting, not a retired one. `execution.env.inherit` is one, because inheritance is fixed off.
 
 A `config.toml` that still sets such a key loads with the unknown-key warning. `orbit config get` and `set` report an unknown key. `orbit doctor --fix-retired-config-keys` removes it.
 

@@ -10,7 +10,7 @@ related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-17179]
 last_validated: 2026-12-29
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2027-01-01
 ---
 
 # Resume or replay a stopped run
@@ -353,7 +353,7 @@ The same hold ends a run in these cases:
 
 #### Quota refusal during `pr_open`
 
-This covers local quota guard refusals of `gh pr list`, `gh repo view`, `gh pr view`, `gh pr create`, `gh pr ready` or `gh api`, and GitHub rate-limit refusals whose reset is known. The task stays `in-progress`, and the clock resumes the held run once automatically after its recorded reset, or you can resume it manually after the reset.
+This covers local quota guard refusals of `gh pr list`, `gh repo view`, `gh pr view`, `gh pr create`, `gh pr ready` or `gh api`, and GitHub rate-limit refusals whose reset is known. The task stays `in-progress`, and the clock resumes the held run once automatically after its recorded reset once its worker is confirmed to have exited. If the worker's liveness cannot be determined, the clock leaves the run held; you can resume it manually after the reset.
 
 Non-quota failures, quota refusals with no known reset (including local cooldowns and legacy holds without established provider-reset provenance), claimed runs, explicit source-repair runs and other holds are not resumed by this path. If the typed hold record could not be stored, the clock cannot resume the run and only manual resume applies.
 

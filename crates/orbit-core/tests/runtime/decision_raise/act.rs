@@ -14,8 +14,8 @@ use orbit_core::app::task::{
 use orbit_core::app::{DashboardOrigin, Session};
 use orbit_core::composition::{core_for_command, core_for_session};
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionActState, DecisionGate, DecisionRequest, DecisionRequestState,
-    DecisionRiskTier, TaskStatus,
+    DECISION_ANSWERED_EVENT, DecisionAct, DecisionActState, DecisionGate, DecisionRequest,
+    DecisionRequestState, DecisionRiskTier, TaskStatus,
 };
 use serde_json::{Value, json};
 
@@ -1158,11 +1158,11 @@ fn a_card_shows_only_effects_supported_by_current_records() {
             "valid boolean",
             "orbit.config.set",
             json!({
-                "key": "pr.publish_held_task_text",
+                "key": "decision_channel.enabled",
                 "value": "  true  ",
                 "old_value": " false ",
             }),
-            Some("Changes pr.publish_held_task_text from false to true."),
+            Some("Changes decision_channel.enabled from false to true."),
             true,
         ),
         (
@@ -1346,9 +1346,193 @@ fn a_card_shows_only_effects_supported_by_current_records() {
     assert!(refused.to_string().contains("filer"), "{refused}");
 }
 
+fn stored_orbit_act(request: &DecisionRequest) -> &orbit_types::task::OrbitAct {
+    let DecisionAct::Orbit(act) = &request.answers[0].acts[0] else {
+        panic!("the first act is an orbit call: {request:?}");
+    };
+    act
+}
+
+fn tasks_titled(fx: &Fixture, title: &str) -> Vec<String> {
+    task::list_task_metadata(fx.runtime.stored())
+        .unwrap()
+        .into_iter()
+        .filter(|task| task.title == title)
+        .map(|task| task.id.to_string())
+        .collect()
+}
+
+/// Approving `orbit.task.add` with no `workspace` in its input creates the
+/// task in the workspace that holds the request. The row reads applied, and
+/// the stored input and digest stay the bytes the raise bound.
+fn an_approved_task_add_without_workspace_applies_in_the_holding_workspace() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let holder = fx.task("File the follow-up", "dk");
+    let title = "Follow-up filed by the act";
+    let input = json!({
+        "title": title,
+        "description": "Created where the request was raised.",
+        "complexity": "low",
+    });
+    let raised = raise_acts(&fx, &holder, json!([act("orbit.task.add", input.clone())])).unwrap();
+    let before = holder_request(&fx, &holder);
+    let bound = stored_orbit_act(&before);
+    assert!(bound.input.get("workspace").is_none(), "{bound:?}");
+    assert_eq!(bound.input, input);
+    let digest = bound.digest.clone();
+    assert_eq!(raised["answers"][0]["acts"][0]["digest"], digest);
+
+    let answered = approve(&fx, raised["id"].as_str().unwrap()).unwrap();
+    let rows = &answered
+        .resolution
+        .as_ref()
+        .unwrap()
+        .act_apply
+        .as_ref()
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].state, DecisionActState::Applied, "{:?}", rows[0]);
+    assert_eq!(rows[0].tool, "orbit.task.add");
+    assert_eq!(rows[0].digest, digest);
+
+    let after = holder_request(&fx, &holder);
+    let stored = stored_orbit_act(&after);
+    assert_eq!(stored.input, input);
+    assert_eq!(stored.digest, digest);
+    assert!(stored.input.get("workspace").is_none(), "{stored:?}");
+
+    let created = tasks_titled(&fx, title);
+    assert_eq!(created.len(), 1, "{created:?}");
+    assert_ne!(created[0], holder);
+    assert_eq!(
+        task::get_task(fx.runtime.stored(), &created[0])
+            .unwrap()
+            .title,
+        title
+    );
+    assert_eq!(status(&fx, &holder), TaskStatus::Done);
+}
+
+/// An explicit `workspace` that names this checkout is stored unchanged and
+/// still applied. It differs from the session selector, so the approved bytes
+/// are not rewritten to the session's id.
+fn an_explicit_workspace_on_an_act_stays_in_the_stored_input() {
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let holder = fx.task("File it here", "dk");
+    let checkout = fx
+        .runtime
+        .base()
+        .paths()
+        .repo_root
+        .to_str()
+        .expect("the fixture checkout is utf-8")
+        .to_string();
+    let partition = fx.runtime.base().logical_workspace_id().unwrap();
+    assert_ne!(checkout, partition);
+    let title = "Filed with an explicit workspace";
+    let input = json!({
+        "title": title,
+        "description": "The call names this checkout.",
+        "complexity": "low",
+        "workspace": checkout,
+    });
+    let raised = raise_acts(&fx, &holder, json!([act("orbit.task.add", input.clone())])).unwrap();
+    let before = holder_request(&fx, &holder);
+    let digest = stored_orbit_act(&before).digest.clone();
+
+    let answered = approve(&fx, raised["id"].as_str().unwrap()).unwrap();
+    let row = &answered
+        .resolution
+        .as_ref()
+        .unwrap()
+        .act_apply
+        .as_ref()
+        .unwrap()
+        .rows[0];
+    assert_eq!(row.state, DecisionActState::Applied, "{row:?}");
+    assert_eq!(row.digest, digest);
+
+    let after = holder_request(&fx, &holder);
+    let stored = stored_orbit_act(&after);
+    assert_eq!(stored.input, input);
+    assert_eq!(stored.input["workspace"], checkout);
+    assert_eq!(stored.digest, digest);
+    assert_eq!(tasks_titled(&fx, title).len(), 1);
+}
+
+/// A call with no workspace on its input and none on its session is refused,
+/// and a raise aimed at another workspace or a task this host does not hold
+/// is refused before anything is stored.
+fn a_task_add_without_any_workspace_and_a_foreign_target_stay_refused() {
+    let fx = Fixture::new();
+    let holder = fx.task("Withdraw the design", "dk");
+    let missing = orbit_core::adapter::tool_execution::run_tool(
+        &fx.runtime,
+        "orbit.task.add",
+        json!({
+            "title": "No home",
+            "description": "No workspace on the call or the session.",
+            "complexity": "low",
+        }),
+    )
+    .unwrap_err();
+    assert!(
+        missing.to_string().contains("missing `workspace`"),
+        "{missing}"
+    );
+    assert!(tasks_titled(&fx, "No home").is_empty());
+
+    let elsewhere = raise_acts(
+        &fx,
+        &holder,
+        json!([act(
+            "orbit.task.add",
+            json!({
+                "title": "Elsewhere",
+                "description": "Not this workspace.",
+                "complexity": "low",
+                "workspace": "another-workspace",
+            }),
+        )]),
+    )
+    .unwrap_err();
+    assert!(
+        elsewhere
+            .to_string()
+            .contains("not the one that holds this request"),
+        "{elsewhere}"
+    );
+    assert!(
+        task::get_task_decision_requests(&fx.runtime, &holder)
+            .unwrap()
+            .is_empty()
+    );
+
+    let absent = raise_acts(
+        &fx,
+        &holder,
+        json!([act(
+            "orbit.task.update",
+            json!({"id": "ORB-999999", "status": "rejected"}),
+        )]),
+    )
+    .unwrap_err();
+    assert!(
+        absent.to_string().contains("is not on this host"),
+        "{absent}"
+    );
+    assert!(tasks_titled(&fx, "Elsewhere").is_empty());
+}
+
 crate::scenario_table!(
     mutable_scenarios,
     four_approved_acts_run_in_order_and_complete_the_holder,
+    an_approved_task_add_without_workspace_applies_in_the_holding_workspace,
+    an_explicit_workspace_on_an_act_stays_in_the_stored_input,
+    a_task_add_without_any_workspace_and_a_foreign_target_stay_refused,
     a_target_edited_after_the_raise_supersedes_the_approval,
     a_refused_call_fails_its_row_and_stops_the_acts_after_it,
     a_dashboard_press_approves_only_with_the_operator_session,

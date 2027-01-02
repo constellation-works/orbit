@@ -18,7 +18,9 @@ use orbit_core::test_support::{
 use orbit_engine::Dispatch;
 use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
-use orbit_types::task::{Task, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus};
+use orbit_types::task::{
+    Task, TaskArtifact, TaskEventRowV2, TaskRelation, TaskRelationType, TaskStatus,
+};
 use orbit_types::telemetry::incident::FailureIncidentQuery;
 use orbit_types::workflow::{JobRun, PipelineState};
 use serde_json::{Value, json};
@@ -127,8 +129,7 @@ const HELPER_MERGE_COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 const HELPER_MERGE_PARENT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-const RESOLUTION_CONFIG: &str =
-    "[workflow]\nbase_branch = \"agent-main\"\nci_sweep_resolution_runs = 3\n";
+const RESOLUTION_CONFIG: &str = "[workflow]\nbase_branch = \"agent-main\"\n";
 
 const COVERAGE_RUN: u64 = 48_666_297_911;
 
@@ -606,12 +607,7 @@ fn backlogged_repair() -> (Workspace, String, String) {
 fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     isolate_with_fake_gh!("admission_archives_repair_only_after_consecutive_passing_base_jobs");
     let (mut workspace, id, log) = backlogged_repair();
-    for (run, conclusion) in [
-        (8101, "success"),
-        (8102, "skipped"),
-        (8103, "success"),
-        (8104, "success"),
-    ] {
+    for (run, conclusion) in [(8101, "success"), (8102, "skipped"), (8103, "success")] {
         workspace.push_job_result(run, conclusion);
     }
     workspace.sweep().1.unwrap();
@@ -628,7 +624,7 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     admission(&workspace.runtime);
     assert_status(&workspace.runtime, &id, TaskStatus::Backlog);
 
-    workspace.push_job_result(8105, "success");
+    workspace.push_job_result(8104, "success");
     workspace.sweep().1.unwrap();
     let output = admission(&workspace.runtime);
     assert!(
@@ -642,7 +638,6 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
         &workspace.head,
         "run 8103",
         "run 8104",
-        "run 8105",
         "resolved elsewhere",
     ] {
         assert!(evidence.contains(expected), "{evidence}");
@@ -2102,6 +2097,34 @@ fn find_task_events_log(root: &Path, task_id: &str) -> PathBuf {
     panic!("events.jsonl for {task_id} under {root:?}");
 }
 
+fn corrupt_task_artifact_blob(runtime: &Run, task_id: &str) {
+    let manifest = task::get_task_artifact_manifest(runtime.stored(), task_id)
+        .expect("artifact manifest remains readable");
+    assert_eq!(manifest.len(), 1, "expected the fixture artifact");
+    let events = find_task_events_log(&runtime.base().global_root(), task_id);
+    let bundle = events.parent().expect("task bundle directory");
+    let payload = bundle.join("artifacts").join(&manifest[0].blob);
+    assert!(
+        payload.is_file(),
+        "fixture payload must exist before removal"
+    );
+    std::fs::remove_file(&payload).expect("remove fixture artifact payload");
+    assert!(
+        matches!(
+            task::get_task(runtime.stored(), task_id),
+            Err(orbit_common::OrbitError::TaskBundleCorrupt { .. })
+        ),
+        "strict task reads must reject the missing payload"
+    );
+    assert!(
+        task::list_task_metadata(runtime.stored())
+            .expect("metadata remains readable")
+            .iter()
+            .any(|row| row.id == task_id),
+        "metadata listing must retain the task"
+    );
+}
+
 fn set_done_completion_time(global_root: &Path, task_id: &str, completed_at: DateTime<Utc>) {
     let events_path = find_task_events_log(global_root, task_id);
     let raw = std::fs::read_to_string(&events_path).unwrap();
@@ -2409,6 +2432,48 @@ fn large_set_material_coverage_ignores_unrelated_expired_done_task_with_unreadab
     assert_fields!(
         "recent repair", &repair_out,
         "pending_supersession.0.task_id" => recent_done_id,
+    );
+}
+
+#[test]
+fn recent_unrelated_done_missing_artifact_does_not_abort_covering_scan() {
+    isolate!("recent_unrelated_done_missing_artifact_does_not_abort_covering_scan");
+
+    let (_root, runtime, commits) = operator_commits("", 2);
+    let unrelated = add_titled(&runtime, "Unrelated completed task with missing artifact");
+    patch_task(&runtime, &unrelated.id, |params| {
+        params.upsert_artifacts = vec![TaskArtifact::from_text(
+            "fixture-missing-blob.log",
+            "unrelated artifact payload",
+        )];
+    });
+    set_status(&runtime, &unrelated.id, TaskStatus::Done);
+    corrupt_task_artifact_blob(&runtime, &unrelated.id);
+
+    let material_owner = add_task(
+        &runtime,
+        "Existing material coverage owner",
+        "Covered in workflow CI failing job build failing step Run CI with normalized_error_signature assertion failed missing blob coverage probe",
+        "",
+        vec![],
+        false,
+    );
+
+    let unrelated_failure = file_one(&runtime, &sandbox_at(277, 25), 0, &commits[0]);
+    assert_filed(&unrelated_failure, 1, "unrelated_missing_blob_candidate");
+    assert_ne!(filed_id(&unrelated_failure, 0), unrelated.id);
+
+    let matching = file_one(
+        &runtime,
+        "assertion failed: missing blob coverage probe\n",
+        1,
+        &commits[1],
+    );
+    assert_filed(&matching, 0, "missing_blob_material_coverage_match");
+    assert_fields!(
+        "valid material owner alongside unrelated missing blob", &matching,
+        "skipped_existing.0.task_id" => material_owner.id,
+        "skipped_existing.0.match_kind" => "material_coverage",
     );
 }
 
