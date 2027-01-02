@@ -54,10 +54,13 @@ def rollup_node(c, include_required):
     return node
 
 if args[:2] == ["pr", "view"]:
+    if "identity_error" in state and "mergeStateStatus" not in " ".join(args):
+        sys.stderr.write(state["identity_error"] + "\n")
+        sys.exit(1)
     merge_state = "UNKNOWN" if merged else state.get("merge_state", "BLOCKED")
     out = {
         "number": 42,
-        "state": "MERGED" if merged else "OPEN",
+        "state": "MERGED" if merged else state.get("pr_state", "OPEN"),
         "isDraft": False,
         "mergedAt": "2026-12-12T00:00:00Z" if merged else None,
         "mergeable": "UNKNOWN" if merged else "MERGEABLE",
@@ -65,7 +68,7 @@ if args[:2] == ["pr", "view"]:
         "reviewDecision": "APPROVED",
         "headRefName": branch,
         "headRefOid": head,
-        "baseRefName": base_branch,
+        "baseRefName": state.get("override_base", base_branch),
         "mergeCommit": {"oid": head} if merged else None,
         "url": "https://github.com/orbit/test/pull/42",
         "autoMergeRequest": None,
@@ -303,6 +306,21 @@ fn calls_for_poll(all: &[(usize, String)], poll: usize) -> Vec<&str> {
         .collect()
 }
 
+/// A poll that stayed on the cheap path: the pull request's identity, then one
+/// check-runs read, and nothing else.
+fn assert_cheap_poll(calls: &[&str]) {
+    assert_eq!(
+        calls.len(),
+        2,
+        "identity, then one check-runs read: {calls:?}"
+    );
+    assert!(
+        calls[0].starts_with("pr view") && !calls[0].contains("mergeStateStatus"),
+        "the identity read comes first and is not a full status read: {calls:?}"
+    );
+    assert!(calls[1].contains("/check-runs?"), "{calls:?}");
+}
+
 fn check_row(id: u64, name: &str, status: &str, conclusion: Option<&str>) -> Value {
     json!({
         "id": id,
@@ -456,28 +474,27 @@ fn pending_wait_poll_makes_one_check_run_read_and_no_runs_or_jobs() {
                     fx.candidate
                 );
 
-                // Poll 2: every required check queued/in_progress -> 1 core check-runs read.
+                // Poll 2: every required check queued/in_progress -> identity and
+                // 1 core check-runs read.
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(
-                    poll2.len(),
-                    1,
-                    "pending poll 2 must make exactly one gh call, got: {poll2:?}"
-                );
+                assert_cheap_poll(&poll2);
                 assert!(
-                    poll2[0].starts_with(&format!("api {expected_endpoint} --jq ")),
+                    poll2[1].starts_with(&format!("api {expected_endpoint} --jq ")),
                     "pending poll 2 must read commit check-runs: {poll2:?}"
                 );
 
-                // Poll 3: total_count = 102 -> paginates to page=2, still no runs/jobs or pr view.
+                // Poll 3: total_count = 102 -> paginates to page=2, still no runs/jobs or
+                // full status.
                 let poll3 = calls_for_poll(&all, 3);
                 assert_eq!(
                     poll3.len(),
-                    2,
-                    "paginated pending poll 3 must make two check-runs page reads, got: {poll3:?}"
+                    3,
+                    "pending poll 3 must read identity and two check-runs pages, got: {poll3:?}"
                 );
-                assert!(poll3[0].contains(&expected_endpoint), "{poll3:?}");
+                assert!(poll3[0].starts_with("pr view"), "{poll3:?}");
+                assert!(poll3[1].contains(&expected_endpoint), "{poll3:?}");
                 assert!(
-                    poll3[1].contains(&format!("{expected_endpoint}&page=2")),
+                    poll3[2].contains(&format!("{expected_endpoint}&page=2")),
                     "{poll3:?}"
                 );
 
@@ -744,12 +761,7 @@ fn unsuccessful_required_check_during_pending_wait_falls_back_to_jobs() {
                 );
                 assert_eq!(waits, [30, 60]);
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(
-                    poll2.len(),
-                    1,
-                    "poll 2 stays a single check-runs read: {poll2:?}"
-                );
-                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert_cheap_poll(&poll2);
 
                 let poll3 = calls_for_poll(&all, 3);
                 assert!(
@@ -899,6 +911,107 @@ fn head_change_between_polls_is_not_merged_and_refuses_stale_head() {
                     "moved head must never be merged: {all:?}"
                 );
             });
+        },
+    );
+}
+
+/// A check on the old head that never finishes cannot hide that the pull
+/// request merged, closed or changed base: the next poll reads full status
+/// without reading the old head's check runs. An identity the provider refuses
+/// to answer also goes to the full read, which keeps the landing waiting.
+#[test]
+fn landing_leaves_the_cheap_poll_when_the_pull_request_moves_under_pending_checks() {
+    isolated(
+        "landing_transport::pending_check_run::\
+         landing_leaves_the_cheap_poll_when_the_pull_request_moves_under_pending_checks",
+        |sandbox| {
+            for (case, moved, expected) in [
+                ("merged", json!({}), Ok("landed")),
+                ("closed", json!({"pr_state": "CLOSED"}), Err("closed")),
+                (
+                    "retargeted",
+                    json!({"override_base": "elsewhere"}),
+                    Err("baseRefName"),
+                ),
+                (
+                    "identity unread",
+                    json!({"identity_error": "GraphQL: Could not resolve to a PullRequest"}),
+                    Ok("landed"),
+                ),
+            ] {
+                in_fresh_row(sandbox, |row| {
+                    let (fx, delivery_host) = setup(row, NEW);
+                    git(&fx.repo, &["branch", "-f", BASE, &fx.base_sha]);
+                    git(&fx.repo, &["push", "--force", "origin", BASE]);
+                    let mut host = accepted_landing(&fx, delivery_host);
+                    host.context.owed_hosted_checks = vec!["Check / Clippy / Test".into()];
+                    install_pending_gh(row, &fx.forge);
+                    let state = |merge_state: &str, status: &str, conclusion: Option<&str>| {
+                        json!({
+                            "merge_state": merge_state,
+                            "pr_checks": [
+                                check_row(1, "Check / Clippy / Test", status, conclusion),
+                            ],
+                        })
+                    };
+                    let pending = state("BLOCKED", "in_progress", None);
+                    let passed = state("CLEAN", "completed", Some("success"));
+                    set_poll(&fx.forge, 1);
+                    write_state(&fx.forge, &pending);
+
+                    let forge = fx.forge.clone();
+                    let candidate = fx.candidate.clone();
+                    let poll_counter = AtomicUsize::new(1);
+                    let (outcome, waits) = land_with_wait(&host, 300, move |_| {
+                        let next = poll_counter.fetch_add(1, Ordering::SeqCst) + 1;
+                        set_poll(&forge, next);
+                        if next > 2 {
+                            write_state(&forge, &passed);
+                            return;
+                        }
+                        // The old head's check never concludes.
+                        let mut second = pending.clone();
+                        for (key, value) in moved.as_object().unwrap() {
+                            second[key] = value.clone();
+                        }
+                        write_state(&forge, &second);
+                        if case == "merged" {
+                            fs::write(forge.join("merged"), &candidate).unwrap();
+                        }
+                    });
+
+                    match expected {
+                        Ok(phase) => assert_eq!(
+                            outcome.unwrap_or_else(|error| panic!("{case}: {error}"))["phase"],
+                            phase,
+                            "{case}"
+                        ),
+                        Err(reason) => {
+                            let error = outcome.expect_err(case).to_string();
+                            assert!(error.contains(reason), "{case}: {error}");
+                        }
+                    }
+                    let polls_twice = case == "identity unread";
+                    assert_eq!(waits.len(), if polls_twice { 2 } else { 1 }, "{case}");
+                    let all = logged_calls(&fx.forge);
+                    let poll2 = calls_for_poll(&all, 2);
+                    assert!(
+                        poll2
+                            .iter()
+                            .any(|c| c.starts_with("pr view") && c.contains("mergeStateStatus")),
+                        "{case}: poll 2 reads full status: {poll2:?}"
+                    );
+                    assert!(
+                        !poll2.iter().any(|c| c.contains("/check-runs?")),
+                        "{case}: poll 2 never trusts the old head's check runs: {poll2:?}"
+                    );
+                    assert_eq!(
+                        all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
+                        polls_twice,
+                        "{case}: only the pull request that is still open is merged"
+                    );
+                });
+            }
         },
     );
 }
@@ -1077,12 +1190,7 @@ fn lightweight_pending_poll_updates_owed_checks_reported_at_deadline() {
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(
-                    poll2.len(),
-                    1,
-                    "poll 2 must stay on the single lightweight check-runs read: {poll2:?}"
-                );
-                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert_cheap_poll(&poll2);
                 assert!(
                     !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
                     "deadline path must send no merge request: {all:?}"
@@ -1219,8 +1327,7 @@ fn lightweight_pending_poll_preserves_absent_and_ambiguous_owed_checks() {
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(poll2.len(), 1, "poll 2 stays lightweight: {poll2:?}");
-                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert_cheap_poll(&poll2);
                 assert!(
                     !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
                     "deadline path must send no merge request: {all:?}"
@@ -1334,12 +1441,7 @@ fn lightweight_pending_poll_updates_workflow_qualified_slash_owed_check() {
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(
-                    poll2.len(),
-                    1,
-                    "poll 2 must stay on the single lightweight check-runs read: {poll2:?}"
-                );
-                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert_cheap_poll(&poll2);
                 assert!(
                     !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
                     "deadline path must send no merge request: {all:?}"
@@ -1476,12 +1578,7 @@ fn lightweight_pending_poll_preserves_absent_slash_owed_check_beside_trailing_ma
 
                 let all = logged_calls(&fx.forge);
                 let poll2 = calls_for_poll(&all, 2);
-                assert_eq!(
-                    poll2.len(),
-                    1,
-                    "poll 2 must stay on the single lightweight check-runs read: {poll2:?}"
-                );
-                assert!(poll2[0].contains("/check-runs?"), "{poll2:?}");
+                assert_cheap_poll(&poll2);
                 assert!(
                     !all.iter().any(|(_, c)| c.contains("pulls/42/merge")),
                     "deadline path must send no merge request: {all:?}"

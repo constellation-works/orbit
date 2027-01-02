@@ -8,14 +8,12 @@
 //! any other wait, sleeps the base interval again. A sleep is never longer
 //! than the time remaining until the caller's deadline.
 
+use super::poll_budget::MAX_POLL_INTERVAL_SECONDS;
 use crate::executor::automation::vcs::pr::answer::{PullRequestStatus, ReviewDecision};
 use crate::executor::automation::vcs::pr::check_run::CommitCheckRuns;
 
 /// Cap for an unchanged pending-check wait, in seconds.
 const PENDING_POLL_BACKOFF_CAP_SECONDS: u64 = 120;
-
-/// Same ceiling as the landing and review-watch poll interval.
-const PENDING_POLL_BACKOFF_MAX_SECONDS: u64 = 10 * 60;
 
 /// One check's name and provider status, compared across polls.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -150,10 +148,8 @@ impl PendingPollCadence {
     /// `base_seconds` is the configured poll interval, already inside the
     /// landing minimum and maximum.
     pub(super) fn new(base_seconds: u64) -> Self {
-        let cap_seconds = base_seconds.clamp(
-            PENDING_POLL_BACKOFF_CAP_SECONDS,
-            PENDING_POLL_BACKOFF_MAX_SECONDS,
-        );
+        let cap_seconds =
+            base_seconds.clamp(PENDING_POLL_BACKOFF_CAP_SECONDS, MAX_POLL_INTERVAL_SECONDS);
         let base_ms = base_seconds.saturating_mul(1000);
         Self {
             base_ms,

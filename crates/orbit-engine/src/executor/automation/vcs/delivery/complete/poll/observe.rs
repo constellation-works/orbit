@@ -27,14 +27,16 @@ use crate::executor::automation::vcs::delivery::complete::reviewed::{
 use crate::executor::automation::vcs::delivery::gate::{
     BlockedCheckWait, checked_pr_state, hold_for_owed_hosted_checks,
 };
+use crate::executor::automation::vcs::delivery::pending_check_poll::{
+    PendingCheckAnswer, PendingCheckPoll,
+};
+use crate::executor::automation::vcs::delivery::poll_budget::completion_budget_expired;
 use crate::executor::automation::vcs::delivery::poll_cadence::PendingPollObservation;
 use crate::executor::automation::vcs::delivery::workflow_failure;
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::pr::StatusQuery;
 use crate::executor::automation::vcs::pr::answer::PullRequestStatus;
-use crate::executor::automation::vcs::pr::{
-    PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
-};
+use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state};
 
 impl<'a, H: ?Sized> PollDriver<'a, H> {
     /// The read-only view of this poll its steps share.
@@ -487,9 +489,8 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         ))
     }
 
-    /// A commit's check runs can only justify another wait while the PR is
-    /// still open on the same candidate. They cannot report a merge, closure
-    /// or retargeting, even if the original check never finishes.
+    /// Poll the checks the last full read left pending. `None` asks for a
+    /// full read.
     fn poll_pending_check_runs(
         &mut self,
     ) -> Result<Option<(PullRequestStatus, PendingPollObservation)>, OrbitError>
@@ -502,47 +503,33 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         self.budget.catch_up()?;
         self.mutated = self.merge.requested() || self.refresh.attempted();
         let scope = &self.scope;
-        let status = scope
-            .observation
-            .pull_requests
-            .wait_identity(scope.workspace(), scope.pr_number, self.budget.deadline_ms)
-            .map_err(|error| self.context().observation_error(error))?;
-        if status.state.as_deref() != Some("OPEN")
-            || status.merged_at.is_some()
-            || status.head_sha.as_deref() != Some(&target.head_sha)
-            || self
-                .pin
-                .ensure_candidate_identity(&status, scope.pr_number)
-                .is_err()
-        {
-            return Ok(None);
+        let answer = PendingCheckPoll {
+            pull_requests: &scope.observation.pull_requests,
+            workspace: scope.workspace(),
+            pr_number: scope.pr_number,
+            target,
+            pin: Some(&self.pin),
+            deadline_ms: self.budget.deadline_ms,
         }
-        match read_commit_check_runs(
-            &scope.observation.pull_requests,
-            scope.workspace(),
-            &target.head_sha,
-            self.budget.observation_budget(),
-        ) {
-            Ok(runs) if matches!(target.assess(&runs), PendingChecksVerdict::Pending) => {
+        .read();
+        match answer {
+            PendingCheckAnswer::Pending { identity, runs } => {
                 let seen = PendingPollObservation::from_check_runs(&target.head_sha, &runs);
-                Ok(Some((status, seen)))
+                Ok(Some((*identity, seen)))
             }
-            Ok(_) => Ok(None),
-            Err(error)
+            PendingCheckAnswer::Moved(_) | PendingCheckAnswer::Settled => Ok(None),
+            PendingCheckAnswer::IdentityUnread(error) => {
+                Err(self.context().observation_error(error))
+            }
+            PendingCheckAnswer::RunsUnread(error)
                 if error.private_vcs_failure().is_some_and(|failure| {
                     failure.class == orbit_common::PrivateVcsFailureClass::TransientObservation
                         || failure.read_throttle.is_some()
-                }) || matches!(
-                    error,
-                    OrbitError::DeliveryRefused {
-                        refusal: DeliveryRefusal::CompletionBudgetExpired,
-                        ..
-                    }
-                ) =>
+                }) || completion_budget_expired(&error) =>
             {
                 Err(self.context().observation_error(error))
             }
-            Err(error) => {
+            PendingCheckAnswer::RunsUnread(error) => {
                 tracing::warn!(
                     pr_number = scope.pr_number,
                     head = %target.head_sha,

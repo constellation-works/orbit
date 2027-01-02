@@ -20,6 +20,7 @@ use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::executor::automation::vcs::delivery::poll_budget::completion_budget_expired;
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::ReadView;
 use crate::executor::automation::vcs::pr::answer::{RequiredChecks, StatusCheck};
@@ -124,13 +125,7 @@ impl From<MergeBaseRefusal> for OrbitError {
             MergeBaseRefusal::Unread { detail, error } => {
                 // A read stopped by the deadline says nothing about the base:
                 // keep its typed expiry instead of reporting stale evidence.
-                if matches!(
-                    *error,
-                    OrbitError::DeliveryRefused {
-                        refusal: DeliveryRefusal::CompletionBudgetExpired,
-                        ..
-                    }
-                ) {
+                if completion_budget_expired(&error) {
                     budget_expired(&detail)
                 } else {
                     stale_evidence(&detail)

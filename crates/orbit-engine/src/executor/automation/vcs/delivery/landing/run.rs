@@ -16,24 +16,15 @@ use crate::context::retry_wait::fixed_wait as sleep;
 use crate::context::{HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::ci::bounded_u64;
 use crate::executor::automation::input::input_string_field;
+use crate::executor::automation::vcs::delivery::poll_budget::{
+    PollBudget, completion_budget_expired,
+};
 use crate::executor::automation::vcs::operations::completion_deadline::now_ms;
 use crate::executor::automation::vcs::operations::pr_merge_attribution;
 
-/// Budget for waiting out required checks on a pull request before the attempt
-/// stops. The same shape `pr_complete` uses, so operators tune one thing.
-const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
-
 const DEFAULT_MAX_BASE_CI_CYCLES: u64 = 3;
 
-const DEFAULT_POLL_INTERVAL_SECONDS: u64 = 30;
-
-const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
-
 const MAX_BASE_CI_CYCLES: u64 = 100;
-
-const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
-
-const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// Landing passes one run makes when a provider transport failure interrupts
 /// a pass before any external write, including the first. Each later pass
@@ -62,12 +53,10 @@ pub(super) struct LandingBudget {
 
 impl LandingBudget {
     fn from_input(input: &Value) -> Result<Self, OrbitError> {
-        let max_wait_seconds = bounded_u64(
-            input,
-            "max_wait_seconds",
-            DEFAULT_MAX_WAIT_SECONDS,
-            MAX_WAIT_SECONDS,
-        )?;
+        let PollBudget {
+            max_wait_seconds,
+            poll_interval_seconds,
+        } = PollBudget::from_input(input)?;
         let max_base_ci_cycles = bounded_u64(
             input,
             "max_base_ci_cycles",
@@ -75,13 +64,6 @@ impl LandingBudget {
             MAX_BASE_CI_CYCLES,
         )?
         .max(1);
-        let poll_interval_seconds = bounded_u64(
-            input,
-            "poll_interval_seconds",
-            DEFAULT_POLL_INTERVAL_SECONDS,
-            MAX_POLL_INTERVAL_SECONDS,
-        )?
-        .max(MIN_POLL_INTERVAL_SECONDS);
         let started_ms = now_ms()?;
         let deadline_ms = started_ms.saturating_add(if max_wait_seconds == 0 {
             // Zero disables poll waits; synchronous provider operations still
@@ -277,17 +259,6 @@ pub(super) fn transport_failure(error: &OrbitError) -> bool {
 /// carry the typed throttle; no other failure does.
 pub(super) fn quota_failure(error: &OrbitError) -> Option<&ProviderReadThrottle> {
     error.private_vcs_failure()?.read_throttle.as_ref()
-}
-
-/// A deadline-bounded prerequisite read whose completion budget expired.
-pub(super) fn completion_budget_expired(error: &OrbitError) -> bool {
-    matches!(
-        error,
-        OrbitError::DeliveryRefused {
-            refusal: DeliveryRefusal::CompletionBudgetExpired,
-            ..
-        }
-    )
 }
 
 /// Record the stop a failed run left unrecorded, and return the error the run

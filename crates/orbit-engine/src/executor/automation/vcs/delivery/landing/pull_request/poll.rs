@@ -27,7 +27,13 @@ use crate::executor::automation::vcs::delivery::landing::record::{
     stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
-    LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
+    LandingBudget, LandingPass, quota_failure, transport_failure,
+};
+use crate::executor::automation::vcs::delivery::pending_check_poll::{
+    PendingCheckAnswer, PendingCheckPoll,
+};
+use crate::executor::automation::vcs::delivery::poll_budget::{
+    charged_seconds, completion_budget_expired,
 };
 use crate::executor::automation::vcs::delivery::poll_cadence::{
     PendingPollCadence, PendingPollObservation,
@@ -41,8 +47,7 @@ use crate::executor::automation::vcs::pr::answer::{
 use crate::executor::automation::vcs::pr::check_run::{CommitCheckRuns, OwedCheckRunState};
 use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
-    DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
-    diagnostics, read_commit_check_runs,
+    DeliveryPin, PendingCheckTarget, PrMergeState, classify_pr_state, diagnostics,
 };
 use crate::executor::automation::vcs::review::{
     OwedHostedChecks, OwedHostedChecksComparison, Requirements,
@@ -320,37 +325,40 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         }
     }
 
-    /// Poll pending required check runs on `target.head_sha` with one cheap
-    /// `ci.commit_check_runs` read. Returns the runs only when at least one
-    /// required or owed check is still queued/in progress, none failed, and
-    /// every check run carries `target.head_sha`.
+    /// Poll pending required check runs on `target.head_sha` without a full
+    /// status read. Returns the runs only while the pull request is still open
+    /// on the pinned branches and that head, at least one required or owed
+    /// check is still queued/in progress, none failed, and every check run
+    /// carries `target.head_sha`. `None` asks for a full read.
     fn poll_pending_check_runs(
         &self,
         target: &PendingCheckTarget,
     ) -> Result<Option<CommitCheckRuns>, OrbitError> {
-        let deadline = (self.max_wait_seconds > 0).then_some(self.deadline_ms);
-        match read_commit_check_runs(
-            &read_view(self.host),
-            &self.workspace,
-            &target.head_sha,
-            deadline,
-        ) {
-            Ok(runs) => {
-                Ok(matches!(target.assess(&runs), PendingChecksVerdict::Pending).then_some(runs))
-            }
-            Err(error)
+        let answer = PendingCheckPoll {
+            pull_requests: &read_view(self.host),
+            workspace: &self.workspace,
+            pr_number: &self.pr_number,
+            target,
+            pin: Some(&self.pin),
+            deadline_ms: self.deadline_ms,
+        }
+        .read();
+        match answer {
+            PendingCheckAnswer::Pending { runs, .. } => Ok(Some(runs)),
+            PendingCheckAnswer::Moved(_) | PendingCheckAnswer::Settled => Ok(None),
+            PendingCheckAnswer::IdentityUnread(error) | PendingCheckAnswer::RunsUnread(error)
                 if transport_failure(&error)
                     || quota_failure(&error).is_some()
                     || completion_budget_expired(&error) =>
             {
                 Err(error)
             }
-            Err(error) => {
+            PendingCheckAnswer::IdentityUnread(error) | PendingCheckAnswer::RunsUnread(error) => {
                 tracing::warn!(
                     pr_number = %self.pr_number,
                     head = %target.head_sha,
                     %error,
-                    "handoff_land: pending check-runs read fell back to full PR status"
+                    "handoff_land: pending check-runs poll fell back to full PR status"
                 );
                 Ok(None)
             }
@@ -378,7 +386,7 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     pub(super) fn note_elapsed(&mut self) -> Result<(), OrbitError> {
         self.waited_seconds = self
             .waited_seconds
-            .max(now_ms()?.saturating_sub(self.started_ms) / 1000);
+            .max(charged_seconds(now_ms()?.saturating_sub(self.started_ms)));
         Ok(())
     }
 
@@ -404,7 +412,9 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             .saturating_mul(1000);
         let delay_ms = self.cadence.sleep_ms(account_remaining_ms, pending);
         sleep(Duration::from_millis(delay_ms));
-        self.waited_seconds = self.waited_seconds.saturating_add(delay_ms.div_ceil(1000));
+        self.waited_seconds = self
+            .waited_seconds
+            .saturating_add(charged_seconds(delay_ms));
         Ok(())
     }
 
