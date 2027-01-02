@@ -359,7 +359,7 @@ pub(super) fn plan(
                 ..Plan::escalated(
                     request,
                     &header,
-                    diagnosis.trim(),
+                    diagnosis,
                     &format!("human_action: {}", human_action.trim()),
                     Some(format!(
                         "blocked on transient infrastructure ({})",
@@ -370,7 +370,7 @@ pub(super) fn plan(
             None => Plan::escalated_with_decision(
                 request,
                 &header,
-                diagnosis.trim(),
+                diagnosis,
                 "",
                 None,
                 RaisedDecision::asking_action(
