@@ -3,7 +3,6 @@
 //! session without operator authority, release nothing.
 
 use std::ffi::OsStr;
-
 use chrono::Utc;
 use orbit_core::app::task::{self, TaskAddParams};
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
