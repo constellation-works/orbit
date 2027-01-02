@@ -25,36 +25,21 @@ pub(crate) fn expiring_frozen_batch_tasks(
     runtime: &Stored,
     now: DateTime<Utc>,
 ) -> Result<BTreeMap<String, DateTime<Utc>>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
-        return Ok(BTreeMap::new());
-    };
-    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
     let horizon = now + Duration::hours(FROZEN_BATCH_EXPIRY_WINDOW_HOURS);
-
-    let store = runtime.sqlite_store()?;
     let mut expiring = BTreeMap::new();
     let _: ControlFlow<std::convert::Infallible> =
-        consumer_states::for_each_workspace_consumer_state(
-            &prefix,
-            |after, limit| {
-                store
-                    .read()
-                    .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
-            },
-            |state| &state.consumer,
-            |state| {
-                if let Some(attempt) = state.active
-                    && attempt.state == BatchState::Admitted
+        consumer_states::for_each_workspace_automation_state(runtime, |state| {
+            if let Some(attempt) = state.active
+                && attempt.state == BatchState::Admitted
+            {
+                let deadline = attempt.deadline();
+                if let Some(task_id) = attempt.action_id
+                    && deadline <= horizon
                 {
-                    let deadline = attempt.deadline();
-                    if let Some(task_id) = attempt.action_id
-                        && deadline <= horizon
-                    {
-                        expiring.insert(task_id, deadline);
-                    }
+                    expiring.insert(task_id, deadline);
                 }
-                Ok(ControlFlow::Continue(()))
-            },
-        )?;
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
     Ok(expiring)
 }

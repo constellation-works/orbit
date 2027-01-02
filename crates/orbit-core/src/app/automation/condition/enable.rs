@@ -6,8 +6,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 use super::evaluate::{
-    ConditionDefinition, condition_consumer, optional_condition_consumer,
-    unregistered_condition_consumer,
+    ConditionDefinition, condition_consumer, load_condition_state, optional_condition_consumer,
 };
 use super::host;
 use crate::runtime::Run;
@@ -59,20 +58,7 @@ pub(crate) fn enable_preview(
     // A host without a registered identity never fires the definition, but
     // its enable is still previewed against an empty history.
     let (consumer, state) =
-        match optional_condition_consumer(runtime.stored(), definition.carrier, definition.name)? {
-            Some(consumer) => {
-                let state = runtime
-                    .stored()
-                    .sqlite_store()?
-                    .read()
-                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
-                (consumer, state)
-            }
-            None => (
-                unregistered_condition_consumer(definition.carrier, definition.name),
-                None,
-            ),
-        };
+        load_condition_state(runtime.stored(), definition.carrier, definition.name)?;
     let state = state.unwrap_or_else(|| ConditionState::new(&consumer, ""));
     let host = host::Host {
         runtime,

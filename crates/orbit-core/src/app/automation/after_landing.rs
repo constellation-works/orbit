@@ -788,7 +788,8 @@ fn next_batch_due(
 ) -> (String, Option<DateTime<Utc>>) {
     let pending = state.pending.len();
     let threshold = trigger.threshold;
-    if state.active.is_some() {
+    let classification = orbit_automation::delivery::classify_scheduling(state, trigger, now);
+    if classification.has_active_batch() {
         return (
             format!("after the batch in flight ({pending} pending)"),
             None,
@@ -801,7 +802,7 @@ fn next_batch_due(
         );
     };
     let due_at = oldest.landed_at + Duration::minutes(i64::from(trigger.max_wait_minutes));
-    if pending >= threshold || due_at <= now {
+    if classification.is_due() {
         return (
             format!("due now ({pending}/{threshold} pending)"),
             Some(due_at.min(now)),

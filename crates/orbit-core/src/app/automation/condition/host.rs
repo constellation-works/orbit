@@ -16,12 +16,13 @@ use orbit_types::workflow::automation::{
     ConditionFire, ConditionOrigin, ConditionScope, ConditionState, ConditionSubject,
     ConditionTrigger,
 };
-use orbit_types::workflow::{AutoTaskDefinition, DedupePolicy, RoutineDefinition, auto_task_tag};
+use orbit_types::workflow::{AutoTaskDefinition, RoutineDefinition, auto_task_tag};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::facts::{self, FactInputs, natural_id_order};
 use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::evaluation::{OpenInstanceDeferral, auto_task_admission_deferral};
 use crate::app::port::AutomationAutoTask;
 use crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD;
 use crate::app::run::submit_automation_pipeline_run;
@@ -366,17 +367,12 @@ impl ConditionHost for Host<'_> {
             // Wait without spending an admission attempt. A failed fire would
             // not retry after the body is reconciled; mint refuses again if a
             // pass reaches it anyway.
-            if let Err(error) =
-                AutomationAutoTask(self.runtime.host()).auto_task_stale_contract_hold(definition)
-            {
-                return Ok(Some(error.to_string()));
-            }
-            if definition.dedupe == DedupePolicy::SkipIfOpen
-                && let Some(open) = AutomationAutoTask(self.runtime.host())
-                    .open_auto_task_instance_id(definition)?
-            {
-                return Ok(Some(format!("open_instance {open}")));
-            }
+            return auto_task_admission_deferral(
+                self.runtime.host(),
+                definition,
+                OpenInstanceDeferral::WithTaskId,
+            )
+            .map_err(Into::into);
         }
         Ok(None)
     }

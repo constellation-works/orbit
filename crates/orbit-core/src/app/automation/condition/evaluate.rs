@@ -6,7 +6,7 @@ use orbit_automation::condition::{
     evaluate_condition,
 };
 use orbit_common::OrbitError;
-use orbit_types::workflow::automation::ConditionTrigger;
+use orbit_types::workflow::automation::{ConditionState, ConditionTrigger};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 
 use super::facts;
@@ -110,8 +110,28 @@ pub(crate) fn optional_condition_consumer(
 
 /// Placeholder consumer key for read-only views on a host with no registered
 /// machine identity.
-pub(crate) fn unregistered_condition_consumer(carrier: ConditionCarrier, name: &str) -> String {
+fn unregistered_condition_consumer(carrier: ConditionCarrier, name: &str) -> String {
     format!("unregistered/{}/{name}", carrier.kind())
+}
+
+/// Load the consumer key and persisted condition state for a read-only view.
+/// A host with no registered machine identity yields the unregistered
+/// placeholder consumer key and `None`.
+pub(crate) fn load_condition_state(
+    runtime: &Stored,
+    carrier: ConditionCarrier,
+    name: &str,
+) -> Result<(String, Option<ConditionState>), OrbitError> {
+    match optional_condition_consumer(runtime, carrier, name)? {
+        Some(consumer) => {
+            let state = runtime
+                .sqlite_store()?
+                .read()
+                .and_then(|snapshot| snapshot.condition().state(&consumer))?;
+            Ok((consumer, state))
+        }
+        None => Ok((unregistered_condition_consumer(carrier, name), None)),
+    }
 }
 
 /// The consumer key of a condition definition.

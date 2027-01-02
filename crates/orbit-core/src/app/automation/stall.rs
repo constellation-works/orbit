@@ -255,32 +255,17 @@ fn resolve_open_episode_key(
 /// by a stall. Read bounded pages to exhaustion; an incomplete scan is an error,
 /// never a healthy or partial result.
 pub fn stalled_consumers(runtime: &Stored) -> Result<Vec<StalledConsumer>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
-        return Ok(vec![]);
-    };
-    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
-
-    let store = runtime.sqlite_store()?;
     let mut stalled = Vec::new();
     let _: ControlFlow<std::convert::Infallible> =
-        consumer_states::for_each_workspace_consumer_state(
-            &prefix,
-            |after, limit| {
-                store
-                    .read()
-                    .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
-            },
-            |state| &state.consumer,
-            |state| {
-                if let Some(stall) = state.stall {
-                    stalled.push(StalledConsumer {
-                        consumer: state.consumer,
-                        stall,
-                    });
-                }
-                Ok(ControlFlow::Continue(()))
-            },
-        )?;
+        consumer_states::for_each_workspace_automation_state(runtime, |state| {
+            if let Some(stall) = state.stall {
+                stalled.push(StalledConsumer {
+                    consumer: state.consumer,
+                    stall,
+                });
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
     Ok(stalled)
 }
 

@@ -268,14 +268,7 @@ impl<'a> Source<'a> {
         self.replay_history_with_lookup(
             branch,
             state,
-            &|source, repository, sha| {
-                let request =
-                    orbit_tools::github_cli::commit_pull_requests_request(repository, sha)?;
-                source.command(
-                    "gh",
-                    &request.args.iter().map(String::as_str).collect::<Vec<_>>(),
-                )
-            },
+            &|source, repository, sha| source.commit_pull_requests(repository, sha),
             accepted_receipts,
         )
     }
@@ -372,21 +365,7 @@ impl<'a> Source<'a> {
         batch
             .deliveries
             .iter()
-            .map(|delivery| {
-                let paths = self.git_matching_paths(
-                    &[
-                        "diff",
-                        "--name-only",
-                        "--no-renames",
-                        "-z",
-                        &delivery.before.commit,
-                        &delivery.after.commit,
-                        "--",
-                    ],
-                    |_| true,
-                )?;
-                Ok((delivery.key.clone(), paths))
-            })
+            .map(|delivery| Ok((delivery.key.clone(), self.delivery_paths(delivery)?)))
             .collect()
     }
 
