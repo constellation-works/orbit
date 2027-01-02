@@ -20,8 +20,8 @@ use crate::app::agent::fact::{
 };
 use crate::app::agent::role::pilot::{Graded, grade_all};
 use crate::app::agent::{
-    AgentFacts, AgentQuery, AgentRole, ExecutionMode, agent_attribution, agent_scorecard,
-    attribution,
+    AgentFacts, AgentQuery, AgentRole, CiFailureQuery, ExecutionMode, RankQuery, agent_attribution,
+    agent_scorecard, attribution,
 };
 use crate::app::codebase::{PilotAssessment, PilotEvidence, PilotRun};
 
@@ -1742,4 +1742,77 @@ fn implementer_interval_is_wider_when_one_peer_row_supplies_most_escapes() {
         concentrated_width > even_width,
         "concentrated peer escapes must widen interval (even width {even_width}, concentrated width {concentrated_width})"
     );
+}
+
+#[test]
+fn agent_duration_spans_reject_non_plural_s_suffixes_and_accept_valid_units() {
+    use orbit_common::OrbitError;
+
+    for raw in ["5ms", "2hs", "3dss", "10wss"] {
+        for (surface, result) in [
+            (
+                "scorecard until",
+                AgentQuery::parse(Some("7d"), None)
+                    .unwrap()
+                    .with_until(Some(raw))
+                    .map(|_| ()),
+            ),
+            (
+                "ci-failures window",
+                CiFailureQuery::parse(Some(raw), None, None, None).map(|_| ()),
+            ),
+            (
+                "rank until",
+                RankQuery::parse(Some("30d"), Some(raw), None, None, false).map(|_| ()),
+            ),
+            (
+                "rank settle_lag",
+                RankQuery::parse(Some("30d"), None, Some(raw), None, false).map(|_| ()),
+            ),
+        ] {
+            let error = result.expect_err(&format!("{surface} must reject '{raw}'"));
+            assert!(
+                matches!(&error, OrbitError::InvalidInput(msg) if msg.contains(raw)),
+                "{surface} must return InvalidInput naming '{raw}', got {error:?}"
+            );
+        }
+    }
+
+    for (raw, expected_secs) in [
+        ("15m", 15 * 60),
+        ("2hours", 2 * 3_600),
+        ("7days", 7 * 86_400),
+    ] {
+        let before = Utc::now();
+        let query = AgentQuery::parse(Some("7d"), None)
+            .unwrap()
+            .with_until(Some(raw))
+            .unwrap_or_else(|error| panic!("scorecard until must accept '{raw}': {error:?}"));
+        let after = Utc::now();
+        let payload = agent_scorecard(
+            &scan_tasks(after, Vec::new()),
+            AgentRole::Implementers,
+            &query,
+            Duration::ZERO,
+        );
+        let until = DateTime::parse_from_rfc3339(
+            payload["until"]
+                .as_str()
+                .expect("scorecard header must report until"),
+        )
+        .expect("scorecard until must be RFC 3339")
+        .with_timezone(&Utc);
+        let expected = chrono::Duration::seconds(expected_secs);
+        // The scorecard header formats `until` to whole seconds (`SecondsFormat::Secs`).
+        let min_sec = (before - expected).timestamp();
+        let max_sec = (after - expected).timestamp();
+        assert!(
+            until.timestamp() >= min_sec && until.timestamp() <= max_sec,
+            "scorecard until '{raw}' resolved to {until}, expected seconds in [{min_sec}, {max_sec}]"
+        );
+        CiFailureQuery::parse(Some(raw), None, None, None)
+            .unwrap_or_else(|error| panic!("ci-failures window must accept '{raw}': {error:?}"));
+        RankQuery::parse(Some("30d"), Some(raw), Some(raw), None, false)
+            .unwrap_or_else(|error| panic!("rank must accept '{raw}': {error:?}"));
+    }
 }

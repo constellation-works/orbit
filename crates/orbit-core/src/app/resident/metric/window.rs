@@ -10,7 +10,7 @@ use crate::app::resident::control::{
 };
 use crate::app::resident::due::{checkpoints_with_times, started_cycles};
 use crate::app::resident::resident_mandate_ended;
-use crate::unit::statistics;
+use crate::unit::{duration_span, statistics};
 
 /// The reversal window of design §9: a human undo within 7 days of the
 /// resident decision or action it undoes.
@@ -77,39 +77,15 @@ pub(in crate::app::resident) fn parse_window_start(
     {
         return Ok(DateTime::from_naive_utc_and_offset(at, Utc));
     }
-    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    let split = compact
-        .find(|c: char| c.is_ascii_alphabetic())
-        .ok_or_else(|| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
-    let (amount, unit) = compact.split_at(split);
-    // A plural is one `s` on a long unit name. Any other trailing `s` stays on
-    // the unit, so `5ms` and `2hs` fall through to the refusal below.
-    let unit = match unit.strip_suffix('s') {
-        Some(singular) if matches!(singular, "min" | "minute" | "hour" | "day" | "week") => {
-            singular
+    let span = duration_span::parse_span(raw).map_err(|error| match error {
+        duration_span::SpanError::Malformed => OrbitError::InvalidInput(format!(
+            "unrecognised `--since` window: {raw} (use e.g. 7d, 24h, 2w or an RFC 3339 instant)"
+        )),
+        duration_span::SpanError::OutOfRange => {
+            OrbitError::InvalidInput(format!("out of range `--since` window: {raw}"))
         }
-        _ => unit,
-    };
-    let amount: i64 = amount
-        .parse()
-        .map_err(|_| OrbitError::InvalidInput(format!("unrecognised `--since` window: {raw}")))?;
-    if amount < 0 {
-        return Err(OrbitError::InvalidInput(format!(
-            "unrecognised `--since` window: {raw}"
-        )));
-    }
-    let span = match unit {
-        "m" | "min" | "minute" => Duration::try_minutes(amount),
-        "h" | "hour" => Duration::try_hours(amount),
-        "d" | "day" => Duration::try_days(amount),
-        "w" | "week" => Duration::try_weeks(amount),
-        _ => {
-            return Err(OrbitError::InvalidInput(format!(
-                "unrecognised `--since` window: {raw} (use e.g. 7d, 24h, 2w or an RFC 3339 instant)"
-            )));
-        }
-    };
-    span.and_then(|span| now.checked_sub_signed(span))
+    })?;
+    now.checked_sub_signed(span)
         .ok_or_else(|| OrbitError::InvalidInput(format!("out of range `--since` window: {raw}")))
 }
 

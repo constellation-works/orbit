@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::task;
 use crate::runtime::Stored;
+use crate::unit::duration_span;
 
 const DEFAULT_WINDOW: &str = "30d";
 
@@ -59,7 +60,7 @@ impl CiFailureQuery {
                     "window must be all or a duration such as 30d (units m, h, d or w); got '{window}'"
                 ))
             };
-            let span = super::query::parse_span(&window).map_err(|_| refused())?;
+            let span = duration_span::parse_span(&window).map_err(|_| refused())?;
             Some(
                 until
                     .unwrap_or(now)

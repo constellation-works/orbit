@@ -6,6 +6,7 @@ pub mod backlog_forecast;
 pub(crate) mod change_watch;
 pub mod crew_pool;
 pub mod distributed;
+pub(crate) mod duration_span;
 pub(crate) mod executor;
 pub(crate) mod first_task_id;
 pub(crate) mod friction;

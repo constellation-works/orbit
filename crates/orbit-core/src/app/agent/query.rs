@@ -8,6 +8,7 @@ use super::{
     AgentFacts, AgentQuery, COUNT_WINDOWS, DEFAULT_MIN_SUPPORT, DEFAULT_WINDOW, ExecutionScope,
     ReviewScope, WINDOWS, WindowSpan,
 };
+use crate::unit::duration_span::{self, SpanError};
 
 impl AgentQuery {
     /// Validate a selection. An omitted window is `30d` and an omitted
@@ -206,14 +207,6 @@ impl WindowBounds {
     }
 }
 
-/// Why [`parse_span`] refused a duration.
-pub(super) enum SpanError {
-    /// Not an amount followed by a known unit.
-    Malformed,
-    /// Well formed, but too large for a duration.
-    OutOfRange,
-}
-
 fn until_rejected(raw: &str) -> OrbitError {
     OrbitError::InvalidInput(format!(
         "until must be an RFC 3339 instant or a duration ago such as 30d; got '{raw}'"
@@ -222,8 +215,8 @@ fn until_rejected(raw: &str) -> OrbitError {
 
 /// An RFC 3339 instant, or a duration before `now`. Units match the resident
 /// metrics window: `m`/`min`/`minute`, `h`/`hour`, `d`/`day`, `w`/`week`,
-/// with whitespace ignored and a trailing `s` trimmed. A bare date is not
-/// accepted. `until` in the future is refused.
+/// with whitespace ignored and one trailing `s` accepted only on long unit
+/// names. A bare date is not accepted. `until` in the future is refused.
 pub(super) fn parse_until(raw: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>, OrbitError> {
     if let Ok(at) = DateTime::parse_from_rfc3339(raw) {
         let at = at.with_timezone(&Utc);
@@ -235,34 +228,9 @@ pub(super) fn parse_until(raw: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>
         return Ok(at);
     }
     let out_of_range = || OrbitError::InvalidInput(format!("until is out of range: {raw}"));
-    let span = parse_span(raw).map_err(|error| match error {
+    let span = duration_span::parse_span(raw).map_err(|error| match error {
         SpanError::Malformed => until_rejected(raw),
         SpanError::OutOfRange => out_of_range(),
     })?;
     now.checked_sub_signed(span).ok_or_else(out_of_range)
-}
-
-/// A non-negative duration such as `14d`: `m`/`min`/`minute`, `h`/`hour`,
-/// `d`/`day` or `w`/`week`, with whitespace ignored and a trailing `s`
-/// trimmed.
-pub(super) fn parse_span(raw: &str) -> Result<chrono::Duration, SpanError> {
-    let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    let compact = compact.trim_end_matches('s');
-    let split = compact
-        .find(|c: char| c.is_ascii_alphabetic())
-        .ok_or(SpanError::Malformed)?;
-    let (amount, unit) = compact.split_at(split);
-    let amount = amount
-        .parse::<i64>()
-        .ok()
-        .filter(|amount| *amount >= 0)
-        .ok_or(SpanError::Malformed)?;
-    let span = match unit {
-        "m" | "min" | "minute" => chrono::Duration::try_minutes(amount),
-        "h" | "hour" => chrono::Duration::try_hours(amount),
-        "d" | "day" => chrono::Duration::try_days(amount),
-        "w" | "week" => chrono::Duration::try_weeks(amount),
-        _ => return Err(SpanError::Malformed),
-    };
-    span.ok_or(SpanError::OutOfRange)
 }

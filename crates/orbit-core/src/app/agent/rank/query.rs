@@ -3,8 +3,8 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 use std::time::Duration;
 
-use crate::app::agent::query::{SpanError, parse_span};
 use crate::app::agent::{AgentFacts, AgentQuery, WindowBounds, WindowSpan};
+use crate::unit::duration_span::{self, SpanError};
 
 const DEFAULT_SETTLE_LAG: &str = "14d";
 
@@ -44,7 +44,7 @@ impl RankQuery {
             .map(str::trim)
             .unwrap_or(DEFAULT_SETTLE_LAG)
             .to_string();
-        let lag = parse_span(&settle_lag).map_err(|error| {
+        let lag = duration_span::parse_span(&settle_lag).map_err(|error| {
             OrbitError::InvalidInput(match error {
                 SpanError::Malformed => {
                     format!("settle_lag must be a duration such as 14d; got '{settle_lag}'")
