@@ -200,7 +200,11 @@ jobs:
 
       # Shared process behavior uses locked participant records, FIFO
       # rendezvous and a file-size limit instead of /proc and /dev/full.
+      # ORBIT_REQUIRE_SANDBOX_EXEC=1 fails the script-step cancellation rows
+      # when this host cannot confine a script, instead of noting the gap.
       - name: Run portable process-boundary tests
+        env:
+          ORBIT_REQUIRE_SANDBOX_EXEC: "1"
         run: |
           python3 scripts/qa/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-cli --locked update:: --test process
           python3 scripts/qa/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::update::tests::converge::

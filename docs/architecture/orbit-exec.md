@@ -30,6 +30,8 @@ Start reading at `crates/orbit-exec/src/lib.rs`.
 
 Design intent: [docs/design/policy-sandbox/](../../docs/design/policy-sandbox/) — this page describes the code as it is; the design folder holds intent.
 
+Every sandbox needs Unix. On Windows the crate still compiles, and each entry point that would confine a program returns `PolicyDenied` before it starts anything. Asking for an inherited descriptor there is refused too.
+
 ## Ownership by module
 
 - `browser_kit`: Host headless browser kit layout, state probes, and worker environment variables; imports `orbit-common` and `serde` only.

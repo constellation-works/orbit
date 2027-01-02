@@ -932,7 +932,8 @@ class NativeReadinessRegression(unittest.TestCase):
                 "stdout": "running 1 test\ntest native_boundary ... ok\n"
                           "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
                           "0 filtered out; finished in 0.00s\n",
-                "stderr": f"     Running {target}\n",
+                "stderr": f"     Running {target}\n" + "".join(
+                    f"qa-scenario-pass: {row}\n" for row in harness["native_required_rows"](command)),
             })
         cls.native = {
             "schema_version": 1, "evidence_type": "orbit-macos-platform", "platform": "macos",

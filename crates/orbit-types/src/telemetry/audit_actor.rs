@@ -34,8 +34,9 @@ use std::fmt::{Display, Formatter};
 use std::str::FromStr;
 
 use crate::identity::{
-    PROGRAM_ACTOR_PREFIX, UNIDENTIFIED_ACTOR_LABEL, agent_from_model, all_agent_families,
-    parse_program_actor_name, provider_for_agent_family,
+    HUMAN_ACTOR_PREFIX, NonAgentAliasKind, PROGRAM_ACTOR_PREFIX, UNKNOWN_ACTOR_LABEL,
+    agent_from_model, all_agent_families, model_shorthand_family, non_agent_alias,
+    parse_human_actor_name, parse_program_actor_name, provider_for_agent_family,
 };
 
 /// Version of the label → [`CanonicalActor`] alias map below.
@@ -53,44 +54,6 @@ use crate::identity::{
 /// `program:<name>` as system. v5 classifies `human:<user>` as human (a bare
 /// `human:` is unattributed, matching `program:`) and `dashboard` as human.
 pub const ACTOR_ALIAS_MAP_VERSION: u32 = 5;
-
-/// The label Orbit records when no attribution at all was resolved.
-const UNKNOWN_LABEL: &str = "unknown";
-
-/// Prefix for a named human actor label (`human:<user>`), as emitted by
-/// `ActorIdentity::human(format!("human:{user}"))`.
-const HUMAN_ACTOR_PREFIX: &str = "human:";
-
-/// Labels that are recorded on the `role` column but do not name a caller.
-///
-/// Editing this table is an alias-map change: bump [`ACTOR_ALIAS_MAP_VERSION`].
-const NON_AGENT_ALIASES: &[(&str, ActorKind)] = &[
-    // `role: "admin"` is hardcoded on ID-allocation events and on every direct
-    // CLI command's audit row; it is Orbit acting, not a distinct caller.
-    ("admin", ActorKind::System),
-    ("system", ActorKind::System),
-    ("hook", ActorKind::Hook),
-    ("human", ActorKind::Human),
-    ("operator", ActorKind::Human),
-    // The dashboard records operator actions taken in the web UI under the
-    // bare `dashboard` role; a person driving the UI, not an agent.
-    ("dashboard", ActorKind::Human),
-    // Attribution was attempted and produced nothing usable. `unverified` is
-    // the MCP trust boundary's marker and must keep its own identity;
-    // `unidentified` marks a non-terminal CLI call with no caller name.
-    ("unknown", ActorKind::Unattributed),
-    ("unverified", ActorKind::Unattributed),
-    (UNIDENTIFIED_ACTOR_LABEL, ActorKind::Unattributed),
-    // The generic fallback `audit_role_label` emits when identity resolution
-    // yields neither a family nor a model.
-    ("agent", ActorKind::Unattributed),
-];
-
-/// Model shorthands Orbit itself emits that the model-string family rules do
-/// not already cover.
-///
-/// Editing this table is an alias-map change: bump [`ACTOR_ALIAS_MAP_VERSION`].
-const MODEL_SHORTHAND_ALIASES: &[(&str, &str)] = &[("haiku", "claude")];
 
 /// What kind of thing performed an audited invocation.
 ///
@@ -214,34 +177,33 @@ impl CanonicalActor {
 pub fn canonical_actor_for_role_label(label: &str) -> CanonicalActor {
     let trimmed = label.trim();
     if trimmed.is_empty() {
-        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
+        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_ACTOR_LABEL);
     }
 
     let lowered = trimmed.to_ascii_lowercase();
 
-    if let Some((canonical, kind)) = NON_AGENT_ALIASES
-        .iter()
-        .find(|(alias, _)| *alias == lowered)
-    {
-        return CanonicalActor::tagged(*kind, canonical);
+    if let Some((canonical, kind)) = non_agent_alias(&lowered) {
+        let kind = match kind {
+            NonAgentAliasKind::Human => ActorKind::Human,
+            NonAgentAliasKind::System => ActorKind::System,
+            NonAgentAliasKind::Hook => ActorKind::Hook,
+            NonAgentAliasKind::Unattributed => ActorKind::Unattributed,
+        };
+        return CanonicalActor::tagged(kind, canonical);
     }
 
     if let Some(name) = parse_program_actor_name(&lowered) {
         return CanonicalActor::tagged(ActorKind::System, &format!("{PROGRAM_ACTOR_PREFIX}{name}"));
     }
     if lowered == "program" || lowered.starts_with(PROGRAM_ACTOR_PREFIX) {
-        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
+        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_ACTOR_LABEL);
     }
 
-    if let Some(name) = lowered
-        .strip_prefix(HUMAN_ACTOR_PREFIX)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
+    if let Some(name) = parse_human_actor_name(&lowered) {
         return CanonicalActor::tagged(ActorKind::Human, &format!("{HUMAN_ACTOR_PREFIX}{name}"));
     }
     if lowered.starts_with(HUMAN_ACTOR_PREFIX) {
-        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_LABEL);
+        return CanonicalActor::tagged(ActorKind::Unattributed, UNKNOWN_ACTOR_LABEL);
     }
 
     if let Some(family) = all_agent_families()
@@ -255,10 +217,7 @@ pub fn canonical_actor_for_role_label(label: &str) -> CanonicalActor {
         return agent_actor(family, Some(trimmed));
     }
 
-    if let Some((_, family)) = MODEL_SHORTHAND_ALIASES
-        .iter()
-        .find(|(alias, _)| *alias == lowered)
-    {
+    if let Some(family) = model_shorthand_family(&lowered) {
         return agent_actor(family, Some(trimmed));
     }
 

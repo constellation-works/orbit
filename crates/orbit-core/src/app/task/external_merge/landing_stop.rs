@@ -771,8 +771,8 @@ fn recorded_ask(history: &[TaskHistoryEntry], identity: &str) -> Option<LandingS
 
 /// Archive every open holder whose stop has ended: its delivery task left
 /// `review`, its pull request closed, or its head moved. A holder whose
-/// delivery is still in review costs one forge read. A holder that cannot be
-/// judged is logged and kept.
+/// delivery is still in review costs up to one forge read per pull request it
+/// tracks. A holder that cannot be judged is logged and kept.
 pub(super) fn close_ended_holders(rt: &Run) -> Result<(), OrbitError> {
     let repo_root = rt.base().paths().repo_root.clone();
     for listed in task::list_task_metadata_with_any_tag(rt.stored(), &holder_tag())? {

@@ -19,6 +19,8 @@ mod completion;
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]
 mod decision_answer;
+#[path = "source_repair/decision_read_lock.rs"]
+mod decision_read_lock;
 #[path = "source_repair/desktop_native.rs"]
 mod desktop_native;
 #[path = "source_repair/discarded_successors.rs"]

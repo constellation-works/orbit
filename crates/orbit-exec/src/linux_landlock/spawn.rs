@@ -5,10 +5,10 @@ use cw_sandbox::landlock::{Scope, probe};
 use orbit_common::OrbitError;
 use std::process::Child;
 
-use super::LandlockPathGrant;
-use super::boundary::{LandlockBoundary, linux_landlock_boundary_grants};
+use super::boundary::linux_landlock_boundary_grants;
 use super::host;
 use super::probe::plugin_scope;
+use super::{LandlockBoundary, LandlockPathGrant};
 use crate::process::InheritedFd;
 use crate::runner::{EnvironmentMode, ExecRequest};
 

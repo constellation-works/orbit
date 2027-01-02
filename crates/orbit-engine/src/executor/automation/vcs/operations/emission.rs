@@ -288,6 +288,7 @@ fn evidence_once(
     if runs.is_empty() {
         return Ok(json!({"evidence":null}));
     }
+    let mut saw_success = false;
     for run in runs {
         same(&run["head_sha"], &json!(head), "workflow head", unreadable)?;
         same(
@@ -301,6 +302,12 @@ fn evidence_once(
         {
             return Ok(json!({"evidence":null}));
         }
+        saw_success |= run["conclusion"] == "success";
+    }
+    // Absent-context proof requires at least one completed prior PR workflow
+    // run that concluded `success`; skipped-only runs cannot prove it.
+    if !saw_success {
+        return Ok(json!({"evidence":null}));
     }
     let origin = git(
         process_env,

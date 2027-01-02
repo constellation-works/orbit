@@ -192,7 +192,8 @@ fn request_contract_correction(
         repair_evidence,
         first_error,
     } = state;
-    let field = refused_decision_field(&first_error);
+    let field =
+        orbit_common::security::redaction::redact_all(&refused_decision_field(&first_error));
     let first_error_text = bounded_refusal_text(&ctx.run_id, &first_error.to_string());
     let refusal = bounded_refusal_text(
         &ctx.run_id,
@@ -374,12 +375,13 @@ fn bounded_refusal_text(run_id: &str, text: &str) -> String {
     bounded_recovery_text(
         "refusal",
         run_id,
-        &redacted_recovery_diagnostic(text),
+        &redacted_recovery_diagnostic(&orbit_common::security::redaction::redact_all(text)),
         CONTRACT_CORRECTION_AUDIT_BYTES,
     )
 }
 
 fn bounded_refused_value(run_id: &str, field: &str, value: &Value) -> Value {
+    let value = orbit_common::security::redaction::redact_all_json_with_keys(value.clone());
     let text = value.to_string();
     if text.len() > CONTRACT_CORRECTION_VALUE_BYTES {
         Value::String(bounded_recovery_text(
@@ -389,7 +391,7 @@ fn bounded_refused_value(run_id: &str, field: &str, value: &Value) -> Value {
             CONTRACT_CORRECTION_VALUE_BYTES,
         ))
     } else {
-        value.clone()
+        value
     }
 }
 

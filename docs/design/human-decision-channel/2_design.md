@@ -420,6 +420,28 @@ projection context (tool registry, typed-decision boundary or native OS), or a
 clock earlier than the observation invalidate the proof. Corrupt bundles never
 produce a proof, so warning-tolerant listings keep reporting them.
 
+**Which reads use Git or the forge.** Only an open request has answers to derive or
+recommendations to check against candidate, review and forge evidence. These reads do so:
+`show`, `list` in the `full` and `summary` projections, the open scan behind
+`decision_requested` and the digest, and a task show with its `open_decisions`. A `board`
+list, `orbit.search`, request discovery and the locked step of an answer fold local records
+only. Search therefore matches the stored question, answers and resolution, not wording that
+is derived for an open request.
+
+None of these reads uses Git or the forge under a task commit lock. The bundle read, its
+payload checks and the local fold share one read section; the answers are derived after it
+closes. They count only for the bundle they were derived from: when its stamp moved, the
+task is read again and, if its records differ, derived again, at most three times. A task
+that changes during every one of them is served from local records, without derived answers
+and with its recommendations unchecked. A request answered by **Approve and land** keeps that
+answer in every read, because local records alone decide it.
+
+Other callers still make the full read while they hold a task's write lock: the digest's
+raise of an approval request, the approval guard for an open decision, the raises of
+resident and script grant requests, and the admission of a resident delivery recovery. Such
+a read checks an open act request or block-triage request that the task also holds, which
+can use Git or the forge. This follows from the code and no test shows it.
+
 A derived request-owner index resolves an observed opaque request id to its task;
 showing or answering it reads that task and rechecks its effective state. A
 missing or stale owner entry falls back to discovery, including legacy requests
@@ -1844,7 +1866,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 [ORB-32134] specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
-Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers`, `options` or `operator_detail`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers`, `options` or `operator_detail`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan. Like every local scan it records the closed-history projection of a task whose requests are all closed, which reads the same with or without derived answers. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
 
 ## Task References
 
@@ -1852,6 +1874,7 @@ Built ([ORB-32136]): board reads fold each request from local records only. Task
 - [ORB-32134] — specifies local board decision summaries and fresh detail and apply eligibility.
 - [ORB-32136] — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 
+- [ORB-45205] — derives answers after the task read section closes, and keeps search to stored text.
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.
 - [ORB-29999] — builds the standing-notice digest listing.

@@ -824,6 +824,33 @@ fn a_standing_completion_hold_refuses_retry_before_reservation() {
         },
     )
     .unwrap();
+    let base_update = orbit_types::workflow::PrBaseUpdateReservation {
+        execution: request.handoff_id.clone(),
+        repository: candidate.repository.clone(),
+        pr_number: LAND_PR.to_string(),
+        head_sha: candidate.candidate.commit.clone(),
+        head_branch: candidate.source_branch.clone(),
+        base_branch: candidate.base_branch.clone(),
+        base_sha: candidate.base.commit.clone(),
+        deadline_ms: u64::MAX,
+        evidence: json!({"cause": "inherited"}),
+    };
+    let error = fx
+        .boundary()
+        .reserve_handoff_base_update(&operator, &base_update)
+        .expect_err("an approved held pull request must refuse base-update admission");
+    assert!(
+        error.to_string().contains("approved held pull request"),
+        "{error}"
+    );
+    assert_eq!(
+        task::get_task_history(runtime.stored(), &handoff.task)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == orbit_types::workflow::PR_BASE_UPDATE_RESERVED_EVENT)
+            .count(),
+        0
+    );
     let stop = || {
         engine
             .record_handoff_landing(&orbit_engine::HandoffLandingUpdate {

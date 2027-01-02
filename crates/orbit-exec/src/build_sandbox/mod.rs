@@ -154,6 +154,7 @@ pub fn probe_build_sandbox(fetch: bool) -> Result<BuildSandboxProbe, String> {
 /// Run one phase under the build profile, appending its output to `log`.
 /// The caller probes first; a profile that cannot be applied here is an
 /// error, never a weaker run.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn run_build_phase(
     env: &orbit_common::Env,
     request: &BuildPhaseRequest<'_>,
@@ -184,13 +185,19 @@ pub fn run_build_phase(
         let command = macos::command(env, request)?;
         supervise::run(command, request, log)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (env, log);
-        Err(OrbitError::PolicyDenied(
-            "plugin builds run only on Linux and macOS".to_string(),
-        ))
-    }
+}
+
+/// Refuse the phase before anything is read: this platform has no build
+/// profile.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn run_build_phase(
+    _env: &orbit_common::Env,
+    _request: &BuildPhaseRequest<'_>,
+    _log: &mut BuildLog,
+) -> Result<BuildPhaseEnd, OrbitError> {
+    Err(OrbitError::PolicyDenied(
+        "plugin builds run only on Linux and macOS".to_string(),
+    ))
 }
 
 /// Credential denies apply even when a credential lives under the fixed

@@ -1,5 +1,6 @@
 //! Cancelling a run also stops the child process of its step.
 
+use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC;
 use orbit_common::process::identity::{
     ProbeOutcome, probe_process_start_identity, process_is_alive,
 };
@@ -203,6 +204,9 @@ fn start_shell_step(fx: &Fixture, job: &str, script: &str) -> (String, Marks) {
 /// this host cannot confine a script it starts nothing and returns the row's
 /// outcome: a Bubblewrap refusal on Linux is deferred with its notice, and any
 /// other refusal (such as a start nested in a Seatbelt lane) is unavailable.
+///
+/// Panics on a macOS refusal when `ORBIT_REQUIRE_SANDBOX_EXEC=1`, as the native
+/// CI job sets: there a row that did not run is a failure.
 fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Result<(String, Marks), RowOutcome> {
     #[cfg(target_os = "linux")]
     {
@@ -227,6 +231,11 @@ fn start_script_step(fx: &Fixture, job: &str, script: &str) -> Result<(String, M
         // The probe production dispatch applies: it names the profile that
         // cannot run here, and nothing is spawned when it refuses.
         if let Err(reason) = orbit_exec::probe_script_sandbox() {
+            let env = orbit_common::Env::capture();
+            assert!(
+                env.orbit_require_sandbox_exec() != Some(std::ffi::OsStr::new("1")),
+                "ORBIT_REQUIRE_SANDBOX_EXEC=1: {job}: {reason}"
+            );
             return Err(RowOutcome::Unavailable(reason));
         }
     }
@@ -353,7 +362,13 @@ fn is_host_notice(line: &str) -> bool {
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 
-fn run_table_control(test: &str, control_env: &str) -> orbit_common::process::CapturedOutput {
+/// Run `test` in a child with `control_env` set. `required` decides whether the
+/// child must have the sandbox, whatever this process inherited.
+fn run_table_control(
+    test: &str,
+    control_env: &str,
+    required: bool,
+) -> orbit_common::process::CapturedOutput {
     let root = tempfile::tempdir().expect("cancellation control scratch");
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
     clear_std_authority(&mut command);
@@ -361,7 +376,11 @@ fn run_table_control(test: &str, control_env: &str) -> orbit_common::process::Ca
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env(control_env, "1")
         .env_remove("ORBIT_TEST_SECURITY_SWEEP_CHILD")
+        .env_remove(ORBIT_REQUIRE_SANDBOX_EXEC)
         .current_dir(root.path());
+    if required {
+        command.env(ORBIT_REQUIRE_SANDBOX_EXEC, "1");
+    }
     orbit_common::test_env::run_child_test(&mut command, test, root.path())
 }
 
@@ -387,7 +406,7 @@ fn foreign_pid_row_reports_denied_observation_without_a_pass() {
 
 fn assert_foreign_row_unavailable(control_env: &str, reason: &str) {
     const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_shell_step";
-    let output = run_table_control(TEST, control_env);
+    let output = run_table_control(TEST, control_env, false);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
@@ -438,7 +457,7 @@ fn assert_foreign_row_unavailable(control_env: &str, reason: &str) {
 #[test]
 fn script_rows_report_only_bwrap_deferral_without_a_pass() {
     const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step";
-    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL);
+    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL, false);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
@@ -492,7 +511,7 @@ fn script_rows_report_only_bwrap_deferral_without_a_pass() {
 #[test]
 fn script_rows_report_unavailable_capability_without_a_pass() {
     const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step";
-    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL);
+    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL, false);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     let context = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
@@ -501,26 +520,56 @@ fn script_rows_report_unavailable_capability_without_a_pass() {
         .chain(stderr.lines())
         .map(str::trim_start)
         .collect();
+    let mut synthetic = Vec::new();
     for row in [
         "a_script_that_ignores_sigterm_is_stopped",
         "a_program_that_outlives_its_script_is_stopped",
     ] {
         let note = format!("test-note: {row}: ");
-        assert!(
-            lines.iter().any(|line| line.starts_with(&note)),
-            "{row} must name the unavailable capability: {context}"
-        );
+        let reported = lines.iter().find(|line| line.starts_with(&note));
+        synthetic.push(*reported.unwrap_or_else(|| {
+            panic!("{row} must name the unavailable capability: {context}");
+        }));
         let pass = format!("qa-scenario-pass: {row}");
         assert!(
             !lines.contains(&pass.as_str()),
             "unavailable script row {row} must earn no pass marker: {context}"
         );
     }
-    orbit_common::test_env::assert_child_test_passed(
+    // The refusal is forced, so its notes say nothing about this host: keep
+    // them here and forward anything else the child reported.
+    orbit_common::test_env::assert_child_test_passed_filtering(
         TEST,
         output.status,
         &output.stdout,
         &output.stderr,
+        |line| !synthetic.contains(&line),
+    );
+}
+
+/// Control for the native macOS job: with the sandbox required, the same forced
+/// refusal fails the script-step test, names its cause and earns no row a pass.
+#[cfg(target_os = "macos")]
+#[test]
+fn script_rows_fail_when_the_required_sandbox_is_refused() {
+    const TEST: &str = "run_observation::cancel_children::cancel_stops_the_child_of_a_script_step";
+    let output = run_table_control(TEST, SCRIPT_SANDBOX_REFUSED_CONTROL, true);
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success(),
+        "a refused required sandbox must fail: {text}"
+    );
+    assert!(
+        text.contains("ORBIT_REQUIRE_SANDBOX_EXEC=1: stubborn_script: "),
+        "the failure must name its cause: {text}"
+    );
+    assert!(
+        !text.contains("qa-scenario-pass: "),
+        "a refused row must earn no pass marker: {text}"
     );
 }
 

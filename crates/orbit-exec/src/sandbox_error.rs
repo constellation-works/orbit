@@ -48,6 +48,16 @@ pub(crate) fn sandbox_error(error: Error) -> OrbitError {
     }
 }
 
+/// The refusal of a confinement that exists only on Unix. The caller returns
+/// it before it starts anything.
+#[cfg(not(unix))]
+pub(crate) fn unsupported_platform(confinement: &str) -> OrbitError {
+    OrbitError::PolicyDenied(format!(
+        "{confinement} confinement is not available on {}; the program was not started",
+        std::env::consts::OS
+    ))
+}
+
 /// [`sandbox_error`] for expanding rules, where a directory that cannot be
 /// read fails the run and is not reported as a store or file error.
 pub(crate) fn expansion_error(error: Error) -> OrbitError {
