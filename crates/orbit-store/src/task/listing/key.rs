@@ -89,18 +89,8 @@ impl TaskV2Store {
             filter.terminal_last,
             (limit < usize::MAX).then_some(limit),
         )?;
-        let total_without_cursor = if filter.scan_before.is_none() {
-            selection.total
-        } else {
-            self.registry
-                .indexed_task_selection(
-                    &self.workspace_id,
-                    &filter.without_cursor().index_filter(unsettled.to_vec()),
-                    filter.terminal_last,
-                    Some(0),
-                )?
-                .total
-        };
+        let total_without_cursor =
+            self.indexed_total_without_cursor(filter, unsettled, selection.total)?;
         let items = selection
             .rows
             .into_iter()

@@ -138,29 +138,19 @@ impl TaskV2Store {
         pages
             .iter()
             .map(|(filter, limit)| {
-                let filter = filter.normalized();
-                let selection_filter = if residual.is_some() {
-                    filter.without_cursor()
-                } else {
-                    filter.clone()
-                };
-                let selection_limit = Self::selection_limit(*limit, residual);
                 if let Some(usable) = usable.as_ref() {
-                    let candidates = self.select_usable_index_candidates(
-                        &selection_filter,
-                        selection_limit,
-                        usable,
-                        overrides.as_deref(),
-                    )?;
-                    return self.page_from_candidates(
-                        &filter,
+                    return self.page_from_usable_index(
+                        filter,
                         *limit,
                         residual,
                         hydration,
-                        candidates,
+                        usable,
                         overrides.as_deref().unwrap_or(&[]),
                     );
                 }
+                let filter = filter.normalized();
+                let selection_filter = Self::page_selection_filter(&filter, residual);
+                let selection_limit = Self::selection_limit(*limit, residual);
                 let candidates = self.observed_candidates(
                     &selection_filter,
                     selection_limit,
