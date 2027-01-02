@@ -533,7 +533,8 @@ run_ns() {
 
 # A namespace that may own the shared TCP daemon: compile, signal ready, and
 # hold until DONE_FILE exists, because the daemon ends with its namespace. A
-# failed build signals and holds too, then returns its status.
+# failed build exits immediately unless HOLD_ON_FAILURE=1 (for client-side
+# peers where either participant may own the daemon).
 run_ns_hold() {
   local tree="$1" target="$2" logfile="$3" ready="$4" done="$5"
   shift 5
@@ -569,6 +570,8 @@ run_ns_hold() {
     --setenv ORBIT_COMPILER_CACHE_BIN "$NS_SCCACHE" \
     --setenv READY_FILE "$ready" \
     --setenv DONE_FILE "$done" \
+    --setenv WAIT_TIMEOUT "$WAIT_TIMEOUT" \
+    --setenv HOLD_ON_FAILURE 0 \
     "$@" \
     -- \
     /bin/bash -c '
@@ -578,10 +581,24 @@ run_ns_hold() {
       printf "\n__SCCACHE_STATS__\n"
       SCCACHE_DIR="$SCCACHE_DIR" SCCACHE_SERVER_PORT="$SCCACHE_SERVER_PORT" \
         "$ORBIT_COMPILER_CACHE_BIN" --show-stats || true
+      if [[ "$build_status" -ne 0 && "${HOLD_ON_FAILURE:-0}" != "1" ]]; then
+        SCCACHE_DIR="$SCCACHE_DIR" SCCACHE_SERVER_PORT="$SCCACHE_SERVER_PORT" \
+          "$ORBIT_COMPILER_CACHE_BIN" --stop-server >/dev/null 2>&1 || true
+        exit "$build_status"
+      fi
       : >"$READY_FILE"
       printf "namespace build ended with status %s; holding its daemon\n" "$build_status" >&2
-      # The supervisor deadline bounds this hold.
-      until [[ -f "$DONE_FILE" ]]; do sleep 0.05; done
+      # Wait in-process without per-poll forks. Keeping WAIT_TIMEOUT aligned
+      # with the supervisor deadline leaves the supervisor authoritative when
+      # ORBIT_COMPILER_CACHE_NS_WAIT_SECONDS is raised above 300 seconds.
+      python3 -c "import os, sys, time
+path = sys.argv[1]
+deadline = time.monotonic() + int(sys.argv[2])
+while not os.path.isfile(path):
+    if time.monotonic() >= deadline:
+        sys.exit(124)
+    time.sleep(0.05)
+" "$DONE_FILE" "${WAIT_TIMEOUT:-300}"
       SCCACHE_DIR="$SCCACHE_DIR" SCCACHE_SERVER_PORT="$SCCACHE_SERVER_PORT" \
         "$ORBIT_COMPILER_CACHE_BIN" --stop-server >/dev/null 2>&1 || true
       exit "$build_status"
@@ -691,11 +708,13 @@ mkdir -p "$WORKDIR/tgt-c" "$WORKDIR/tgt-d"
 ended_c="$WORKDIR/sync/cs-c-ended"
 ended_d="$WORKDIR/sync/cs-d-ended"
 run_ns_hold "$WORKDIR/src-c" "$WORKDIR/tgt-c" "$WORKDIR/logs/cs-c" "$ended_c" "$ended_d" \
+  --setenv HOLD_ON_FAILURE 1 \
   --setenv SCCACHE_CLIENT_SIDE 1 \
   --setenv SCCACHE_SERVER_PORT "$cs_port" \
   --setenv SCCACHE_ERROR_LOG "$SERVER_LOG" &
 PIDS+=($!)
 run_ns_hold "$WORKDIR/src-d" "$WORKDIR/tgt-d" "$WORKDIR/logs/cs-d" "$ended_d" "$ended_c" \
+  --setenv HOLD_ON_FAILURE 1 \
   --setenv SCCACHE_CLIENT_SIDE 1 \
   --setenv SCCACHE_SERVER_PORT "$cs_port" \
   --setenv SCCACHE_ERROR_LOG "$SERVER_LOG" &
