@@ -5,7 +5,7 @@ use orbit_core::app::task;
 use orbit_core::app::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::context::ActorKind;
-use orbit_types::identity::RecordActorKind;
+use orbit_types::identity::{RecordActorKind, is_automation_actor, is_unattributed_actor};
 use orbit_types::task::is_human_attributed_task_actor;
 use orbit_types::telemetry::{
     ACTOR_ALIAS_MAP_VERSION, ActorKind as AuditActorKind, canonical_actor_for_role_label,
@@ -328,6 +328,7 @@ fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_aud
         // Agent families
         ("codex", false),
         ("claude", false),
+        ("CLAUDE", false),
         ("gemini", false),
         ("grok", false),
         ("muse", false),
@@ -338,33 +339,62 @@ fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_aud
         ("sonnet", false),
         ("claude-sonnet-5", false),
         ("fable-5.1", false),
-        ("haiku", true),
+        ("haiku", false),
+        ("Haiku", false),
+        ("HAIKU", false),
+        (" haiku ", false),
         // System / synthetic labels
-        ("admin", true),
+        ("admin", false),
+        ("Admin", false),
+        ("ADMIN", false),
+        (" admin ", false),
         ("system", false),
+        ("SYSTEM", false),
         ("program", false),
+        ("PROGRAM", false),
         ("program:", false),
         ("program:clock", false),
+        ("PROGRAM:clock", false),
         ("program:drain", false),
         ("program:run-worker", false),
         ("program:weekly-drain", false),
-        ("hook", true),
+        ("hook", false),
+        ("Hook", false),
+        ("HOOK", false),
+        (" hook ", false),
         // Unattributed and bare fallback labels
         ("unknown", false),
+        ("UNKNOWN", false),
         ("unverified", false),
+        ("UNVERIFIED", false),
         ("unidentified", false),
+        ("UNIDENTIFIED", false),
         ("anonymous", false),
+        ("ANONYMOUS", false),
         ("agent", false),
+        ("AGENT", false),
         (" agent ", false),
         ("workflow", false),
+        ("WORKFLOW", false),
         (" workflow ", false),
+        // Reserved non-human task actors
+        ("precedent", false),
+        ("PRECEDENT", false),
+        ("application", false),
+        ("APPLICATION", false),
+        ("application:foo", false),
         // Human and empty human-prefix labels
         ("human", true),
+        ("HUMAN", true),
         ("operator", true),
+        ("OPERATOR", true),
         ("dashboard", true),
+        ("DASHBOARD", true),
         ("human:daniel", true),
+        ("HUMAN:Daniel", true),
         ("named-human", true),
         ("human:", false),
+        ("HUMAN:", false),
         ("human:   ", false),
         ("human:\t\n", false),
         (" human: ", false),
@@ -378,6 +408,196 @@ fn unidentified_and_program_actors_are_excluded_from_human_and_classified_in_aud
             "is_human_attributed_task_actor({label:?}) must be {expected_human}"
         );
     }
+
+    // Direct automation / unattributed checks for non-human labels reconciled
+    // with canonical_actor_for_role_label.
+    for label in [
+        "haiku",
+        "Haiku",
+        "HAIKU",
+        " haiku ",
+        "admin",
+        "Admin",
+        "ADMIN",
+        " admin ",
+        "hook",
+        "Hook",
+        "HOOK",
+        " hook ",
+        "system",
+        "SYSTEM",
+        "program:clock",
+        "PROGRAM:clock",
+        "claude",
+        "CLAUDE",
+    ] {
+        assert!(
+            is_automation_actor(label),
+            "is_automation_actor({label:?}) must be true"
+        );
+        assert!(
+            !is_unattributed_actor(label),
+            "is_unattributed_actor({label:?}) must be false"
+        );
+    }
+    for label in [
+        "unknown",
+        "UNKNOWN",
+        "unverified",
+        "UNVERIFIED",
+        "unidentified",
+        "UNIDENTIFIED",
+        "anonymous",
+        "ANONYMOUS",
+        "agent",
+        "AGENT",
+        " agent ",
+        "program",
+        "PROGRAM",
+        "program:",
+        "human:",
+        "HUMAN:",
+        "human:   ",
+    ] {
+        assert!(
+            is_unattributed_actor(label),
+            "is_unattributed_actor({label:?}) must be true"
+        );
+        assert!(
+            !is_automation_actor(label),
+            "is_automation_actor({label:?}) must be false"
+        );
+    }
+
+    // Parity between canonical audit actor classification and task/automation checks.
+    for label in [
+        "codex",
+        "claude",
+        "CLAUDE",
+        "gemini",
+        "grok",
+        "muse",
+        "claude-opus-5-5",
+        "gpt-6-luna",
+        "opus",
+        "sonnet",
+        "claude-sonnet-5",
+        "fable-5.1",
+        "haiku",
+        "Haiku",
+        " haiku ",
+        "admin",
+        "ADMIN",
+        " admin ",
+        "system",
+        "SYSTEM",
+        "hook",
+        "HOOK",
+        " hook ",
+        "program:clock",
+        "PROGRAM:clock",
+        "program",
+        "program:",
+        "unknown",
+        "unverified",
+        "unidentified",
+        "agent",
+        "AGENT",
+        "human",
+        "HUMAN",
+        "operator",
+        "dashboard",
+        "human:daniel",
+        "HUMAN:Daniel",
+        "human:",
+        "human:   ",
+        "",
+        "   ",
+    ] {
+        let canonical = canonical_actor_for_role_label(label);
+        match canonical.kind {
+            AuditActorKind::Human => {
+                assert!(
+                    is_human_attributed_task_actor(label),
+                    "parity failed for Human label {label:?}"
+                );
+                assert!(
+                    !is_automation_actor(label),
+                    "parity failed for Human label {label:?}: automation must be false"
+                );
+                assert!(
+                    !is_unattributed_actor(label),
+                    "parity failed for Human label {label:?}: unattributed must be false"
+                );
+            }
+            AuditActorKind::System | AuditActorKind::Hook => {
+                assert!(
+                    is_automation_actor(label),
+                    "parity failed for {:?} label {label:?}: automation must be true",
+                    canonical.kind
+                );
+                assert!(
+                    !is_human_attributed_task_actor(label),
+                    "parity failed for {:?} label {label:?}: human must be false",
+                    canonical.kind
+                );
+                assert!(
+                    !is_unattributed_actor(label),
+                    "parity failed for {:?} label {label:?}: unattributed must be false",
+                    canonical.kind
+                );
+            }
+            AuditActorKind::Unattributed => {
+                assert!(
+                    !is_human_attributed_task_actor(label),
+                    "parity failed for Unattributed label {label:?}: human must be false"
+                );
+                assert!(
+                    !is_automation_actor(label),
+                    "parity failed for Unattributed label {label:?}: automation must be false"
+                );
+                if !label.trim().is_empty() {
+                    assert!(
+                        is_unattributed_actor(label),
+                        "parity failed for Unattributed label {label:?}: unattributed must be true"
+                    );
+                }
+            }
+            AuditActorKind::Agent => {
+                assert!(
+                    canonical.family.is_some(),
+                    "test table should cover only recognized agents, got {canonical:?} for {label:?}"
+                );
+                assert!(
+                    is_automation_actor(label),
+                    "parity failed for Agent label {label:?}: automation must be true"
+                );
+                assert!(
+                    !is_human_attributed_task_actor(label),
+                    "parity failed for Agent label {label:?}: human must be false"
+                );
+                assert!(
+                    !is_unattributed_actor(label),
+                    "parity failed for Agent label {label:?}: unattributed must be false"
+                );
+            }
+        }
+    }
+
+    let haiku = canonical_actor_for_role_label("haiku");
+    assert_eq!(haiku.kind, AuditActorKind::Agent);
+    assert_eq!(haiku.id, "claude");
+    assert_eq!(haiku.vendor.as_deref(), Some("anthropic"));
+    assert_eq!(haiku.family.as_deref(), Some("claude"));
+    assert_eq!(haiku.model.as_deref(), Some("haiku"));
+
+    let admin = canonical_actor_for_role_label("admin");
+    assert_eq!(admin.kind, AuditActorKind::System);
+    assert_eq!(admin.id, "admin");
+
+    let hook = canonical_actor_for_role_label("hook");
+    assert_eq!(hook.kind, AuditActorKind::Hook);
+    assert_eq!(hook.id, "hook");
 
     let unidentified = canonical_actor_for_role_label("unidentified");
     assert_eq!(unidentified.kind, AuditActorKind::Unattributed);

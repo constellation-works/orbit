@@ -154,11 +154,12 @@ An unreachable owner yields the `unavailable` block.
 ### No switch
 
 The block was governed by a workspace switch, `notice.brief_delivery` (default `true`), until
-[ORB-22808] removed it; delivery is now always on. It never followed the MCP toolset: the toolset
-is a per-server choice about which tools a client sees, while delivery is the workspace's policy for the runs it dispatches, and coupling them
-would let one host's MCP config decide what agents on every host are told
-([4_decisions.md](../4_decisions.md#brief-delivery-is-a-workspace-switch-not-the-toolset)). With no
-open notice in scope the block is omitted entirely.
+[ORB-22808] removed it. There is no workspace switch now: an activity's declaration decides whether
+the block is delivered ([Which activities](#which-activities)); when it opts in, delivery is
+automatic at prompt-build points. It is independent of the MCP toolset, a per-server choice about
+which tools a client sees
+([superseded decision](../4_decisions.md#brief-delivery-used-a-workspace-switch-not-the-toolset-superseded)).
+With no open notice in scope the block is omitted entirely.
 
 ## Dashboard
 

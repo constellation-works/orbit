@@ -52,7 +52,7 @@ releases only below the resume mark, which must be strictly below its high
 mark. Running work is never cancelled or paused. `orbit config show --all`
 shows all effective marks, `orbit run readiness --json` the held resource,
 reading, threshold and CPU source (`capacity.resource_cpu_source`), and
-`orbit doctor` the effective source and host diagnosis.
+`orbit doctor --check resource-throttle` the effective source and host diagnosis.
 
 Explain a hold from those readings and let pressure clear; do not raise marks
 or disable the throttle to push waiting work through.

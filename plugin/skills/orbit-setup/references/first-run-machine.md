@@ -98,7 +98,9 @@ to them, and an incomplete or conflicting identity fails closed. A plain
 Do not use `orbit init --force` or `--wipe-all` to migrate an identity.
 
 `orbit init --force` resets shipped defaults (`config.toml` outside `[machine]`,
-`skills/`, and `resources/`) atomically after preflight checks. It preserves
+and the shipped files in `skills/` and `resources/`) atomically after preflight
+checks. It replaces customized shipped files and keeps operator-added skills,
+activities, jobs, executors and policies. It also preserves
 `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and
 `[machine]`, so a failure leaves existing state intact.
 

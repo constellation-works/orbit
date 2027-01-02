@@ -92,6 +92,18 @@ impl TestWorkspace {
             child_log_filter: None,
         };
         workspace.run(
+            &[
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "task-workspace-host",
+                "--task-prefix",
+                "TW",
+            ],
+            "initialize machine identity",
+        );
+        workspace.run(
             &["workspace", "init", "--name", name],
             "initialize workspace",
         );

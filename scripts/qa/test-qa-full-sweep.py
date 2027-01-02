@@ -98,7 +98,7 @@ from full_sweep.inventory import source_contracts
 from full_sweep.evidence import execution_notices, is_cargo_test
 from full_sweep.builtin_scenarios import dashboard_api_boundary
 from full_sweep.native_evidence import (
-    native_execution_command, native_required_commands, NATIVE_SOURCE_PATHS,
+    native_execution_command, native_required_commands, native_required_rows, NATIVE_SOURCE_PATHS,
     validate_hosted_macos_evidence, validate_native_execution,
 )
 

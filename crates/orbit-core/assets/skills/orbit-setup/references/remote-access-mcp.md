@@ -65,7 +65,7 @@ A missing host file gives a local-only mux; an invalid one fails closed.
 
 A registered unreachable host stays visible in discovery. `orbit host list`
 flags a host whose `binary_version` or `protocol_fingerprint` differs from this
-machine's, and `orbit doctor` reports it in its `hosts` row.
+machine's, and `orbit doctor --check hosts` reports it.
 
 That row warns on unreachable transports (`unreachable_destination`), local or
 other probe failures (`probe_failed`), missing replica owners, and

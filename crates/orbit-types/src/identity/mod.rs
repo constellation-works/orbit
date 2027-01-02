@@ -20,6 +20,10 @@ pub use actor::{
     is_automation_actor, is_program_actor, is_unattributed_actor, normalize_attribution_label,
     normalize_optional_attribution_label, parse_program_actor_name, provider_for_agent_family,
 };
+pub(crate) use actor::{
+    HUMAN_ACTOR_PREFIX, NonAgentAliasKind, UNKNOWN_ACTOR_LABEL, model_shorthand_family,
+    non_agent_alias, parse_human_actor_name,
+};
 pub use agent_family::AgentFamily;
 pub use agent_pair::{
     AgentModelPair, CREW_EFFORT_SEPARATOR, Crew, CrewAssignment, ReasoningEffort,

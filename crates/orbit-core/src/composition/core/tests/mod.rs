@@ -13,6 +13,7 @@ fn lazy_workspace(root: &tempfile::TempDir) -> (Core, std::path::PathBuf) {
     std::fs::create_dir_all(&global_root).expect("global root");
     std::fs::create_dir_all(&shared_root).expect("workspace root");
     std::fs::write(shared_root.join("config.toml"), "# workspace\n").expect("workspace config");
+    crate::composition::seed_identity(&global_root).expect("machine identity");
     let registry = task_registry_path(&global_root);
     let roots = OrbitRuntimeRoots {
         global_root,

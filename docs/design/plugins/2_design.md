@@ -886,6 +886,8 @@ the only client; the plugin never listens on a socket.
 - **One lock per session.** The backend lock covers only the session map, so a long call in
   one workspace does not block another workspace's call or liveness check.
 
+**Input validation.** Orbit compiles each declared `input_schema` at load and validates calls before dispatch to either backend. Violations return an invalid-input error that names the declared top-level argument that failed, with its declared type, allowed values or limit, and lists the declared argument names (a cut-short list says how many it omits). Caller values, undeclared keys and nested paths are never included. A tool without an input schema passes its input through; plugin backends remain responsible for their own checks. JSON Schema controls whether extra properties are allowed.
+
 **Advertised input schema.** MCP `tools/list` advertises a tool's declared `input_schema` as
 written — `enum`, `const`, `default`, bounds, `minLength`, `description`, `required`,
 `additionalProperties`, `$defs`/`$ref` and combinators included — not the flat parameter list
@@ -1671,6 +1673,10 @@ projection; backend calls receive their admitted environment values unchanged.
 - A case can use `expect.error.code` and optionally `expect.error.retryable` and
   `expect.error.detail`. Omitted optional fields are not compared; detail, when specified, is
   compared as exact JSON and accepts `{{workspace}}` and `{{plugin_root}}` templates in strings.
+  An input the declared `input_schema` refuses is refused before the backend starts, with
+  `invalid_input`, retryable false and no detail; only an `expect.error` of that code, with no
+  `retryable: true` and no `detail`, matches it. Any other Orbit error fails an `expect.error`
+  case.
 - A passing run records "Certified for: 0.x" on the installed plugin (`orbit plugin show`) only
   when that namespace is installed at the **same manifest digest**; a different install drops
   the claim.

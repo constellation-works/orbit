@@ -1,8 +1,12 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::path::is_executable_file;
 use orbit_common::process::Launch;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::{Child, Stdio};
 
 const TRUSTED_SANDBOX_EXEC_PATHS: &[&str] = &["/usr/bin/sandbox-exec"];
 
@@ -31,6 +35,7 @@ pub fn spawn_under_macos_sandbox(
 }
 
 /// As [`spawn_under_macos_sandbox`], started through `launch`.
+#[cfg(unix)]
 pub fn launch_under_macos_sandbox(
     request: MacosSandboxSpawnRequest<'_>,
     launch: Launch<'_>,
@@ -70,11 +75,7 @@ pub fn launch_under_macos_sandbox(
         command.current_dir(path);
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    command.process_group(0);
     crate::process::attach_inherited_fds(&mut command, inherited_fds)?;
 
     let child = launch.spawn(command).map_err(|err| {
@@ -84,6 +85,16 @@ pub fn launch_under_macos_sandbox(
         ))
     })?;
     Ok(child)
+}
+
+/// Refuse the launch: this platform has no Seatbelt, and the program never
+/// starts without it.
+#[cfg(not(unix))]
+pub fn launch_under_macos_sandbox(
+    _request: MacosSandboxSpawnRequest<'_>,
+    _launch: Launch<'_>,
+) -> Result<Child, OrbitError> {
+    Err(crate::sandbox_error::unsupported_platform("macOS Seatbelt"))
 }
 
 /// Returns the stable program path used in audit logs for sandboxed CLI
@@ -112,6 +123,7 @@ pub fn sandbox_exec_path() -> Option<PathBuf> {
     sandbox_exec_path_from(TRUSTED_SANDBOX_EXEC_PATHS.iter().map(Path::new))
 }
 
+#[cfg(unix)]
 fn sandbox_exec_path_or_error() -> Result<PathBuf, OrbitError> {
     sandbox_exec_path().ok_or_else(|| OrbitError::Execution(sandbox_exec_unavailable_message()))
 }

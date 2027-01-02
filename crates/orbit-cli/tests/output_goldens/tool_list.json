@@ -11,7 +11,7 @@
   },
   {
     "name": "github.pr.delivery",
-    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.",
+    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, the rules its base branch's rulesets apply, and the head branch's latest push.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -1308,7 +1308,7 @@
   },
   {
     "name": "orbit.drain.claim.observe",
-    "description": "Report that a claimed leaf is still running on this machine, and whether it is stalled on its own memory limit (diagnostic only). Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
+    "description": "Report that a claimed leaf is still running on this machine, and whether it is stalled on its own memory limit (diagnostic only). The host's sweep clock sends this report; agents do not call it. Rules: the orbit skill's tool-surface-registry-drain.md reference, section `Distributed drain tools`.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -4181,7 +4181,7 @@
   },
   {
     "name": "orbit.workflow",
-    "description": "Ship tasks, land one, or observe and control the workspace auto-drain.",
+    "description": "Ship tasks, land one, or observe and control the workspace auto-drain. The `auto` status read requires operator capability or a live resident cycle within covered workspaces; other agent sessions should use `orbit run readiness`. Drain controls are operator-only.",
     "enabled": true,
     "active": true,
     "status": "active",

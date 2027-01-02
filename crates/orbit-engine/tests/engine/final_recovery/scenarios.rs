@@ -10,7 +10,7 @@ mod host;
 mod prompt;
 
 use chrono::Utc;
-use orbit_common::{ConflictedFile, RecoverableVcsConflict};
+use orbit_common::{ArtifactPayloadFault, ConflictedFile, RecoverableVcsConflict};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{
     CompletionObservationAdmission, CompletionOwnerLiveness, DispatchError,
@@ -886,18 +886,14 @@ fn worktree_setup_dependency_not_found_skips_final_recovery() {
 
 /// A `worktree_setup` failure caused by a corrupt task bundle referencing a
 /// missing artifact blob is deterministic: final recovery must not dispatch an
-/// agent that could requeue unchanged work. Tampered blobs, another step with
-/// the same text, and a healthy `worktree` step behave as before.
+/// agent that could requeue unchanged work. The typed fault decides: message
+/// text alone, a tampered blob and another step all still reach the agent.
 fn worktree_setup_missing_artifact_blob_skips_final_recovery() {
-    let missing_blob = "task bundle corrupt for ORB-44229 at /store/ORB-44229: store error: \
-                        artifact manifest references missing file \
-                        /store/ORB-44229/artifacts/files/ci-fast.log; preview recovery with \
-                        `orbit doctor artifact-blobs --task ORB-44229`";
     let job = pipeline_step_acting("worktree", "worktree_fails");
     let host = RecoveryHost::new([
         (
             "worktree_fails",
-            vec![Reply::Diagnostic(missing_blob.into())],
+            vec![Reply::CorruptBundle(ArtifactPayloadFault::Missing)],
         ),
         ("decide", vec![escalate()]),
     ]);
@@ -921,20 +917,28 @@ fn worktree_setup_missing_artifact_blob_skips_final_recovery() {
         skipped.details
     );
 
-    // A tampered blob on `worktree` is not a missing-blob recovery hold.
-    let tampered = "task bundle corrupt for ORB-44229 at /store/ORB-44229: store error: \
-                    artifact manifest sha256 mismatch for \
-                    /store/ORB-44229/artifacts/files/ci-fast.log";
-    let tampered_host = RecoveryHost::new([
-        ("worktree_fails", vec![Reply::Diagnostic(tampered.into())]),
-        ("decide", vec![escalate()]),
-    ]);
-    let tampered_run = run(&job, &tampered_host, None);
-    assert!(tampered_run.result.is_err());
-    assert_count(&tampered_host, "decide", 1);
+    for reply in [
+        Reply::CorruptBundle(ArtifactPayloadFault::DigestMismatch),
+        Reply::Diagnostic(
+            "task bundle corrupt for ORB-44229 at /store/ORB-44229: store error: \
+             artifact manifest references missing file /store/ci-fast.log"
+                .into(),
+        ),
+    ] {
+        let host = RecoveryHost::new([
+            ("worktree_fails", vec![reply]),
+            ("decide", vec![escalate()]),
+        ]);
+        let judged = run(&job, &host, None);
+        assert!(judged.result.is_err());
+        assert_count(&host, "decide", 1);
+    }
 
-    // The same missing-blob text from a step other than `worktree` still reaches recovery.
-    let other_host = work_decide_host(vec![Reply::Diagnostic(missing_blob.into())], escalate());
+    // The same fault from a step other than `worktree` still reaches recovery.
+    let other_host = work_decide_host(
+        vec![Reply::CorruptBundle(ArtifactPayloadFault::Missing)],
+        escalate(),
+    );
     let other = run_pipeline(false, &other_host);
     assert!(other.result.is_err());
     assert_count(&other_host, "decide", 1);

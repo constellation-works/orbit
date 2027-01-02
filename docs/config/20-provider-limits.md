@@ -75,7 +75,7 @@ accounts without an explicit override. It turns that fallback gate before dispat
   example, `claude:off` alongside `opus-credits:95` still lets a live qualifying reading
   of the `opus-credits` account gate that crew. An account with its own `off` stays
   ungated.
-- `orbit doctor`'s `provider-limits:<provider>` row says gating is off for the
+- `orbit doctor --all` shows the `provider-limits:<provider>` row saying gating is off for the
   default login, when an enabled crew uses it. If no enabled crew uses that
   account, there is no such row. A crew account has its own
   `provider-limits:<provider>/<crew>` row; its readings keep a numeric threshold
@@ -168,7 +168,7 @@ rules. None shows a crew as runnable while admission skips it.
 | `orbit run readiness` | A `Provider limits:` line per gated reading, and each waiting task's detail. See [Readiness output](21-crew-details.md#readiness-output) |
 | `orbit run show` of a drain | `Task <id>: provider_limit (<detail>)` for each waiting task. See [Limits on pull drains](21-crew-details.md#limits-on-pull-drains) |
 | `orbit attention` | `provider_limit_wait`, as above |
-| `orbit doctor` | A `provider-limits:` row per account. See [Doctor rows](21-crew-details.md#doctor-rows) |
+| `orbit doctor --all` | A `provider-limits:` row per account, including info rows. See [Doctor rows](21-crew-details.md#doctor-rows) |
 | The dashboard | The provider strip, the Settings › Crews **Limit** column and the Drain card. See [The dashboard provider strip](21-crew-details.md#the-dashboard-provider-strip) |
 | Owner readiness | A task held back by an executor's limit. See [Owner readiness](21-crew-details.md#owner-readiness) |
 

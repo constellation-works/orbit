@@ -352,6 +352,13 @@ pub(in crate::executor::automation::vcs) fn recover_failed_checks<
             }
         }
         CheckFailureClass::Inherited => {
+            // Updating the branch would create an unapproved version.
+            if context.approved_hold.is_some() {
+                return Ok(CheckRecoveryStep::Stop(evidence(
+                    "the pull request carries an approved hold, so the owner never updates \
+                     the approved branch",
+                )));
+            }
             let Some(tip) = moved_tip.filter(|tip| {
                 !contains(
                     &host.run_settings().execution.delivery,

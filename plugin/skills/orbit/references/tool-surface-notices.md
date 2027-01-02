@@ -112,8 +112,11 @@ open notices; re-posting the same subject corroborates it.
 characters of single-line text); the operator may
 close any notice, an orchestrator may close its own crew's notices and any
 orchestrator- or agent-authored notice, and a managed agent (a resident cycle
-included) may close only its own task's notices. A notice that is already closed
-or expired comes back unchanged with `already_inactive: true`.
+included) may close only its own task's notices.
+
+Closing by `id` returns an already closed or expired notice unchanged with
+`already_inactive: true`; `dedupe_key` matches only an open notice and
+otherwise returns `notice_not_found`.
 
 An operator-authorized MCP session serves `orbit_notice_list`, `orbit_notice_show`
 and `orbit_notice_close` by default; `orbit_notice_post` stays in the `notice`

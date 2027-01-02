@@ -121,6 +121,12 @@ impl TaskCoordination {
         }
         self.check_handoff_landing(auth, state)?;
         let accepted = self.accepted_handoff(&auth.claim_id)?;
+        let authorization = self.current_landing_authorization(&accepted)?;
+        if self.approved_completion_hold(&authorization)?.is_some() {
+            return Err(invalid(
+                "base update refused for an approved held pull request",
+            ));
+        }
         let candidate = &accepted.handoff.candidate;
         if request.execution != accepted.handoff_id
             || request.repository != candidate.repository

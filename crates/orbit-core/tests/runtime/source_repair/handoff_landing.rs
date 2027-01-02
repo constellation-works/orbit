@@ -94,6 +94,19 @@ impl Forge {
         state.pull.as_mut().unwrap().blockers.head_sha = head.to_string();
     }
 
+    /// Report the open pull request's merge-base commit as `sha`.
+    pub(super) fn set_base_sha(&self, sha: String) {
+        self.state()
+            .pull
+            .as_mut()
+            .unwrap()
+            .blockers
+            .merge_base
+            .as_mut()
+            .unwrap()
+            .base_sha = sha;
+    }
+
     /// How many merges the forge performed.
     pub(super) fn merges(&self) -> usize {
         self.state().merges
@@ -339,7 +352,7 @@ fn choose(
     task::answer_decision_request_as_human(runtime, request, option, None, by.into(), None)
 }
 
-fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
+pub(super) fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
     task::answer_decision_request_as_human(
         &f.runtime,
         &request.id,
@@ -616,7 +629,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
 
 /// A blocked handoff fixture whose forge holds a green pull request, the
 /// owner's runtime and the open block-triage request offering `land`.
-fn green_landing() -> (Fixture, Forge, DecisionRequest) {
+pub(super) fn green_landing() -> (Fixture, Forge, DecisionRequest) {
     let (mut f, _) = escalated_handoff_fixture(Some(false), None);
     let forge = install_forge(&mut f);
     as_owner(&mut f);
@@ -1291,7 +1304,7 @@ fn squash_onto_main(repo: &Path, head: &str) -> String {
 
 /// Make the fake forge's next merge squash `head` onto `origin/main` and
 /// report that squash commit as the merge, as the forge does.
-fn squash_on_merge(f: &Fixture, forge: &Forge, head: &str) {
+pub(super) fn squash_on_merge(f: &Fixture, forge: &Forge, head: &str) {
     let repo = f.repo.clone();
     let head = head.to_string();
     let forge = forge.clone();
@@ -2129,7 +2142,7 @@ fn hand_resolved_local_merge_has_an_explicit_operator_close() {
 }
 
 /// `objects` is a repository that holds `reviewed_head`; the owner's may not.
-fn record_review_certificate(
+pub(super) fn record_review_certificate(
     fx: &Fixture,
     objects: &Path,
     reviewed_head: &str,

@@ -24,7 +24,7 @@ use chrono::Utc;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
-use orbit_tools::ToolContext;
+use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::telemetry::incident::FailureClass;
 use orbit_types::telemetry::incident::classify;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
@@ -49,11 +49,18 @@ const PARENT: &str = "child_wait_parent";
 const CHILD: &str = "child_wait_child";
 
 thread_local! {
-    // The first public wait poll joins fixture preparation before observing
-    // its deadline. This controls ordering without a setup-speed assumption.
-    static CHILD_PREPARED: std::cell::RefCell<Option<std::sync::mpsc::Receiver<()>>> = const {
+    // The first public wait poll releases the fixture's settlement, then joins
+    // it before observing its deadline. So the parent has linked the child and
+    // seen it unsettled before the fixture touches it, with no setup-speed
+    // assumption.
+    static CHILD_PREPARED: std::cell::RefCell<Option<PollGate>> = const {
         std::cell::RefCell::new(None)
     };
+}
+
+struct PollGate {
+    parent_waiting: std::sync::mpsc::Sender<()>,
+    child_prepared: std::sync::mpsc::Receiver<()>,
 }
 
 struct Fixture {
@@ -176,8 +183,14 @@ impl Fixture {
         settle: impl FnOnce(&Run, &str) + Send,
     ) -> (String, AuditEvent, Value) {
         let before = self.child_runs();
-        let (prepared, ready) = std::sync::mpsc::channel();
-        CHILD_PREPARED.with(|slot| slot.replace(Some(ready)));
+        let (prepared, child_prepared) = std::sync::mpsc::channel();
+        let (parent_waiting, waiting) = std::sync::mpsc::channel();
+        CHILD_PREPARED.with(|slot| {
+            slot.replace(Some(PollGate {
+                parent_waiting,
+                child_prepared,
+            }))
+        });
         let (child, output) = std::thread::scope(|scope| {
             let settler = scope.spawn(|| {
                 let child = self.await_new_child(&before);
@@ -189,6 +202,15 @@ impl Fixture {
                     orbit_core::composition::from_roots(&self.global, &self.repo.join(".orbit"))
                         .unwrap(),
                     PressureProbe::calm(),
+                );
+                // A wait that ends without polling drops the sender instead.
+                // Taking the receiver by value moves it into this thread.
+                let waiting = waiting;
+                let released = waiting.recv_timeout(Duration::from_secs(30));
+                assert_ne!(
+                    released,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+                    "the parent never began waiting on {child}"
                 );
                 settle(&runtime, &child);
                 prepared.send(()).unwrap();
@@ -208,8 +230,14 @@ impl Fixture {
                             "on_timeout": on_timeout,
                             "poll_interval_seconds": 1,
                         }),
-                        // The engine dispatches a gate's child with operator authority.
+                        // The engine dispatches a gate's child with operator authority
+                        // and names the parent as the trusted run owner, so admission
+                        // commits the parent link together with the child run.
                         ToolContext {
+                            reservation_owner: Some(ReservationOwnerContext {
+                                owner_run_id: self.parent.clone(),
+                                owner_metadata: None,
+                            }),
                             session_context: ToolSessionContext {
                                 effective_capabilities: BTreeSet::from([McpCapability::Operator]),
                                 ..ToolSessionContext::default()
@@ -221,9 +249,16 @@ impl Fixture {
             };
             let output =
                 orbit_core::test_support::with_pipeline_poll_wait(prepared_poll_wait, observe);
-            (settler.join().unwrap(), output)
+            // Drop the sender so a wait that ended without polling releases the
+            // settler; keep the receiver alive until after join so the settler's
+            // `prepared.send(())` cannot panic with `SendError`.
+            let child_prepared = CHILD_PREPARED
+                .with(|slot| slot.borrow_mut().take())
+                .map(|gate| gate.child_prepared);
+            let joined = settler.join().unwrap();
+            drop(child_prepared);
+            (joined, output)
         });
-        CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
         std::fs::write(self.root.path().join(format!("ran-{child}")), "").unwrap();
         let row = orbit_core::app::audit::list_audit_events(
             self.runtime.stored(),
@@ -533,9 +568,12 @@ impl Drop for Fixture {
 }
 
 fn prepared_poll_wait(duration: Duration) {
-    let ready = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
-    if let Some(ready) = ready {
-        ready.recv_timeout(Duration::from_secs(30)).unwrap();
+    let gate = CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
+    if let Some(gate) = gate {
+        gate.parent_waiting.send(()).unwrap();
+        gate.child_prepared
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
     }
     std::thread::sleep(duration.min(Duration::from_millis(10)));
 }
@@ -722,6 +760,12 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
         )
     );
     assert_eq!(classify(&row), FailureClass::Unexpected);
+
+    // A wait that ends before its first poll (timeout_seconds = 0) still
+    // releases the settler and keeps `child_prepared` alive until join.
+    let (_child, early_row, early_output) = fixture.observe(json!([]), 0, |_, _| {});
+    assert_eq!(payload(&early_row)["status"], "timeout");
+    assert_eq!(early_output["child_live"], true, "{early_output}");
 
     #[cfg(unix)]
     {

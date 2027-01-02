@@ -85,9 +85,11 @@ pub use build_sandbox::{
     run_host_line, run_script_sandboxed, script_input_conflict, script_scratch_path_in_sandbox,
 };
 pub use credential_paths::default_credential_read_denies;
+pub use linux_landlock::{LandlockBoundary, spawn_under_linux_landlock_boundary};
+#[cfg(unix)]
 pub use linux_landlock::{
-    LandlockBoundary, LandlockPathGrant, NETWORK_LANDLOCK_ABI, WRITE_LANDLOCK_ABI, grants_read,
-    linux_landlock_boundary_grants, probe_landlock, spawn_under_linux_landlock_boundary,
+    LandlockPathGrant, NETWORK_LANDLOCK_ABI, WRITE_LANDLOCK_ABI, grants_read,
+    linux_landlock_boundary_grants, probe_landlock,
 };
 #[cfg(target_os = "linux")]
 pub use linux_sandbox::probe_bwrap_fresh_for_user;

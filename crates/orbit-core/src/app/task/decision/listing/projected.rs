@@ -126,7 +126,8 @@ pub fn list_decision_requests_projected(
 /// The `limit` newest requests in `states` whose searchable text holds
 /// every term of `query`: the scan behind the `decision` search kind.
 /// It reads the closed-request projections [`list_decision_requests_projected`]
-/// reads, writes nothing, and reports unreadable tasks in `warnings`.
+/// reads and matches stored text only, so it makes no Git or forge read, and
+/// reports unreadable tasks in `warnings`.
 pub(crate) fn search_decision_history(
     rt: &Run,
     query: &str,
@@ -144,7 +145,7 @@ pub(crate) fn search_decision_history(
             include_closed,
             tolerate_unreadable: true,
             population: ScanPopulation::Registered,
-            derive: true,
+            derive: false,
         },
     )?;
     scanned.requests.retain(|scanned| {

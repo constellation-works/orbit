@@ -40,20 +40,24 @@
 #   sequencer (`allow_non_success: true`).
 # - Load-failure hold: `classify_workspace_auto_tasks` also
 #   excludes a task whose own leaf of this drain failed deterministically
-#   before any activity step started: either ended `failed` at job load
+#   before the task was admitted: ended `failed` at job load
 #   (no `step_started` audit event, covering a bad job/activity definition,
 #   invalid catalog entry, retired declaration or unresolvable script
-#   manifest), or ended `interrupted` before claiming its run with the typed
+#   manifest), ended `interrupted` before claiming its run with the typed
 #   `worker_startup_config_invalid` code and `startup_config_failure` record
-#   while the workspace's effective configuration fingerprint is unchanged.
+#   while the workspace's effective configuration fingerprint is unchanged,
+#   or ended `failed` because `worktree_setup` refused its own input before
+#   admission (the typed `pre_admission_setup_failed` code its delivery run
+#   recorded, such as for a dependency whose bundle cannot be read).
 #   Lost workers without a startup configuration failure and upgrade pauses
 #   (`upgrade_quiesce`) are never held. The pass reports each held task as
 #   `leaf_load_failed` in its deferred list and in `leaf_load_failed_holds`,
-#   naming the leaf run and its load or startup error. Either hold lifts when
-#   the task is updated after the failure or on a new drain, and a startup
-#   configuration hold also lifts automatically when the effective
-#   configuration changes without editing the task. A leaf whose audit shows
-#   an activity step started keeps ordinary re-admission.
+#   naming the leaf run, its error and the task that could not be read, if
+#   any. Each hold lifts when the task is updated after the failure or on a
+#   new drain. A startup configuration hold also lifts when the effective
+#   configuration changes, and a setup hold when the unreadable task can be
+#   read again. Any other failed leaf keeps ordinary re-admission, including
+#   one whose setup lost to a fetch, a lock or an unavailable origin.
 #
 # `--approve-proposed`
 # - Opt-in through `approve_proposed`. When no pilot of this drain is live, an

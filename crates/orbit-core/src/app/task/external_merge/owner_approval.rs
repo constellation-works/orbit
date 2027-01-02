@@ -26,6 +26,7 @@ use crate::app::task::{
     self, DeliveryCompletion, TaskPublicationPort, TaskRunReadPort, TaskWorkspaceAutoPort,
 };
 use crate::runtime::Run;
+use crate::runtime::task_pr_forge::MergedPullRequest;
 
 const EVENT: &str = "owner_delivery_approval";
 
@@ -216,11 +217,11 @@ pub(crate) fn card(rt: &Run, id: &str) -> Option<Value> {
         }
         let reason = pending(rt, &task, &hist)
             .err()
-            .map(|e| e.to_string())
+            .map(card_reason)
             .or(a.not_sent);
         Ok(json!({"version": a.version, "approved": true, "reason": reason}))
     };
-    let value = read().unwrap_or_else(|e| json!({"reason": e.to_string(), "hold": hold}));
+    let value = read().unwrap_or_else(|e| json!({"reason": card_reason(e), "hold": hold}));
     if let Ok(mut guard) = card_cache().lock() {
         if guard.len() >= CARD_CACHE_LIMIT {
             guard.retain(|_, (at, _)| now.saturating_duration_since(*at) < CARD_CACHE_TTL);
@@ -351,6 +352,64 @@ fn merge_pending(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> Result<boo
     Ok(manual_merge_pending(rt, task)? || has_unresolved_native_merge_for_pr(hist, pr))
 }
 
+/// The head and base branch name pinned by the latest approval for `hold` on
+/// `pull_request` if it still stands (neither withdrawn nor refused). The
+/// approval answers only for both together. Reads no forge.
+pub(crate) fn approved_hold_head(
+    hist: &[TaskHistoryEntry],
+    hold: &CompletionHold,
+    pull_request: u64,
+) -> Option<(String, String)> {
+    let Ok(Some(approval)) = latest(hist) else {
+        return None;
+    };
+    (!approval.withdrawn
+        && approval.refused.is_none()
+        && &approval.version.hold == hold
+        && approval.version.number == pull_request)
+        .then_some((approval.version.head, approval.version.base_branch))
+}
+
+/// Whether `landing` matches a standing dashboard approval of the task's
+/// current completion hold with no other rule still matching.
+pub(super) fn approved_landing(
+    rt: &Run,
+    task: &Task,
+    hist: &[TaskHistoryEntry],
+    landing: &MergedPullRequest,
+) -> bool {
+    let Some(hold) = current_completion_hold(task.status, hist) else {
+        return false;
+    };
+    let Ok(Some(approval)) = latest(hist) else {
+        return false;
+    };
+    let v = &approval.version;
+    let same_workspace = rt.base().workspace_id().is_ok_and(|ws| ws == v.workspace);
+    let same_machine = task
+        .job_run_machine
+        .as_ref()
+        .is_some_and(|machine| machine.machine_id == v.machine);
+    !approval.withdrawn
+        && approval.refused.is_none()
+        && &v.hold == hold
+        && same_workspace
+        && same_machine
+        && v.number == landing.pull.number
+        && v.url == landing.url
+        && v.branch == landing.pull.head_branch
+        && v.head == landing.head_sha
+        && v.base_branch == landing.base_branch
+        && approval.remaining(rt, task).is_ok()
+}
+
+fn card_reason(error: OrbitError) -> String {
+    match error {
+        OrbitError::InvalidInput(message) => message,
+        other => other.to_string(),
+    }
+}
+
 fn err(msg: &str) -> OrbitError {
     OrbitError::InvalidInput(msg.into())
 }
@@ -398,8 +457,17 @@ fn eligible(
     if current_completion_hold(task.status, hist) != Some(hold)
         || role.is_replica()
         || role.claimed_run().is_some()
-        || native_completion(rt, task)?.is_none_or(|r| r.run_id != hold.run_id)
         || !ok
+    {
+        return Err(stale());
+    }
+    let Some(bound) = native_completion(rt, task)? else {
+        return Err(stale());
+    };
+    if bound.run_id != hold.run_id
+        && !TaskJob(rt)
+            .stopped_publication_for_settlement(task)?
+            .is_some_and(|proof| proof.publisher == hold.run_id)
     {
         return Err(stale());
     }

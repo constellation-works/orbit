@@ -109,8 +109,16 @@ enables the new manifest.
 
 A grant covers every file in the installed plugin's folder:
 
-- `add` and `upgrade` grant the files they install when the request is
-  unchanged or narrower, and say that the code changed, with both digests.
+- For a non-widening replacement, the new files carry consent only when the
+  previous file record was granted. A legacy install with no file record
+  carries consent only when its previous host state was enabled; a disabled
+  legacy install stays ungranted. The upgrade reports code changes with both
+  digests.
+- To grant the current files in the CLI, run `orbit plugin enable <ns>`. To
+  explicitly consent to the complete permission set and grant replacement
+  files during an upgrade, pass the reviewed set with
+  `orbit plugin upgrade <ns> <source> --grant ...`; that enables the new
+  install.
 - Files changed any other way make the plugin inactive, naming both digests.
   Find out who changed them first. Then run `orbit plugin enable <ns>` to
   grant them as they are, or reinstall from a trusted source with
@@ -246,8 +254,12 @@ allows scripts but not same-origin access. Pages are separate from panels
 at `http://` or `https://` addresses).
 
 Panels run no plugin JavaScript. `orbit plugin validate` refuses a panel over
-a *mutating* tool, naming it. Installing, enabling and granting stay on the
-CLI; the dashboard only reads.
+a *mutating* tool, naming it. Dashboard host **Enable** uses matching consent
+already recorded by the CLI; it cannot grant replacement files and refuses
+when their consent is missing or stale. Use `orbit plugin enable <ns>` in the
+CLI to grant the current files, adding the complete `--grant` set when the
+permission request also needs re-consent. Install, upgrade and consent changes
+stay on the CLI.
 
 The web server caches and single-flights panel reads for 30 seconds by
 default, so several tabs cause one audited backend call per window. A panel

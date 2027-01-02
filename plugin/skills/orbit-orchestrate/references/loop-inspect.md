@@ -19,12 +19,17 @@ orbit run history --limit 20 --json
 orbit run show <run-id> --json
 ```
 
-CLI `orbit run readiness`, MCP `orbit_workflow` action `auto` with `mode: "status"`,
-and HTTP `GET /api/workflows/auto/readiness` render the same snapshot. For MCP
-status, `task` takes one task id or a list, `concurrency` previews a ceiling,
-`limit` defaults to 50 (1–500), and `allow_crew` selects configured crews. HTTP
-takes comma-separated `task` and `allow_crew` query values plus `concurrency`
-and `limit`. Omitted crews use the live drain's restriction when present.
+The read-only CLI command `orbit run readiness --json` is available to agent
+sessions without operator capability. The MCP `orbit_workflow` action `auto`
+with `mode: "status"` requires operator capability or a live resident cycle
+within its covered workspaces.
+
+Those routes, and HTTP
+`GET /api/workflows/auto/readiness`, render the same snapshot. For MCP status,
+`task` takes one task id or a list, `concurrency` previews a ceiling, `limit`
+defaults to 50 (1–500), and `allow_crew` selects configured crews. HTTP takes
+comma-separated `task` and `allow_crew` query values plus `concurrency` and
+`limit`. Omitted crews use the live drain's restriction when present.
 
 All three JSON responses include `replica` and `validation_env_warning` (null
 when absent); CLI text prints a warning when set.

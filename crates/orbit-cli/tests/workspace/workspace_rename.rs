@@ -23,7 +23,7 @@ use crate::git_repo;
 use crate::host_dashboard::{Dashboard, ok, refused};
 use crate::host_fleet::Fleet;
 
-struct McpStdioClient {
+pub(crate) struct McpStdioClient {
     _child: crate::child_guard::ChildGuard,
     stdin: std::process::ChildStdin,
     stdout: BufReader<std::process::ChildStdout>,
@@ -31,7 +31,7 @@ struct McpStdioClient {
 }
 
 impl McpStdioClient {
-    fn start(home: &Path, cwd: &Path) -> Self {
+    pub(crate) fn start(home: &Path, cwd: &Path) -> Self {
         let bin = assert_cmd::cargo::cargo_bin!("orbit");
         let mut cmd = Command::new(bin);
         test_env::clear_inherited_authority(|name| {
@@ -68,18 +68,7 @@ impl McpStdioClient {
         client
     }
 
-    fn notify(&mut self, method: &str, params: Value) {
-        let line = serde_json::to_string(&json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }))
-        .expect("serialize notification");
-        writeln!(self.stdin, "{line}").expect("write notification");
-        self.stdin.flush().expect("flush notification");
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) fn request(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id;
         self.next_id += 1;
         let line = serde_json::to_string(&json!({
@@ -102,6 +91,17 @@ impl McpStdioClient {
                 return msg;
             }
         }
+    }
+
+    fn notify(&mut self, method: &str, params: Value) {
+        let line = serde_json::to_string(&json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params,
+        }))
+        .expect("serialize notification");
+        writeln!(self.stdin, "{line}").expect("write notification");
+        self.stdin.flush().expect("flush notification");
     }
 
     fn call_tool_structured(&mut self, name: &str, arguments: Value) -> Value {

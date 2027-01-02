@@ -455,7 +455,7 @@ fn bind_free_form_act(
 /// characters around it are drawn in: zero-width, invisible filler,
 /// variation-selector and bidirectional formatting characters, which
 /// `char::is_control` does not cover.
-fn hides_or_reorders_text(c: char) -> bool {
+pub(super) fn hides_or_reorders_text(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'

@@ -193,6 +193,15 @@ pub const OWNER_BUSY_MARKER: &str = "[owner_busy]";
 /// classification raises this hold.
 pub const SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE: &str = "source_inspection_fetch_timeout";
 
+/// Token a step failure carries when `worktree_setup` refused its own input
+/// before it admitted any task: a task record or dependency bundle that cannot
+/// be read, or an input value no retry makes valid. The task keeps its backlog
+/// status, so a drain holds it until that input changes.
+///
+/// The host assigns it where the failure is raised. A fetch, lock, origin or
+/// checkout-state failure never carries it: the same input may pass later.
+pub const PRE_ADMISSION_SETUP_FAILED_ERROR_CODE: &str = "pre_admission_setup_failed";
+
 /// The typed code a step failure carries beside its message.
 ///
 /// Assigned at the step boundary from a provider outcome, declared
@@ -232,6 +241,9 @@ pub enum StepFailureCode {
     /// canary check assigns it; a child's declaration of the same code is
     /// not evidence and is dropped where the declared code is ingested.
     ImageNotSeen,
+    /// `worktree_setup` refused its own input before admitting a task
+    /// ([`PRE_ADMISSION_SETUP_FAILED_ERROR_CODE`]).
+    PreAdmissionSetupFailed,
     /// Any other agent- or host-declared code, preserved as declared.
     Other(String),
 }
@@ -252,6 +264,7 @@ impl StepFailureCode {
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE => Self::SourceInspectionFetchTimeout,
+            PRE_ADMISSION_SETUP_FAILED_ERROR_CODE => Self::PreAdmissionSetupFailed,
             other => Self::Other(other.to_string()),
         }
     }
@@ -270,6 +283,7 @@ impl StepFailureCode {
             Self::ImageNotSeen => IMAGE_NOT_SEEN_ERROR_CODE,
             Self::InspectionCrewUnavailable => INSPECTION_CREW_UNAVAILABLE_ERROR_CODE,
             Self::SourceInspectionFetchTimeout => SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE,
+            Self::PreAdmissionSetupFailed => PRE_ADMISSION_SETUP_FAILED_ERROR_CODE,
             Self::Other(code) => code,
         }
     }
@@ -315,6 +329,7 @@ impl From<String> for StepFailureCode {
             IMAGE_NOT_SEEN_ERROR_CODE => Self::ImageNotSeen,
             INSPECTION_CREW_UNAVAILABLE_ERROR_CODE => Self::InspectionCrewUnavailable,
             SOURCE_INSPECTION_FETCH_TIMEOUT_ERROR_CODE => Self::SourceInspectionFetchTimeout,
+            PRE_ADMISSION_SETUP_FAILED_ERROR_CODE => Self::PreAdmissionSetupFailed,
             _ => Self::Other(code),
         }
     }

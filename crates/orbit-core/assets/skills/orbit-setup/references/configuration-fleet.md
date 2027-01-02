@@ -33,7 +33,7 @@ fixed; no key changes them:
   for info. A managed agent's notice defaults to, and is capped at, 24 hours.
   A resident mandate's warn defaults to 72 hours (at most 168), and its status
   line expires at twice the mandate's heartbeat (or 168 hours for a control
-  line left when paused, taken over, or stopped).
+  line left when paused or taken over; a stop line is closed at once).
 - Longest expiry: 720 hours for an operator; 168 (warn, incident, info) and 72
   (maintenance) for an orchestrator; 168 for a resident mandate's warn.
 - Size: titles up to 120 characters, bodies up to 4096 UTF-8 bytes, at most
@@ -77,8 +77,8 @@ labels = ["gpu", "cuda-12"]
 
 Each host also carries its OS (`linux`, `macos` or `windows`) as an implicit
 label; do not add it. Orbit detects no capabilities: it uses the configured
-labels and the OS. Verify in `orbit doctor`'s `host-labels` row,
-which reports `machine.labels` with the implicit OS label.
+labels and the OS. Verify with `orbit doctor --check host-labels`, which reports `machine.labels`
+with the implicit OS label.
 
 A task's `requires_labels` lists labels a host must **all** carry to start
 it. `orbit task add` and task updates refuse a label set that no registered

@@ -23,8 +23,9 @@ pub(crate) use reconcile::{
     reconcile_managed_assets_in_mode, reconcile_managed_assets_left_out,
     record_managed_asset_opt_out, restore_managed_asset,
 };
-pub(crate) use retired::preserve_modified_retired_asset;
-pub(crate) use retired::retired_preservation_path;
+pub(crate) use retired::{
+    free_preservation_path, preserve_modified_retired_asset, retired_preservation_path,
+};
 
 #[cfg(feature = "test-support")]
 pub(crate) use test_support::after_auto_task_manifest_read;

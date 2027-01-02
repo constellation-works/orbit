@@ -19,6 +19,7 @@ use crate::app::workspace::{
     reconcile_workspace_managed_artifacts, validate_roots,
 };
 use crate::bootstrap::activity::seed_default_activities;
+use crate::bootstrap::defaults_reset::{ResetPlan, plan_defaults_reset};
 use crate::bootstrap::global_defaults::{
     global_defaults_are_current, record_global_defaults_reconciled,
     record_global_defaults_reconciled_at,
@@ -61,14 +62,16 @@ pub struct InitResult {
 #[derive(Debug, Clone, Default)]
 pub struct InitOptions {
     /// Reset shipped global defaults (`config.toml` outside `[machine]`,
-    /// `skills/`, `resources/activities/`, `resources/jobs/`,
-    /// `resources/executors/`, and `resources/policies/`) atomically while
-    /// preserving `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`,
-    /// `orbit.db`, plugins, and `[machine]` identity.
+    /// and the shipped files in `skills/`, `resources/activities/`,
+    /// `resources/jobs/`, `resources/executors/`, and `resources/policies/`)
+    /// atomically while preserving files an operator added to those
+    /// directories, `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`,
+    /// `orbit.db`, plugins, and `[machine]` identity. Conflicts with
+    /// `wipe_all`.
     pub force: bool,
     /// Destructively replace the entire global Orbit root atomically via a
     /// staged sibling swap. Must be gated by explicit operator confirmation at
-    /// the CLI boundary.
+    /// the CLI boundary. Conflicts with `force`.
     pub wipe_all: bool,
     /// When true, always overwrite default skill files even if
     /// they already exist.  Explicit `orbit init` sets this; implicit
@@ -107,6 +110,22 @@ pub struct InitOptions {
     /// policy and config keys are written into the workspace config before its
     /// defaults are reconciled, so the policy governs this very seed.
     pub workspace_preset: Option<WorkspacePreset>,
+}
+
+impl InitOptions {
+    /// `force` preserves the operator state that `wipe_all` deletes, so neither
+    /// may silently win. Every init entry point calls this before it touches
+    /// the root.
+    fn reject_conflicting_resets(&self) -> Result<(), OrbitError> {
+        if self.force && self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "`force` and `wipe_all` cannot be combined: `force` preserves the operator \
+                 state that `wipe_all` deletes"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Live backup handle returned by [`init_global_tx`] for `--force` and
@@ -339,6 +358,7 @@ pub fn init_global_tx(
     root_override: Option<&Path>,
     options: InitOptions,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    options.reject_conflicting_resets()?;
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
@@ -370,6 +390,7 @@ pub fn init_global_tx_locked(
     options: InitOptions,
     guard: ExclusiveMaintenanceGuard,
 ) -> Result<(InitResult, Option<GlobalResetTx>), OrbitError> {
+    options.reject_conflicting_resets()?;
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
         None => resolve_global_root(env)?,
@@ -485,6 +506,7 @@ pub fn init_workspace_at_root(
     orbit_root: &Path,
     options: InitOptions,
 ) -> Result<InitResult, OrbitError> {
+    options.reject_conflicting_resets()?;
     let init_target = resolve_init_target_from_root(orbit_root);
     let orbit_root = init_target.orbit_root.clone();
 
@@ -892,15 +914,17 @@ pub fn allocated_task_prefix(global_root: &Path) -> Result<Option<(String, u32)>
 /// Atomically reset only shipped defaults in an existing global Orbit root.
 ///
 /// 1. Reject symlinks at `orbit_root`, `resources`, and every ancestor/target
-///    component of the replaced paths; preflight writability and TOML validity
-///    of `config.toml` (extracting `[machine]`).
+///    component of the default directories; preflight writability and TOML
+///    validity of `config.toml` (extracting `[machine]`).
 /// 2. Seed all replacement defaults into a private staging directory under
 ///    `orbit_root`, rendering skill paths against the live `orbit_root`.
-/// 3. Swap each default path with a backup directory, rolling back every
+/// 3. Plan the swap from the staged files and the live managed-asset records,
+///    naming only shipped and retired paths so operator-added files are never
+///    moved.
+/// 4. Swap each planned path with a backup directory, rolling back every
 ///    completed rename in reverse order on ANY error and preserving the backup
 ///    directory on disk if rollback fails.
-/// 4. Update the global-defaults stamp and client skill links only after the
-///    swap succeeds.
+/// 5. Update client skill links only after the swap succeeds.
 fn reset_global_defaults_atomically(
     env: &orbit_common::Env,
     orbit_root: &Path,
@@ -912,10 +936,10 @@ fn reset_global_defaults_atomically(
     reject_symlink_path(orbit_root, "global Orbit root")?;
     preflight_writable_dir(orbit_root, "global Orbit root")?;
 
-    let mut swap_paths: Vec<&str> = GLOBAL_DEFAULT_DIRS.to_vec();
-    swap_paths.push("resources/.orbit-global-defaults.json");
-    swap_paths.push("config.toml");
-    for rel in &swap_paths {
+    for rel in GLOBAL_DEFAULT_DIRS
+        .iter()
+        .chain(&["resources/.orbit-global-defaults.json", "config.toml"])
+    {
         reject_symlink_ancestors_under(orbit_root, rel)?;
     }
     let resources_dir = orbit_root.join("resources");
@@ -933,7 +957,7 @@ fn reset_global_defaults_atomically(
 
     let stage_dir = create_private_tempdir_in(orbit_root, ".reset-stage-")?;
     let backup_dir = create_private_tempdir_in(orbit_root, ".reset-backup-")?;
-    let seeded = seed_global_defaults_into(
+    let mut seeded = seed_global_defaults_into(
         stage_dir.path(),
         orbit_root,
         options.config_seed.as_ref(),
@@ -942,13 +966,12 @@ fn reset_global_defaults_atomically(
     )?;
     record_global_defaults_reconciled_at(stage_dir.path(), orbit_root)?;
 
-    ensure_parent_dirs_for_swap(orbit_root, &swap_paths)?;
-    let (backup_dir, swapped) = swap_paths_with_rollback_keep_backup(
-        orbit_root,
-        stage_dir.path(),
-        backup_dir,
-        &swap_paths,
-    )?;
+    let plan = plan_defaults_reset(orbit_root, stage_dir.path())?;
+    let (backup_dir, swapped) =
+        swap_paths_with_rollback_keep_backup(orbit_root, stage_dir.path(), backup_dir, &plan)?;
+    seeded.retired_default_activities = plan.retired_activities;
+    seeded.retired_default_jobs = plan.retired_jobs;
+    seeded.managed_asset_warnings.extend(plan.warnings);
 
     let reset_tx = GlobalResetTx {
         kind: GlobalResetTxKind::Swapped {
@@ -1472,18 +1495,6 @@ fn reject_symlink_ancestors_under(base: &Path, rel: &str) -> Result<(), OrbitErr
     Ok(())
 }
 
-fn ensure_parent_dirs_for_swap(orbit_root: &Path, rel_paths: &[&str]) -> Result<(), OrbitError> {
-    for rel in rel_paths {
-        let live = orbit_root.join(rel);
-        if let Some(parent) = live.parent()
-            && fs::symlink_metadata(parent).is_err()
-        {
-            create_private_dir_all(parent).map_err(OrbitError::from)?;
-        }
-    }
-    Ok(())
-}
-
 fn rollback_with_preserved_backup(
     swapped: &[SwappedItem],
     backup_dir: tempfile::TempDir,
@@ -1524,13 +1535,13 @@ fn swap_paths_with_rollback_keep_backup(
     orbit_root: &Path,
     stage_root: &Path,
     backup_dir: tempfile::TempDir,
-    rel_paths: &[&str],
+    plan: &ResetPlan,
 ) -> Result<(tempfile::TempDir, Vec<SwappedItem>), OrbitError> {
     swap_paths_with_rollback_using(
         orbit_root,
         stage_root,
         backup_dir,
-        rel_paths,
+        plan,
         |src, dst| fs::rename(src, dst),
         remove_path_if_exists,
         create_private_dir_all,
@@ -1545,11 +1556,15 @@ pub fn swap_paths_with_rollback_for_test(
     rel_paths: &[&str],
     faults: SwapFaults,
 ) -> Result<(), OrbitError> {
+    let plan = ResetPlan {
+        install: rel_paths.iter().map(PathBuf::from).collect(),
+        ..Default::default()
+    };
     swap_paths_with_rollback_using(
         orbit_root,
         stage_root,
         backup_dir,
-        rel_paths,
+        &plan,
         faults.rename,
         remove_path_if_exists,
         faults.mkdir,
@@ -1561,15 +1576,17 @@ fn swap_paths_with_rollback_using(
     orbit_root: &Path,
     stage_root: &Path,
     backup_dir: tempfile::TempDir,
-    rel_paths: &[&str],
+    plan: &ResetPlan,
     mut rename_fn: impl FnMut(&Path, &Path) -> std::io::Result<()>,
     remove_fn: impl FnMut(&Path) -> std::io::Result<()>,
     mut mkdir_fn: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> Result<(tempfile::TempDir, Vec<SwappedItem>), OrbitError> {
     let backup_root = backup_dir.path().to_path_buf();
-    let mut swapped: Vec<SwappedItem> = Vec::with_capacity(rel_paths.len());
+    let mut swapped: Vec<SwappedItem> = Vec::with_capacity(plan.install.len() + plan.remove.len());
 
-    for rel in rel_paths {
+    let installs = plan.install.iter().map(|rel| (rel, true));
+    let removals = plan.remove.iter().map(|rel| (rel, false));
+    for (rel, install) in installs.chain(removals) {
         let live = orbit_root.join(rel);
         let stage = stage_root.join(rel);
         let backup = backup_root.join(rel);
@@ -1606,7 +1623,7 @@ fn swap_paths_with_rollback_using(
             had_live,
             installed_stage: false,
         };
-        if let Err(error) = rename_fn(&stage, &live) {
+        if install && let Err(error) = rename_fn(&stage, &live) {
             swapped.push(item);
             return Err(rollback_with_preserved_backup(
                 &swapped,
@@ -1619,7 +1636,7 @@ fn swap_paths_with_rollback_using(
                 remove_fn,
             ));
         }
-        item.installed_stage = true;
+        item.installed_stage = install;
         swapped.push(item);
     }
     Ok((backup_dir, swapped))

@@ -9,6 +9,7 @@ use orbit_types::task::{
 use orbit_types::tool::McpIdRoute;
 use serde_json::{Value, json};
 
+use super::act::hides_or_reorders_text;
 use crate::app::task;
 use crate::runtime::Host;
 
@@ -351,7 +352,7 @@ fn is_single_quote_like(ch: char) -> bool {
 }
 
 fn clean_char(ch: char) -> char {
-    if orbit_types::plugin::is_unsafe_terminal_char(ch) {
+    if orbit_types::plugin::is_unsafe_terminal_char(ch) || hides_or_reorders_text(ch) {
         '\u{fffd}'
     } else {
         ch

@@ -211,6 +211,7 @@ fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
     )
     .unwrap();
     let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
+    let global_config = std::fs::read_to_string(global.join("config.toml")).unwrap();
     let roots = orbit_config::ConfigRoots::new(&global, &workspace);
     orbit_config::ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
         .expect("the layers load before any write");

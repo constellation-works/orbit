@@ -118,7 +118,7 @@ fn finding_line(row: &WorkspaceDoctorResult) -> String {
         let rendered = detail_text(message);
         rendered.chars().count() <= available && display_width(&rendered) <= available
     };
-    let summary = match summarized_message(row) {
+    let summary = match summarized_message(row, fits) {
         Some(summary) if fits(&summary) => summary,
         _ => {
             let first = row.message.lines().next().unwrap_or_default().trim();
@@ -142,7 +142,7 @@ fn finding_line(row: &WorkspaceDoctorResult) -> String {
     format!("{prefix}{summary}")
 }
 
-fn summarized_message(row: &WorkspaceDoctorResult) -> Option<String> {
+fn summarized_message(row: &WorkspaceDoctorResult, fits: impl Fn(&str) -> bool) -> Option<String> {
     match row.check_name.as_str() {
         "workspace-convergence" => {
             let (pending, _) = row.message.split_once(" of ")?;
@@ -155,8 +155,21 @@ fn summarized_message(row: &WorkspaceDoctorResult) -> Option<String> {
             Some(format!("{pending} {noun} older copies of Orbit's files"))
         }
         "routine-freshness" => {
-            let (first, _) = row.message.split_once(", older than ")?;
-            Some(first.trim_start_matches("routine ").replace('\'', ""))
+            let mut entries = row.message.split("; ");
+            let first_entry = entries.next()?;
+            let extra = entries.count();
+            let (first, _) = first_entry.split_once(", older than ")?;
+            let summary = first.trim_start_matches("routine ").replace('\'', "");
+            if extra == 0 {
+                Some(summary)
+            } else {
+                let with_more = format!("{summary} (+{extra} more)");
+                if fits(&with_more) {
+                    Some(with_more)
+                } else {
+                    Some(format!("{} enabled routines are overdue", extra + 1))
+                }
+            }
         }
         check if check.starts_with("artifacts-") => {
             let (summary, _) = row.message.split_once(" — ")?;

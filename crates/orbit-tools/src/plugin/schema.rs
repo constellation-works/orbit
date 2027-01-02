@@ -4,10 +4,14 @@
 //! manifest speaks JSON Schema.
 
 use jsonschema::Draft;
+use jsonschema::error::{TypeKind, ValidationErrorKind};
+use jsonschema::paths::{Location, LocationSegment};
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::ToolParam;
 use serde_json::{Map, Value};
 use std::sync::Arc;
+
+use super::tool::bounded;
 
 /// Keywords whose value is instance data rather than a subschema: a `$ref`
 /// key inside one of them is a plain object the tool exchanges, not a
@@ -60,6 +64,65 @@ impl CompiledSchema {
             .collect::<Vec<_>>();
         (!details.is_empty()).then(|| details.join("; "))
     }
+
+    /// Input diagnostics never include caller-provided values, keys or paths.
+    /// A top-level argument is named only when the schema declares it, and its
+    /// type, allowed values and limits are quoted from the schema, never from
+    /// the instance. Required property names come from the schema as well.
+    pub(crate) fn input_violations(&self, instance: &Value) -> Option<String> {
+        let details = self
+            .validator
+            .iter_errors(instance)
+            .take(8)
+            .map(|error| self.describe_input_violation(error.kind(), error.instance_path()))
+            .collect::<Vec<_>>();
+        (!details.is_empty()).then(|| details.join("; "))
+    }
+
+    fn describe_input_violation(&self, error: &ValidationErrorKind, path: &Location) -> String {
+        match error {
+            ValidationErrorKind::Required { property } => {
+                let name = property.as_str().unwrap_or("property");
+                let name: String = name.chars().take(80).collect();
+                format!("required property '{name}' is missing")
+            }
+            ValidationErrorKind::AdditionalProperties { .. }
+            | ValidationErrorKind::UnevaluatedProperties { .. } => {
+                "unexpected argument".to_string()
+            }
+            _ => {
+                let segments = path.iter().collect::<Vec<_>>();
+                let (subject, declared) = match segments.first() {
+                    Some(LocationSegment::Property(name)) => match self.declared_argument(name) {
+                        Some(property) => {
+                            (format!("argument '{}'", bounded(name, 80)), Some(property))
+                        }
+                        None => ("an argument".to_string(), None),
+                    },
+                    _ => ("the input".to_string(), None),
+                };
+                match segments.as_slice() {
+                    [] | [LocationSegment::Property(_)] => describe_violation(&subject, error),
+                    _ => match declared.and_then(declared_type) {
+                        Some(kind) => format!(
+                            "{subject} (type {kind}) has a nested value that does not satisfy its schema"
+                        ),
+                        None => {
+                            format!("{subject} has a nested value that does not satisfy its schema")
+                        }
+                    },
+                }
+            }
+        }
+    }
+
+    /// The schema's own declaration of a top-level argument, when it has one.
+    fn declared_argument(&self, name: &str) -> Option<&Value> {
+        self.schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .and_then(|properties| properties.get(name))
+    }
 }
 
 impl std::fmt::Debug for CompiledSchema {
@@ -78,13 +141,92 @@ impl PartialEq for CompiledSchema {
     }
 }
 
+/// The declared type of a top-level argument, as its schema writes it.
+fn declared_type(property: &Value) -> Option<String> {
+    match property.get("type")? {
+        Value::String(kind) => Some(kind.clone()),
+        Value::Array(kinds) => {
+            let names = kinds.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+            (!names.is_empty()).then(|| names.join(" or "))
+        }
+        _ => None,
+    }
+}
+
+/// One violation of a top-level argument or of the input itself, described
+/// from the schema keyword that failed. The subject is already rendered.
+fn describe_violation(subject: &str, error: &ValidationErrorKind) -> String {
+    match error {
+        ValidationErrorKind::Type { kind } => {
+            format!("{subject} must be of type {}", type_names(kind))
+        }
+        ValidationErrorKind::Enum { options } => {
+            let allowed = match options.as_ref() {
+                Value::Array(items) => items
+                    .iter()
+                    .map(|item| item.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                other => other.to_string(),
+            };
+            format!("{subject} must be one of {}", bounded(&allowed, 240))
+        }
+        ValidationErrorKind::Constant { expected_value } => {
+            format!(
+                "{subject} must be {}",
+                bounded(&expected_value.to_string(), 120)
+            )
+        }
+        ValidationErrorKind::Minimum { limit } => format!("{subject} must be at least {limit}"),
+        ValidationErrorKind::Maximum { limit } => format!("{subject} must be at most {limit}"),
+        ValidationErrorKind::ExclusiveMinimum { limit } => {
+            format!("{subject} must be greater than {limit}")
+        }
+        ValidationErrorKind::ExclusiveMaximum { limit } => {
+            format!("{subject} must be less than {limit}")
+        }
+        ValidationErrorKind::MinLength { limit } => {
+            format!("{subject} must be at least {limit} characters")
+        }
+        ValidationErrorKind::MaxLength { limit } => {
+            format!("{subject} must be at most {limit} characters")
+        }
+        ValidationErrorKind::MinItems { limit } => {
+            format!("{subject} must have at least {limit} items")
+        }
+        ValidationErrorKind::MaxItems { limit } => {
+            format!("{subject} must have at most {limit} items")
+        }
+        ValidationErrorKind::Pattern { pattern } => {
+            format!("{subject} must match the pattern {}", bounded(pattern, 120))
+        }
+        _ => format!("{subject} does not satisfy the schema"),
+    }
+}
+
+fn type_names(kind: &TypeKind) -> String {
+    match kind {
+        TypeKind::Single(kind) => kind.to_string(),
+        TypeKind::Multiple(kinds) => kinds
+            .iter()
+            .map(|kind| kind.to_string())
+            .collect::<Vec<_>>()
+            .join(" or "),
+    }
+}
+
 /// Refuse a `$ref` that resolves to nothing, at any depth.
 ///
-/// The library compiles an unresolvable pointer without complaint and then
-/// fails every instance it is asked to check, which is the failure §4.9
-/// moves to load. A schema document may only reference itself: the manifest's
-/// own `{ $ref: <path> }` form is resolved against the plugin root before
-/// this runs, and nothing here can fetch a file or a URL.
+/// `jsonschema` 0.68, the version pinned in the workspace `Cargo.toml`, refuses
+/// an unresolvable pointer under a keyword the selected draft uses. Under a
+/// keyword the draft ignores, it builds the same dangling `$ref` without error,
+/// so this walk stays for three reasons. It refuses any reference that is not a
+/// `#/…` pointer into this document, so nothing can fetch a file or a URL. Its
+/// error names the unresolved pointer. And it also walks the keywords the draft
+/// ignores, so a dangling reference there is refused at load, except under the
+/// instance-data keywords in `SCHEMA_DATA_KEYWORDS` (see the Draft 7 decision in
+/// `docs/design/plugins/4_decisions.md`). The manifest's own `{ $ref: <path> }`
+/// form is resolved against the plugin root before this runs.
 fn refuse_unresolvable_refs(root: &Value, node: &Value) -> Result<(), String> {
     match node {
         Value::Object(fields) => {

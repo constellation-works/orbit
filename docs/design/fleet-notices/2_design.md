@@ -79,8 +79,10 @@ which notices are open.
   ([notice-tools](./specs/notice-tools.md)). `post` is idempotent for a repeat of its latest write —
   a repeat changes no stored field, including `expires_at` and `updated_at`, for an editor or a
   corroborator, and is never refused with `notice_expiry_invalid` when a retried absolute
-  `expires_at` is now less than 5 minutes ahead (it still returns `updated` or `corroborated`) —
-  and `close` for a repeat close; `list` and `show` are read-only.
+  `expires_at` is now less than 5 minutes ahead (it still returns `updated` or `corroborated`).
+  `close` by `id` returns an already closed or expired notice unchanged with `already_inactive`;
+  by `dedupe_key`, it selects only an open notice and returns `notice_not_found` when none remains.
+  `list` and `show` are read-only.
 - **MCP**: advertised only with the opt-in `notice` toolset (`orbit mcp serve --toolset notice`,
   or `machine.mcp.toolsets = ["notice"]`, or `all`), like `leases` and `experiments`. The default
   toolset is unchanged.
@@ -129,9 +131,10 @@ Delivery is specified in [notice-delivery](./specs/notice-delivery.md). The desi
   the engine stays free of store reads.
 - It is rebuilt at every prompt build, so a notice posted or closed mid-run takes effect at the next
   safe point.
-- Brief delivery is independent of the MCP toolset
-  ([4_decisions.md](./4_decisions.md#brief-delivery-is-a-workspace-switch-not-the-toolset)) and
-  always on: its `notice.brief_delivery` switch was removed [ORB-22808].
+- Brief delivery is independent of the MCP toolset and controlled by each activity's declaration,
+  with no workspace switch ([current behavior](./specs/notice-delivery.md#no-switch); the
+  [former decision](./4_decisions.md#brief-delivery-used-a-workspace-switch-not-the-toolset-superseded)
+  is superseded).
 - Delivery is audited (`NoticesDelivered`) and fails open with an `unavailable` marker.
 
 ## 6. Configuration

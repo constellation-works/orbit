@@ -42,7 +42,7 @@ A reboot set further ahead is still reported. Routines, auto-tasks, and drain wa
 Inside the horizon, routines and auto-tasks do not fire, and drain waves admit no leaves. A pull drain requests no claim and records `admission_refusal` beginning `host_shutdown_scheduled`. **Runs already in flight are never cancelled or signalled.**
 
 ```bash
-orbit doctor                 # warning while the schedule is inside the horizon; ok, naming the time, when it is further away
+orbit doctor --check host-shutdown  # warning inside the horizon; ok, naming the time, when further away (bare doctor omits ok)
 orbit run readiness          # inside: "Admissions held: host reboot scheduled for …"
                              # beyond: "Host reboot scheduled for …. Admissions continue until 180 minutes …"
 cat /run/systemd/shutdown/scheduled   # USEC= / MODE= written by logind

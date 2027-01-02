@@ -31,6 +31,7 @@ fn dry_run_reports_activity_admission_without_executing_permitted_mutations() {
         .args(["workspace", "init", "--name", "dry-run-fixture"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
     let seed = fixture_orbit(&work, &home)
         .args([
             "tool", "run", "orbit.task.add", "--input",
@@ -136,6 +137,7 @@ fn dry_run_counts_an_unadvertised_alias_as_supplying_its_field() {
         .args(["workspace", "init", "--name", "dry-run-alias"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
     let added = fixture_orbit(&work, &home)
         .args([
             "tool",
@@ -341,6 +343,7 @@ fn read_only_tool_run_persists_audit_while_joining_a_foreign_generation() {
         .args(["workspace", "init", "--name", "audit-fixture"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
     let added = fixture_orbit(&work, &home)
         .args([
             "tool",
@@ -439,6 +442,7 @@ fn audit_role_prefers_flag_then_envelope_over_self_reported_input_model() {
         .args(["workspace", "init", "--name", "audit-role-fixture"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let input = |title: &str| {
         json!({

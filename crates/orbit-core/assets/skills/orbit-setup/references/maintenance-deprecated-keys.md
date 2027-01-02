@@ -27,12 +27,19 @@ them with a note naming the fixed value, and
 
 All other earlier compatibility shims have been purged. These former keys are
 now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
-removes (backing up edited files first):
+removes (backing up edited files first), except for the enabled review-gate
+values noted below:
 
-- `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`
+- `operation.review_policy`, `review.before_pr`, `review.before_landing`
+  (disabled or other values are removable, except enabled values refuse both
+  load and repair until the same file sets canonical `review.timing`:
+  `operation.review_policy = "before-pr"` / `"before_pr"` and
+  `review.before_pr = true` require `review.timing = "before_landing"` or
+  `"before_pr"`; `review.before_landing = true` requires
+  `review.timing = "before_landing"`)
+- `operation.review_minutes`, `operation.review_crew`
 - `workflow.system_crew`, `workflow.final_recovery_crews`,
   `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`
-- `review.before_pr`, `review.before_landing`
 - `[consensus]`, `[runtime]` (incl. `runtime.backend`), empty `[operation]`,
   and inert `crews.*.backend = "cli"`
 

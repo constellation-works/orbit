@@ -189,8 +189,12 @@ fn artifact_payload_faults_name_doctor_only_for_unacknowledged_missing_blobs() {
         .get_task_artifact(&task_id, artifact_name)
         .expect_err("acknowledged-loss get_task_artifact reports unavailable");
     assert!(
-        matches!(ack_err, OrbitError::Store(ref msg) if msg.contains("operator-acknowledged loss")),
-        "expected acknowledged-loss Store error, got: {ack_err:?}"
+        matches!(
+            ack_err,
+            OrbitError::ArtifactPayloadAcknowledgedLost(ref msg)
+                if msg.contains("operator-acknowledged loss")
+        ),
+        "expected typed acknowledged-loss error, got: {ack_err:?}"
     );
     assert!(!ack_err.to_string().contains("orbit doctor artifact-blobs"));
 

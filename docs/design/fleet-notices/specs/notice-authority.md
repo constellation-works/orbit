@@ -92,8 +92,9 @@ input. A resident differs from other managed agents in these ways only:
   `info` notice. Each cycle posts it again and the post replaces it in place. Orbit sets its
   expiry to twice the mandate's heartbeat from that post, and refuses an expiry in the request,
   so a mandate that stops cycling lapses instead of looking alive. A control action replaces the
-  line too: `pause`, `takeover` and `stop` (a deadline stop included) leave a line saying so that
-  lasts 7 days, and `resume` and `release` leave one that lapses like a cycle's.
+  line too: `pause` and `takeover` leave an open line saying so for 7 days. `stop` (including a
+  deadline stop) posts a stopped line and immediately closes it. `resume` and `release` leave a
+  line that lapses like a cycle's.
   While paused, taken over or stopped, a still-admitted cycle's status post returns the existing
   line unchanged, including its expiry; the cycle may still checkpoint and finalize. After
   `resume` or `release`, cycle posts replace and refresh the line normally again.

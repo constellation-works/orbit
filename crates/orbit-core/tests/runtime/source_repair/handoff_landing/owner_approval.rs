@@ -152,7 +152,20 @@ fn owner_lands_after_approval() {
             task::update_task_as_human(&f.runtime, &f.task, p, "operator".into()).unwrap();
             land(&f);
             assert_eq!(forge.merges(), 0);
+            assert_eq!(
+                task::awaited_approval(&f.runtime, &stored_task(&f)).unwrap(),
+                Some(task::AwaitedApproval {
+                    pull_request: 17,
+                    head: f.head.clone(),
+                }),
+                "unapproved held owner delivery asks a person"
+            );
             let ap = press(&f, &v, "press", false).unwrap();
+            assert_eq!(
+                task::awaited_approval(&f.runtime, &stored_task(&f)).unwrap(),
+                None,
+                "approved held owner delivery stops asking a person"
+            );
             assert_eq!(ap["operator"], json!("human"));
             assert_eq!(ap["version"]["hold"]["rule"], json!("protected"));
             assert!(ap["at"].is_string());
@@ -168,6 +181,11 @@ fn owner_lands_after_approval() {
             land(&f);
             assert_eq!(forge.merges(), 1, "{} {:?}", card(&f), history(&f).last());
             assert_status(&f, TaskStatus::Done, "approved");
+            assert!(
+                history(&f).iter().all(|e| e.event != "merged_past_hold"),
+                "approved owner landing must not record merged_past_hold: {:?}",
+                history(&f)
+            );
             assert_eq!(ap, press(&f, &v, "press", false).unwrap());
             assert_eq!(forge.state().sends, 1);
         });
@@ -218,6 +236,10 @@ fn guards_withdraw_refusal_and_uncertain_send() {
         forge.merge();
         sweep(&f);
         assert_status(&f, TaskStatus::Done, "readback");
+        assert!(
+            history(&f).iter().all(|e| e.event != "merged_past_hold"),
+            "approved uncertain-send readback must not record merged_past_hold"
+        );
     });
     with_fixture(false, false, |f, forge, v| {
         forge.merge();
@@ -233,9 +255,150 @@ fn guards_withdraw_refusal_and_uncertain_send() {
         assert_eq!(c["refused"], json!(true));
         assert!(c["reason"].as_str().unwrap().contains("review dismissed"));
         assert!(c["reason"].as_str().unwrap().contains("Merge it on GitHub"));
+        assert!(!reason(&f).starts_with("invalid input:"));
         assert!(press(&f, &v, "reapprove", false).is_err());
         land(&f);
         assert_eq!(forge.state().sends, 1);
+    });
+}
+
+fn awaited_approval_and_merged_past_hold_follow_approval_state() {
+    let awaited = |f: &Fixture| task::awaited_approval(&f.runtime, &stored_task(f)).unwrap();
+    // Withdrawn approval asks a person again.
+    with_fixture(false, false, |f, _forge, v| {
+        let asked = Some(task::AwaitedApproval {
+            pull_request: 17,
+            head: f.head.clone(),
+        });
+        assert_eq!(awaited(&f), asked);
+        press(&f, &v, "approve-then-withdraw", false).unwrap();
+        assert_eq!(awaited(&f), None);
+        press(&f, &v, "withdraw-now", true).unwrap();
+        assert_eq!(card(&f)["withdrawn"], json!(true));
+        assert!(!reason(&f).starts_with("invalid input:"));
+        assert_eq!(awaited(&f), asked);
+    });
+    // Refused approval asks a person again.
+    with_fixture(false, false, |f, forge, v| {
+        let asked = Some(task::AwaitedApproval {
+            pull_request: 17,
+            head: f.head.clone(),
+        });
+        press(&f, &v, "approve-then-refuse", false).unwrap();
+        assert_eq!(awaited(&f), None);
+        forge.state().merge_refusal = Some("branch rule blocked".into());
+        land(&f);
+        forge.state().merge_refusal = None;
+        assert_eq!(card(&f)["refused"], json!(true));
+        assert_eq!(awaited(&f), asked);
+    });
+    // A later hold asks a person again even after the first hold was approved.
+    with_fixture(false, false, |f, _forge, v| {
+        let asked = Some(task::AwaitedApproval {
+            pull_request: 17,
+            head: f.head.clone(),
+        });
+        press(&f, &v, "approve-first-hold", false).unwrap();
+        assert_eq!(awaited(&f), None);
+        let b = f.runtime.base();
+        let later = orbit_engine::candidate_commit_completion_hold(
+            b.env(),
+            b.completion_hold_rules(),
+            &stored_task(&f),
+            &f.repo,
+            &f.base,
+            &f.head,
+            &f.source.run_id,
+        )
+        .unwrap()
+        .expect("protected source");
+        let ev = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+            .with_decision(Some(TaskDecision::CompletionHeld(later)));
+        let upd = TaskAutomationUpdate {
+            append_history: vec![ev],
+            ..Default::default()
+        };
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(&f.task, upd)
+            .unwrap();
+        assert_eq!(awaited(&f), asked);
+    });
+    // Moving an approved held owner pull request to a new accepted head asks a person again,
+    // while the approved head itself still asks nobody (even after the new head is accepted).
+    with_fixture(false, false, |f, forge, v| {
+        let old_head = f.head.clone();
+        let new_head = "b".repeat(40);
+        press(&f, &v, "approve-old-head", false).unwrap();
+        assert_eq!(awaited(&f), None);
+        let mut accepted = TaskHistoryEntry::new(
+            Utc::now(),
+            "independent-reviewer",
+            orbit_types::task::REVIEW_VERDICT_RECORDED_EVENT,
+        )
+        .with_decision(Some(TaskDecision::ReviewVerdict(
+            orbit_types::task::RecordedReviewVerdict {
+                decision: orbit_types::desktop::DesktopReviewDecision::Accept,
+                head: new_head.clone(),
+                pull_request: "https://github.com/owner/repository/pull/17".into(),
+                reviewer: "independent-reviewer".into(),
+            },
+        )));
+        let mut reviewer = orbit_types::identity::RecordActor::new(
+            orbit_types::identity::RecordActorKind::AgentSession,
+            "independent-reviewer",
+        );
+        reviewer.session_id = Some("reviewer-session".into());
+        accepted.actor = Some(Box::new(reviewer));
+        let upd = TaskAutomationUpdate {
+            append_history: vec![accepted],
+            implemented_by: stored_task(&f)
+                .implemented_by
+                .is_none()
+                .then(|| "author".into()),
+            ..Default::default()
+        };
+        orbit_core::test_support::EngineHost::new(&f.runtime)
+            .apply_task_automation_update(&f.task, upd)
+            .unwrap();
+        assert_eq!(awaited(&f), None);
+        forge.set_head(&new_head);
+        assert_eq!(
+            awaited(&f),
+            Some(task::AwaitedApproval {
+                pull_request: 17,
+                head: new_head,
+            })
+        );
+        forge.set_head(&old_head);
+        assert_eq!(awaited(&f), None);
+    });
+    // Another base branch name asks a person about the approved head again; a
+    // newer commit on the approved base branch does not.
+    with_fixture(false, false, |f, forge, v| {
+        let asked = Some(task::AwaitedApproval {
+            pull_request: 17,
+            head: f.head.clone(),
+        });
+        press(&f, &v, "approve-then-retarget", false).unwrap();
+        set_base(&forge, "c".repeat(40));
+        assert_eq!(awaited(&f), None);
+        forge.state().pull.as_mut().unwrap().base_branch = "release".into();
+        assert_eq!(awaited(&f), asked);
+        forge.state().pull.as_mut().unwrap().base_branch = "main".into();
+        assert_eq!(awaited(&f), None);
+    });
+    // A merge made outside Orbit past an unapproved hold records merged_past_hold.
+    with_fixture(false, false, |f, forge, _v| {
+        git(&f.repo, &["fetch", "-q", "origin"]);
+        forge.state().merge_commit = squash_onto_main(&f.repo, &f.head);
+        forge.merge();
+        sweep(&f);
+        assert_status(&f, TaskStatus::Done, "external merge past hold");
+        assert!(
+            history(&f).iter().any(|e| e.event == "merged_past_hold"),
+            "external merge past unapproved hold must record merged_past_hold: {:?}",
+            history(&f)
+        );
     });
 }
 
@@ -635,6 +798,7 @@ fn refuses_agent_resident_managed_run_and_retry_reason() {
 crate::scenario_table!(
     owner_dashboard_landing,
     owner_lands_after_approval,
+    awaited_approval_and_merged_past_hold_follow_approval_state,
     guards_withdraw_refusal_and_uncertain_send,
     moved_base_and_unsent_refusals_keep_approval_usable,
     refuses_agent_resident_managed_run_and_retry_reason

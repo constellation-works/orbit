@@ -3,10 +3,10 @@ use orbit_types::workflow::{
     MERGE_QUOTA_RECOVERY_EVENT, MergeQuotaRecoveryRecord, PR_AUTO_FIX_ADMITTED_EVENT,
     PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
     PR_AUTO_FIX_PUSHED_EVENT, PR_CHECKS_RETRIGGER_EVENT, PrAutoFixAttempt, PrAutoFixBlocker,
-    PrAutoFixClaim, PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixOutOfRunStartError,
-    PrChecksRetrigger, PrLedgerError, decide_pr_auto_fix, decide_pr_auto_fix_settled,
-    pr_auto_fix_attempts, pr_auto_fix_head_chain, pr_auto_fix_no_edit_reruns,
-    pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
+    PrAutoFixClaim, PrAutoFixDecision, PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart,
+    PrAutoFixOutOfRunStartError, PrChecksRetrigger, PrLedgerError, decide_pr_auto_fix,
+    decide_pr_auto_fix_settled, pr_auto_fix_attempts, pr_auto_fix_head_chain,
+    pr_auto_fix_no_edit_reruns, pr_auto_fix_out_of_run_starts, pr_auto_fix_pushes,
 };
 use serde_json::{Value, json};
 
@@ -539,6 +539,126 @@ fn pr_checks_retrigger_ledger_reads_decision_or_legacy_note_and_survives_unknown
     ] {
         let entry = retrigger_entry(bad_note, None);
         PrChecksRetrigger::from_ledger_entry(&entry).unwrap_err();
+    }
+}
+
+fn no_edit_rerun_entry(note: Option<&str>, decision: Option<TaskDecision>) -> TaskHistoryEntry {
+    TaskHistoryEntry {
+        event: PR_AUTO_FIX_NO_EDIT_RERUN_EVENT.into(),
+        ..out_of_run_entry(note, decision)
+    }
+}
+
+#[test]
+fn pr_auto_fix_no_edit_rerun_ledger_reads_decision_or_legacy_note_and_refuses_mismatch() {
+    let note = r#"{"pr_number":"7","head_sha":"h1","run_id":"run-a","attempt":1}"#;
+    let record = PrAutoFixNoEditRerun {
+        pr_number: "7".into(),
+        head_sha: "h1".into(),
+        run_id: "run-a".into(),
+        attempt: 1,
+    };
+    assert_eq!(
+        serde_json::to_string(&record).unwrap(),
+        note,
+        "the record serializes to the exact legacy note bytes"
+    );
+
+    let legacy: TaskHistoryEntry = serde_json::from_value(json!({
+        "at": "2026-12-20T00:00:00Z",
+        "by": "system",
+        "event": PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+        "note": note,
+    }))
+    .unwrap();
+    assert_eq!(
+        PrAutoFixNoEditRerun::from_ledger_entry(&legacy).unwrap(),
+        Some(record.clone())
+    );
+    assert_eq!(
+        pr_auto_fix_no_edit_reruns(&[legacy], "7").unwrap(),
+        std::slice::from_ref(&record)
+    );
+
+    let disagreeing = r#"{"pr_number":"99","head_sha":"other","run_id":"other","attempt":2}"#;
+    for beside in [Some(note), Some(disagreeing), Some("not json"), None] {
+        let typed = no_edit_rerun_entry(
+            beside,
+            Some(TaskDecision::PrAutoFixNoEditRerun(record.clone())),
+        );
+        assert_eq!(
+            PrAutoFixNoEditRerun::from_ledger_entry(&typed).unwrap(),
+            Some(record.clone()),
+            "matching decision wins over note {beside:?}"
+        );
+        assert_eq!(
+            pr_auto_fix_no_edit_reruns(&[typed], "7").unwrap(),
+            std::slice::from_ref(&record),
+            "typed decision wins in pr_auto_fix_no_edit_reruns beside {beside:?}"
+        );
+    }
+
+    // Unknown kind preserves the entry unchanged and still exposes the note.
+    let written = serde_json::to_value(no_edit_rerun_entry(
+        Some(note),
+        Some(TaskDecision::PrAutoFixNoEditRerun(record.clone())),
+    ))
+    .unwrap();
+    assert_eq!(written["note"], note);
+    let mut expected: Value = serde_json::from_str(note).unwrap();
+    expected["kind"] = json!("pr_auto_fix_no_edit_rerun");
+    assert_eq!(written["decision"], expected);
+
+    let mut unknown_written = written;
+    unknown_written["decision"]["kind"] = json!("pr_auto_fix_no_edit_rerun_unknown");
+    let loaded: Vec<TaskHistoryEntry> = serde_json::from_value(json!([unknown_written])).unwrap();
+    assert!(matches!(loaded[0].decision, Some(TaskDecision::Unknown(_))));
+    let from_note: PrAutoFixNoEditRerun =
+        serde_json::from_str(loaded[0].note.as_deref().unwrap()).unwrap();
+    assert_eq!(from_note, record);
+
+    // Wrong event returns Ok(None).
+    let mut other_event = no_edit_rerun_entry(
+        Some(note),
+        Some(TaskDecision::PrAutoFixNoEditRerun(record.clone())),
+    );
+    other_event.event = PR_AUTO_FIX_ADMITTED_EVENT.into();
+    assert_eq!(
+        PrAutoFixNoEditRerun::from_ledger_entry(&other_event).unwrap(),
+        None
+    );
+
+    // Foreign or unknown decision on this event is refused as MismatchedDecision.
+    let foreign = TaskDecision::RunTransition {
+        run_id: "run-a".into(),
+        failure: None,
+    };
+    let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
+    for decision in [foreign, unknown] {
+        let entry = no_edit_rerun_entry(Some(note), Some(decision));
+        assert!(matches!(
+            PrAutoFixNoEditRerun::from_ledger_entry(&entry),
+            Err(PrLedgerError::MismatchedDecision { ref event, at })
+                if event == PR_AUTO_FIX_NO_EDIT_RERUN_EVENT && at == entry.at
+        ));
+        for pr in ["7", "8"] {
+            assert!(matches!(
+                pr_auto_fix_no_edit_reruns(std::slice::from_ref(&entry), pr),
+                Err(PrLedgerError::MismatchedDecision { ref event, at })
+                    if event == PR_AUTO_FIX_NO_EDIT_RERUN_EVENT && at == entry.at
+            ));
+        }
+    }
+
+    // Missing or malformed legacy note is refused with PrLedgerError.
+    for bad_note in [
+        None,
+        Some("{"),
+        Some(r#"{"pr_number":"7","head_sha":"h1"}"#),
+    ] {
+        let entry = no_edit_rerun_entry(bad_note, None);
+        assert!(PrAutoFixNoEditRerun::from_ledger_entry(&entry).is_err());
+        assert!(pr_auto_fix_no_edit_reruns(std::slice::from_ref(&entry), "7").is_err());
     }
 }
 

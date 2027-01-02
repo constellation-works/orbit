@@ -193,6 +193,13 @@ impl TaskRegistryStore {
         Ok(Some((prefix, minted)))
     }
 
+    /// Whether no id was ever issued here, so the prefix is still open to
+    /// choose. A registry recreated over existing partitions is not unused: its
+    /// ids are only unknown.
+    pub fn is_unused(&self) -> Result<bool, OrbitError> {
+        Ok(self.allocated_task_prefix()?.is_none() && !high_water_unknown(&*self.read()?)?)
+    }
+
     /// Prefixes recognized by the local registry: the active minting prefix
     /// plus every prefix already present in registered task bundles.
     pub fn known_task_prefixes(&self) -> Result<BTreeSet<String>, OrbitError> {

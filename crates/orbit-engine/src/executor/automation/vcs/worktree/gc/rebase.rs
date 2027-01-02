@@ -41,13 +41,12 @@ fn snapshot(env: &dyn VcsEnvironment, path: &Path, branch: &str) -> Result<Snaps
     let admin = autostash::admin_dir(env, path).map_err(|e| e.to_string())?;
     let rebase_dir = ["rebase-merge", "rebase-apply"]
         .into_iter()
-        .map(|name| admin.join(name))
         .find(|dir| {
-            std::fs::symlink_metadata(dir.join("head-name"))
+            std::fs::symlink_metadata(admin.join(dir).join("head-name"))
                 .is_ok_and(|metadata| metadata.is_file())
         })
         .ok_or_else(|| "rebase metadata disappeared".to_string())?;
-    let original = state_file::read(&rebase_dir.join("orig-head"), OBJECT_ID_LIMIT)
+    let original = state_file::read(&admin, &format!("{rebase_dir}/orig-head"), OBJECT_ID_LIMIT)
         .map_err(|error| format!("cannot read rebase original head: {error}"))?
         .ok_or_else(|| "rebase original head disappeared".to_string())?;
     if original.trim() != tip {

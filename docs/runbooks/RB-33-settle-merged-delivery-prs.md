@@ -385,8 +385,16 @@ For **Mark done**, the first matching row applies:
 | --- | --- |
 | The pull request merged, but the merge is not proven to be the accepted work: another branch, or commits nobody accepted | Inspect it with `orbit task reconcile-review inspect <task-id>`. The refusal does not offer to accept a shortfall, even when a criterion is unmet. |
 | The accepted work merged | The next owner tick settles the task and files any still-owed criteria. Run `orbit task settle-merged <task-id>` to ask the owner now. |
-| The pull request has not merged, and the handoff still holds completion authority | When a standing `completion.hold` holds the handoff under automatic workspace authorization (`!operator_approved`, and not already approved for that exact hold), **Try landing again** is hidden and `orbit task retry-handoff` is refused before reservation. Review the changes and choose **Approve and merge** in **Delivery** or **For you** in the dashboard for that exact version (required checks, review, open decisions and any other hold still apply); where that button is not offered (for example, a remaining hold, a task hold, or a local candidate), review and land it yourself (on GitHub for a pull request, or manually for a local candidate followed by `orbit task recover-claim`). Otherwise, retry the landing with **Try landing again** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim). |
+| The pull request has not merged, and the handoff still holds completion authority | Follow [standing completion authority steps](#when-the-handoff-still-holds-completion-authority) below: approve or land a standing `completion.hold`, release any task hold first, or retry the landing. |
 | The pull request has not merged, and an operator revoked the authority | Recover the claim on this owner. A retry is refused once authority is revoked. See [After revoking a claimed handoff](#after-revoking-a-claimed-handoff). |
+
+##### When the handoff still holds completion authority
+
+- Under automatic workspace authorization, a standing `completion.hold` (`!operator_approved`, and not already approved for that exact hold) hides **Try landing again** and refuses `orbit task retry-handoff` before reservation.
+- When **Approve and merge** is offered, review the changes and choose it in **Delivery** or **For you** in the dashboard for that exact version. Required checks, review, open decisions and any other hold still apply.
+- When a task hold also stands, **Approve and merge** is not offered. Do not merge on GitHub while it stands. Release it with `orbit task update <task-id> --release-hold` when its conditions are met, then review the completion hold and use **Approve and merge** if offered.
+- Where **Approve and merge** is not offered for another reason (for example, a remaining hold or a local candidate), review and land it yourself: on GitHub for a pull request, or manually for a local candidate followed by `orbit task recover-claim`.
+- With no blocking completion hold, retry the landing with **Try landing again** on the owner, or `orbit task retry-handoff` with a reason and request key. See [Retry landing or recover the claim](../runbooks/RB-39-owner-landing.md#retry-landing-or-recover-the-claim).
 
 #### A post-deploy measurement is owed
 

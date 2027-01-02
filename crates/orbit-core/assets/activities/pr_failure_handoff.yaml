@@ -57,6 +57,13 @@ spec:
         type: object
       run_id:
         type: string
+      conflicting_paths:
+        type: array
+        description: >
+          Paths in a recoverable VCS conflict. Present only when the failed
+          step hit that error; other failures omit it.
+        items:
+          type: string
   output_schema_json:
     type: object
     required:

@@ -5,11 +5,11 @@ use super::serde::*;
 use crate::error::{
     ArtifactOrigin, ArtifactPayloadFault, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
     DependencyNotDelivered, FileLockTimeout, ForceOverridableRefusal, ForgePushHoldFailure,
-    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PrivateVcsFailure,
-    RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused, RunBindingRefusalCode,
-    SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,
-    TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
-    WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
+    FrictionNotLocal, HostRegistryCode, NotFoundKind, NoticeRefusalCode, PreAdmissionSetupFailure,
+    PrivateVcsFailure, RecoverableVcsConflict, RemoteToolCode, ResidentCheckpointRefused,
+    RunBindingRefusalCode, SourceRepairAuthorityRefusal, SourceRepairRunStateRefusal,
+    SqliteContention, StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector,
+    UpgradeAdmissionRefusal, WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
 use crate::governance::authorization::AuthorizationDenial;
 
@@ -497,6 +497,11 @@ pub enum OrbitError {
     /// A persistence operation failed without a narrower typed storage cause.
     #[error("store error: {0}")]
     Store(String),
+    /// Requested artifact bytes were acknowledged as permanently lost.
+    /// Retains the store error's wire representation and diagnostic.
+    #[error("store error: {0}")]
+    #[serde(rename = "Store")]
+    ArtifactPayloadAcknowledgedLost(String),
     /// SQLite bootstrap exhausted its busy timeout. Recovery may retry based on the structured
     /// phase.
     #[error(
@@ -518,6 +523,11 @@ pub enum OrbitError {
         .0.task_id, .0.dependency_id, .0.base_ref, .0.base_sha, .0.detail
     )]
     DependencyNotDelivered(Box<DependencyNotDelivered>),
+    /// `worktree_setup` failed on its own input before it admitted any task,
+    /// so the same input fails the same way until it changes. Raised only
+    /// where that is known; the wrapped error keeps its message and wire code.
+    #[error("{}", .0.error)]
+    PreAdmissionSetupFailed(Box<PreAdmissionSetupFailure>),
     /// A ship submission naming explicit task ids was refused because one of
     /// them is already carried by a non-terminal run [ORB-10544]. Raised by the
     /// shared submission path, so every dispatch surface refuses the duplicate

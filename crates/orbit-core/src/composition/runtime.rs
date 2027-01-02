@@ -434,9 +434,13 @@ fn observe_or_upgrade_layout(
     }
 }
 
-pub(super) fn apply_id_start(global_root: &Path, start: Option<u32>) -> Result<(), OrbitError> {
+pub(super) fn apply_id_start(
+    global_root: &Path,
+    has_identity: bool,
+    start: Option<u32>,
+) -> Result<(), OrbitError> {
     if let Some(start) = start
-        && let Err(error) = apply_configured_id_start(global_root, start)
+        && let Err(error) = apply_configured_id_start(global_root, has_identity, start)
     {
         if error.is_readonly_or_access_failure() {
             tracing::warn!(

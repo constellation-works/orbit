@@ -314,7 +314,9 @@ case "$1 ${2:-}" in
                     *'/700') printf '%s\n' "$run" ;;
                     *'/701') printf '%s\n' "$mac_run" ;;
                     *)
-                        if [ -f "$forge/macos-workflow" ]; then
+                        if [ -f "$forge/macos-run-only" ]; then
+                            printf '{"total_count":1,"workflow_runs":[%s]}\n' "$mac_run"
+                        elif [ -f "$forge/macos-workflow" ]; then
                             printf '{"total_count":2,"workflow_runs":[%s,%s]}\n' "$run" "$mac_run"
                         else
                             printf '{"total_count":1,"workflow_runs":[%s]}\n' "$run"

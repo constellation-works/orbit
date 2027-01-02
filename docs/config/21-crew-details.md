@@ -669,7 +669,7 @@ runnable.
 
 ### Doctor rows
 
-`orbit doctor` shows `provider-limits:<provider>` for a provider's default login when at
+`orbit doctor --all` shows `provider-limits:<provider>` for a provider's default login when at
 least one enabled crew without `env` uses it. If no enabled crew uses that default
 account, there is no bare provider row. A crew with `env` has its own
 `provider-limits:<provider>/<crew>` row; look for it separately from the default-login
