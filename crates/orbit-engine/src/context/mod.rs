@@ -7,8 +7,8 @@
 //!   workflow-failure/interruption helpers.
 //! - [`dispatch_contract`] — executor, sandbox, outcome and error contracts for the port.
 //! - [`hosts`] — the unified [`RuntimeHost`] boundary and task-update types.
-//! - [`env`] — subprocess provenance environment variables shared by every
-//!   engine spawn path.
+//! - [`env`] — subprocess provenance environment variables for CLI provider
+//!   dispatch.
 
 pub(crate) mod dispatch_contract;
 mod env;
@@ -21,7 +21,7 @@ pub(crate) mod retry_wait;
 mod run_config;
 pub(crate) mod validation_command;
 
-pub(crate) use env::{ProvenanceEnv, default_python_cache_prefix, provenance_env};
+pub(crate) use env::{default_python_cache_prefix, provenance_env};
 pub(crate) use execution_environment::LauncherSettings;
 pub use execution_environment::{
     DeliverySettings, ExecutionSettings, SUPERVISION_VARIABLES, VcsEnvironment,
