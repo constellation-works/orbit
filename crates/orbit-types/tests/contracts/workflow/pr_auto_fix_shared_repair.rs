@@ -3,9 +3,11 @@
 use chrono::{DateTime, Utc};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
-    JobRunState, PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_SHARED_REPAIR_EVENT,
-    PrAutoFixFailedCheck, PrAutoFixHeadFailure, PrAutoFixLeadState, PrAutoFixSharedRepair,
-    PrAutoFixSharedRepairHold, decide_shared_repair, pr_auto_fix_leads,
+    JobRunState, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BASE_RED_EVENT,
+    PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PR_AUTO_FIX_PUSHED_EVENT,
+    PR_AUTO_FIX_READ_DEFERRED_EVENT, PR_AUTO_FIX_SHARED_REPAIR_EVENT,
+    PR_BASE_UPDATE_RESERVED_EVENT, PrAutoFixFailedCheck, PrAutoFixHeadFailure, PrAutoFixLeadState,
+    PrAutoFixSharedRepair, PrAutoFixSharedRepairHold, decide_shared_repair, pr_auto_fix_leads,
 };
 use serde_json::json;
 
@@ -89,6 +91,95 @@ fn two_pull_requests_never_wait_for_each_other() {
     let held = TaskHistoryEntry::new(at(3), "system", PR_AUTO_FIX_SHARED_REPAIR_EVENT)
         .with_decision(Some(TaskDecision::PrAutoFixSharedRepair(hold)));
     assert_eq!(waits_for(&second, &[], &[admitted(1, &first), held]), None);
+}
+
+#[test]
+fn observation_events_keep_standing_hold_and_repair_events_end_it() {
+    let (first, second) = (failure("1", &["a"]), failure("2", &["a"]));
+    let hold = PrAutoFixSharedRepairHold {
+        pr_number: "1".into(),
+        failed_head: "head-1b".into(),
+        base_branch: "agent-main".into(),
+        run_id: "jrun-1".into(),
+        leader: pr_auto_fix_leads("T-2", &[admitted(1, &second)])[0]
+            .repair
+            .clone(),
+        checks: first.checks.clone(),
+    };
+    let held = TaskHistoryEntry::new(at(2), "system", PR_AUTO_FIX_SHARED_REPAIR_EVENT)
+        .with_decision(Some(TaskDecision::PrAutoFixSharedRepair(hold.clone())));
+
+    // Non-repair observation and wait events keep the hold standing, so the
+    // waiting pull request still leads nothing and never forms a mutual wait.
+    for event in [
+        PR_AUTO_FIX_READ_DEFERRED_EVENT,
+        PR_AUTO_FIX_OUT_OF_RUN_EVENT,
+        PR_AUTO_FIX_BASE_RED_EVENT,
+    ] {
+        let history = vec![
+            admitted(1, &first),
+            held.clone(),
+            TaskHistoryEntry::new(at(3), "system", event),
+        ];
+        assert!(
+            PrAutoFixSharedRepairHold::stands(&history),
+            "{event} must not clear a standing hold"
+        );
+        assert_eq!(
+            PrAutoFixSharedRepairHold::latest_standing(&history, "1", "head-1b").as_ref(),
+            Some(&hold),
+            "{event} must preserve latest_standing"
+        );
+        assert!(
+            pr_auto_fix_leads("T-1", &history).is_empty(),
+            "{event} must not re-expose an earlier lead"
+        );
+        assert_eq!(waits_for(&second, &[], &history), None, "{event}");
+    }
+
+    // Actual repair, push, and base update/refresh events end the hold.
+    for event in [
+        PR_AUTO_FIX_ADMITTED_EVENT,
+        PR_AUTO_FIX_PUSHED_EVENT,
+        "pr_auto_fix_base_refresh",
+        PR_BASE_UPDATE_RESERVED_EVENT,
+    ] {
+        let history = vec![
+            admitted(1, &first),
+            held.clone(),
+            TaskHistoryEntry::new(at(3), "system", event),
+        ];
+        assert!(
+            !PrAutoFixSharedRepairHold::stands(&history),
+            "{event} must end a standing hold"
+        );
+        assert_eq!(
+            PrAutoFixSharedRepairHold::latest_standing(&history, "1", "head-1b"),
+            None,
+            "{event} must clear latest_standing"
+        );
+        assert_eq!(pr_auto_fix_leads("T-1", &history).len(), 1, "{event}");
+    }
+
+    // A later hold on another head does not revive an earlier head's
+    // superseded hold.
+    let other_head_hold = PrAutoFixSharedRepairHold {
+        failed_head: "head-1c".into(),
+        ..hold.clone()
+    };
+    let other_held = TaskHistoryEntry::new(at(4), "system", PR_AUTO_FIX_SHARED_REPAIR_EVENT)
+        .with_decision(Some(TaskDecision::PrAutoFixSharedRepair(other_head_hold)));
+    let history = vec![
+        held,
+        TaskHistoryEntry::new(at(3), "system", PR_AUTO_FIX_ADMITTED_EVENT),
+        other_held,
+    ];
+    assert!(PrAutoFixSharedRepairHold::stands(&history));
+    assert_eq!(
+        PrAutoFixSharedRepairHold::latest_standing(&history, "1", "head-1b"),
+        None
+    );
+    assert!(PrAutoFixSharedRepairHold::latest_standing(&history, "1", "head-1c").is_some());
 }
 
 #[test]

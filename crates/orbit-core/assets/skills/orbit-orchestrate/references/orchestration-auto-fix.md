@@ -68,11 +68,12 @@ or `--stop`.
   end unconfirmed. A run confirmed ended without a new head still counts toward
   the PR's three-attempt budget, but another run may retry the pair while budget
   remains.
-  - A blocker hand-back whose resumed run admits no attempt is not repeated for
-    that head and blocker; hand-backs are also capped at three per PR. With the
-    budget spent, the leaf stops with `auto_fix_budget_exhausted`, listing
-    watcher attempts and counting the source-repair reservations sharing the
-    budget.
+  - A blocker hand-back admitting no attempt is not repeated for that head and
+    blocker, and hand-backs cap at three per PR. One that only waited for a
+    shared repair (`pr_auto_fix_shared_repair`) counts toward neither; passes
+    skip a standing hold with a live leader as `shared_repair`. Once spent, the
+    leaf stops with `auto_fix_budget_exhausted`, listing watcher attempts and
+    source-repair reservations sharing the budget.
 - Closed or merged PRs and superseded heads get no repair.
 - A blocked Orbit PR no run is delivering any more is repaired out of run. Each
   `--auto-fix` pass hands it back to the task's newest failed, timed-out or

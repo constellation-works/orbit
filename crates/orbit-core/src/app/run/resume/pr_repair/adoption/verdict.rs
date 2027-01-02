@@ -702,8 +702,11 @@ fn route_inherited(
         (!pull.blockers.failed_required_checks.is_empty()).then_some(PrAutoFixBlocker::FailedChecks)
     };
     if blocker == Some(PrAutoFixBlocker::FailedChecks)
-        && let Some(hold) =
-            PrAutoFixSharedRepairHold::latest(&leaf.history, &pull.number, &pull.blockers.head_sha)
+        && let Some(hold) = PrAutoFixSharedRepairHold::latest_standing(
+            &leaf.history,
+            &pull.number,
+            &pull.blockers.head_sha,
+        )
         && lead_state(rt.stored(), &hold.leader) == PrAutoFixLeadState::Repairing
     {
         observation.blocker = blocker;
