@@ -606,6 +606,120 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
     assert_eq!(completed[0]["outcome"], "updated");
 }
 
+fn drain_worker_limit_fallback_uses_global_definition_over_workspace_copy() {
+    let drains = Drains::new();
+    let global_jobs = drains
+        .runtime
+        .base()
+        .paths()
+        .global_dir
+        .join("resources/jobs");
+    let workspace_jobs = drains.runtime.base().paths().jobs_dir.clone();
+    assert_ne!(global_jobs, workspace_jobs);
+    std::fs::create_dir_all(&global_jobs).unwrap();
+    std::fs::create_dir_all(&workspace_jobs).unwrap();
+
+    let job_yaml = |ceiling: u32, step_id: &str| {
+        format!(
+            "schemaVersion: 2\n\
+             kind: Job\n\
+             metadata:\n\
+             \x20 name: {OWNER}\n\
+             spec:\n\
+             \x20 state: enabled\n\
+             \x20 kind: workflow\n\
+             \x20 default_input:\n\
+             \x20   max_active_leaf_runs: {ceiling}\n\
+             \x20 steps:\n\
+             \x20   - id: {step_id}\n\
+             \x20     spec:\n\
+             \x20       type: deterministic\n\
+             \x20       action: sleep\n\
+             \x20       config: {{}}\n"
+        )
+    };
+    let global_path = global_jobs.join(format!("{OWNER}.yaml"));
+    let workspace_path = workspace_jobs.join(format!("{OWNER}.yaml"));
+    std::fs::write(&global_path, job_yaml(2, "global_step")).unwrap();
+    std::fs::write(&workspace_path, job_yaml(9, "workspace_step")).unwrap();
+
+    // Listing stays workspace-preferred.
+    let listed = orbit_core::app::run::show_job_catalog_entry(drains.runtime.host(), OWNER)
+        .expect("listing resolves workspace copy");
+    assert_eq!(listed.spec.steps[0].id, "workspace_step");
+
+    let start_without_ceiling = |d: &Drains| {
+        let run = d
+            .jobs
+            .insert_job_run(OWNER, 1, Utc::now(), None, None)
+            .unwrap();
+        d.jobs
+            .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
+            .unwrap();
+        let state = PipelineState::new(run.run_id.clone(), OWNER.to_string(), json!({}));
+        d.jobs.write_run_state(&run.run_id, &state).unwrap();
+        run.run_id
+    };
+
+    // Execution consumer (`set_drain_worker_limit` -> `resolved_job_spec`)
+    // uses the global definition's default ceiling (2), not the workspace copy (9).
+    let run_id = start_without_ceiling(&drains);
+    let change = orbit_core::app::run::set_drain_worker_limit(
+        drains.runtime.host(),
+        DrainWorkerLimitRequest {
+            run_id: &run_id,
+            max_active_leaf_runs: 4,
+            expected_revision: None,
+            reason: Some("execution layer check"),
+            actor: "operator",
+            source: "fixture",
+            claim_token: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(change.previous_max_active_leaf_runs, 2);
+
+    // Removing the global copy leaves only the workspace copy; the fallback
+    // reads the shipped asset rather than the workspace copy.
+    let unseeded = Drains::new();
+    let unseeded_run_id = start_without_ceiling(&unseeded);
+    let shipped_default = orbit_core::app::run::set_drain_worker_limit(
+        unseeded.runtime.host(),
+        DrainWorkerLimitRequest {
+            run_id: &unseeded_run_id,
+            max_active_leaf_runs: 4,
+            expected_revision: None,
+            reason: Some("shipped baseline"),
+            actor: "operator",
+            source: "fixture",
+            claim_token: None,
+        },
+    )
+    .unwrap()
+    .previous_max_active_leaf_runs;
+
+    std::fs::remove_file(&global_path).unwrap();
+    let fallback_run_id = start_without_ceiling(&drains);
+    let fallback_change = orbit_core::app::run::set_drain_worker_limit(
+        drains.runtime.host(),
+        DrainWorkerLimitRequest {
+            run_id: &fallback_run_id,
+            max_active_leaf_runs: 4,
+            expected_revision: None,
+            reason: Some("shipped fallback check"),
+            actor: "operator",
+            source: "fixture",
+            claim_token: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fallback_change.previous_max_active_leaf_runs,
+        shipped_default
+    );
+    assert_ne!(fallback_change.previous_max_active_leaf_runs, 9);
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     extending_a_pull_or_owner_drain_moves_the_deadline_its_window_reads_and_never_shortens_it_scenarios,
@@ -615,5 +729,6 @@ crate::scenario_table!(
     readiness_exposes_running_drain_task_slots_separately_from_leaf_capacity,
     stopped_cancelling_single_pass_and_ineligible_runs_refuse_the_extension_and_stay_closed,
     invalid_concurrency_given_with_an_extension_fails_and_leaves_state_unchanged,
-    combined_extension_resize_audit_links_to_the_extension_request
+    combined_extension_resize_audit_links_to_the_extension_request,
+    drain_worker_limit_fallback_uses_global_definition_over_workspace_copy
 );

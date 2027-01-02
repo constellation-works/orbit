@@ -24,8 +24,8 @@ use crate::app::port::JobAutomation;
 use crate::app::run::JobRunListParams;
 use crate::app::run::in_flight_ship_run_for_tasks;
 use crate::app::run::list_job_runs;
+use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::port::automation_port::JobAutomationPort;
-use crate::app::run::show_job_catalog_entry;
 use crate::app::run::submit_catalog_job_run;
 use crate::app::task;
 use crate::app::task::pilot::no_pilot_tag;
@@ -386,7 +386,7 @@ fn check_task_pilot_request(
             TaskPilotRefusal::DeliveryRunning { task_id, run_id },
         ));
     }
-    show_job_catalog_entry(rt.host(), TASK_PILOT_PIPELINE_JOB)?;
+    load_v2_job_asset_by_name(rt.host(), TASK_PILOT_PIPELINE_JOB)?;
     Ok(())
 }
 
