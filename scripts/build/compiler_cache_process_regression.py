@@ -10,6 +10,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+import ctypes
 import errno
 import io
 import json
@@ -497,6 +498,190 @@ def _extract_hold_wait_python(source):
     return fn[start:end]
 
 
+def _direct_children(pid, exclude=()):
+    if sys.platform != "linux":
+        return []
+    excluded = set(exclude)
+    task_root = Path(f"/proc/{pid}/task")
+    try:
+        task_children = [task / "children" for task in task_root.iterdir()]
+    except OSError:
+        task_children = [task_root / str(pid) / "children"]
+    if not task_children:
+        task_children = [task_root / str(pid) / "children"]
+    children = []
+    seen = set()
+    for children_path in task_children:
+        try:
+            for token in children_path.read_text().split():
+                child = int(token)
+                if child not in seen and child not in excluded:
+                    seen.add(child)
+                    children.append(child)
+        except (FileNotFoundError, ProcessLookupError, PermissionError, ValueError):
+            continue
+    return children
+
+
+def _enable_subreaper():
+    if sys.platform != "linux":
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    prev = ctypes.c_int(0)
+    if libc.prctl(37, ctypes.byref(prev), 0, 0, 0) != 0:  # PR_GET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "cannot read child subreaper state")
+    if prev.value == 0 and libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "cannot enable child subreaper")
+    return (libc, prev.value)
+
+
+def _restore_subreaper(state):
+    if state is None:
+        return
+    libc, prev = state
+    if prev == 0:
+        libc.prctl(36, 0, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+
+
+def _leader_exit_status(process, use_waitid):
+    if use_waitid:
+        info = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        if info is None:
+            return None
+        return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
+    return process.poll()
+
+
+def _read_bounded_text(path, limit=1024 * 1024):
+    if not path.exists():
+        return ""
+    with open(path, "rb") as fh:
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        data = data[:limit]
+        return data.decode("utf-8", errors="replace") + "\n[truncated]"
+    return data.decode("utf-8", errors="replace")
+
+
+def _run_hold_entrypoint(cmd, env, stdout_path, stderr_path, timeout,
+                         grace_seconds=1.0, reap_seconds=3.0,
+                         before_terminate=None):
+    """Run the namespace entrypoint in its own session and reap its full tree.
+
+    On timeout or error, terminate the process group (SIGTERM -> grace ->
+    SIGKILL) and adopt/reap any reparented descendants (such as payload shells,
+    waiters, and group anchors that supervisors started in separate groups)
+    before returning or raising TimeoutExpired (STD-03 §R11, §R12, §R13, §R18).
+    """
+    subreaper = _enable_subreaper()
+    preexisting = set(_direct_children(os.getpid()))
+    use_waitid = hasattr(os, "waitid") and hasattr(os, "WNOWAIT") and hasattr(os, "CLD_EXITED")
+    timed_out = False
+    returncode = None
+    reaped_clean = False
+
+    try:
+        with open(stdout_path, "w") as out_f, open(stderr_path, "w") as err_f:
+            process = subprocess.Popen(
+                cmd, env=env, stdout=out_f, stderr=err_f, start_new_session=True)
+            try:
+                deadline = time.monotonic() + timeout
+                while True:
+                    returncode = _leader_exit_status(process, use_waitid)
+                    if returncode is not None:
+                        break
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        if before_terminate is not None:
+                            before_terminate(process.pid)
+                        break
+                    time.sleep(0.02)
+            finally:
+                if process.returncode is None:
+                    grace_end = time.monotonic() + grace_seconds
+                    reap_end = grace_end + reap_seconds
+                    terminated = set()
+                    group_termed = False
+                    group_killed = False
+                    while True:
+                        children = _direct_children(
+                            os.getpid(), exclude=preexisting | {process.pid})
+                        leader_status = _leader_exit_status(process, use_waitid)
+                        if not timed_out and leader_status is not None and not children:
+                            if returncode is None:
+                                returncode = leader_status
+                            break
+                        if time.monotonic() >= grace_end:
+                            if not group_killed:
+                                try:
+                                    os.killpg(process.pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                                group_killed = True
+                            for pid in children:
+                                try:
+                                    os.kill(pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                        else:
+                            if not group_termed:
+                                try:
+                                    os.killpg(process.pid, signal.SIGTERM)
+                                except ProcessLookupError:
+                                    pass
+                                group_termed = True
+                            for pid in children:
+                                if pid in terminated:
+                                    continue
+                                try:
+                                    os.kill(pid, signal.SIGTERM)
+                                    terminated.add(pid)
+                                except ProcessLookupError:
+                                    pass
+                        for pid in children:
+                            try:
+                                os.waitpid(pid, os.WNOHANG)
+                            except ChildProcessError:
+                                pass
+                        leader_status = _leader_exit_status(process, use_waitid)
+                        remaining = _direct_children(
+                            os.getpid(), exclude=preexisting | {process.pid})
+                        if leader_status is not None and not remaining:
+                            if returncode is None:
+                                returncode = leader_status
+                            break
+                        if time.monotonic() >= reap_end:
+                            raise AssertionError(
+                                f"hold-payload fixture could not reap descendants: {remaining}")
+                        time.sleep(0.01)
+                    # Sweep the group while the leader still reserves its pgid.
+                    if not group_killed:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                    leader_rc = process.wait(timeout=1)
+                    if returncode is None:
+                        returncode = leader_rc
+                else:
+                    if returncode is None:
+                        returncode = process.returncode
+                if sys.platform == "linux":
+                    stragglers = _direct_children(os.getpid(), exclude=preexisting)
+                    assert not stragglers, (
+                        f"hold-payload fixture left live or zombie children: {stragglers}")
+                reaped_clean = True
+    finally:
+        if reaped_clean:
+            _restore_subreaper(subreaper)
+
+    stdout = _read_bounded_text(stdout_path)
+    stderr = _read_bounded_text(stderr_path)
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd, timeout, output=stdout, stderr=stderr)
+    return subprocess.CompletedProcess(cmd, returncode, stdout=stdout, stderr=stderr)
+
+
 def hold_payload_regression(root, scratch, home):
     """Execute the real run_ns_hold payload through the public namespace entrypoint.
 
@@ -509,6 +694,10 @@ def hold_payload_regression(root, scratch, home):
     - A server-side owner failure with a nonzero compile-request count reports
       the owner failure without launching D, while a successful owner still
       launches D and checks its expected missing-artifact failure.
+    - When the entrypoint outlives the fixture timeout (for example when a
+      peer marker never appears), TimeoutExpired is still raised and every
+      supervisor, payload shell, waiter, and anchor is terminated and reaped
+      before the fixture returns (STD-03 §R11, §R12, §R18).
     """
     source_path = root / "scripts/build/test-compiler-cache-namespaces.sh"
     source = source_path.read_text()
@@ -567,7 +756,8 @@ def hold_payload_regression(root, scratch, home):
         )
 
     def run_entrypoint(label, wait_seconds, fail_stage="", fail_participant="",
-                       fail_exit="0", peer_delay="0"):
+                       fail_exit="0", peer_delay="0", timeout=20,
+                       break_waiter_marker=False, before_terminate=None):
         case_dir = scratch / f"hold-payload-{label}"
         outer_bin = case_dir / "outer-bin"
         payload_bin = case_dir / "payload-bin"
@@ -578,10 +768,33 @@ def hold_payload_regression(root, scratch, home):
         events_path = case_dir / "events.jsonl"
         trace_path = case_dir / "trace.log"
         sleep_path = case_dir / "sleep.log"
+        pids_path = case_dir / "pids.log"
+        stdout_path = case_dir / "stdout.log"
+        stderr_path = case_dir / "stderr.log"
         sccache_stub = case_dir / "sccache-stub"
 
         # Outer python3 symlink ensures the entrypoint finds the real interpreter.
         (outer_bin / "python3").symlink_to(sys.executable)
+
+        if break_waiter_marker:
+            # Intercept only the run_ns_hold waiter script so it polls a marker
+            # that never appears, without mutating the repository script.
+            write_exec(payload_bin / "python3", f"#!{sys.executable}\n"
+                       "import os, sys\n"
+                       + append_line_helper() +
+                       "args = sys.argv[1:]\n"
+                       "if len(args) >= 2 and args[0] == '-c' and 'while not os.path.isfile(path):' in args[1]:\n"
+                       "    needle = 'path = sys.argv[1]\\n'\n"
+                       "    assert needle in args[1], 'run_ns_hold waiter shape changed'\n"
+                       "    args[1] = args[1].replace(needle, 'path = sys.argv[1] + str(1)\\n', 1)\n"
+                       "    cs = os.environ.get('SCCACHE_CLIENT_SIDE', '')\n"
+                       "    stage = ('server-side-shared-tcp' if cs == '0'\n"
+                       "             else 'client-side-shared-tcp' if cs == '1'\n"
+                       "             else 'other')\n"
+                       "    log_line(os.environ['NS_HOLD_PIDS'], f'waiter {stage} {os.getpid()}')\n"
+                       "real_python = os.environ['NS_HOLD_REAL_PYTHON']\n"
+                       "os.execv(real_python, [real_python, *args])\n"
+                       )
 
         write_exec(sccache_stub, "#!/usr/bin/env python3\n"
                    "import os, sys\n"
@@ -675,6 +888,10 @@ def hold_payload_regression(root, scratch, home):
                    "    'wait_timeout': env.get('WAIT_TIMEOUT'),\n"
                    "    'hold_on_failure': env.get('HOLD_ON_FAILURE'),\n"
                    "}))\n"
+                   "pids_log = os.environ.get('NS_HOLD_PIDS')\n"
+                   "if pids_log:\n"
+                   "    log_line(pids_log, f'supervisor {stage} {os.getppid()}')\n"
+                   "    log_line(pids_log, f'payload {stage} {os.getpid()}')\n"
                    "payload_env = dict(os.environ)\n"
                    "payload_env.update(env)\n"
                    "payload_env['ORBIT_COMPILER_CACHE_BIN'] = os.environ['NS_HOLD_SCCACHE']\n"
@@ -691,22 +908,25 @@ def hold_payload_regression(root, scratch, home):
             "ORBIT_COMPILER_CACHE_NS_WAIT_SECONDS": str(wait_seconds),
             "NS_REAL_CARGO": os.environ["NS_REAL_CARGO"],
             "NS_REAL_HOME": os.environ["NS_REAL_HOME"],
+            "NS_HOLD_REAL_PYTHON": sys.executable,
             "NS_HOLD_SCCACHE": str(sccache_stub),
             "NS_HOLD_PAYLOAD_PATH": f"{payload_bin}:/usr/bin:/bin",
             "NS_HOLD_EVENTS": str(events_path),
             "NS_HOLD_TRACE": str(trace_path),
             "NS_HOLD_SLEEP_LOG": str(sleep_path),
+            "NS_HOLD_PIDS": str(pids_path),
             "NS_HOLD_FAIL_STAGE": fail_stage,
             "NS_HOLD_FAIL_PARTICIPANT": fail_participant,
             "NS_HOLD_FAIL_EXIT": str(fail_exit),
             "NS_HOLD_PEER_DELAY": str(peer_delay),
         }
-        completed = subprocess.run(
+        completed = _run_hold_entrypoint(
             [str(source_path)],
             env=env,
-            capture_output=True,
-            text=True,
-            timeout=20,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
+            timeout=timeout,
+            before_terminate=before_terminate,
         )
         events = [json.loads(line) for line in events_path.read_text().splitlines()] if events_path.exists() else []
         trace = trace_path.read_text().splitlines() if trace_path.exists() else []
@@ -762,3 +982,60 @@ def hold_payload_regression(root, scratch, home):
         fail_stop = trace.index(f"stop-server client-side-shared-tcp {failing}")
         assert fail_stop > peer_done, f"{failing} released its daemon before {peer} finished: {trace}"
         print(f"hold-payload: client-side-fail-{failing} (exit={status}, held for {peer}) passed")
+
+    # Case E: when a peer marker never appears and the entrypoint outlives the
+    #         fixture timeout, TimeoutExpired must still be raised and every
+    #         supervisor, payload shell, waiter, and anchor must be terminated
+    #         and reaped before returning.
+    timeout_pids_path = scratch / "hold-payload-peer-marker-timeout" / "pids.log"
+    snapshot = {"records": [], "anchors": [], "live_at_timeout": []}
+
+    def record_live_tree(_leader_pid):
+        records = []
+        if timeout_pids_path.exists():
+            for line in timeout_pids_path.read_text().splitlines():
+                role, stage, pid_str = line.split()
+                records.append((role, stage, int(pid_str)))
+        snapshot["records"] = records
+        payload_pids = {pid for role, _stage, pid in records if role == "payload"}
+        anchors = []
+        if sys.platform == "linux":
+            for role, stage, pid in records:
+                if role == "supervisor" and stage == "client-side-shared-tcp":
+                    for child in _direct_children(pid, exclude=payload_pids):
+                        anchors.append(("anchor", stage, child))
+        snapshot["anchors"] = anchors
+        all_records = records + anchors
+        snapshot["live_at_timeout"] = [
+            (role, stage, pid) for role, stage, pid in all_records
+            if stage == "client-side-shared-tcp"
+            and sys.platform == "linux"
+            and Path(f"/proc/{pid}").exists()
+        ]
+
+    started = time.monotonic()
+    timed_out = False
+    try:
+        run_entrypoint("peer-marker-timeout", wait_seconds=600,
+                       timeout=5, break_waiter_marker=True,
+                       before_terminate=record_live_tree)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+    elapsed = time.monotonic() - started
+    assert timed_out, "never-arriving peer marker did not raise TimeoutExpired"
+    assert elapsed < 12, f"timeout cleanup exceeded finite bound: {elapsed:.3f}s"
+
+    cs_records = [r for r in snapshot["records"] if r[1] == "client-side-shared-tcp"]
+    for expected_role in ("supervisor", "payload", "waiter"):
+        role_pids = [pid for role, _stage, pid in cs_records if role == expected_role]
+        assert len(role_pids) == 2, (
+            f"expected 2 client-side {expected_role} processes before timeout, got {role_pids}: {cs_records}")
+    if sys.platform == "linux":
+        assert len(snapshot["anchors"]) == 2, (
+            f"expected 2 client-side anchor processes before timeout, got {snapshot['anchors']}")
+        assert len(snapshot["live_at_timeout"]) == 8, (
+            f"expected 8 live client-side processes at timeout, got {snapshot['live_at_timeout']}")
+        all_pids = [pid for _role, _stage, pid in snapshot["records"] + snapshot["anchors"]]
+        survivors = [pid for pid in all_pids if Path(f"/proc/{pid}").exists()]
+        assert not survivors, f"processes survived or remained zombie after timeout: {survivors}"
+    print(f"hold-payload: peer-marker-timeout (elapsed={elapsed:.3f}s, reaped={len(snapshot['live_at_timeout'])}) passed")
