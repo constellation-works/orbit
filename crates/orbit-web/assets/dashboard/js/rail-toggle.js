@@ -92,14 +92,6 @@ export function initRailToggle() {
     for (const tab of rail.querySelectorAll(".rail-group > .tab")) {
       const hasViews = VIEWS_TABS.has(tab.dataset.tab)
         || (tab.dataset.tab === "plugins" && Boolean(document.getElementById("plugins-rail-subtabs")?.querySelector(".subtab")));
-      if (tab.id !== "rail-drain") {
-        if (iconMode) {
-          const label = tab.querySelector(".rail-label")?.textContent?.trim();
-          if (label) tab.title = label;
-        } else {
-          tab.removeAttribute("title");
-        }
-      }
       if (hasViews && iconMode) {
         tab.setAttribute("aria-haspopup", "true");
         if (!tab.hasAttribute("aria-expanded")) tab.setAttribute("aria-expanded", "false");
@@ -110,6 +102,17 @@ export function initRailToggle() {
     }
   }
   syncTabAttributesImpl = syncTabAttributes;
+
+  // The icon rail shows a destination's name beside the icon on hover and
+  // focus (shell.css); this keeps the name level with its icon.
+  function placeTabNames() {
+    if (!currentState.iconMode) return;
+    for (const tab of rail.querySelectorAll(".rail-group > .tab:is(:hover, :focus)")) {
+      const box = tab.getBoundingClientRect();
+      tab.style.setProperty("--rail-name-top", `${box.top + box.height / 2}px`);
+    }
+  }
+  for (const type of ["pointerover", "focusin", "scroll"]) rail.addEventListener(type, placeTabNames, { passive: true });
 
   function applyRailState() {
     const isPhone = phone.matches;

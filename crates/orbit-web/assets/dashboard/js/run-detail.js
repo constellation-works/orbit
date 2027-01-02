@@ -1019,6 +1019,9 @@ export function renderRunGantt() {
   const focusedStepIndex = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-bar")
     ? activeEl.dataset.stepIndex
     : null;
+  const focusedRetry = activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-retry-marker")
+    ? activeEl.dataset.retry
+    : null;
   const toggleFocused = Boolean(activeEl && panel.contains(activeEl) && activeEl.classList?.contains("gantt-toggle"));
   const detail = activeRunDetail || {};
   const run = detail.run || {};
@@ -1141,7 +1144,7 @@ export function renderRunGantt() {
   svg.appendChild(axisEnd);
 
   // Bars per step.
-  let refocusBar = null;
+  let refocus = null;
   steps.forEach((step, i) => {
     const sStart = step.started_at ? new Date(step.started_at).getTime() : derivedStart;
     const sEnd = step.finished_at ? new Date(step.finished_at).getTime() : derivedEnd;
@@ -1152,25 +1155,19 @@ export function renderRunGantt() {
     const bar = document.createElementNS(svgNS, "rect");
     bar.setAttribute("class", "gantt-bar");
     bar.dataset.stepIndex = String(step.step_index);
-    if (focusedStepIndex != null && bar.dataset.stepIndex === focusedStepIndex) refocusBar = bar;
+    if (focusedStepIndex != null && bar.dataset.stepIndex === focusedStepIndex) refocus = bar;
     bar.setAttribute("x", String(x1));
     bar.setAttribute("y", String(y));
     bar.setAttribute("width", String(w));
     bar.setAttribute("height", String(BAR_H));
     bar.setAttribute("data-state", step.state);
     bar.setAttribute("fill", "var(--dot)");
-    bar.addEventListener("mousemove", (e) => showGanttTooltip(e, step));
-    bar.addEventListener("mouseleave", hideGanttTooltip);
     // A bar is a control: reachable by keyboard, named, and showing the same
     // tooltip on focus as on hover (STD-07 §R34).
     bar.setAttribute("tabindex", "0");
     bar.setAttribute("role", "button");
     bar.setAttribute("aria-label", `${ganttStepName(step)}: ${ganttTooltipLines(step).join(", ")}. Open in Steps`);
-    bar.addEventListener("focus", () => {
-      const rect = bar.getBoundingClientRect();
-      showGanttTooltip({ clientX: rect.left, clientY: rect.bottom }, step);
-    });
-    bar.addEventListener("blur", hideGanttTooltip);
+    bindGanttTooltip(bar, ganttTooltipLines(step));
     bar.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
@@ -1214,9 +1211,15 @@ export function renderRunGantt() {
     marker.setAttribute("cx", String(cx));
     marker.setAttribute("cy", String(cy));
     marker.setAttribute("r", "3.5");
-    const title = document.createElementNS(svgNS, "title");
-    title.textContent = `retry attempt=${ev.attempt} backoff=${ev.next_backoff_ms}ms`;
-    marker.appendChild(title);
+    // Reachable by keyboard, with the same tooltip on focus as on hover
+    // (STD-07 §R34).
+    const lines = [`retry attempt: ${ev.attempt}`, `backoff_ms: ${ev.next_backoff_ms}`];
+    marker.setAttribute("tabindex", "0");
+    marker.setAttribute("role", "img");
+    marker.setAttribute("aria-label", `${ganttStepName(steps[index])}: ${lines.join(", ")}`);
+    marker.dataset.retry = `${ev.step_id}:${ev.ts}:${ev.attempt}`;
+    if (focusedRetry != null && marker.dataset.retry === focusedRetry) refocus = marker;
+    bindGanttTooltip(marker, lines);
     svg.appendChild(marker);
   }
 
@@ -1239,9 +1242,9 @@ export function renderRunGantt() {
   if (retryNotice) panel.appendChild(el("div", {
     class: "gantt-retry-status muted", role: "status", text: retryNotice,
   }));
-  if (refocusBar && typeof refocusBar.focus === "function") {
-    refocusBar.focus({ preventScroll: true });
-  } else if (focusedStepIndex != null) {
+  if (refocus && typeof refocus.focus === "function") {
+    refocus.focus({ preventScroll: true });
+  } else if (focusedStepIndex != null || focusedRetry != null) {
     hideGanttTooltip();
   }
 }
@@ -1259,10 +1262,21 @@ function ganttTooltipLines(step) {
   ];
 }
 
-function showGanttTooltip(e, step) {
+// One tooltip for a timeline mark, on hover and on keyboard focus.
+function bindGanttTooltip(mark, lines) {
+  mark.addEventListener("mousemove", (e) => showGanttTooltip(e, lines));
+  mark.addEventListener("mouseleave", hideGanttTooltip);
+  mark.addEventListener("focus", () => {
+    const rect = mark.getBoundingClientRect();
+    showGanttTooltip({ clientX: rect.left, clientY: rect.bottom }, lines);
+  });
+  mark.addEventListener("blur", hideGanttTooltip);
+}
+
+function showGanttTooltip(e, lines) {
   const tip = $("gantt-tooltip");
   if (!tip) return;
-  tip.textContent = ganttTooltipLines(step).join("\n");
+  tip.textContent = lines.join("\n");
   tip.style.display = "block";
   tip.setAttribute("aria-hidden", "false");
   // Position relative to viewport; clamp to keep the tooltip on-screen.

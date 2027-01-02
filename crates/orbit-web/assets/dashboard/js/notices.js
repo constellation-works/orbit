@@ -793,7 +793,8 @@ function wirePostDialog() {
   form.addEventListener("input", syncSummary);
   // A rejected option folded away would otherwise stop the post with no message.
   form.addEventListener("invalid", () => { $("notices-post-options").open = true; }, true);
-  // Cancel discards the draft; Escape only dismisses it.
+  // Cancel discards the draft; Escape and the esc control only dismiss it.
+  $("notices-post-close").addEventListener("click", () => dialog.close());
   $("notices-post-cancel").addEventListener("click", () => {
     session = null;
     resetDraft();

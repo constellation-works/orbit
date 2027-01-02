@@ -41,9 +41,11 @@ td .rel-rate { font-size: var(--text-sm); }
   color: var(--fg-dim); font: var(--text-2xs)/1 var(--font-mono);
 }
 .rel-bar-slot {
-  flex: 1 1 auto; min-width: 4px; height: 100%;
+  position: relative; flex: 1 1 auto; min-width: 4px; height: 100%;
   display: flex; align-items: flex-end;
 }
+.rel-bar-slot:hover { background: var(--bg-hover); }
+.rel-bar-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 /* The height is a share of the shared 0-to-max scale, so a small nonzero rate can
    fall under 1px; the floor keeps it at least as tall as the 2px zero-failure bar. */
 .rel-bar {

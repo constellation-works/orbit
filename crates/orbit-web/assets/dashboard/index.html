@@ -670,10 +670,9 @@
             <span>Experiments</span>
             <span class="ex-head-end">
               <span class="count" id="experiments-count">-</span>
-              <button type="button" id="experiments-new" class="action ship" aria-controls="experiments-form" aria-expanded="false" hidden>New experiment</button>
+              <button type="button" id="experiments-new" class="action ship" aria-haspopup="dialog" aria-controls="experiments-form" aria-expanded="false" hidden>New experiment</button>
             </span>
           </header>
-          <div class="ex-form-host" id="experiments-form" hidden></div>
           <div class="body experiments-body" id="experiments-body" tabindex="0" role="region" aria-label="Experiments"></div>
         </section>
       </main>
@@ -1037,39 +1036,46 @@
     <div id="gantt-tooltip" role="tooltip" aria-hidden="true"></div>
     <dialog id="resident-start-dialog" class="resident-start-dialog dialog-surface" aria-labelledby="resident-start-heading"></dialog>
     <dialog id="resident-detail-dialog" class="resident-detail-dialog dialog-surface" aria-labelledby="resident-detail-heading"></dialog>
+    <!-- The New experiment and edit-draft form (experiment-form.js fills the body). -->
+    <dialog id="experiments-form" class="ex-form-dialog dialog-surface" aria-labelledby="experiments-form-title">
+      <header class="dialog-header"><h3 id="experiments-form-title">New experiment</h3><button type="button" id="experiments-form-close" class="esc-close" aria-label="Close experiment form (Esc)">esc</button></header>
+      <div id="experiments-form-body"></div>
+    </dialog>
     <!-- Posting is a modal dialog in the top layer, outside the dock pane so a
          hidden tab cannot keep it from opening. Severity defaults to the one
          kind that raises no banner, and the options keep the server's defaults. -->
     <dialog id="notices-post-dialog" class="notice-post" aria-labelledby="notices-post-heading">
-      <h3 id="notices-post-heading">Post a notice</h3>
+      <header class="dialog-header"><h3 id="notices-post-heading">Post a notice</h3><button type="button" id="notices-post-close" class="esc-close" aria-label="Close new notice (Esc)">esc</button></header>
       <form id="notices-post-form">
-        <label for="notices-post-title">Title</label>
-        <input id="notices-post-title" class="notice-post-title" required maxlength="120" autocomplete="off" />
-        <fieldset class="notice-post-severity">
-          <legend>Severity</legend>
-          <label><input type="radio" name="notices-post-kind" value="warn" /> Warn</label>
-          <label><input type="radio" name="notices-post-kind" value="incident" /> Incident</label>
-          <label><input type="radio" name="notices-post-kind" value="maintenance" /> Maintenance</label>
-          <label><input type="radio" name="notices-post-kind" value="info" checked /> Info</label>
-        </fieldset>
-        <label for="notices-post-body">Body</label>
-        <textarea id="notices-post-body" class="notice-post-body" rows="4"></textarea>
-        <details class="notice-post-options" id="notices-post-options">
-          <summary>Options <span id="notices-post-summary"></span></summary>
-          <div class="notice-post-option-fields">
-            <label for="notices-post-scope">Scope</label>
-            <select id="notices-post-scope" class="notice-post-scope">
-              <option value="workspace">This workspace</option>
-              <option value="global">Global</option>
-            </select>
-            <label for="notices-post-linked">Linked task</label>
-            <input id="notices-post-linked" class="notice-post-linked" autocomplete="off" />
-            <label for="notices-post-expires">Expires in hours</label>
-            <input id="notices-post-expires" class="notice-post-expires" type="number" min="1" placeholder="Default" />
-          </div>
-        </details>
-        <p id="notices-post-feedback" class="notice-feedback" role="status" aria-live="polite"></p>
-        <div class="notice-post-actions">
+        <div class="dialog-body">
+          <label for="notices-post-title">Title</label>
+          <input id="notices-post-title" class="notice-post-title" required maxlength="120" autocomplete="off" />
+          <fieldset class="notice-post-severity">
+            <legend>Severity</legend>
+            <label><input type="radio" name="notices-post-kind" value="warn" /> Warn</label>
+            <label><input type="radio" name="notices-post-kind" value="incident" /> Incident</label>
+            <label><input type="radio" name="notices-post-kind" value="maintenance" /> Maintenance</label>
+            <label><input type="radio" name="notices-post-kind" value="info" checked /> Info</label>
+          </fieldset>
+          <label for="notices-post-body">Body</label>
+          <textarea id="notices-post-body" class="notice-post-body" rows="4"></textarea>
+          <details class="notice-post-options" id="notices-post-options">
+            <summary>Options <span id="notices-post-summary"></span></summary>
+            <div class="notice-post-option-fields">
+              <label for="notices-post-scope">Scope</label>
+              <select id="notices-post-scope" class="notice-post-scope">
+                <option value="workspace">This workspace</option>
+                <option value="global">Global</option>
+              </select>
+              <label for="notices-post-linked">Linked task</label>
+              <input id="notices-post-linked" class="notice-post-linked" autocomplete="off" />
+              <label for="notices-post-expires">Expires in hours</label>
+              <input id="notices-post-expires" class="notice-post-expires" type="number" min="1" placeholder="Default" />
+            </div>
+          </details>
+          <p id="notices-post-feedback" class="notice-feedback" role="status" aria-live="polite"></p>
+        </div>
+        <div class="dialog-actions">
           <button type="submit" id="notices-post-submit" class="action save">Post notice</button>
           <button type="button" id="notices-post-cancel" class="action cancel">Cancel</button>
         </div>

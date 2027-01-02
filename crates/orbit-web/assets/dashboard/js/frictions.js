@@ -458,7 +458,7 @@ function renderFrictions(payload) {
     // friction the pane shows; in the one-column accordion it discloses the
     // detail beneath the row.
     const openButton = el("button", { class: "title", text: title });
-    const row = el("div", { class: "knowledge-row friction-row", title }, [
+    const row = el("div", { class: "knowledge-row friction-row" }, [
       el("div", { class: "top" }, [
         el("span", { class: "id", text: displayId, title: friction.canonical_id ? `${displayId} (legacy ${friction.id})` : displayId }),
         el("span", { class: "spacer" }),

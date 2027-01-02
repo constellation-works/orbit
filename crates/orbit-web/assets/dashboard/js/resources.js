@@ -407,7 +407,7 @@ function seriesCards(all, hidden, workClass, u) {
         class: `stat-tile rp-s-${series.key}${on ? "" : " off"}${series.sparse ? " rp-sparse" : ""}`,
         type: "button",
         "aria-pressed": on ? "true" : "false",
-        "aria-description": `${on ? "Hide" : "Show"} ${series.label}${series.sparse ? ` (sparse: fewer than ${min} deliveries)` : ""}`,
+        "aria-description": `${on ? "Hide" : "Show"} ${series.label}${series.sparse ? ` (sparse: fewer than ${min} deliveries)` : ""}${series.capped ? "; ends at the horizon cap, with deliveries still running" : ""}`,
         "data-state": cpuText === "—" ? "unknown" : null,
       }, [
         el("span", { class: "stat-tile-label" }, [
@@ -424,7 +424,7 @@ function seriesCards(all, hidden, workClass, u) {
             el("span", { class: series.sparse ? "rp-n low" : "rp-n", text: deliveryText(series.deliveries) }),
             series.sparse ? el("span", { class: "badge", "data-tone": "warning", text: "sparse" }) : null,
           ]),
-          el("span", { text: ` · to +${series.horizon}m${series.capped ? " (cap)" : ""}`, title: series.capped ? "Ends at the horizon cap, with deliveries still running" : "" }),
+          el("span", { text: ` · to +${series.horizon}m${series.capped ? " (cap)" : ""}` }),
         ]),
       ]);
       button.addEventListener("click", () => {

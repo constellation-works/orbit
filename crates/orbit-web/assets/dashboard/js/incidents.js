@@ -996,7 +996,6 @@ function runsNode(group) {
       tasks.length ? el("span", { class: "incident-run-tasks" }, joined(tasks.map(id => taskLink(id, workspaceId)))) : null,
     ]);
     item.dataset.incident = incident.incident_id || "";
-    item.title = `Incident ${incident.incident_id || "-"}`;
     list.appendChild(item);
   }
   details.appendChild(list);
