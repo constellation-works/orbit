@@ -1275,6 +1275,72 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let _ = cfg3.assert_settled(&fx3);
 }
 
+/// The repair saves a `tasks.id_start` floor in the task registry before it
+/// deletes the key, and changes no config file when it cannot.
+#[test]
+fn doctor_saves_the_retired_task_id_floor_before_removing_it() {
+    let fx = Fx::new();
+    let ws_body = "[workflow]\nbase_branch = \"main\"\n";
+    let no_identity = "# this machine's range\n[tasks]\nid_start = 10000\n";
+    let identity = "[machine]\nid = \"hm_floor\"\nname = \"floor\"\ntask_prefix = \"FLR\"\n";
+    let gl_body = &format!("{no_identity}\n{identity}");
+    let cfg = fx.cfg(no_identity, ws_body);
+    fx.settle();
+    let registry = fx.global().join("tasks/index.sqlite");
+    let next = || -> i64 {
+        let sql = "SELECT next_number FROM allocator_state WHERE authority = 'local'";
+        let counter = db(&registry).query_row(sql, [], |row| row.get(0));
+        counter.expect("allocator counter")
+    };
+    assert!(next() < 10_000, "opening Orbit must not apply the floor");
+
+    let refused = |body: &str, why: &str| {
+        let out = fx.doctor("--fix-retired-config-keys");
+        assert!(!out.status.success(), "{why}: {out:?}");
+        expect_file(&cfg.global, body);
+        assert!(backup_names(&fx.global()).is_empty(), "{why}");
+    };
+    refused(
+        no_identity,
+        "a floor would fix the prefix of a machine without one",
+    );
+    assert_eq!(next(), 0, "the refusal saves nothing");
+
+    put(&cfg.global, gl_body);
+    let block = "CREATE TRIGGER block_floor BEFORE UPDATE OF next_number ON allocator_state \
+        BEGIN SELECT RAISE(ABORT, 'blocked'); END";
+    db(&registry).execute_batch(block).expect("block the store");
+    refused(gl_body, "a floor the registry refused");
+    let unblock = "DROP TRIGGER block_floor";
+    db(&registry).execute_batch(unblock).expect("unblock");
+
+    let bad_body = &format!("[tasks]\nid_start = -1\n\n{identity}");
+    put(&cfg.global, bad_body);
+    refused(bad_body, "a floor the allocator cannot hold");
+
+    put(&cfg.global, gl_body);
+    let fixed = fx.fix();
+    let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
+    msg_has(repair, "tasks.id_start");
+    msg_has(repair, "the next number is 10000");
+    assert_eq!(next(), 10_000);
+    assert_backup(&fx.global(), gl_body);
+    lacks(&read_str(&cfg.global), "id_start");
+    expect_status(&fixed, "retired-config-keys", "ok");
+    let _ = cfg.assert_settled(&fx);
+
+    // A floor the counter already passed goes without moving it.
+    put(&cfg.global, &format!("[tasks]\nid_start = 5\n\n{identity}"));
+    let passed = fx.fix();
+    let repair = expect_status(&passed, "fix-retired-config-keys", "ok");
+    lacks(
+        repair["message"].as_str().unwrap_or_default(),
+        "the next number",
+    );
+    lacks(&read_str(&cfg.global), "id_start");
+    assert_eq!(next(), 10_000);
+}
+
 /// Live `[[review.host_evidence]]` rules survive repair; unknown neighbours are removed.
 #[test]
 fn doctor_retired_repair_keeps_host_evidence_rules_in_each_layer() {

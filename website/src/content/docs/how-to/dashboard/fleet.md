@@ -315,7 +315,7 @@ until you repair the file. For host setup and error codes, see
 | **Execution** | `execution.*` settings and resolved paths. When this workspace sets execution policy, a warning explains that `execution.*` keys in the global file are not inherited. |
 | **Review** | Review layers, `review.timing`, reviewer pools, and before-landing settings. |
 | **[Crews](#crews)** | The crew table. |
-| **Machine** | Machine identity, auto-concurrency, resource throttle, and `tasks.id_start`. Edits write `~/.orbit/config.toml` only. |
+| **Machine** | Machine identity, auto-concurrency, and resource throttle. Edits write `~/.orbit/config.toml` only. |
 | **Other** | Keys no other Settings page shows, workspace cleanup, and the raw TOML files. |
 
 Every page starts with one bar that holds its controls and **Reload**. On

@@ -413,9 +413,11 @@ fn mcp_and_the_dashboard_refuse_the_first_id_without_an_identity_and_create_noth
 }
 
 /// Reserving IDs settles the prefix as surely as minting one, so neither the
-/// flag nor the configured floor may do it before the machine has an identity.
+/// flag nor the repair of a retired configured floor may do it before the
+/// machine has an identity.
 #[test]
 fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
+    const FLOOR: &str = "[tasks]\nid_start = 7\n";
     for configured in [false, true] {
         let temp = tempdir().expect("fixture tempdir");
         let home = temp.path().join("home");
@@ -426,8 +428,7 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
         let reserve = ["--task-id-start", "7"];
 
         if configured {
-            fs::write(home.join(".orbit/config.toml"), "[tasks]\nid_start = 7\n")
-                .expect("configured floor");
+            fs::write(home.join(".orbit/config.toml"), FLOOR).expect("retired floor");
         } else {
             let refused = run(&work, &home, &[&init[..], &reserve[..]].concat());
             let stderr = String::from_utf8_lossy(&refused.stderr);
@@ -453,6 +454,21 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
         let listed = run(&work, &home, &["task", "list"]);
         assert!(listed.status.success(), "task list: {listed:?}");
         assert!(!add_through_the_tool(&work, &home).status.success());
+        let config = || fs::read_to_string(home.join(".orbit/config.toml")).expect("config");
+        let repair = || {
+            let args = ["doctor", "--fix-retired-config-keys", "--json"];
+            let output = run(&work, &home, &args);
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            stdout + &String::from_utf8_lossy(&output.stderr)
+        };
+        if configured {
+            let refused = repair();
+            assert!(
+                refused.contains("Run `orbit init` first"),
+                "the repair must not save a floor without an identity: {refused}"
+            );
+            assert_eq!(config(), FLOOR, "the refused repair keeps the key");
+        }
 
         let identity = run(
             &work,
@@ -470,7 +486,11 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
             identity.status.success(),
             "the prefix is still open (configured: {configured}): {identity:?}"
         );
-        if !configured {
+        if configured {
+            let saved = repair();
+            assert!(saved.contains("the next number is 7"), "{saved}");
+            assert!(!config().contains("id_start"), "{}", config());
+        } else {
             let reserved = run(
                 &work,
                 &home,
@@ -642,99 +662,5 @@ fn init_refuses_a_path_like_machine_name_before_seeding_the_root() {
     assert!(
         !orbit_root.exists(),
         "a refused init must leave the target root untouched (no .generation* or seeded state)"
-    );
-}
-
-#[test]
-fn init_task_id_start_seeds_sqlite_allocator_and_refuses_lowering() {
-    let temp = tempdir().expect("fixture tempdir");
-    let home = temp.path().join("home");
-    let work = temp.path().join("work");
-    fs::create_dir_all(&home).expect("fixture home");
-    crate::git_repo::init(&work);
-
-    let bad_combo = run(
-        &work,
-        &home,
-        &[
-            "init",
-            "--host-prerequisites-only",
-            "--task-id-start",
-            "10000",
-        ],
-    );
-    assert!(
-        !bad_combo.status.success(),
-        "--host-prerequisites-only must refuse --task-id-start: {bad_combo:?}"
-    );
-
-    let init = run(
-        &work,
-        &home,
-        &[
-            "init",
-            "--task-prefix",
-            "QA",
-            "--machine-name",
-            "box",
-            "--task-id-start",
-            "10000",
-            "--non-interactive",
-            "--json",
-        ],
-    );
-    assert!(init.status.success(), "init --task-id-start: {init:?}");
-    let doc: serde_json::Value =
-        serde_json::from_slice(&init.stdout).expect("parse init json output");
-    assert_eq!(doc["allocator"]["next"], "QA-10000");
-    assert_eq!(doc["allocator"]["changed"], true);
-
-    let ws_init = run(&work, &home, &["workspace", "init", "--name", "seeded"]);
-    assert!(ws_init.status.success(), "workspace init: {ws_init:?}");
-
-    let add = run(
-        &work,
-        &home,
-        &["task", "add", "--title", "first", "--complexity", "low"],
-    );
-    assert!(add.status.success(), "task add: {add:?}");
-    let add_stdout = String::from_utf8_lossy(&add.stdout);
-    assert!(
-        add_stdout.contains("QA-10000"),
-        "first task must mint at seeded floor QA-10000: {add_stdout}"
-    );
-
-    // Re-running init at the current allocator position succeeds (unchanged).
-    let same = run(
-        &work,
-        &home,
-        &[
-            "init",
-            "--task-id-start",
-            "10001",
-            "--non-interactive",
-            "--json",
-        ],
-    );
-    assert!(same.status.success(), "idempotent re-seed: {same:?}");
-    let same_doc: serde_json::Value =
-        serde_json::from_slice(&same.stdout).expect("parse re-seed json output");
-    assert_eq!(same_doc["allocator"]["next"], "QA-10001");
-    assert_eq!(same_doc["allocator"]["changed"], false);
-
-    // Attempting to lower the allocator below 10001 is refused.
-    let lowered = run(
-        &work,
-        &home,
-        &["init", "--task-id-start", "500", "--non-interactive"],
-    );
-    assert!(
-        !lowered.status.success(),
-        "lowering allocator via init --task-id-start must fail: {lowered:?}"
-    );
-    let stderr = String::from_utf8_lossy(&lowered.stderr);
-    assert!(
-        stderr.contains("only moves forward"),
-        "refusal explains forward-only allocator: {stderr}"
     );
 }

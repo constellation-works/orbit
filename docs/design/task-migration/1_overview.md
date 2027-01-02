@@ -3,7 +3,7 @@ title: Task Migration — Overview
 id: DS-13
 owner: claude
 created_date: 2026-07-04
-updated_date: 2026-12-28
+updated_date: 2027-01-01
 last_validated: 2026-12-28
 status: Draft
 stage: shipped
@@ -84,9 +84,9 @@ machine a disjoint id range).
 | Allocator seed/bump + prefix primitives | [crates/orbit-store/src/repository/task_index/allocator.rs](../../../crates/orbit-store/src/repository/task_index/allocator.rs) | [ORB-00034], [ORB-10721] |
 | Prefix projection into the allocator | [crates/orbit-cmd/src/registry/runtime/selection.rs](../../../crates/orbit-cmd/src/registry/runtime/selection.rs) | [ORB-10721] |
 | Request-time runtime facades | [crates/orbit-core/src/migrate/task_bundle.rs](../../../crates/orbit-core/src/migrate/task_bundle.rs) | [ORB-24534] moved export/import/reindex out of bootstrap; [ORB-28450] moved them to `migrate/task_bundle.rs` |
-| Open-time allocator seeding | [crates/orbit-core/src/bootstrap/task_migration.rs](../../../crates/orbit-core/src/bootstrap/task_migration.rs) | [ORB-00034] introduced seeding; [ORB-24534] kept only open-time code here |
+| Explicit allocator seeding | [crates/orbit-core/src/bootstrap/task_migration.rs](../../../crates/orbit-core/src/bootstrap/task_migration.rs) | [ORB-00034] introduced seeding; [ORB-24534] kept only seeding here; [ORB-44889] stopped runtime open from writing the allocator |
 | CLI surfaces | [crates/orbit-cli/src/command/task/export.rs](../../../crates/orbit-cli/src/command/task/export.rs), [import.rs](../../../crates/orbit-cli/src/command/task/import.rs) | [ORB-00034] |
-| `[tasks] id_start` config | [crates/orbit-config/src/registry/settings/table/key_head.rs](../../../crates/orbit-config/src/registry/settings/table/key_head.rs) | [ORB-00034] |
+| Retired `[tasks] id_start` repair | [crates/orbit-core/src/app/doctor/retired_config.rs](../../../crates/orbit-core/src/app/doctor/retired_config.rs) | [ORB-44889] removed the key; the repair saves its floor first |
 | Owner-wins mirror sync | [crates/orbit-store/src/migrate/task/import.rs](../../../crates/orbit-store/src/migrate/task/import.rs) | [ORB-12126] |
 
 The export/import/reindex surfaces and owner-wins policy are shipped. Later
@@ -176,15 +176,17 @@ fails closed rather than renaming issued ids.
 The older range-splitting knob still exists and is harmless:
 
 ```sh
-orbit workspace init --task-id-start 10000     # or [tasks] id_start in config.toml
+orbit workspace init --task-id-start 10000     # or orbit init --task-id-start 10000
 ```
 
-The counter only moves forward — a lower `--task-id-start` is refused; the
-config form (see [configuration reference](../../config/README.md)) is applied as a forward-only
-floor on every writable runtime build. On a machine with no identity and no issued ids,
-the flag is refused and the configured floor waits for `orbit init`, because
-either would fix the historical `ORB` prefix. An exhausted allocator reports exhaustion during
-this maintenance step as well as during allocation.
+The counter only moves forward, so a lower `--task-id-start` is refused. Opening
+a runtime never moves it. A `config.toml` that still sets the retired
+`[tasks] id_start` has no effect until `orbit doctor --fix-retired-config-keys`
+saves that floor in the allocator and then deletes the key. On a machine with no
+identity and no issued ids, `orbit workspace init` refuses the flag and the repair
+keeps the key until `orbit init` has run, because saving a floor would fix the
+historical `ORB` prefix. An exhausted allocator reports exhaustion during seeding
+as well as during allocation.
 Both paths cap at the allocator's `ORB_TASK_ID_MAX` (`u32::MAX`): five-digit
 padding is a minimum display width, not an exhaustion boundary.
 
@@ -249,7 +251,7 @@ When the registry is missing or unusable:
    moved-aside registry, publication mirrors, peers' records or delivery
    history as evidence, and leave a margin when in doubt. The counter only
    moves forward, and this explicit seed is what lifts the refusal; a
-   configured `[tasks] id_start` floor does not.
+   floor saved from a retired `[tasks] id_start` key does not.
 
 Full-bundle readers, writers, creation, deletion, and reindex coordinate through
 persistent `<task-id>.bundle` lock files beside the canonical bundles.
@@ -345,5 +347,6 @@ that record and the current [distributed-drain setup procedure](../../runbooks/R
 - [ORB-24534] moved request-time bundle migration out of bootstrap.
 - [ORB-28450] dissolved `application/` and placed request-time `export_tasks`, `import_tasks` and `reindex_tasks` in `crates/orbit-core/src/migrate/task_bundle.rs`.
 - [ORB-32779] moved task import, restore and reindex from `boundary/` into `migrate/task/`.
+- [ORB-44889] removed the `tasks.id_start` config key and the allocator write on runtime open.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
