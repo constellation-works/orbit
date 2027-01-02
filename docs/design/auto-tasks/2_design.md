@@ -205,7 +205,10 @@ definition minted nothing — `orbit auto-task show <name>` renders it under
 `cursor`, and the dashboard carries it on `last_evaluation.last_skip`. A fire
 clears it.
 
-`orbit.auto_task` action `list` projects the same cursor into a bounded `last_fire` [ORB-19112]:
+`orbit.auto_task` action `list` returns one compact row per definition: name, title,
+schedule, enabled state and last fire, without the template body. With `name` it
+returns that one full definition. Both project the same cursor into a bounded
+`last_fire` [ORB-19112]:
 `{ kind: "fired", at, task_id, task_status }` for a fire,
 `{ kind: "skipped", at, skip_reason }` for the latest precondition skip, or
 `null` before either. The fired projection reads the task's current status by
@@ -857,7 +860,8 @@ Advertisement follows who does the work [ORB-10798]. Reading the definitions
 (`list`), minting one on demand (`orbit.auto_task` action `mint`), and host-brokered
 edits (`add`, and `update`, which also enables or disables a definition) are
 registered at `McpToolScope::WorkspaceRequired`. `show` is `register_inactive`,
-reachable through `orbit auto-task show` but absent from MCP `tools/list`;
+reachable through `orbit auto-task show` but absent from MCP `tools/list`, where
+`list` with `name` reads one full definition;
 `toggle`, `delete`, and `restore` are CLI subcommands with no registered tool. The MCP tool is a thin
 adapter over the same `auto_task_mint`, so the mint stays unconditional and
 cursor-neutral on every surface.
