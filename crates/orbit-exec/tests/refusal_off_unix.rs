@@ -11,7 +11,7 @@ use orbit_common::process::Launch;
 use orbit_exec::{
     BuildLog, BuildPhaseNetwork, BuildPhaseRequest, BuildSandboxSpec, EnvironmentMode, ExecRequest,
     InheritedFd, LandlockBoundary, LinuxBwrapSpawnRequest, MacosSandboxSpawnRequest,
-    SCRIPT_SCRATCH_DIRS, ScriptSandboxNetwork, ScriptSandboxRequest, ScriptSandboxSpec, StdinMode,
+    ScriptSandboxNetwork, ScriptSandboxRequest, ScriptSandboxSpec, StdinMode,
     compile_linux_bwrap_argv, probe_build_sandbox, probe_script_sandbox, run_build_phase,
     run_script_sandboxed, spawn_under_linux_bwrap, spawn_under_linux_landlock_boundary,
     spawn_under_macos_sandbox, spawn_with_inherited_fds,
@@ -193,13 +193,12 @@ fn a_plugin_build_is_refused() {
     );
 }
 
+/// The scratch directory does not exist, so a refusal that looked at it first
+/// would be another error.
 #[test]
 fn a_script_step_is_refused() {
     let marked = Marked::new();
     let scratch = marked.dir.path().join("scratch");
-    for directory in SCRIPT_SCRATCH_DIRS {
-        std::fs::create_dir_all(scratch.join(directory)).expect("scratch");
-    }
     assert!(probe_script_sandbox().is_err());
     marked.assert_refused(
         "script step",
