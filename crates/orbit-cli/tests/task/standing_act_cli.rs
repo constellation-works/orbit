@@ -2,6 +2,7 @@
 //! line: what each verb prints and stores, who may run it, the old names that
 //! still work, and that no tool carries any of it.
 
+use orbit_common::test_env;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -11,6 +12,30 @@ const CWD: &str = "/srv/checkouts/orbit";
 
 /// The operator's shell says who it is, since a test is no terminal.
 const OPERATOR: &[(&str, &str)] = &[("ORBIT_OPERATOR", "1")];
+
+/// The host's `PATH` with a stand-in `codex` in front. `doctor` exits non-zero
+/// while a crew's provider CLI is missing, and a CI runner has no `codex`, so
+/// the stand-in keeps a repair's exit status about the config under test.
+#[cfg(unix)]
+fn path_with_provider_cli(fixture: &Fixture) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = fixture.home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    test_env::prime_executable(&mut std::process::Command::new(&codex));
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+#[cfg(not(unix))]
+fn path_with_provider_cli(_fixture: &Fixture) -> String {
+    std::env::var("PATH").unwrap_or_default()
+}
 
 /// The operator's `orbit decision act` change, as JSON.
 fn act(fixture: &Fixture, args: &[&str]) -> Value {
@@ -321,6 +346,7 @@ fn the_config_repair_moves_the_old_table_but_never_a_live_list() {
     ));
     std::fs::write(&config, &text).unwrap();
     let repair = ["doctor", "--fix-retired-config-keys"];
+    let path = path_with_provider_cli(&fixture);
 
     let live = refused(&fixture, &repair, OPERATOR);
     assert!(live.contains("orbit decision act add"), "{live}");
@@ -330,6 +356,7 @@ fn the_config_repair_moves_the_old_table_but_never_a_live_list() {
     fixture
         .command(&repair)
         .env("ORBIT_OPERATOR", "1")
+        .env("PATH", &path)
         .assert()
         .success();
     let written = std::fs::read_to_string(&config).unwrap();
@@ -347,6 +374,7 @@ fn the_config_repair_moves_the_old_table_but_never_a_live_list() {
     fixture
         .command(&repair)
         .env("ORBIT_OPERATOR", "1")
+        .env("PATH", &path)
         .assert()
         .success();
     assert_eq!(std::fs::read_to_string(&config).unwrap(), written);
