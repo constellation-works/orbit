@@ -41,8 +41,9 @@ A crew is a named provider and model; see [Crews and crew selection](06-crews.md
 An unknown key or table warns and is ignored. Loading names the file and the unknown path, and suggests a nearby known key when one exists. It warns once per process for each file and path.
 
 - An unknown table is reported once as a whole, including when empty.
-- Known section headers such as `[runtime]` stay quiet.
-- Unknown `[operation]` and `[review]` fields are included. Known values still undergo validation.
+- Known section headers such as `[workflow]` stay quiet.
+- Unknown fields under a known section such as `[review]` are reported one by one. Known values still undergo validation.
+- `[runtime]` and `[operation]` hold no known settings, so each is reported as an unknown table.
 - Plugin-owned settings (`[plugins.<ns>]`), workspace plugin toggles and registered table-valued settings keep their own validation.
 
 A `[routines]` table left over from an older release is one such table. It warns and `orbit doctor` lists it. `orbit doctor --fix-retired-config-keys` removes it.
@@ -55,7 +56,7 @@ Check the list before repairing a file shared with a newer binary. A setting unk
 
 ### What the repair does with unknown and retired keys
 
-Only `machine.worker_containment_strict` remains deprecated (translated on load with a deprecation warning). The [removed keys](#removed-keys) are ignored with a warning. `orbit doctor --fix-retired-config-keys` removes removed keys and unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches). Its one rewrite is [`[[workflow.lock_modes]]`](#a-file-contains-workflowlock_modes): the exact shared paths in it move to `workflow.unlocked_context_paths`.
+[Deprecated keys](#deprecated-keys) are still read, with a warning. The [removed keys](#removed-keys) are ignored with a warning. `orbit doctor --fix-retired-config-keys` removes removed keys and unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches). It writes values in two cases: the exact shared paths in [`[[workflow.lock_modes]]`](#a-file-contains-workflowlock_modes) move to `workflow.unlocked_context_paths`, and global [`[acts]` settings](13-operations.md#configure-operator-acts) that still apply move to `[decision]`.
 
 Each edited file keeps an original backup. A second successful run writes nothing.
 
@@ -133,6 +134,8 @@ These keys load with a removed-key warning and have no effect. `orbit config get
 ## Deprecated keys
 
 `machine.worker_containment_strict` remains deprecated and translated on load with a deprecation warning (`true` sets `machine.worker_containment = "strict"` and `false` sets `"warn"` when `machine.worker_containment` is unset; an explicit string mode wins; non-boolean values fail closed; `orbit config get`/`set` refuse it; `orbit doctor --fix-retired-config-keys` refuses blind deletion of `true` unless `machine.worker_containment = "strict"` is set in the same file).
+
+The `[acts]` table is also deprecated and read for one release; see [configure operator acts](13-operations.md#configure-operator-acts).
 
 All other earlier compatibility shims (`workflow.system_crew`, `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`, `workflow.final_recovery_crews`, `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`, `review.before_pr`, `review.before_landing`, boolean `machine.worker_containment`, `[workflow.agent_corpus]`, `[consensus]`, `[runtime] backend`, `crews.*.backend`, and the retired backend environment override) have been removed.
 

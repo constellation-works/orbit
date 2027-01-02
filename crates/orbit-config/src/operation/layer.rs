@@ -73,7 +73,7 @@ pub struct OperationLayer {
     /// Explicit `review.before_landing_hosts`; an empty list clears the
     /// machines an earlier layer listed.
     pub review_before_landing_hosts: Option<Vec<String>>,
-    /// Explicit `review.minutes`, or the legacy `operation.review_minutes`.
+    /// Explicit `review.minutes`.
     pub review_minutes: Option<u32>,
     /// Explicit review crew pool; a single name is a one-entry pool and an
     /// empty pool unsets a crew an earlier layer named.

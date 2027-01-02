@@ -302,7 +302,7 @@ Init never writes `[crews.system]`, `[crews.custom]` or `[crews.qa]`.
 
 ## Keys that no longer work
 
-These keys are gone, deprecated or retired. Delete each from your `config.toml`. `orbit doctor --fix-retired-config-keys` removes the ones it knows and backs up each affected file first. Its one rewrite is `[[workflow.lock_modes]]`: the exact shared paths in it move to `workflow.unlocked_context_paths`.
+These keys are gone, deprecated or retired. Delete each from your `config.toml`. `orbit doctor --fix-retired-config-keys` removes the ones it knows and backs up each affected file first. Of these keys, it rewrites only `[[workflow.lock_modes]]`: the exact shared paths in it move to `workflow.unlocked_context_paths`.
 
 | Key | State | What to do |
 |---|---|---|

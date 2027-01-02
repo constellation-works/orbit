@@ -42,7 +42,7 @@
 //!
 //! - `roots` — the explicit two-root input ([`ConfigRoots`]).
 //! - `raw` — private serde schema for the parts of the document that are not
-//!   fixed registry keys (crew tables and retired-key migration guards).
+//!   fixed registry keys (crew and plugin tables).
 //! - `registry` — the fixed-key registry and its admitted [`ConfigSnapshot`],
 //!   with the snapshot's projections into the domain modules' typed settings.
 //!   It sits above the domain admission modules (`aliases`, `crew`,
