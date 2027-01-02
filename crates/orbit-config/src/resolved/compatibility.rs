@@ -322,7 +322,7 @@ fn warn_removed_key(config_path: &Path, key: &str, note: &str) {
         config = %path,
         key,
         note,
-        REMOVED_CONFIG_KEY_WARNING,
+        "{REMOVED_CONFIG_KEY_WARNING}",
     );
 }
 
@@ -332,6 +332,6 @@ fn warn_deprecated_key(config_path: &Path, key: &str, note: &str) {
         config = %path,
         key,
         note,
-        DEPRECATED_CONFIG_KEY_WARNING,
+        "{DEPRECATED_CONFIG_KEY_WARNING}",
     );
 }
