@@ -13,13 +13,13 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 use super::fault_hook;
-use super::inspection::PlannedTaskEntry;
+use super::inspection::{EntryRepairPlan, PlannedTaskEntry};
 use super::journal::{PendingArtifactBlobRepair, PendingRepairEntry, RepairHistoryEvent};
 use super::source::VerifiedSourceBlob;
 use super::{inspection, journal, source};
 use crate::contract::{
-    ArtifactBlobCondition, ArtifactBlobRepairAction, ArtifactBlobRepairEntry,
-    ArtifactBlobRepairReport, ArtifactBlobRepairRequest,
+    ArtifactBlobCondition, ArtifactBlobRepairEntry, ArtifactBlobRepairReport,
+    ArtifactBlobRepairRequest,
 };
 use crate::driver::file::task_bundle::artifact_blob::{
     reject_symlink_artifact_blob_components, resolve_contained_artifact_blob,
@@ -177,49 +177,36 @@ impl TaskV2Store {
         }
 
         let mut report_entries = Vec::new();
-        let mut restored_entries = 0usize;
-        let mut newly_acknowledged_entries = 0usize;
-        let mut missing_entries = 0usize;
-        let mut acknowledged_loss_entries = 0usize;
-        let mut verified_local_matches = 0usize;
-        let mut affected_tasks = BTreeSet::new();
 
         for (task_id, planned) in &findings_by_task {
             let needs_write = planned.iter().any(|entry| {
                 let key = (entry.file.size_bytes, entry.file.sha256.clone());
-                let has_match = source_scan.matched.contains_key(&key);
-                has_match
-                    || (request.acknowledge_loss
-                        && entry.condition == ArtifactBlobCondition::Missing)
+                matches!(
+                    inspection::plan_entry_action(
+                        entry.condition,
+                        source_scan.matched.contains_key(&key),
+                        request.acknowledge_loss,
+                    ),
+                    EntryRepairPlan::Restore | EntryRepairPlan::AcknowledgeLoss
+                )
             });
 
             if !needs_write {
                 for entry in planned {
-                    affected_tasks.insert(task_id.clone());
-                    let action = match entry.condition {
-                        ArtifactBlobCondition::Missing => {
-                            missing_entries += 1;
-                            ArtifactBlobRepairAction::Unrecoverable
-                        }
-                        ArtifactBlobCondition::AcknowledgedLoss => {
-                            acknowledged_loss_entries += 1;
-                            ArtifactBlobRepairAction::AlreadyAcknowledged
-                        }
-                        _ => ArtifactBlobRepairAction::Refused,
-                    };
-                    report_entries.push(ArtifactBlobRepairEntry {
-                        task_id: task_id.clone(),
-                        artifact_path: entry.file.path.clone(),
-                        blob: entry.file.blob.clone(),
-                        expected_sha256: entry.file.sha256.clone(),
-                        expected_size_bytes: entry.file.size_bytes,
-                        condition: entry.condition,
-                        local_match: false,
-                        matched_source: None,
-                        action,
-                        payload_loss: entry.file.payload_loss.clone(),
-                        detail: entry.detail.clone(),
-                    });
+                    let plan = inspection::plan_entry_action(
+                        entry.condition,
+                        false,
+                        request.acknowledge_loss,
+                    );
+                    report_entries.push(inspection::build_repair_entry(
+                        task_id,
+                        &entry.file,
+                        entry.condition,
+                        None,
+                        plan.into_action(false, false),
+                        entry.file.payload_loss.clone(),
+                        entry.detail.clone(),
+                    ));
                 }
                 continue;
             }
@@ -231,39 +218,16 @@ impl TaskV2Store {
                 request,
                 reason.as_deref(),
             )?;
-            for item in task_results {
-                affected_tasks.insert(task_id.clone());
-                if item.local_match {
-                    verified_local_matches += 1;
-                }
-                match item.condition {
-                    ArtifactBlobCondition::Missing => missing_entries += 1,
-                    ArtifactBlobCondition::AcknowledgedLoss => acknowledged_loss_entries += 1,
-                    _ => {}
-                }
-                match item.action {
-                    ArtifactBlobRepairAction::Restored => restored_entries += 1,
-                    ArtifactBlobRepairAction::AcknowledgedLoss => newly_acknowledged_entries += 1,
-                    _ => {}
-                }
-                report_entries.push(item);
-            }
+            report_entries.extend(task_results);
         }
 
-        Ok(ArtifactBlobRepairReport {
-            dry_run: false,
-            scanned_tasks: targets.len(),
+        Ok(inspection::build_repair_report(
+            false,
+            targets.len(),
             scanned_entries,
-            affected_tasks: affected_tasks.len(),
-            missing_entries,
-            acknowledged_loss_entries,
-            verified_local_matches,
-            restored_entries,
-            newly_acknowledged_entries,
-            corrupted_or_refused_entries: 0,
-            source_mismatches: Vec::new(),
-            entries: report_entries,
-        })
+            Vec::new(),
+            report_entries,
+        ))
     }
 
     fn resolve_repair_targets(
@@ -368,26 +332,34 @@ impl TaskV2Store {
                     )));
                 }
                 let key = (live_file.size_bytes, live_file.sha256.clone());
-                if matched_sources.contains_key(&key) {
-                    planned_restore_paths.push(live_file.path.clone());
-                    planned_restore_entries.push(PendingRepairEntry {
-                        path: live_file.path.clone(),
-                        blob: live_file.blob.clone(),
-                        sha256: live_file.sha256.clone(),
-                        size_bytes: live_file.size_bytes,
-                        expected_payload_loss: live_file.payload_loss.clone(),
-                    });
-                } else if request.acknowledge_loss
-                    && live_condition == ArtifactBlobCondition::Missing
-                {
-                    planned_ack_paths.push(live_file.path.clone());
-                    planned_ack_entries.push(PendingRepairEntry {
-                        path: live_file.path.clone(),
-                        blob: live_file.blob.clone(),
-                        sha256: live_file.sha256.clone(),
-                        size_bytes: live_file.size_bytes,
-                        expected_payload_loss: None,
-                    });
+                match inspection::plan_entry_action(
+                    live_condition,
+                    matched_sources.contains_key(&key),
+                    request.acknowledge_loss,
+                ) {
+                    EntryRepairPlan::Restore => {
+                        planned_restore_paths.push(live_file.path.clone());
+                        planned_restore_entries.push(PendingRepairEntry {
+                            path: live_file.path.clone(),
+                            blob: live_file.blob.clone(),
+                            sha256: live_file.sha256.clone(),
+                            size_bytes: live_file.size_bytes,
+                            expected_payload_loss: live_file.payload_loss.clone(),
+                        });
+                    }
+                    EntryRepairPlan::AcknowledgeLoss => {
+                        planned_ack_paths.push(live_file.path.clone());
+                        planned_ack_entries.push(PendingRepairEntry {
+                            path: live_file.path.clone(),
+                            blob: live_file.blob.clone(),
+                            sha256: live_file.sha256.clone(),
+                            size_bytes: live_file.size_bytes,
+                            expected_payload_loss: None,
+                        });
+                    }
+                    EntryRepairPlan::AlreadyAcknowledged
+                    | EntryRepairPlan::Unrecoverable
+                    | EntryRepairPlan::Refuse => {}
                 }
             }
 
@@ -433,108 +405,95 @@ impl TaskV2Store {
                     continue;
                 };
                 let key = (file.size_bytes, file.sha256.clone());
-                if let Some(source_blob) = matched_sources.get(&key) {
-                    if source_blob.bytes.len() as u64 != file.size_bytes
-                        || sha256_hex(&source_blob.bytes) != file.sha256
-                    {
-                        return Err(OrbitError::InvalidInput(format!(
-                            "verified source bytes no longer match expected SHA-256 and size \
-                             for '{task_id}:{}'",
-                            file.path
-                        )));
-                    }
-                    write_contained_restored_artifact_blob(
-                        &artifacts_root,
-                        &file.blob,
-                        &source_blob.bytes,
-                        &journal::receipt_name(&operation_id, &file.path),
-                    )?;
-                    read_verified_manifest_blob(&artifacts_root, file).map_err(|failure| {
-                        match failure {
-                            ManifestBlobReadFailure::Payload(fault) => OrbitError::Store(format!(
-                                "restored blob verification failed for '{task_id}:{}': \
-                                 {fault:?}",
+                let matched = matched_sources.get(&key);
+                let plan = inspection::plan_entry_action(
+                    expected.condition,
+                    matched.is_some(),
+                    request.acknowledge_loss,
+                );
+                let (action, payload_loss, detail) = match plan {
+                    EntryRepairPlan::Restore => {
+                        let source_blob = matched.ok_or_else(|| {
+                            OrbitError::Store(format!(
+                                "verified source missing for planned restore '{task_id}:{}'",
                                 file.path
-                            )),
-                            ManifestBlobReadFailure::Error(error) => error.into(),
+                            ))
+                        })?;
+                        if source_blob.bytes.len() as u64 != file.size_bytes
+                            || sha256_hex(&source_blob.bytes) != file.sha256
+                        {
+                            return Err(OrbitError::InvalidInput(format!(
+                                "verified source bytes no longer match expected SHA-256 and size \
+                                 for '{task_id}:{}'",
+                                file.path
+                            )));
                         }
-                    })?;
-                    if file.payload_loss.take().is_some() {
+                        write_contained_restored_artifact_blob(
+                            &artifacts_root,
+                            &file.blob,
+                            &source_blob.bytes,
+                            &journal::receipt_name(&operation_id, &file.path),
+                        )?;
+                        read_verified_manifest_blob(&artifacts_root, file).map_err(|failure| {
+                            match failure {
+                                ManifestBlobReadFailure::Payload(fault) => {
+                                    OrbitError::Store(format!(
+                                        "restored blob verification failed for '{task_id}:{}': \
+                                         {fault:?}",
+                                        file.path
+                                    ))
+                                }
+                                ManifestBlobReadFailure::Error(error) => error.into(),
+                            }
+                        })?;
+                        if file.payload_loss.take().is_some() {
+                            manifest_changed = true;
+                        }
+                        restored_paths.push(file.path.clone());
+                        (plan.into_action(false, false), None, None)
+                    }
+                    EntryRepairPlan::AcknowledgeLoss => {
+                        reject_symlink_artifact_blob_components(&artifacts_root, &file.blob)?;
+                        if resolve_contained_artifact_blob(&artifacts_root, &file.blob)?.is_some() {
+                            return Err(OrbitError::Store(format!(
+                                "artifact blob '{task_id}:{}' reappeared before loss \
+                                 acknowledgment",
+                                file.path
+                            )));
+                        }
+                        let loss = ArtifactPayloadLoss {
+                            acknowledged_at: now,
+                            acknowledged_by: request.actor.clone(),
+                            reason: reason
+                                .ok_or_else(|| {
+                                    OrbitError::InvalidInput(
+                                        "--acknowledge-loss requires a non-empty --reason".into(),
+                                    )
+                                })?
+                                .to_string(),
+                        };
+                        file.payload_loss = Some(loss.clone());
                         manifest_changed = true;
+                        acknowledged_paths.push(file.path.clone());
+                        (plan.into_action(false, false), Some(loss), None)
                     }
-                    restored_paths.push(file.path.clone());
-                    entries_out.push(ArtifactBlobRepairEntry {
-                        task_id: task_id.to_string(),
-                        artifact_path: file.path.clone(),
-                        blob: file.blob.clone(),
-                        expected_sha256: file.sha256.clone(),
-                        expected_size_bytes: file.size_bytes,
-                        condition: expected.condition,
-                        local_match: true,
-                        matched_source: Some(source_blob.display_path.clone()),
-                        action: ArtifactBlobRepairAction::Restored,
-                        payload_loss: None,
-                        detail: None,
-                    });
-                } else if request.acknowledge_loss
-                    && expected.condition == ArtifactBlobCondition::Missing
-                {
-                    reject_symlink_artifact_blob_components(&artifacts_root, &file.blob)?;
-                    if resolve_contained_artifact_blob(&artifacts_root, &file.blob)?.is_some() {
-                        return Err(OrbitError::Store(format!(
-                            "artifact blob '{task_id}:{}' reappeared before loss \
-                             acknowledgment",
-                            file.path
-                        )));
-                    }
-                    let loss = ArtifactPayloadLoss {
-                        acknowledged_at: now,
-                        acknowledged_by: request.actor.clone(),
-                        reason: reason
-                            .ok_or_else(|| {
-                                OrbitError::InvalidInput(
-                                    "--acknowledge-loss requires a non-empty --reason".into(),
-                                )
-                            })?
-                            .to_string(),
-                    };
-                    file.payload_loss = Some(loss.clone());
-                    manifest_changed = true;
-                    acknowledged_paths.push(file.path.clone());
-                    entries_out.push(ArtifactBlobRepairEntry {
-                        task_id: task_id.to_string(),
-                        artifact_path: file.path.clone(),
-                        blob: file.blob.clone(),
-                        expected_sha256: file.sha256.clone(),
-                        expected_size_bytes: file.size_bytes,
-                        condition: expected.condition,
-                        local_match: false,
-                        matched_source: None,
-                        action: ArtifactBlobRepairAction::AcknowledgedLoss,
-                        payload_loss: Some(loss),
-                        detail: None,
-                    });
-                } else {
-                    let action = match expected.condition {
-                        ArtifactBlobCondition::AcknowledgedLoss => {
-                            ArtifactBlobRepairAction::AlreadyAcknowledged
-                        }
-                        _ => ArtifactBlobRepairAction::Unrecoverable,
-                    };
-                    entries_out.push(ArtifactBlobRepairEntry {
-                        task_id: task_id.to_string(),
-                        artifact_path: file.path.clone(),
-                        blob: file.blob.clone(),
-                        expected_sha256: file.sha256.clone(),
-                        expected_size_bytes: file.size_bytes,
-                        condition: expected.condition,
-                        local_match: false,
-                        matched_source: None,
-                        action,
-                        payload_loss: file.payload_loss.clone(),
-                        detail: expected.detail.clone(),
-                    });
-                }
+                    EntryRepairPlan::AlreadyAcknowledged
+                    | EntryRepairPlan::Unrecoverable
+                    | EntryRepairPlan::Refuse => (
+                        plan.into_action(false, false),
+                        file.payload_loss.clone(),
+                        expected.detail.clone(),
+                    ),
+                };
+                entries_out.push(inspection::build_repair_entry(
+                    task_id,
+                    file,
+                    expected.condition,
+                    matched.map(|source| source.display_path.as_str()),
+                    action,
+                    payload_loss,
+                    detail,
+                ));
             }
 
             if manifest_changed {
