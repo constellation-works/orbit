@@ -20,7 +20,12 @@ case "${BASH_SOURCE[0]}" in
   *) source ./rustc-compiler-cache.sh ;;
 esac
 
-SCCACHE_VERSION="v0.17.0"
+# shellcheck source=scripts/build/sccache-release.sh
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/sccache-release.sh" ;;
+  *) source ./sccache-release.sh ;;
+esac
+
 DEFAULT_SIZE="5G"
 
 usage() {
@@ -60,36 +65,6 @@ report_old_program() {
   [[ -e "$old" || -L "$old" ]] || return 0
   printf 'compiler-cache: %s is no longer used: workers could write that folder.\n' "$old"
   printf '  Do not move or run it. Install a verified copy with setup --install, then delete it.\n'
-}
-
-sccache_asset() {
-  local os arch target checksum
-  os="$(uname -s)"
-  arch="$(uname -m)"
-  # SHA-256 digests from the v0.17.0 release assets; update with SCCACHE_VERSION.
-  # https://api.github.com/repos/mozilla/sccache/releases/tags/v0.17.0
-  case "${os}/${arch}" in
-    Linux/x86_64 | Linux/amd64)
-      target="x86_64-unknown-linux-musl"
-      checksum="67c4a96dd237c1f518f6b36083f270f9976d516f1e57fce891755ea782e50006"
-      ;;
-    Linux/aarch64 | Linux/arm64)
-      target="aarch64-unknown-linux-musl"
-      checksum="821a86343191aa1cbab74bd42f9e93c9a63bf85e4742945f40d3ae84193c1c77"
-      ;;
-    Darwin/x86_64 | Darwin/amd64)
-      target="x86_64-apple-darwin"
-      checksum="c2144cafbfe3d22e34ae637f9974ce53613543ac19477fdb287df22ea3668261"
-      ;;
-    Darwin/arm64 | Darwin/aarch64)
-      target="aarch64-apple-darwin"
-      checksum="0c560bfba31aef5bdfb4fb3d2677f6e61d71c5c00952f2a83344f47aa31f00f1"
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-  printf 'sccache-%s-%s.tar.gz %s\n' "$SCCACHE_VERSION" "$target" "$checksum"
 }
 
 cmd_status() {
@@ -178,39 +153,28 @@ cmd_status() {
   report_old_program
 }
 
-install_sccache() (
-  local bindir asset_info asset checksum actual url tmp dest member
+install_sccache() {
+  local bindir asset_info asset checksum url dest status=0
   bindir="$(sccache_install_dir)"
   ! in_worker_cache "$bindir" || die "$bindir lies in the folder workers may write; set CARGO_HOME to another place"
   dest="$bindir/sccache"
   asset_info="$(sccache_asset)" || die "no pinned sccache asset for $(uname -s)/$(uname -m)"
   read -r asset checksum <<< "$asset_info"
-  url="https://github.com/mozilla/sccache/releases/download/${SCCACHE_VERSION}/${asset}"
-  tmp="$(mktemp -d)"
-  # A subshell-scoped EXIT trap also runs when errexit aborts curl, hashing or tar.
-  trap 'rm -rf "$tmp"' EXIT
+  url="$(sccache_release_url "$asset")"
   printf 'compiler-cache: downloading %s\n' "$url"
-  curl -fsSL "$url" -o "$tmp/$asset"
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$tmp/$asset")"
-  elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$tmp/$asset")"
-  else
-    die "SHA-256 verification requires sha256sum or shasum"
-  fi
-  [[ "${actual%% *}" == "$checksum" ]] || die "SHA-256 mismatch for $asset"
-  member="${asset%.tar.gz}/sccache"
-  tar -xzf "$tmp/$asset" -C "$tmp" "$member"
-  [[ -f "$tmp/$member" && ! -L "$tmp/$member" ]] || die "extracted sccache binary missing or not a regular file"
-  mkdir -p "$bindir"
-  # Install by rename so an interrupted copy never leaves a partial binary
-  # at $dest that resolve_sccache would accept as runnable.
-  staged="$bindir/.sccache.tmp.$$"
-  cp "$tmp/$member" "$staged"
-  chmod +x "$staged"
-  mv -f "$staged" "$dest"
+  install_sccache_release "$dest" "$asset" "$checksum" || status=$?
+  case "$status" in
+    0) ;;
+    1) die "failed to create temporary download directory" ;;
+    2) die "failed to download $asset" ;;
+    3) die "SHA-256 verification requires sha256sum or shasum" ;;
+    4) die "SHA-256 mismatch for $asset" ;;
+    5) die "extracted sccache binary missing or not a regular file" ;;
+    6) die "failed to install sccache to $dest" ;;
+    *) die "failed to install sccache (exit $status)" ;;
+  esac
   "$dest" --version
-)
+}
 
 cmd_setup() {
   local install=0

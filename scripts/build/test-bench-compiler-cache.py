@@ -175,6 +175,7 @@ def check_arms(script, root, scenario):
     bench = checkout / "scripts" / "build/bench-compiler-cache.sh"
     shutil.copy2(script, bench)
     shutil.copy2(source / "scripts" / "build/rustc-compiler-cache.sh", checkout / "scripts/build")
+    shutil.copy2(source / "scripts" / "build/sccache-release.sh", checkout / "scripts/build")
     shutil.copy2(source / ".cargo" / "config.toml", checkout / ".cargo")
     for relative in (".cargo/config.toml", "scripts/build/rustc-compiler-cache.sh"):
         archived = fixture / "tree" / relative
