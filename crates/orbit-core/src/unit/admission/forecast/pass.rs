@@ -148,11 +148,22 @@ impl ForecastAdmission {
         let mut kept = std::mem::take(&mut scratch.kept);
         if !scratch.reserving.is_empty() {
             let reserving = &scratch.reserving;
+            // `ready` is already dispatch order. A task outside it ranks
+            // last, so it cannot withhold a candidate the sequence ranks.
+            let mut rank_by_id: BTreeMap<&str, usize> = BTreeMap::new();
+            for (rank, index) in ready.iter().enumerate() {
+                rank_by_id.insert(self.tasks[*index].id.as_str(), rank);
+            }
             kept = withhold_reserved_by(
                 kept,
                 |index| &self.tasks[index],
                 |_| false,
-                &self.expiring,
+                |task| {
+                    rank_by_id
+                        .get(task.id.as_str())
+                        .copied()
+                        .unwrap_or(usize::MAX)
+                },
                 |index| {
                     reserving
                         .iter()

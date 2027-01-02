@@ -14,6 +14,9 @@
 //!   still admits CPU-light auto-tasks within a reserved budget [ORB-14624].
 //! - Frozen-batch expiry [ORB-14624]: a task whose frozen delivery batch
 //!   nears its deadline sorts ahead of same-priority backlog.
+//! - Census affinity [ORB-17304]: a surface reservation follows that order,
+//!   so a newer owner-exclusive task withholds an older multi-host overlap
+//!   and is not withheld when the older task is the one reserving.
 //! - Unknown footprints [ORB-15191]: a multi-slot drain or ship waits for the
 //!   task pilot to prepare empty-context backlog work, else runs it alone.
 //! - Gap fit: under `machine.auto_concurrency.mode` `enforce` a local drain
@@ -64,9 +67,10 @@ use orbit_core::unit::distributed::DrainEntryAdmission;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
+use orbit_store::contract::{ExecutorCapability, ExecutorCensusEntry};
 use orbit_tools::ToolContext;
 use orbit_types::task::{CONTEXT_FILES_WIDENED_EVENT, ContextWideningStep, TaskDecision};
-use orbit_types::task::{Task, TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use orbit_types::task::{HostOs, Task, TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use orbit_types::workflow::{JobRunState, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
@@ -2064,6 +2068,113 @@ fn surface_reservations_follow_frozen_batch_expiry_order() {
     }
 }
 
+/// A Linux owner and a live macOS peer. Within one band, census affinity
+/// ranks `os:linux` work ahead of work both hosts can run.
+fn owner_with_mac_peer(repo_files: &[&str]) -> (TempDir, Run, PathBuf) {
+    let (root, rt, repo) = runtime();
+    let rt = orbit_core::runtime::with_host_os(rt, Some(HostOs::Linux));
+    let rt =
+        orbit_core::runtime::with_automation_machine_identity(rt, Some("hm_owner".to_string()));
+    write_files(&repo, repo_files);
+    let drain = auto_drain(&rt);
+    let tasks = rt.stored().stores().tasks();
+    for (machine, os, run_id) in [
+        ("hm_owner", HostOs::Linux, drain.as_str()),
+        ("hm_mac", HostOs::Macos, "mac-drain"),
+    ] {
+        tasks
+            .record_executor_census(&ExecutorCensusEntry {
+                machine_id: machine.to_string(),
+                capability: ExecutorCapability {
+                    os: Some(os),
+                    ..ExecutorCapability::default()
+                },
+                run_id: run_id.to_string(),
+                seen_at: Utc::now(),
+            })
+            .unwrap();
+    }
+    (root, rt, repo)
+}
+
+fn high_feature<'a>(title: &'a str, tags: &'a [&'a str], files: &'a [&'a str]) -> Seed<'a> {
+    Seed::named(title)
+        .priority(TaskPriority::High)
+        .kind(TaskType::Feature)
+        .tags(tags)
+        .files(files)
+}
+
+/// Census affinity ranks a newer owner-exclusive lock-blocked task ahead of
+/// an older multi-host task on an overlapping selector. The reservation
+/// follows that order: the older task is withheld for the exclusive one, and
+/// the exclusive task is not withheld when the older task reserves instead.
+fn surface_reservations_follow_census_affinity_ahead_of_age() {
+    let files = ["held.rs", "overlap.rs"];
+
+    let (_root, rt, _repo) = owner_with_mac_peer(&files);
+    let holder = seed_active(&rt, "lock holder", &["held.rs"]);
+    let multi_host = seed(&rt, high_feature("older multi-host", &[], &["overlap.rs"]));
+    let exclusive = seed(
+        &rt,
+        high_feature(
+            "newer owner-exclusive",
+            &["os:linux"],
+            &["held.rs", "overlap.rs"],
+        ),
+    );
+    assert!(
+        multi_host.created_at < exclusive.created_at,
+        "the multi-host task must be older, so age alone would rank it first"
+    );
+    let out = backlog(&rt);
+    assert_eq!(admitted(&out), Vec::<String>::new(), "{out:#}");
+    assert_excl(
+        &out,
+        &multi_host.id,
+        "surface_reserved",
+        Some(&exclusive.id),
+    );
+    assert_excl(
+        &out,
+        &exclusive.id,
+        "context_lock_conflict",
+        Some(&holder.id),
+    );
+
+    let (_root, rt, _repo) = owner_with_mac_peer(&files);
+    let holder = seed_active(&rt, "lock holder", &["held.rs"]);
+    let multi_host = seed(
+        &rt,
+        high_feature("older multi-host", &[], &["held.rs", "overlap.rs"]),
+    );
+    let exclusive = seed(
+        &rt,
+        high_feature("newer owner-exclusive", &["os:linux"], &["overlap.rs"]),
+    );
+    assert!(multi_host.created_at < exclusive.created_at);
+    let out = backlog(&rt);
+    assert_eq!(
+        admitted(&out),
+        vec![exclusive.id.clone()],
+        "the exclusive task ranks ahead, so the older reservation does not withhold it: {out:#}"
+    );
+    assert_excl(
+        &out,
+        &multi_host.id,
+        "context_lock_conflict",
+        Some(&holder.id),
+    );
+    assert!(
+        out["excluded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["id"] != exclusive.id),
+        "the exclusive task is not withheld for the older multi-host task: {out:#}"
+    );
+}
+
 /// A shutdown inside the fixed 180-minute horizon holds a local wave and
 /// readiness. One minute past that horizon admits, while readiness and the
 /// entry decision still name the schedule.
@@ -2330,4 +2441,9 @@ crate::scenario_table!(
     a_frozen_batch_near_its_deadline_sorts_ahead_of_same_priority_backlog,
     surface_reservations_follow_frozen_batch_expiry_order,
     a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_admits
+);
+
+crate::scenario_table!(
+    surface_reservations_follow_census_affinity_ahead_of_age_scenarios,
+    surface_reservations_follow_census_affinity_ahead_of_age
 );

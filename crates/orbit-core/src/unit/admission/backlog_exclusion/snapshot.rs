@@ -798,6 +798,13 @@ pub(super) fn backlog_snapshot_in_mode(
             let mut kept = Vec::new();
             // [ORB-14310] Lock-blocked tasks that reserve their surface this
             // pass, in dispatch order: the backlog is still sorted here.
+            // Ranks are those positions, so a reservation follows census
+            // affinity and expiry instead of comparing the pair again.
+            let ranks: BTreeMap<&str, usize> = backlog
+                .iter()
+                .enumerate()
+                .map(|(rank, task)| (task.id.as_str(), rank))
+                .collect();
             let mut reserving = Vec::new();
             for task in backlog {
                 let root_id = task_root_id(task, &task_lookup);
@@ -835,7 +842,7 @@ pub(super) fn backlog_snapshot_in_mode(
                 kept,
                 &reserving,
                 &published_resumes,
-                &expiring_batches,
+                |task| ranks.get(task.id.as_str()).copied().unwrap_or(usize::MAX),
                 &SurfaceLockContext {
                     workspace_root,
                     unlocked,
