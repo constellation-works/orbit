@@ -2,7 +2,7 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2027-01-01
+updated_date: 2027-01-02
 last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
