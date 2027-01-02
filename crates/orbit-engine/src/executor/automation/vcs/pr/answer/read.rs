@@ -184,29 +184,9 @@ pub(super) fn configured_required_checks(
             push(gate);
         }
     }
-    let rules = response
-        .get("effective_rules")
-        .and_then(Value::as_array)
-        .filter(|rules| rules.len() < 100)?;
-    for rule in rules {
-        let kind = rule.get("type").and_then(Value::as_str)?;
-        if kind != "required_status_checks" {
-            continue;
-        }
-        let checks = rule
-            .pointer("/parameters/required_status_checks")
-            .and_then(Value::as_array)?;
-        for check in checks {
-            let context = reported(check.get("context"))?;
-            let app_id = match check.get("integration_id") {
-                None => None,
-                Some(integration) if integration.is_null() || integration.as_i64() == Some(-1) => {
-                    None
-                }
-                Some(integration) => Some(integration.as_u64().filter(|id| *id > 0)?),
-            };
-            push(RequiredGate { context, app_id });
-        }
+    let rules = response.get("effective_rules")?;
+    for gate in orbit_tools::github_cli::ruleset_required_checks(rules).ok()? {
+        push(gate);
     }
     Some(configured)
 }

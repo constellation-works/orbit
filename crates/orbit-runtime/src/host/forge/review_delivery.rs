@@ -11,9 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::rollup::{check_name, contexts, head_rollup};
-use super::{
-    classic_required_gates, graphql_ruleset_required_gates, proves, ruleset_required_contexts,
-};
+use super::{classic_required_gates, graphql_ruleset_required_gates, proves};
 
 const FRESH_FOR: Duration = Duration::from_secs(20);
 
@@ -492,10 +490,10 @@ fn configured_checks(
         github_cli::branch_protection_rules_request(branch),
         super::FORGE_QUOTA_CALLER,
     )?;
-    let Some(configured) = ruleset_required_contexts(&rules) else {
+    let Ok(configured) = github_cli::ruleset_required_checks(&rules) else {
         return Ok(None);
     };
-    required.extend(configured);
+    required.extend(configured.into_iter().map(|gate| gate.context));
     Ok(Some(required))
 }
 

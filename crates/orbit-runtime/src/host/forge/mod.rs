@@ -40,9 +40,7 @@ use gh::{
 };
 #[cfg(test)]
 use parse::pull_request_blockers_from_json;
-use parse::{
-    classic_required_gates, graphql_ruleset_required_gates, proves, ruleset_required_contexts,
-};
+use parse::{classic_required_gates, graphql_ruleset_required_gates, proves};
 
 pub(crate) use audited::AuditedTaskPrForge;
 pub use forge_type::*;

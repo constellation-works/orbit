@@ -88,7 +88,8 @@ pub(super) fn open_pull_request_document(
     repo_root: &Path,
     number: u64,
 ) -> Result<Option<Value>, OrbitError> {
-    let pull = pull_request_document(env, repo_root, number)?;
+    let request = orbit_tools::github_cli::pull_request_blockers_request(number);
+    let pull = pull_request_document(env, repo_root, number, request)?;
     Ok(has_state(&pull, "open").then_some(pull))
 }
 
@@ -96,13 +97,9 @@ pub(super) fn pull_request_document(
     env: &orbit_common::Env,
     repo_root: &Path,
     number: u64,
+    request: ExecRequest,
 ) -> Result<Value, OrbitError> {
-    let stdout = task_forge_gh_request(
-        env,
-        orbit_tools::github_cli::pull_request_blockers_request(number),
-        repo_root,
-        "gh api graphql",
-    )?;
+    let stdout = task_forge_gh_request(env, request, repo_root, "gh api graphql")?;
     let answer = orbit_tools::github_cli::parse_gh_json(&stdout, "gh api graphql")?;
     let Some(pull) = answer
         .pointer("/data/repository/pullRequest")
@@ -287,22 +284,6 @@ pub(super) fn graphql_ruleset_required_gates(pull: &Value) -> Option<Vec<Require
             }
             "WORKFLOWS" | "REQUIRED_WORKFLOW_STATUS_CHECKS" => return None,
             _ => {}
-        }
-    }
-    Some(configured)
-}
-
-pub(super) fn ruleset_required_contexts(rules: &Value) -> Option<Vec<String>> {
-    let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
-    let mut configured = Vec::new();
-    for rule in rules {
-        if rule.get("type")?.as_str()? == "required_status_checks" {
-            let checks = rule
-                .pointer("/parameters/required_status_checks")?
-                .as_array()?;
-            for check in checks {
-                configured.push(check.get("context")?.as_str()?.to_owned());
-            }
         }
     }
     Some(configured)
