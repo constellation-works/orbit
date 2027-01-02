@@ -142,8 +142,6 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
 
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join("state/github-app");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = dir.join("installation-123.json");
     let write_token = |token: &str| {
         let record = serde_json::json!({
@@ -164,6 +162,25 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
         }),
         None,
     );
+    // Without owner-only files there is no token request and nothing on disk.
+    let refused = super::app::acquire(
+        &env,
+        env.github_app().unwrap(),
+        false,
+        None,
+        false,
+        None,
+        |_| panic!("a token was requested"),
+    );
+    let message = refused.err().expect("unprotected token").to_string();
+    assert!(
+        message.contains("GitHub App sign-in is not available on Windows yet"),
+        "{message}"
+    );
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut first = crate::github_cli::gh_exec_request(vec!["api".into()], None, 1000);
     first.environment_mode =
         EnvironmentMode::ClearAndSet(vec![("GH_TOKEN".into(), "token-a".into())]);

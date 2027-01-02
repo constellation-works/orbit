@@ -119,7 +119,7 @@ struct Identity {
     slug: String,
 }
 
-enum Failure {
+pub(super) enum Failure {
     Network,
     Rejected(OrbitError),
     Timeout,
@@ -426,14 +426,28 @@ pub(super) fn invalidate(
     }
 }
 
-fn acquire(
+/// The installation token, from the cache or from `issue`, which is saved.
+///
+/// `owner_only_files` is whether this platform restricts the saved file to its
+/// owner; without that, nothing is requested or created.
+pub(super) fn acquire(
     env: &Env,
     app: &GithubApp,
+    owner_only_files: bool,
     rejected: Option<&str>,
     verify_key: bool,
     deadline: Option<Instant>,
     issue: impl FnOnce(Option<Instant>) -> Result<Installation, Failure>,
 ) -> Result<Installation, OrbitError> {
+    if !owner_only_files {
+        return Err(auth_error(
+            PrivateVcsFailureClass::Credential,
+            "GitHub App sign-in is not available on Windows yet because Orbit cannot restrict \
+             the saved token to its owner; set `github.auth = \"gh\"` to use the GitHub CLI \
+             login or a token instead"
+                .into(),
+        ));
+    }
     if deadline.is_some_and(crate::gh_budget::budget_spent) {
         return Err(deadline_expired());
     }
@@ -535,7 +549,7 @@ pub fn verify(env: &Env) -> Result<VerifiedInstallation, OrbitError> {
     let app = env
         .github_app()
         .ok_or_else(|| credential("no App configured"))?;
-    let record = acquire(env, app, None, true, None, |deadline| {
+    let record = acquire(env, app, cfg!(unix), None, true, None, |deadline| {
         mint(env, app, deadline)
     })?;
     Ok(VerifiedInstallation {
@@ -555,9 +569,15 @@ pub(super) fn installation(
     let app = env
         .github_app()
         .ok_or_else(|| credential("no App configured"))?;
-    acquire(env, app, rejected, false, deadline, |deadline| {
-        mint(env, app, deadline)
-    })
+    acquire(
+        env,
+        app,
+        cfg!(unix),
+        rejected,
+        false,
+        deadline,
+        |deadline| mint(env, app, deadline),
+    )
 }
 
 /// Seed a warm installation-token cache for `app`, so a test exercises the
