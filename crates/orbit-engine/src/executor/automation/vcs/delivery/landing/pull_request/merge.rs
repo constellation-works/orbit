@@ -30,7 +30,8 @@ use crate::executor::automation::vcs::delivery::unmet_criteria::{
     require_bubblewrap_before_merge,
 };
 use crate::executor::automation::vcs::delivery::{
-    LostBaseRead, MergeBaseRefusal, confirm_merge_base, draft_recovery, resolve_permitted_merge,
+    FinalOwedCheckRefusal, LostBaseRead, MergeBaseRefusal, confirm_merge_base, draft_recovery,
+    resolve_permitted_merge, verify_final_owed_checks,
 };
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::operations::PR_MERGE_ATTRIBUTION_FIELD;
@@ -38,6 +39,7 @@ use crate::executor::automation::vcs::pr::answer::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_final,
 };
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, merger, read_view};
+use crate::executor::automation::vcs::review::OwedHostedChecks;
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a, H> {
     pub(super) fn refresh_base(
@@ -487,14 +489,70 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
                 "the pull request base no longer matches the approved version",
             )?);
         }
-        if let Err(refusal) = confirm_merge_base(
+        let current = match confirm_merge_base(
             &read_view(host),
             &self.workspace,
             &pr_number,
             self.unreported.merge_base(),
             (self.max_wait_seconds > 0).then_some(self.deadline_ms),
         ) {
-            return Err(self.refuse_merge_base(refusal)?);
+            Ok(current) => current,
+            Err(refusal) => return Err(self.refuse_merge_base(refusal)?),
+        };
+        let earlier = self
+            .unreported
+            .fresh_required_checks(Some(&head))
+            .map(|checks| checks.contexts.as_slice())
+            .unwrap_or_else(|| status.status_checks.as_deref().unwrap_or_default());
+        match verify_final_owed_checks(&head, &current, earlier, &context.owed_hosted_checks) {
+            Ok(()) => {}
+            Err(FinalOwedCheckRefusal::HeadMismatch) => {
+                return Err(self.hold(
+                    false,
+                    DeliveryRefusal::EvidenceStale,
+                    &format!(
+                        "pull request #{pr_number} final check read did not report head {head}; \
+                         no merge was sent, so the candidate stays in review"
+                    ),
+                )?);
+            }
+            Err(FinalOwedCheckRefusal::Failed(reason)) => {
+                return Err(self.stop(
+                    false,
+                    &format!(
+                        "pull request #{pr_number}: {reason}; the review owed it to that check; \
+                         no merge was sent, so the candidate stays in review"
+                    ),
+                )?);
+            }
+            Err(FinalOwedCheckRefusal::Disagreed(names)) => {
+                self.unreported.note_inconsistent_evidence(names.clone());
+                self.record_observed_owed(Some(&head), &OwedHostedChecks::Waiting(names.clone()));
+                self.note_elapsed()?;
+                if self.max_wait_seconds == 0
+                    || self.waited_seconds >= self.max_wait_seconds
+                    || self.deadline_passed()?
+                {
+                    return Err(self.timeout(&names)?);
+                }
+                self.unreported.invalidate_base_evidence();
+                self.wait_one_poll()?;
+                return Ok(Step::Continue);
+            }
+            Err(FinalOwedCheckRefusal::Waiting(names)) => {
+                self.unreported.note_owed_hosted(names.clone());
+                self.record_observed_owed(Some(&head), &OwedHostedChecks::Waiting(names.clone()));
+                self.note_elapsed()?;
+                if self.max_wait_seconds == 0
+                    || self.waited_seconds >= self.max_wait_seconds
+                    || self.deadline_passed()?
+                {
+                    return Err(self.timeout(&names)?);
+                }
+                self.unreported.invalidate_base_evidence();
+                self.wait_one_poll()?;
+                return Ok(Step::Continue);
+            }
         }
         let mut intent_evidence = json!({
             "sending": "pull_request_merge",

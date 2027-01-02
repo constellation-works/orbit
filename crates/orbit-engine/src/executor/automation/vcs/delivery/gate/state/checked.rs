@@ -20,7 +20,9 @@ use crate::executor::automation::vcs::pr::merge_state::{
     PrMergeBlock, blocked_checks, has_failed_pr_check,
 };
 use crate::executor::automation::vcs::pr::{PrMergeState, classify_pr_state, diagnostics};
-use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
+use crate::executor::automation::vcs::review::{
+    OwedHostedChecks, OwedHostedChecksComparison, Requirements,
+};
 
 /// Which consumer may refine a failed rollup into a bounded required-check wait.
 #[derive(Clone, Copy)]
@@ -570,13 +572,26 @@ pub(in crate::executor::automation::vcs) fn hold_for_owed_hosted_checks(
     if !matches!(state, PrMergeState::Mergeable) {
         return state;
     }
-    match Requirements(owed).verify(status) {
-        OwedHostedChecks::Passed => state,
-        OwedHostedChecks::Waiting(names) => {
+    let comparison = match unreported.fresh_required_checks(status.head_sha.as_deref()) {
+        Some(newer) => Requirements(owed).verify_pair(
+            status.status_checks.as_deref().unwrap_or_default(),
+            &newer.contexts,
+        ),
+        None => OwedHostedChecksComparison::Agreed(Requirements(owed).verify(status)),
+    };
+    match comparison {
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Passed) => state,
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Waiting(names)) => {
             unreported.last = UnreportedWait::OwedHosted(names);
             PrMergeState::Pending
         }
-        OwedHostedChecks::Failed(reason) => PrMergeState::Blocked(reason.into()),
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Failed(reason)) => {
+            PrMergeState::Blocked(reason.into())
+        }
+        OwedHostedChecksComparison::Disagreed(names) => {
+            unreported.note_inconsistent_evidence(names);
+            PrMergeState::Pending
+        }
     }
 }
 

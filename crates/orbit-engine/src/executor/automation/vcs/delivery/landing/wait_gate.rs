@@ -24,7 +24,9 @@ use crate::executor::automation::vcs::pr::read_view;
 use crate::executor::automation::vcs::pr::{
     PendingChecksVerdict, PrMergeState, classify_pr_state, read_commit_check_runs,
 };
-use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
+use crate::executor::automation::vcs::review::{
+    OwedHostedChecks, OwedHostedChecksComparison, Requirements,
+};
 use crate::executor::automation::vcs::worktree::fetched_origin_tip;
 
 /// Whether the pull request merged at a head past `reserved_head`. A new
@@ -228,6 +230,17 @@ pub fn landing_wait_gate_cleared<H: RunLifecycle + HostEnvironment + ?Sized>(
         &mut unreported,
         None,
     );
-    Ok(matches!(state, Ok(PrMergeState::Mergeable))
-        && Requirements(&context.owed_hosted_checks).verify(&status) == OwedHostedChecks::Passed)
+    let owed_passed = match unreported.fresh_required_checks(status.head_sha.as_deref()) {
+        Some(newer) => matches!(
+            Requirements(&context.owed_hosted_checks).verify_pair(
+                status.status_checks.as_deref().unwrap_or_default(),
+                &newer.contexts,
+            ),
+            OwedHostedChecksComparison::Agreed(OwedHostedChecks::Passed)
+        ),
+        None => {
+            Requirements(&context.owed_hosted_checks).verify(&status) == OwedHostedChecks::Passed
+        }
+    };
+    Ok(matches!(state, Ok(PrMergeState::Mergeable)) && owed_passed)
 }

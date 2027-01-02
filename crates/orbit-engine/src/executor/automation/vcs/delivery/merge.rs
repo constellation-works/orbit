@@ -276,7 +276,7 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     }
     // The base, its tip and its policy are read again immediately before the
     // merge; the seconds between that read and this request stay open.
-    confirm_merge_base(
+    let _current = confirm_merge_base(
         &view,
         &workspace_path,
         &pr_number,

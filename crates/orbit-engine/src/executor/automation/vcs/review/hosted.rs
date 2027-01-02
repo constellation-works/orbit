@@ -1,6 +1,6 @@
 //! Hosted checks explicitly owed by the review. These facts cannot grant a merge.
 
-use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus};
+use crate::executor::automation::vcs::pr::answer::{CheckState, PullRequestStatus, StatusCheck};
 
 /// [ORB-15677] Where the owner-owed hosted checks stand on a pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,6 +12,24 @@ pub(in crate::executor::automation::vcs) enum OwedHostedChecks {
     /// without an explicit success (skipped or neutral).
     Waiting(Vec<String>),
     /// A named check failed, or its state is unreadable.
+    Failed(String),
+}
+
+/// How two reads of the same head judged the review-owed hosted checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum OwedHostedChecksComparison {
+    /// Both reads agree, returning the verdict (or the newest read reported a
+    /// failure, which stops or holds the landing regardless of the earlier read).
+    Agreed(OwedHostedChecks),
+    /// The two reads disagreed on these review-owed check names.
+    Disagreed(Vec<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SingleOwed {
+    Passed,
+    Pending,
+    Missing,
     Failed(String),
 }
 
@@ -33,35 +51,24 @@ impl Requirements<'_> {
         &self,
         pull_request: &PullRequestStatus,
     ) -> OwedHostedChecks {
+        self.verify_checks(pull_request.status_checks.as_deref().unwrap_or_default())
+    }
+
+    /// Judge the hosted checks `names` against one list of check entries.
+    pub(in crate::executor::automation::vcs) fn verify_checks(
+        &self,
+        checks: &[StatusCheck],
+    ) -> OwedHostedChecks {
         let names = self.0;
         if names.is_empty() {
             return OwedHostedChecks::Passed;
         }
-        let checks = pull_request.status_checks.as_deref().unwrap_or_default();
         let mut waiting = Vec::new();
         for name in names {
-            let mut answered = false;
-            let mut pending = false;
-            for check in checks {
-                if !check.matches_name(name) {
-                    continue;
-                }
-                answered = true;
-                match check.owed_state {
-                    Some(CheckState::Passed) => {}
-                    Some(CheckState::Pending) => pending = true,
-                    Some(CheckState::Failed) => {
-                        return OwedHostedChecks::Failed(format!("hosted check '{name}' failed"));
-                    }
-                    None => {
-                        return OwedHostedChecks::Failed(format!(
-                            "hosted check '{name}' reports an unreadable state"
-                        ));
-                    }
-                }
-            }
-            if !answered || pending {
-                waiting.push(name.clone());
+            match verify_one(name, checks) {
+                SingleOwed::Passed => {}
+                SingleOwed::Pending | SingleOwed::Missing => waiting.push(name.clone()),
+                SingleOwed::Failed(reason) => return OwedHostedChecks::Failed(reason),
             }
         }
         if waiting.is_empty() {
@@ -69,5 +76,72 @@ impl Requirements<'_> {
         } else {
             OwedHostedChecks::Waiting(waiting)
         }
+    }
+
+    /// Compare an `earlier` read and a `newer` read of the same head for the
+    /// review-owed hosted checks. A failure or unreadable state on `newer`
+    /// always returns [`OwedHostedChecks::Failed`]. Any other difference
+    /// between the two reads returns [`OwedHostedChecksComparison::Disagreed`]
+    /// so the caller re-reads within its existing budget instead of merging.
+    pub(in crate::executor::automation::vcs) fn verify_pair(
+        &self,
+        earlier: &[StatusCheck],
+        newer: &[StatusCheck],
+    ) -> OwedHostedChecksComparison {
+        let names = self.0;
+        if names.is_empty() {
+            return OwedHostedChecksComparison::Agreed(OwedHostedChecks::Passed);
+        }
+        let mut disagreed = Vec::new();
+        let mut waiting = Vec::new();
+        for name in names {
+            let prev = verify_one(name, earlier);
+            let curr = verify_one(name, newer);
+            if let SingleOwed::Failed(reason) = curr {
+                return OwedHostedChecksComparison::Agreed(OwedHostedChecks::Failed(reason));
+            }
+            if prev != curr {
+                disagreed.push(name.clone());
+            } else if matches!(curr, SingleOwed::Pending | SingleOwed::Missing) {
+                waiting.push(name.clone());
+            }
+        }
+        if !disagreed.is_empty() {
+            OwedHostedChecksComparison::Disagreed(disagreed)
+        } else if !waiting.is_empty() {
+            OwedHostedChecksComparison::Agreed(OwedHostedChecks::Waiting(waiting))
+        } else {
+            OwedHostedChecksComparison::Agreed(OwedHostedChecks::Passed)
+        }
+    }
+}
+
+fn verify_one(name: &str, checks: &[StatusCheck]) -> SingleOwed {
+    let mut answered = false;
+    let mut pending = false;
+    for check in checks {
+        if !check.matches_name(name) {
+            continue;
+        }
+        answered = true;
+        match check.owed_state {
+            Some(CheckState::Passed) => {}
+            Some(CheckState::Pending) => pending = true,
+            Some(CheckState::Failed) => {
+                return SingleOwed::Failed(format!("hosted check '{name}' failed"));
+            }
+            None => {
+                return SingleOwed::Failed(format!(
+                    "hosted check '{name}' reports an unreadable state"
+                ));
+            }
+        }
+    }
+    if !answered {
+        SingleOwed::Missing
+    } else if pending {
+        SingleOwed::Pending
+    } else {
+        SingleOwed::Passed
     }
 }

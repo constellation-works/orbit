@@ -643,6 +643,158 @@ fn a_newer_head_bound_failure_outweighs_an_earlier_success() {
     );
 }
 
+#[test]
+fn a_review_owed_check_is_judged_on_the_newest_read() {
+    isolated(
+        "configured_gate::a_review_owed_check_is_judged_on_the_newest_read",
+        |sandbox| {
+            let finish_owed = |fx: &Fixture, host: &DeliveryHost, max_wait: u64| {
+                let mut input = fx.complete_ungated_input();
+                input["max_wait_seconds"] = json!(max_wait);
+                input["landing_owed_hosted_checks"] = json!(["review-check"]);
+                action(host, "pr_complete", &input)
+            };
+            let protection = classic(&["ci"]);
+            let both_passed = rollup(&[
+                run("ci", "COMPLETED", "SUCCESS"),
+                run("review-check", "COMPLETED", "SUCCESS"),
+            ]);
+            let newer_failed = rollup(&[
+                run("ci", "COMPLETED", "SUCCESS"),
+                run("review-check", "COMPLETED", "FAILURE"),
+            ]);
+            let newer_run_failed = rollup(&[
+                run("ci", "COMPLETED", "SUCCESS"),
+                run("review-check", "COMPLETED", "SUCCESS"),
+                run("review-check", "COMPLETED", "FAILURE"),
+            ]);
+            let newer_pending = rollup(&[
+                run("ci", "COMPLETED", "SUCCESS"),
+                run("review-check", "IN_PROGRESS", ""),
+            ]);
+            let newer_skipped = rollup(&[
+                run("ci", "COMPLETED", "SUCCESS"),
+                run("review-check", "COMPLETED", "SKIPPED"),
+            ]);
+
+            // Agreement: same GitHub read count as before (1 status + 2 required_checks).
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                std::slice::from_ref(&both_passed),
+                None,
+                Some(&protection),
+            );
+            plant_head_bound(&fx, std::slice::from_ref(&both_passed));
+            let calls_before = fx.forge_lines("calls").len();
+            let completed =
+                finish_owed(&fx, &host, 30).unwrap_or_else(|error| panic!("agreed pass: {error}"));
+            expect_landed(&fx, &host, &completed, "agreed pass");
+            let calls = fx.forge_lines("calls");
+            let after_open = &calls[calls_before..];
+            let merge_pos = after_open
+                .iter()
+                .position(|call| call.contains("/merge"))
+                .expect("one merge call");
+            let status_reads_before_merge = after_open[..merge_pos]
+                .iter()
+                .filter(|call| call.as_str() == "pr view")
+                .count();
+            assert_eq!(
+                status_reads_before_merge, 1,
+                "agreed pass: no extra status read before merge: {after_open:?}"
+            );
+            let graphql_reads_before_merge = after_open[..merge_pos]
+                .iter()
+                .filter(|call| call.as_str() == "api graphql")
+                .count();
+            assert_eq!(
+                graphql_reads_before_merge, 3,
+                "agreed pass: same GraphQL reads before merge: {after_open:?}"
+            );
+
+            // Review-owed check passed on status read, failed on newer read.
+            for (case, newer) in [
+                ("newer failure", &newer_failed),
+                ("new failing run alongside pass", &newer_run_failed),
+            ] {
+                let (fx, host) = opened(sandbox);
+                plant(
+                    &fx,
+                    std::slice::from_ref(&both_passed),
+                    None,
+                    Some(&protection),
+                );
+                plant_head_bound(&fx, std::slice::from_ref(newer));
+                let error = finish_owed(&fx, &host, 30).expect_err(case);
+                expect_refusal(
+                    &fx,
+                    &host,
+                    &error,
+                    &["hosted check 'review-check' failed"],
+                    case,
+                );
+                assert!(fx.merge_requests().is_empty(), "{case}: no merge sent");
+            }
+
+            // Disagreement (status says pass, newer read says skipped) with no wait budget.
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                std::slice::from_ref(&both_passed),
+                None,
+                Some(&protection),
+            );
+            plant_head_bound(&fx, std::slice::from_ref(&newer_skipped));
+            let error = finish_owed(&fx, &host, 0).expect_err("disagreed skipped zero budget");
+            expect_refusal(
+                &fx,
+                &host,
+                &error,
+                &["check evidence disagreed between reads of the same head: review-check"],
+                "disagreed skipped zero budget",
+            );
+            assert!(
+                fx.merge_requests().is_empty(),
+                "disagreed skipped zero budget: no merge sent"
+            );
+
+            // Disagreement (status says pass, newer read says pending) leads to
+            // one more read within the time limit, then merges once both agree.
+            let (fx, host) = opened(sandbox);
+            plant(
+                &fx,
+                &[both_passed.clone(), both_passed.clone()],
+                None,
+                Some(&protection),
+            );
+            plant_head_bound(&fx, &[newer_pending, both_passed]);
+            let calls_before = fx.forge_lines("calls").len();
+            let completed = finish_owed(&fx, &host, 30)
+                .unwrap_or_else(|error| panic!("disagreed then agreed: {error}"));
+            assert!(
+                completed["merge"]["waited_seconds"].as_u64().unwrap_or(0) > 0,
+                "disagreement must wait and re-read before merging: {completed}"
+            );
+            let calls = fx.forge_lines("calls");
+            let after_open = &calls[calls_before..];
+            let merge_pos = after_open
+                .iter()
+                .position(|call| call.contains("/merge"))
+                .expect("one merge call");
+            let status_reads_before_merge = after_open[..merge_pos]
+                .iter()
+                .filter(|call| call.as_str() == "pr view")
+                .count();
+            assert_eq!(
+                status_reads_before_merge, 2,
+                "disagreement must trigger one more read before merge: {after_open:?}"
+            );
+            expect_landed(&fx, &host, &completed, "disagreed then agreed");
+        },
+    );
+}
+
 /// Classic protection pinning each context to an app.
 fn classic_pinned(checks: &[(&str, u64)]) -> String {
     let listed: Vec<Value> = checks

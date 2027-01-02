@@ -45,8 +45,8 @@ pub use completion_hold::{
 pub use failure::paths_have_unresolved_adoption_conflicts;
 pub(in crate::executor::automation) use failure::pr_failure_handoff;
 pub(in crate::executor::automation::vcs) use gate::{
-    BlockedCheckWait, LostBaseRead, MergeBaseRefusal, UnreportedChecks, checked_pr_state,
-    confirm_merge_base,
+    BlockedCheckWait, FinalOwedCheckRefusal, LostBaseRead, MergeBaseRefusal, UnreportedChecks,
+    checked_pr_state, confirm_merge_base, verify_final_owed_checks,
 };
 pub(in crate::executor::automation) use landing::pr_checks_watch;
 pub use landing::{handoff_land, landing_merged_past_head, landing_wait_gate_cleared};
