@@ -20,6 +20,7 @@
 // it, dismiss it nor confirm it.
 
 import {
+  TRACE_ID_HEADER,
   AGGREGATE_PANEL_PLACEHOLDER,
   captureWorkspaceVisit,
   currentHostToken,
@@ -29,6 +30,7 @@ import {
   getWorkspaceRevision,
   hostWriteRefusal,
   isAggregateView,
+  newTraceId,
   onWorkspaceChange,
   postJson,
   pressHeaders,
@@ -740,6 +742,7 @@ async function releaseConfirmation(base, body, confirmation, visit) {
         accept: "application/json",
         "content-type": "application/json",
         ...(await pressHeaders()),
+        [TRACE_ID_HEADER]: newTraceId(),
       },
       body: JSON.stringify({ ...body, confirmation }),
     });

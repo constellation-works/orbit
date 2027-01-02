@@ -169,6 +169,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/shared/time.js"),
     ),
     (
+        "/static/js/shared/trace-id.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/shared/trace-id.js"),
+    ),
+    (
         "/static/js/record-actor.js",
         JS,
         include_bytes!("../assets/dashboard/js/record-actor.js"),

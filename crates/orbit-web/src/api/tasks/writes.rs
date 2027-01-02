@@ -2,6 +2,7 @@
 
 use axum::extract::Path;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::observability::trace::TraceContext;
 use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::task::{
@@ -25,8 +26,10 @@ use crate::state::{DashboardState, WsCore};
 
 /// Actor recorded for a dashboard-authored comment when the request supplies no
 /// usable human identity. The dashboard is a human-operated surface, so this is
-/// the floor — never the server process's ambient agent identity.
-const HUMAN_ACTOR_LABEL: &str = "human";
+/// the floor — never the server process's ambient agent identity. The audit row
+/// of a comment or a decision answer always has it as its role, so that no sent
+/// author reaches the audit.
+pub(in crate::api) const HUMAN_ACTOR_LABEL: &str = "human";
 
 /// Audit and provenance metadata attached to one web task mutation.
 pub(in crate::api) struct WebTaskMutationMeta {
@@ -67,7 +70,8 @@ enum TaskMutationFailure {
 }
 
 /// Refuse a malformed request to a governed task route: check the task app's
-/// early session admission first so a non-operator gets 403 before 400.
+/// early session admission first so a non-operator gets 403 before 400. The
+/// denial's row names `target` only when it has the form of an ID.
 pub(super) async fn governed_bad_request(
     state: &DashboardState,
     core: &Arc<Core>,
@@ -76,7 +80,11 @@ pub(super) async fn governed_bad_request(
     response: Response,
 ) -> Response {
     let core = Arc::clone(core);
-    let target = target.to_string();
+    let target = if target.is_empty() || validate_id(target).is_ok() {
+        target.to_string()
+    } else {
+        "unknown".to_string()
+    };
     let origin = dashboard_caller(state, None, "");
     match helpers::blocking_join("task malformed request admission", move || {
         task::admit_malformed_dashboard(&core, operation, target, origin)
@@ -145,6 +153,12 @@ pub(super) async fn task_mutation_response(
         let mut value = written.document.map_err(TaskMutationFailure::Render)?;
         // The client reads human-crew identity off the task itself, so a
         // write response keeps it as the list and detail reads do.
+        // A new task has its ID only now.
+        if let Some(action) = TraceContext::current()
+            && let Some(id) = value.get("id").and_then(serde_json::Value::as_str)
+        {
+            action.note_task(id);
+        }
         if let Some(object) = value.as_object_mut() {
             orbit_core::app::task::stamp_human_crew(object, written.human_crew.as_ref());
         }
@@ -344,7 +358,7 @@ pub(in crate::api) async fn add_task_comment_action(
     let author = human_comment_author(body.author.as_deref());
     let id = id.to_string();
     let mut meta = WebTaskMutationMeta::new(caller, "comment", Some(id.clone()), json!({}));
-    meta.role = Some(author.clone());
+    meta.role = Some(HUMAN_ACTOR_LABEL.to_string());
     task_mutation_response(
         core,
         "task comment",

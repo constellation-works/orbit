@@ -15,7 +15,7 @@ use super::support::{Fixture, error_code, isolated, json_ok};
 const WS: &str = "?workspace=ws_http_fixture";
 
 /// A task a failed run left blocked, with no resumable run behind it.
-fn run_blocked(fixture: &Fixture, title: &str) -> String {
+pub(super) fn run_blocked(fixture: &Fixture, title: &str) -> String {
     let id = task::add_task(
         &fixture.runtime,
         TaskAddParams {

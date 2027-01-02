@@ -94,7 +94,7 @@ fn press_decision(
             Some("dashboard".to_string()),
             (
                 |request| {
-                    super::audit::note_target_id(&request.task_id);
+                    super::audit::note_decision(request, press.answer);
                     crate::app::dashboard_access(
                         dashboard_answer_operation(request.gate),
                         operator_session,
@@ -345,6 +345,9 @@ fn apply(
         } => {
             let row = task::get_task_row(runtime.stored(), &id)?;
             let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            if task::next_step_tool(next.as_ref(), &step) == Some(tool.as_str()) {
+                super::audit::note_next_step_tool();
+            }
             let press = task::NextStepPress {
                 step: &step,
                 tool: &tool,

@@ -278,7 +278,10 @@ fn operator_record_routes_gate_refusals_and_success() {
                 assert_eq!(denied["provenance"], json!("unknown"), "{url}: {denied}");
                 let rows = dashboard_denials(&fixture, expected_op);
                 assert_eq!(rows.len(), before + 1, "{url}: {rows:?}");
-                let target = url.split('/').nth(3).unwrap();
+                let target = match url.split('/').nth(3).unwrap() {
+                    "bad!id" => "unknown",
+                    id => id,
+                };
                 assert!(
                     rows.iter()
                         .any(|row| row.target_id.as_deref() == Some(target))

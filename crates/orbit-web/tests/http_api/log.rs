@@ -127,9 +127,13 @@ fn snapshots_and_diagnostics_skip_invalid_and_oversized_log_records() {
             let oversized = record("2026-10-03T01:00:30Z", "ERROR", &"x".repeat(8 << 20));
             bytes.extend_from_slice(oversized.as_bytes());
             bytes.extend_from_slice(record("2026-10-03T01:01:00Z", "INFO", "info").as_bytes());
-            bytes.extend_from_slice(
-                record("2026-10-03T01:02:00Z", "ERROR", "newer-error").as_bytes(),
-            );
+            // The form written today, with the message and IDs outside `fields`.
+            let newer = json!({
+                "timestamp": "2026-10-03T01:02:00Z", "level": "ERROR", "host": "machine-a",
+                "source": "unknown", "target": "orbit.job.step_started", "message": "",
+                "run_id": "http-log-fixture", "fields": {"step_id": "newer-error"},
+            });
+            bytes.extend_from_slice(format!("{newer}\n").as_bytes());
             fs::write(fixture.path("process.log"), &bytes).unwrap();
             let server = fixture.server(false);
 

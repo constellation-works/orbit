@@ -47,6 +47,24 @@ pub(crate) struct NextStepPress<'a> {
     pub(crate) values: BTreeMap<String, String>,
 }
 
+/// The name of `step` when it is one the panel lists.
+pub(crate) fn next_step_name(step: &str) -> Option<&'static str> {
+    STEPS
+        .iter()
+        .find(|(name, ..)| *name == step)
+        .map(|(name, ..)| *name)
+}
+
+/// The tool that `step` of `next` calls.
+pub(crate) fn next_step_tool<'a>(next: Option<&'a BlockedNextStep>, step: &str) -> Option<&'a str> {
+    let call = match step {
+        "resume" => next?.resume.as_ref()?,
+        "requeue" => &next?.requeue,
+        _ => return None,
+    };
+    Some(&call.tool)
+}
+
 /// The next steps the "why stuck" panel lists, from the task record's
 /// `next_step`: each step's name and command and, when it has a call, its
 /// tool, input and `needs` and whether that tool writes. Only a write is run
@@ -155,12 +173,13 @@ pub(crate) fn run_next_step(
             "the `{step}` step of {task_id} has no input object; nothing ran"
         )));
     };
-    if let Some(extra) = values
+    // The audit keeps this text, so it does not repeat the sent name.
+    if values
         .keys()
-        .find(|name| !call.needs.iter().any(|need| need == *name))
+        .any(|name| !call.needs.iter().any(|need| need == name))
     {
         return Err(OrbitError::InvalidInput(format!(
-            "`{extra}` is not an input the `{step}` step asks for; nothing ran"
+            "a value was sent for an input the `{step}` step does not ask for; nothing ran"
         )));
     }
     for need in &call.needs {
@@ -196,10 +215,10 @@ fn current_call(
     next: Option<BlockedNextStep>,
     step: &str,
 ) -> Result<(String, BlockedNextCall), OrbitError> {
-    if !STEPS.iter().any(|(name, ..)| *name == step) {
-        return Err(OrbitError::InvalidInput(format!(
-            "unknown next step `{step}`; a blocked task's steps are `resume` and `requeue`"
-        )));
+    if next_step_name(step).is_none() {
+        return Err(OrbitError::InvalidInput(
+            "unknown next step; a blocked task's steps are `resume` and `requeue`".to_string(),
+        ));
     }
     let id = &task.id;
     let next = next.ok_or_else(|| {

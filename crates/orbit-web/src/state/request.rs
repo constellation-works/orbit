@@ -1,4 +1,5 @@
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+use orbit_common::observability::trace::TraceContext;
 use orbit_core::Core;
 use orbit_core::app::Session;
 use orbit_core::app::run;
@@ -333,7 +334,14 @@ async fn select_workspace(
             .as_deref()
             .or_else(|| pinned.default_workspace())
             .ok_or_else(WsRejection::no_default)?;
-        resolve(&pinned, id)
+        let runtime = resolve(&pinned, id)?;
+        // The registered ID, not the text the request asked with.
+        if let Some(action) = TraceContext::current()
+            && let Some(entry) = pinned.entries().iter().find(|entry| entry.id == id)
+        {
+            action.note_workspace(&entry.id);
+        }
+        Ok(runtime)
     };
     if inline {
         return select();

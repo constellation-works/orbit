@@ -8,6 +8,7 @@
   /* The line holding one is that high, so no two targets meet. */
   .task-levers .field-editor:has(> .field-edit), .resident-request-head { min-height: 44px; }
   .task-levers-task { row-gap: var(--space-10); }
+  .trace-copy { min-width: 44px; min-height: 44px; }
   /* The tasks a waiting row names are its ways out, so each has a row's height
      of its own. */
   .child-dispatch-row.waiting-task { margin-bottom: 0; row-gap: 0; }

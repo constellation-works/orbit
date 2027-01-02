@@ -37,6 +37,7 @@ mod list;
 mod mutate;
 
 use orbit_common::OrbitError;
+use orbit_common::observability::trace::carry;
 use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
@@ -399,7 +400,7 @@ where
                 .map(|(offset, item)| {
                     let probe = &probe;
                     start(batch * MAX_PROBES + offset).and_then(|()| {
-                        std::thread::Builder::new().spawn_scoped(scope, move || probe(item))
+                        std::thread::Builder::new().spawn_scoped(scope, carry(move || probe(item)))
                     })
                 })
                 .collect::<Vec<_>>();

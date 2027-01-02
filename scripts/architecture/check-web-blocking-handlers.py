@@ -29,6 +29,7 @@ OFFLOAD_CALLEES = (
     "blocking_join",
     "host_blocking",
     "spawn_blocking",
+    "spawn_unlimited",
     "run_blocking_check",
 )
 

@@ -173,12 +173,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 404,
                 "request_not_found",
             );
-            assert_decision_answer_audit(
-                runtime,
-                "missing-request",
-                None,
-                AuditEventStatus::Failure,
-            );
+            assert_decision_answer_audit(runtime, "unknown", None, AuditEventStatus::Failure);
             error_code(
                 server.send(
                     "POST",
@@ -218,6 +213,57 @@ pub(super) fn blocked_task_with_request(
     )
     .unwrap();
     raise_block_triage(runtime, &task.id)
+}
+
+/// A blocked task's block-triage request, already past `expires_at`.
+pub(super) fn expired_block_request(
+    runtime: &orbit_core::runtime::Run,
+    title: &str,
+) -> DecisionRequest {
+    let task = task::add_task(
+        runtime,
+        TaskAddParams {
+            title: title.into(),
+            status: Some(TaskStatus::Blocked),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let blocked_at = task::get_task_history(runtime.stored(), &task.id)
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
+        .unwrap()
+        .at;
+    let mut expired = DecisionRequest::new(
+        task.id.to_string(),
+        DecisionGate::BlockTriage,
+        vec![DecisionAnswer {
+            risk_tier: Default::default(),
+            id: "dismiss".into(),
+            label: "Keep blocked".into(),
+            consequence: "Leave blocked".into(),
+            option: None,
+            acts: Vec::new(),
+        }],
+        DecisionBinding::BlockEpisode {
+            episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+        },
+        "block_triage".into(),
+        chrono::Utc::now() - chrono::Duration::hours(48),
+    );
+    expired.expires_at = chrono::Utc::now() - chrono::Duration::hours(1);
+    orbit_core::test_support::EngineHost::new(runtime)
+        .apply_task_automation_update(
+            &task.id,
+            TaskAutomationUpdate {
+                append_history: vec![expired.history_entry("system")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    expired
 }
 
 fn raise_block_triage(runtime: &orbit_core::runtime::Run, task_id: &str) -> DecisionRequest {
@@ -786,12 +832,7 @@ fn governed_decision_answers_require_operator_and_missing_is_not_found() {
                 404,
                 "request_not_found",
             );
-            assert_decision_answer_audit(
-                runtime,
-                "missing-request",
-                None,
-                AuditEventStatus::Failure,
-            );
+            assert_decision_answer_audit(runtime, "unknown", None, AuditEventStatus::Failure);
             for gate in [DecisionGate::ScriptGrant, DecisionGate::ResidentAuthority] {
                 let task = task::add_task(
                     runtime,
@@ -968,49 +1009,7 @@ fn stale_decision_answers_report_closed_state_over_http() {
             assert_eq!(shown_sup["state"], "superseded", "{shown_sup}");
 
             // 2) Expired request: past `expires_at`.
-            let expired_task = task::add_task(
-                runtime,
-                TaskAddParams {
-                    title: "Expired decision".into(),
-                    status: Some(TaskStatus::Blocked),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            let blocked_at = task::get_task_history(runtime.stored(), &expired_task.id)
-                .unwrap()
-                .iter()
-                .rev()
-                .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
-                .unwrap()
-                .at;
-            let mut expired = DecisionRequest::new(
-                expired_task.id.to_string(),
-                DecisionGate::BlockTriage,
-                vec![DecisionAnswer {
-                    risk_tier: Default::default(),
-                    id: "dismiss".into(),
-                    label: "Keep blocked".into(),
-                    consequence: "Leave blocked".into(),
-                    option: None,
-                    acts: Vec::new(),
-                }],
-                DecisionBinding::BlockEpisode {
-                    episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
-                },
-                "block_triage".into(),
-                chrono::Utc::now() - chrono::Duration::hours(48),
-            );
-            expired.expires_at = chrono::Utc::now() - chrono::Duration::hours(1);
-            orbit_core::test_support::EngineHost::new(runtime)
-                .apply_task_automation_update(
-                    &expired_task.id,
-                    TaskAutomationUpdate {
-                        append_history: vec![expired.history_entry("system")],
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
+            let expired = expired_block_request(runtime, "Expired decision");
             error_code(
                 server.send(
                     "POST",

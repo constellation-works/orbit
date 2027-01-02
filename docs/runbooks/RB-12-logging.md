@@ -5,10 +5,10 @@ summary: Locate, filter, rotate, and retain Orbit process and routine-sweep logs
 reader: "an operator looking for Orbit process or routine-sweep logs, or checking why logs are missing or growing"
 question: "where are Orbit's logs, how do I read and filter them, and how do they rotate?"
 tags: [operations, logs, tracing, rotation, routines]
-paths: ["crates/orbit-common/src/observability/log_rotation.rs", "crates/orbit-core/src/app/routine/sweep/tick/run.rs"]
+paths: ["crates/orbit-common/src/observability/log_record.rs", "crates/orbit-common/src/observability/log_rotation.rs", "crates/orbit-web/src/request_trace/mod.rs", "crates/orbit-core/src/app/routine/sweep/tick/run.rs"]
 related_features: [auditability, routines]
 related_artifacts: [ORB-00423]
-last_validated: 2026-10-30
+last_validated: 2027-01-01
 created_date: 2026-07-16
 ---
 
@@ -23,6 +23,7 @@ orbit log -n 100                        # four-column view of recent events
 **On this page**
 
 - [Read and filter logs](#read-and-filter-logs)
+- [Follow a dashboard request by its trace ID](#follow-a-dashboard-request-by-its-trace-id)
 - [Locate the process log feeds](#locate-the-process-log-feeds)
 - [Read logs in the dashboard and Errors tab](#read-logs-in-the-dashboard-and-errors-tab)
 - [Check rotation, retention and SSE resume](#check-rotation-retention-and-sse-resume)
@@ -42,7 +43,7 @@ orbit log --json                        # raw JSONL lines
 
 # jq directly on the sink:
 jq -r 'select(.level=="ERROR")
-       | "\(.timestamp) \(.target) \(.fields.message)"' ~/.orbit/state/logs/orbit.jsonl
+       | "\(.timestamp) \(.target) \(.message)"' ~/.orbit/state/logs/orbit.jsonl
 ```
 
 `RUST_LOG` controls the tracing filter for any Orbit process. For example, `RUST_LOG=debug orbit task list` uses standard `EnvFilter` syntax.
@@ -73,6 +74,51 @@ In follow mode (`-f`), `orbit log` handles file replacement and truncation autom
 
 An oversized incomplete record stays in discard mode across EOF polls without retaining more bytes. Rotation or truncation resets that state, and later ordinary records still pass through the selected filters and output mode.
 
+## Follow a dashboard request by its trace ID
+
+Every request to the dashboard has one trace ID: `tr_` and 24 lowercase hexadecimal digits. The page draws it for each request that can change something and sends it as `X-Orbit-Trace-Id`. The server draws one for every other request, and in place of a value of another form. The answer carries the ID in the same header, and a refusal also in its body as `trace_id`. On the page, a refusal and a lost answer show the ID with a **Copy** button.
+
+The ID grants no rights, and a second request with the same ID runs again.
+
+1. Copy the ID from the page.
+2. Read its log lines on the dashboard's host, and on the host the request was forwarded to:
+
+   ```sh
+   jq -c 'select(.trace_id=="tr_0123456789abcdef01234567")' ~/.orbit/state/logs/orbit.jsonl
+   ```
+
+   `host` names the machine that wrote a line, and `forward_host` the host the request went on to.
+
+3. Read the audit rows on the host that did the work. They include the write and the calls an approved act ran:
+
+   ```sh
+   orbit audit list --since 1h --limit 1000 --json | jq '.[] | select(.trace_id=="tr_0123456789abcdef01234567")'
+   ```
+
+### The request line
+
+A dashboard request leaves one line, with target `orbit.http`, when it ends:
+
+| Request | Line |
+|---|---|
+| One that can change something, and did | `INFO` |
+| One that can change something, refused or failed, or whose client left first | `WARN` |
+| A read answered with a 5xx status, or one that took over 5 seconds | `WARN` |
+| Any other read, and an event stream | None |
+
+`orbit log --target orbit.http` lists them. The message starts with the action in words and the task when it is known, such as `Approve task ORB-1: done`. Its `fields` are these and no others:
+
+| Field | Meaning |
+|---|---|
+| `action` | Fixed name of the button, such as `approve_task`. The server takes it from the route and the method, and where one route serves several buttons, from a fixed word in the request. `other_write` stands for a write no button makes. Absent for a read. |
+| `method`, `route` | The method and the route pattern, such as `/api/tasks/{id}/approve`, or `<unmatched>`. Never the address itself. |
+| `status`, `code` | The status answered and a refusal's stable code. |
+| `duration_ms` | Time from the request's arrival to its answer. |
+| `forward_host` | The registered name of the host the request was forwarded to. |
+| `aborted` | `true` when the client left before the answer. Whether the action took effect is then shown by the audit rows, not by this line. |
+
+Addresses, headers, cookies, bodies, press tokens and words typed by the operator are in none of them.
+
 <a id="process-log-feeds"></a>
 
 ## Locate the process log feeds
@@ -99,7 +145,20 @@ That keeps a scratch invocation's startup tracing out of the inherited registry.
 
 ### Line format, redaction, 2 KiB cap and expected skip levels
 
-Each line is one JSON object: `{"timestamp", "level", "target", "fields": {..., "message"}}`. Secret-looking values in both event fields and tracing span attributes are redacted before reaching the sink or stderr:
+Each line is one JSON object with these keys at its top level. Everything else an event says stands under `fields`.
+
+| Key | Present | Meaning |
+|---|---|---|
+| `timestamp`, `level`, `target`, `message` | Always | When, how severe, which part of Orbit, and the text |
+| `host` | Always | The machine that wrote the line: `[machine] name` from `config.toml`, else its hostname. A process reads it once, so a renamed host shows after a restart. |
+| `source` | Always | How the action entered Orbit: `dashboard`, or `unknown` where that is not told. Lines that follow from an action keep its source, also on the host it was forwarded to. What a caller says about itself does not change it. |
+| `trace_id`, `workspace_id`, `task_id`, `run_id` | When known | What the line is about |
+
+Only dashboard requests have a source other than `unknown` today. Lines of the CLI, the MCP server, agents, the scheduler, and the dashboard's own start and maintenance say `unknown`.
+
+Lines written by earlier versions have `message` and the IDs under `fields`, the run as `job_run_id`, and neither `host` nor `source`. `orbit log`, the Log view and the Errors tab read both forms. A `jq` filter over old archives needs `(.message // .fields.message)`.
+
+Secret-looking values in both event fields and tracing span attributes are redacted before reaching the sink or stderr:
 
 - environment variables matching `TOKEN`, `SECRET`, `PASSWORD` or `API_KEY`;
 - `Authorization`, `x-api-key`, `x-orbit-press-token`, `Cookie` and `Set-Cookie` headers;
@@ -107,7 +166,7 @@ Each line is one JSON object: `{"timestamp", "level", "target", "fields": {..., 
 - JSON `claim_token` fields; and
 - `sk-…` and other high-confidence provider keys.
 
-Every operational JSONL line (`orbit.jsonl`) is cut to at most 2 KiB (including its trailing newline) after redaction, never before, so a secret crossing the cut cannot survive in part. A cut line stays valid JSON, keeps its fixed top-level keys (`timestamp`, `level`, `target`, `fields`), preserves reader-queried fields (`job_run_id`, `event_id`, `step_id`, `task_id`, etc.) by shrinking large string fields first, and adds `"truncated": true`. `orbit-agent.jsonl` keeps its existing relay lines uncut for `orbit run logs --follow`.
+Every operational JSONL line (`orbit.jsonl`) is cut to at most 2 KiB (including its trailing newline) after redaction, never before, so a secret crossing the cut cannot survive in part. A cut line stays valid JSON, keeps its top-level keys, preserves reader-queried fields (`event_id`, `step_id`, etc.) by shrinking large string fields first, and adds `"truncated": true`. `orbit-agent.jsonl` keeps its existing relay lines uncut for `orbit run logs --follow`.
 
 Two skip events intentionally log below `WARN` after their first notice:
 

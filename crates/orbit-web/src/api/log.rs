@@ -5,6 +5,7 @@ use axum::extract::Query;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use futures_core::Stream;
+use orbit_common::observability::trace::carry;
 use serde::Serialize;
 use std::convert::Infallible;
 use std::fs::File;
@@ -426,7 +427,7 @@ fn spawn_log_sse_frames(
     let (tx, rx) = mpsc::channel(LOG_STREAM_CHANNEL_DEPTH);
     thread::Builder::new()
         .name("orbit-web-log".into())
-        .spawn(move || {
+        .spawn(carry(move || {
             // Permit is dropped when this thread exits, which happens within one
             // idle poll interval — or one batch of a replay — of the client
             // disconnecting (tx.is_closed()).
@@ -480,7 +481,7 @@ fn spawn_log_sse_frames(
                     thread::sleep(delay);
                 }
             }
-        })?;
+        }))?;
     Ok(rx)
 }
 

@@ -103,6 +103,21 @@ span attributes, including `x-orbit-press-token`, press tickets, `Cookie` /
 `Set-Cookie` headers and JSON `claim_token`) and then cut to at most 2 KiB
 while staying valid JSON with their fixed keys and `"truncated": true` when cut.
 
+A line has `timestamp`, `level`, `host` (the machine that wrote it), `source`,
+`target` and `message` at its top level, and `trace_id`, `workspace_id`,
+`task_id` and `run_id` when known; the rest stands under `fields`. Older lines
+keep the message and IDs under `fields`, the run as `job_run_id`.
+
+A dashboard refusal or lost answer shows a trace ID (`tr_…`). The same ID is in
+the log lines of every host the request reached and in the audit rows of what
+it did:
+
+```bash
+orbit log --target orbit.http --since 1h
+jq -c 'select(.trace_id=="<trace_id>")' "$orbit_root/state/logs/orbit.jsonl"
+orbit audit list --since 1h --limit 1000 --json | jq '.[] | select(.trace_id=="<trace_id>")'
+```
+
 An Orbit-managed run uses its inherited registry root, but a different explicit
 `--root` or `ORBIT_ROOT` diverts both feeds to that root's `state/logs/`,
 keeping scratch startup logs out of the inherited registry. Only managed runs

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok, open_fixture_runtime};
 
-fn git(fixture: &Fixture, args: &[&str]) -> String {
+pub(super) fn git(fixture: &Fixture, args: &[&str]) -> String {
     let identity = [
         "-c",
         "user.name=Fixture",
@@ -30,7 +30,7 @@ fn git(fixture: &Fixture, args: &[&str]) -> String {
 }
 
 /// A workspace that needs no forge, so the task pilot assesses its tasks.
-fn delivering_locally() -> Fixture {
+pub(super) fn delivering_locally() -> Fixture {
     let mut fixture = Fixture::new();
     let path = orbit_registry::workspace_registry::registry_path_for(&fixture.global);
     let mut registry = orbit_registry::workspace_registry::load_registry_from(&path).unwrap();
@@ -41,7 +41,7 @@ fn delivering_locally() -> Fixture {
 }
 
 /// A proposal the task pilot assessed without a warning.
-fn assessed(fixture: &Fixture, title: &str) -> String {
+pub(super) fn assessed(fixture: &Fixture, title: &str) -> String {
     let id = task::add_task(
         &fixture.runtime,
         TaskAddParams {
@@ -106,7 +106,7 @@ fn assessed(fixture: &Fixture, title: &str) -> String {
 }
 
 /// Ask the operator about proposal `id`, as the decision digest does.
-fn ask(fixture: &Fixture, id: &str) -> String {
+pub(super) fn ask(fixture: &Fixture, id: &str) -> String {
     let request = DecisionRequest::new(
         id.into(),
         DecisionGate::ProposedApproval,
@@ -127,7 +127,7 @@ fn ask(fixture: &Fixture, id: &str) -> String {
     request.id
 }
 
-fn stored(fixture: &Fixture, id: &str) -> orbit_types::task::Task {
+pub(super) fn stored(fixture: &Fixture, id: &str) -> orbit_types::task::Task {
     task::get_task(fixture.runtime.stored(), id).unwrap()
 }
 

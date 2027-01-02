@@ -45,7 +45,8 @@
 //! unstructured `message` text, and span attributes before output is written.
 //! Operational JSONL lines (`orbit.jsonl`) are then bounded to
 //! [`MAX_OPERATIONAL_LOG_LINE_BYTES`] (2 KiB) while staying valid JSON with
-//! fixed keys and `"truncated": true` when cut.
+//! fixed keys and `"truncated": true` when cut. [`log_record`]
+//! owns the form of a line.
 //! [`redact_event_text`] remains available for non-tracing surfaces that must
 //! scrub text before writing it elsewhere.
 
@@ -69,7 +70,9 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
 
+use super::log_record;
 use super::stderr_gate::{GatedStderrMakeWriter, StderrGate};
+use super::trace::{LogSource, TraceContext};
 use crate::fs::io::{append_private_file, create_private_dir_all};
 use crate::fs::path::home_dir;
 use crate::security::redaction;
@@ -103,6 +106,9 @@ pub const JSONL_QUEUE_LINES: usize = 4_096;
 pub const MAX_OPERATIONAL_LOG_LINE_BYTES: usize = 2048;
 
 const MAX_OPERATIONAL_JSON_BYTES: usize = MAX_OPERATIONAL_LOG_LINE_BYTES - 1;
+
+/// Keeps a log line's host from taking the room of what the line says.
+const MAX_HOST_NAME_CHARS: usize = 64;
 
 /// Fields queried by operational log readers (`/api/log`,
 /// `/api/diagnostics/errors`, `orbit log`), retained ahead of arbitrary extra
@@ -235,8 +241,27 @@ enum RedactingFieldFormat {
     Json,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct RedactingJsonEventFormat;
+#[derive(Debug)]
+struct RedactingJsonEventFormat {
+    /// The Orbit root the feed belongs to. Its `config.toml` names this machine.
+    orbit_root: Option<PathBuf>,
+    /// Read for the first line, so a command that logs nothing reads nothing.
+    host: OnceLock<String>,
+}
+
+impl RedactingJsonEventFormat {
+    fn for_feed(path: &Path) -> Self {
+        Self {
+            orbit_root: path.ancestors().nth(3).map(Path::to_path_buf),
+            host: OnceLock::new(),
+        }
+    }
+
+    fn host(&self) -> &str {
+        self.host
+            .get_or_init(|| log_host_name(self.orbit_root.as_deref()))
+    }
+}
 
 impl<S, N> FormatEvent<S, N> for RedactingJsonEventFormat
 where
@@ -254,28 +279,35 @@ where
         let fields: Value = serde_json::from_str(&fields_json).map_err(|_| std_fmt::Error)?;
         let metadata = event.metadata();
 
+        let text = |value: &str| Value::String(value.to_string());
+        let context = TraceContext::current();
+        let source = context
+            .as_ref()
+            .map_or(LogSource::Unknown, TraceContext::source);
+
         let mut line = serde_json::Map::new();
         line.insert(
             "timestamp".to_string(),
             Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true)),
         );
-        line.insert(
-            "level".to_string(),
-            Value::String(metadata.level().as_str().to_string()),
-        );
+        line.insert("level".to_string(), text(metadata.level().as_str()));
+        line.insert("host".to_string(), text(self.host()));
+        line.insert("source".to_string(), text(source.as_str()));
+        line.insert("target".to_string(), text(metadata.target()));
         line.insert("fields".to_string(), fields);
-        line.insert(
-            "target".to_string(),
-            Value::String(metadata.target().to_string()),
-        );
+        if let Some(context) = &context {
+            log_record::add_context(&mut line, context);
+        }
 
+        // The message and the IDs move to the top level last, after the cut has
+        // shared the room among everything the event said.
         let is_agent_output = metadata.fields().field(AGENT_OUTPUT_FIELD).is_some();
-        let serialized = serde_json::to_string(&line).map_err(|_| std_fmt::Error)?;
-        let serialized = if !is_agent_output && serialized.len() > MAX_OPERATIONAL_JSON_BYTES {
-            truncate_operational_json_line(line, MAX_OPERATIONAL_JSON_BYTES)?
-        } else {
-            serialized
-        };
+        let max_bytes = MAX_OPERATIONAL_JSON_BYTES - log_record::LIFT_RESERVE;
+        if !is_agent_output && serialized_len(&line)? > max_bytes {
+            line = truncate_operational_json_line(line, max_bytes)?;
+        }
+        let serialized =
+            serde_json::to_string(&log_record::lift(line)).map_err(|_| std_fmt::Error)?;
         writeln!(writer, "{serialized}")
     }
 }
@@ -562,6 +594,46 @@ pub fn format_error_chain(value: &dyn std::error::Error) -> String {
     formatted
 }
 
+/// The name of the machine that writes: its Orbit name, or the name the
+/// operating system has for it before `orbit init` gave it one.
+fn log_host_name(orbit_root: Option<&Path>) -> String {
+    orbit_root
+        .and_then(configured_machine_name)
+        .or_else(os_host_name)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// `[machine] name` from the global `config.toml`. This runs inside the log
+/// formatter, so it must not log, and any trouble only means no name.
+fn configured_machine_name(orbit_root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(orbit_root.join("config.toml")).ok()?;
+    let config: toml::Table = text.parse().ok()?;
+    log_name(config.get("machine")?.get("name")?.as_str()?)
+}
+
+#[cfg(unix)]
+fn os_host_name() -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: `gethostname` writes at most the given length into the live
+    // buffer, and the last byte is left as a terminator.
+    let status = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len() - 1) };
+    if status != 0 {
+        return None;
+    }
+    let end = buffer.iter().position(|byte| *byte == 0)?;
+    log_name(std::str::from_utf8(&buffer[..end]).ok()?)
+}
+
+#[cfg(not(unix))]
+fn os_host_name() -> Option<String> {
+    None
+}
+
+fn log_name(raw: &str) -> Option<String> {
+    let name: String = raw.trim().chars().take(MAX_HOST_NAME_CHARS).collect();
+    (!name.is_empty()).then_some(name)
+}
+
 fn json_field_name(field: &Field) -> &str {
     field.name().strip_prefix("r#").unwrap_or(field.name())
 }
@@ -576,7 +648,7 @@ fn is_credential_field(field: &Field) -> bool {
 fn truncate_operational_json_line(
     mut line: serde_json::Map<String, Value>,
     max_bytes: usize,
-) -> Result<String, std_fmt::Error> {
+) -> Result<serde_json::Map<String, Value>, std_fmt::Error> {
     line.insert("truncated".to_string(), Value::Bool(true));
 
     if let Some(Value::Object(fields)) = line.get_mut("fields") {
@@ -589,19 +661,19 @@ fn truncate_operational_json_line(
         }
     }
 
-    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
-        return Ok(serialized);
+    if fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(line);
     }
 
     // Keys or non-string scalars alone exceed the budget. Drop non-reader
     // fields first, longest key first, then remaining fields if still over.
     drop_excess_fields(&mut line, max_bytes, false)?;
-    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
-        return Ok(serialized);
+    if fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(line);
     }
     drop_excess_fields(&mut line, max_bytes, true)?;
-    if let Some(serialized) = fit_fields_by_string_cap(&mut line, max_bytes)? {
-        return Ok(serialized);
+    if fit_fields_by_string_cap(&mut line, max_bytes)? {
+        return Ok(line);
     }
 
     // Last resort: an abnormally long target string prevents even empty fields
@@ -617,22 +689,21 @@ fn truncate_operational_json_line(
         let budget = target_encoded.saturating_sub(current.len() - max_bytes);
         *target = truncate_json_string_to_encoded_budget(target, budget);
     }
-    serde_json::to_string(&line).map_err(|_| std_fmt::Error)
+    Ok(line)
 }
 
+/// Cap every string field at the longest length with which the line fits, and
+/// say whether there is one. The fields stay as they were when there is none.
 fn fit_fields_by_string_cap(
     line: &mut serde_json::Map<String, Value>,
     max_bytes: usize,
-) -> Result<Option<String>, std_fmt::Error> {
+) -> Result<bool, std_fmt::Error> {
     let original_fields = match line.get("fields") {
         Some(Value::Object(map)) => map.clone(),
-        _ => {
-            let serialized = serde_json::to_string(line).map_err(|_| std_fmt::Error)?;
-            return Ok((serialized.len() <= max_bytes).then_some(serialized));
-        }
+        _ => return Ok(serialized_len(line)? <= max_bytes),
     };
 
-    let mut try_cap = |cap: usize| -> Result<Option<String>, std_fmt::Error> {
+    let mut try_cap = |cap: usize| -> Result<bool, std_fmt::Error> {
         let mut candidate = serde_json::Map::with_capacity(original_fields.len());
         for (key, value) in &original_fields {
             let capped = match value {
@@ -644,27 +715,30 @@ fn fit_fields_by_string_cap(
             candidate.insert(key.clone(), capped);
         }
         line.insert("fields".to_string(), Value::Object(candidate));
-        let serialized = serde_json::to_string(line).map_err(|_| std_fmt::Error)?;
-        Ok((serialized.len() <= max_bytes).then_some(serialized))
-    };
-
-    let Some(mut best) = try_cap(2)? else {
-        line.insert("fields".to_string(), Value::Object(original_fields));
-        return Ok(None);
+        Ok(serialized_len(line)? <= max_bytes)
     };
 
     let mut lo = 2usize;
+    if !try_cap(lo)? {
+        line.insert("fields".to_string(), Value::Object(original_fields));
+        return Ok(false);
+    }
     let mut hi = max_bytes;
     while lo < hi {
         let mid = lo + (hi - lo).div_ceil(2);
-        if let Some(serialized) = try_cap(mid)? {
-            best = serialized;
+        if try_cap(mid)? {
             lo = mid;
         } else {
             hi = mid - 1;
         }
     }
-    Ok(Some(best))
+    try_cap(lo)
+}
+
+fn serialized_len(line: &serde_json::Map<String, Value>) -> Result<usize, std_fmt::Error> {
+    serde_json::to_string(line)
+        .map(|serialized| serialized.len())
+        .map_err(|_| std_fmt::Error)
 }
 
 fn drop_excess_fields(
@@ -1161,7 +1235,7 @@ where
         .thread_name("orbit-agent-log")
         .finish(LazyJsonlWriter::agent(agent_path, write_gate));
     let layer = fmt::layer()
-        .event_format(RedactingJsonEventFormat)
+        .event_format(RedactingJsonEventFormat::for_feed(path))
         .fmt_fields(RedactingFields::json())
         .with_ansi(false)
         .with_writer(SplitJsonlWriter { operational, agent });

@@ -3,7 +3,7 @@
 // The form is a native modal <dialog>: it paints in the top layer, so opening,
 // resizing or dismissing it never changes the board's or dock's layout, and
 // dismissing it never cancels a request already sent.
-import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, pressHeaders, trapDialogFocus, onWorkspaceChange, taskHref, withHost, noteLostWrite, writeUnknownWords } from './common.js';
+import { captureWorkspaceVisit, getHost, getServingHost, getWorkspace, pressHeaders, trapDialogFocus, onWorkspaceChange, taskHref, withHost, newTraceId, noteLostWrite, withTraceId, writeUnknownWords, TRACE_ID_HEADER } from './common.js';
 
 const STORAGE = 'orbit.proposed-task.v1';
 const $ = name => document.getElementById(`task-create-${name}`);
@@ -137,10 +137,13 @@ export function initTaskCreate({ getWorkspaces }) {
     // server checks authorization before the idempotent request_id lookup.
     const wasUncertain = submission.uncertain;
     let failure = '';
+    let traceId = '';
     try {
       persist({ ...submission, uncertain: true });
+      const headers = { 'accept': 'application/json', 'content-type': 'application/json', ...(await pressHeaders()) };
+      traceId = newTraceId();
       const response = await fetch(submission.path, {
-        method: 'POST', headers: { 'accept': 'application/json', 'content-type': 'application/json', ...(await pressHeaders()) },
+        method: 'POST', headers: { ...headers, [TRACE_ID_HEADER]: traceId },
         body: JSON.stringify(submission.body),
       });
       // Framework rejections (413, 415, …) are plain text, not JSON: read the
@@ -174,7 +177,7 @@ export function initTaskCreate({ getWorkspaces }) {
     } catch (error) {
       noteLostWrite(error);
       const next = saved ? 'Keep this submission and retry to recover its receipt.' : 'Correct the fields and submit again.';
-      failure = error.unconfirmed ? writeUnknownWords(next) : `${error.message} ${next}`;
+      failure = error.unconfirmed ? writeUnknownWords(next, traceId) : withTraceId(`${error.message} ${next}`, traceId);
     } finally {
       pending = false;
       // The visit that sent the request, or a dialog reopened over the same

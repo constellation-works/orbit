@@ -189,7 +189,7 @@ async fn run_bounded(runtime: Arc<Core>, env: Env) -> Report {
         let probe_env = env.clone();
         let probe_host = Arc::clone(&host);
         let probe_copy = *probe;
-        let run = tokio::task::spawn_blocking(move || {
+        let run = crate::request_load::spawn_unlimited(move || {
             doctor::exec(
                 &probe_runtime,
                 doctor::Command::Probe {

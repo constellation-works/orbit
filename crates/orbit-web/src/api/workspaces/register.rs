@@ -68,7 +68,9 @@ pub(in crate::api) async fn register_workspace(
     let admitting = {
         let global_root = state.global_root().to_path_buf();
         let env = state.env().clone();
-        tokio::task::spawn_blocking(move || admit_register_replica(&global_root, &env, audit))
+        crate::request_load::spawn_unlimited(move || {
+            admit_register_replica(&global_root, &env, audit)
+        })
     };
     let admitted = match admitting.await {
         Ok(Ok(admitted)) => admitted,
@@ -101,7 +103,7 @@ pub(in crate::api) async fn register_workspace(
         dry_run: body.dry_run,
         role: body.role,
     };
-    let joined = tokio::task::spawn_blocking(move || {
+    let joined = crate::request_load::spawn_unlimited(move || {
         register_replica(
             orbit_cmd::hosts::HostServices(state.env()).ports(),
             state.global_root(),

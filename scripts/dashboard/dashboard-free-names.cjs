@@ -12,7 +12,7 @@ const globals = new Set([
   'TextDecoder', 'WebSocket', 'XMLHttpRequest', 'cancelAnimationFrame',
   'clearInterval', 'clearTimeout', 'console', 'crypto', 'document', 'fetch',
   'globalThis', 'history', 'localStorage', 'location', 'navigator',
-  'CSS', 'HashChangeEvent', 'MouseEvent', 'Node', 'Proxy', 'Response',
+  'CSS', 'HashChangeEvent', 'MouseEvent', 'Node', 'NodeFilter', 'Proxy', 'Response',
   'decodeURIComponent', 'encodeURIComponent', 'getComputedStyle', 'isNaN',
   'matchMedia', 'parseFloat', 'parseInt', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'sessionStorage',
   'setInterval', 'setTimeout', 'structuredClone', 'undefined', 'window',

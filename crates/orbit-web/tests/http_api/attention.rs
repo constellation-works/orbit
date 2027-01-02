@@ -19,7 +19,7 @@ use super::support::{Fixture, Server, error_code, isolated, json_ok};
 
 const WS: &str = "?workspace=ws_http_fixture";
 
-fn post_warn_notice(operator: &Server, title: &str) -> String {
+pub(super) fn post_warn_notice(operator: &Server, title: &str) -> String {
     let response = json_ok(operator.send(
         "POST",
         &format!("/api/notices{WS}"),
@@ -37,7 +37,7 @@ fn post_warn_notice(operator: &Server, title: &str) -> String {
         .to_string()
 }
 
-fn attention_notice_item(server: &Server, notice_id: &str) -> Option<Value> {
+pub(super) fn attention_notice_item(server: &Server, notice_id: &str) -> Option<Value> {
     let envelope = json_ok(server.get(&format!("/api/attention{WS}")));
     envelope["items"]
         .as_array()

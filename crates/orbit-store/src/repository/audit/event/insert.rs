@@ -2,6 +2,7 @@
 //! migration-free append path.
 
 use orbit_common::OrbitError;
+use orbit_common::observability::trace::TraceContext;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::canonical_actor_for_role_label;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
@@ -193,6 +194,13 @@ pub(crate) fn insert_on_connection(
     // here. The trusted projection is a function of `role` alone, so a caller's
     // claim cannot reach any column an authorization or trust decision reads.
     let actor = canonical_actor_for_role_label(&params.role);
+    // A row whose writer knows no trace belongs to the action this thread is
+    // running, so one ID finds it beside that action's log lines.
+    let action = TraceContext::current();
+    let trace_id = invocation
+        .trace_id
+        .filter(|id| !id.is_empty())
+        .or_else(|| action.as_ref().map(|action| action.trace_id().as_str()));
 
     let inserted = conn.execute(
         r#"INSERT INTO audit_events(
@@ -244,7 +252,7 @@ pub(crate) fn insert_on_connection(
             params.job_run_id,
             params.activity_id,
             params.step_index,
-            invocation.trace_id,
+            trace_id,
             invocation.caller_ip,
             actor.kind.as_str(),
             actor.id,

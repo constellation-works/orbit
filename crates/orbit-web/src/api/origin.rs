@@ -224,7 +224,10 @@ fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
 fn forbidden_cross_origin() -> Response {
     (
         StatusCode::FORBIDDEN,
-        Json(json!({"error": "cross-origin requests not allowed"})),
+        Json(json!({
+            "error": "cross-origin requests not allowed",
+            "code": "cross_origin_refused",
+        })),
     )
         .into_response()
 }

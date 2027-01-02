@@ -7,6 +7,7 @@
 //! stalled while longer-budget joiners keep the read alive.
 
 use orbit_common::OrbitError;
+use orbit_common::observability::trace::carry;
 use orbit_common::security::redaction::redact_all;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
@@ -450,7 +451,7 @@ pub(super) fn call_provider(
             };
             let spawned = std::thread::Builder::new()
                 .name("attention-ci-read".into())
-                .spawn(move || {
+                .spawn(carry(move || {
                     run_provider_worker(ProviderWorkerArgs {
                         guard,
                         cache_key: worker_key,
@@ -460,7 +461,7 @@ pub(super) fn call_provider(
                         branch: worker_branch,
                         head: worker_head,
                     });
-                });
+                }));
             if let Err(error) = spawned {
                 return Err(format!(
                     "GitHub provider read failed to start worker: {} (phase=spawn)",

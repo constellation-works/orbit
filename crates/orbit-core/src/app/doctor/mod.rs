@@ -390,7 +390,9 @@ impl<'a> App for DoctorApp<'a> {
                         check.clone(),
                         serde_json::json!({ "tool": tool }),
                         origin.clone(),
-                    );
+                    )
+                    .sent_name(None, check, remediation::check_probe(check).is_ok())
+                    .sent_name(Some("tool"), tool, false);
             }
         };
         operation.audit_role("admin").without_command_row()

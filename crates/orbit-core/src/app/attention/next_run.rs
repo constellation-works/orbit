@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 use crate::Core;
+use crate::app::exec::note_sent_name;
 use crate::app::task::{call_card, operator_session};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
@@ -128,6 +129,9 @@ pub(super) fn run_next(core: &Core, press: AttentionNextPress<'_>) -> Result<Val
         )));
     }
     let (next, current_tool, mut input) = current_call(core, item_id, kind, also)?;
+    if current_tool == tool {
+        note_sent_name("tool");
+    }
     if current_tool != tool || input != *shown_input {
         return Err(OrbitError::InvalidInput(format!(
             "the next step of `{item_id}` changed since its card was read: it is now `{current_tool}` with {input}. Nothing ran; read the card again"
@@ -138,13 +142,14 @@ pub(super) fn run_next(core: &Core, press: AttentionNextPress<'_>) -> Result<Val
             "the next step of `{item_id}` has no input object; nothing ran"
         )));
     };
-    if let Some(extra) = values
+    // The audit keeps this text, so it does not repeat the sent name.
+    if values
         .keys()
-        .find(|name| !next.needs.iter().any(|need| need == *name))
+        .any(|name| !next.needs.iter().any(|need| need == name))
     {
-        return Err(OrbitError::InvalidInput(format!(
-            "`{extra}` is not an input this next step asks for; nothing ran"
-        )));
+        return Err(OrbitError::InvalidInput(
+            "a value was sent for an input this next step does not ask for; nothing ran".into(),
+        ));
     }
     for need in &next.needs {
         let value = values.get(need).map(|value| value.trim()).unwrap_or("");

@@ -24,6 +24,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_wait;
+use orbit_common::observability::trace::carry;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -118,12 +119,23 @@ where
     T: Send + 'static,
 {
     match ADMITTED.try_with(Clone::clone) {
-        Ok(AdmittedRead { place, unwanted }) => tokio::task::spawn_blocking(move || {
+        Ok(AdmittedRead { place, unwanted }) => spawn_unlimited(move || {
             let _place = place;
             lock_wait::while_wanted(unwanted, op)
         }),
-        Err(_) => tokio::task::spawn_blocking(op),
+        Err(_) => spawn_unlimited(op),
     }
+}
+
+/// Run a request's blocking work outside the limit on reads, for work that
+/// must run to its end or has a limit of its own. The work keeps the
+/// request's trace, as all blocking work of a request must.
+pub(crate) fn spawn_unlimited<T, F>(op: F) -> JoinHandle<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(carry(op))
 }
 
 /// The busy or out-of-files answer for `error`, when it is one of those: the

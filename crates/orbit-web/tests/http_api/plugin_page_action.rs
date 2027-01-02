@@ -24,11 +24,12 @@ const CONFIRMATION_SLOTS: u64 = 32;
 const WITH_ACTIONS: &str = "        actions: [mutate]\n";
 
 /// A backend that records each run in `<control>/calls` and echoes its
-/// request.
+/// request, or fails while `<control>/fail` exists.
 fn backend(control: &Path) -> String {
     let control = control.display();
     format!(
-        "#!/bin/sh\nrequest=$(cat)\necho run >> '{control}/calls'\nprintf \
+        "#!/bin/sh\nrequest=$(cat)\necho run >> '{control}/calls'\n\
+         [ ! -e '{control}/fail' ] || exit 1\nprintf \
          '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \"$request\"\n"
     )
 }
@@ -108,7 +109,7 @@ fn enable(fixture: &Fixture) {
     .unwrap();
 }
 
-fn install(fixture: &Fixture) -> PathBuf {
+pub(super) fn install(fixture: &Fixture) -> PathBuf {
     let (source, control) = write_source(fixture, WITH_ACTIONS);
     add(fixture, &source, false);
     enable(fixture);
@@ -139,7 +140,7 @@ fn cancel(server: &Server, body: Value) -> Value {
     ))
 }
 
-fn confirmation(server: &Server, input: Value) -> String {
+pub(super) fn confirmation(server: &Server, input: Value) -> String {
     let checked = json_ok(confirm(server, "mutate", input));
     checked["confirmation"]
         .as_str()
@@ -180,14 +181,14 @@ fn action_rows(fixture: &Fixture) -> Vec<AuditEvent> {
     .collect()
 }
 
-fn assert_rows_carry_session_plugin_and_tool(rows: &[AuditEvent]) {
+fn assert_rows_carry_session_plugin_and_tool(rows: &[AuditEvent], tool: &str) {
     for row in rows {
         let session = row.session_id.as_deref().unwrap_or_default();
         assert!(session.starts_with("web-operator-"), "{row:?}");
         assert_eq!(row.target_id.as_deref(), Some(NS), "{row:?}");
         let arguments: Value =
             serde_json::from_str(row.arguments_json.as_deref().unwrap_or("null")).unwrap();
-        assert_eq!(arguments["tool"], "mutate", "{row:?}");
+        assert_eq!(arguments["tool"], tool, "{row:?}");
         assert_eq!(arguments["page"], "overview", "{row:?}");
     }
 }
@@ -302,7 +303,7 @@ fn an_action_runs_once_only_with_a_confirmation_for_its_exact_input() {
                 1,
                 "{rows:#?}"
             );
-            assert_rows_carry_session_plugin_and_tool(&rows);
+            assert_rows_carry_session_plugin_and_tool(&rows, "mutate");
             // The tool call itself is audited with the web session too.
             let tool_rows = orbit_core::app::audit::list_audit_events_with_kind(
                 fixture.runtime.stored(),
@@ -481,7 +482,8 @@ fn without_the_operator_session_an_action_is_refused_and_audited() {
             let rows = action_rows(&fixture);
             assert_eq!(rows.len(), 1, "{rows:#?}");
             assert_eq!(rows[0].status, AuditEventStatus::Denied, "{rows:#?}");
-            assert_rows_carry_session_plugin_and_tool(&rows);
+            // Refused before the tool was looked up.
+            assert_rows_carry_session_plugin_and_tool(&rows, "unknown");
         },
     );
 }

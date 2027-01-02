@@ -23,6 +23,7 @@ use futures_core::Stream;
 use hyper_util::rt::TokioIo;
 use orbit_common::HostRegistryCode;
 use orbit_common::governance::authorization::DASHBOARD_HOST_FORWARD;
+use orbit_common::observability::trace::{TRACE_ID_HEADER, TraceContext};
 use orbit_registry::hosts::ResolvedHost;
 use orbit_types::task::inline_safe_artifact_media_type;
 use serde::Serialize;
@@ -45,6 +46,7 @@ use super::write_caller::FORWARDED_SESSION_HEADER;
 #[cfg(unix)]
 use crate::host_tunnels::PrivateWrite;
 use crate::host_tunnels::{ForwardError, HostTarget, Lease, RemoteIdentity};
+use crate::request_trace::ForwardedTo;
 use crate::ssh_tunnel::TunnelOrigin;
 use crate::state::{DashboardState, HostApiErrorCode};
 
@@ -234,6 +236,9 @@ pub(super) async fn forward(
         Ok(Addressed::Remote(target)) => target,
         Err(error) => return failure(&host, error.code, error.message),
     };
+    if let Some(forwarded_to) = request.extensions().get::<ForwardedTo>() {
+        forwarded_to.note(&target.name);
+    }
     // A page document is never relayed: the remote gives its parts as data
     // and this dashboard writes the document (plugin-pages design §5).
     let page = page_document_route(request.method(), &rest);
@@ -247,7 +252,7 @@ pub(super) async fn forward(
     let operator = operator.is_ok();
     let leased = {
         let target = target.clone();
-        tokio::task::spawn_blocking(move || tunnels.acquire(&target, operator)).await
+        crate::request_load::spawn_unlimited(move || tunnels.acquire(&target, operator)).await
     };
     let lease = match leased {
         Ok(Ok(lease)) => lease,
@@ -269,11 +274,17 @@ pub(super) async fn forward(
         ),
         None => (request, raw_rest),
     };
-    let upstream =
-        match upstream_request(request, &raw_rest, &query, remote_port, log_route.is_some()) {
-            Ok(upstream) => upstream,
-            Err(message) => return failure(&target.name, HostApiErrorCode::InvalidInput, message),
-        };
+    let upstream = match upstream_request(
+        request,
+        &raw_rest,
+        &query,
+        remote_port,
+        // This side reads these answers, a refusal to find its code.
+        log_route.is_some() || unsafe_method,
+    ) {
+        Ok(upstream) => upstream,
+        Err(message) => return failure(&target.name, HostApiErrorCode::InvalidInput, message),
+    };
     let started = tokio::time::Instant::now();
     let response = match tokio::time::timeout(
         UPSTREAM_TIMEOUT,
@@ -441,7 +452,7 @@ pub(super) async fn connection(
     };
     let global_root = state.global_root().to_path_buf();
     let tunnels = std::sync::Arc::clone(state.host_tunnels());
-    let report = tokio::task::spawn_blocking(move || {
+    let report = crate::request_load::spawn_unlimited(move || {
         let local = orbit_cmd::hosts::local_host_facts(&global_root, "");
         let local_identity = RemoteIdentity {
             machine_id: String::new(),
@@ -546,7 +557,7 @@ async fn resolve_selector(
 ) -> Result<Addressed, ForwardError> {
     let state = state.clone();
     let host = host.to_string();
-    let resolved = tokio::task::spawn_blocking(move || {
+    let resolved = crate::request_load::spawn_unlimited(move || {
         let pinned = state.hosts();
         let Some(snapshot) = pinned.snapshot else {
             let (code, message) = pinned.load_error.map_or_else(
@@ -663,6 +674,11 @@ fn upstream_request(
         for value in parts.headers.get_all(&name) {
             builder = builder.header(&name, value);
         }
+    }
+    // The ID this dashboard runs the request under, so both hosts' records
+    // name the same press. The client's own header never travels.
+    if let Some(context) = TraceContext::current() {
+        builder = builder.header(TRACE_ID_HEADER, context.trace_id().as_str());
     }
     builder
         .body(body)

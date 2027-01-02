@@ -2,7 +2,7 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::support::{Fixture, isolated};
+use super::support::{Fixture, Server, isolated, refusal_body};
 
 /// Ordinary writes intentionally outside the exceptional-operation registry.
 /// New methods/paths default to operator-only, so a new unguarded route fails.
@@ -128,7 +128,7 @@ fn task_mutations_redact_prose_before_persistence() {
 /// This source input is only discovery for a security guard, never a text assertion.
 /// A nonliteral registration, or a `.merge`/`.nest`, which this cannot expand,
 /// fails closed instead of silently dropping coverage.
-fn registered_paths() -> Vec<&'static str> {
+pub(super) fn registered_paths() -> Vec<&'static str> {
     let routes = include_str!("../../src/api/route.rs");
     assert!(
         !routes.contains(".nest(") && !routes.contains(".nest_service("),
@@ -157,7 +157,7 @@ fn literal_paths(source: &'static str) -> Vec<&'static str> {
         .collect()
 }
 
-fn body(path: &str) -> Value {
+pub(super) fn body(path: &str) -> Value {
     match path {
         "/tasks/{id}/close" => {
             json!({"expected_status":"backlog", "status":"archived"})
@@ -219,6 +219,47 @@ fn body(path: &str) -> Value {
     }
 }
 
+/// The origin guard's answer.
+fn cross_origin_refusal() -> Value {
+    json!({
+        "error": "cross-origin requests not allowed",
+        "code": "cross_origin_refused",
+    })
+}
+
+/// A registered path with `id` and stand-ins for its captures.
+pub(super) fn concrete(path: &str, id: &str) -> String {
+    path.replace("{id}", id)
+        .replace("{key}", "workflow.base_branch")
+        .replace("{name}", "missing")
+        .replace("{namespace}", "missing")
+        .replace("{panel}", "missing")
+        .replace("{page}", "missing")
+        .replace("{kind}", "routine")
+        .replace("{batch}", "missing")
+        .replace("{step}", "requeue")
+        .replace("{check}", "review")
+        .replace("{*path}", "missing")
+        .replace("{*rest}", "tasks")
+}
+
+/// The unsafe methods the real router serves at `uri`, registered as `path`.
+pub(super) fn write_methods(server: &Server, path: &str, uri: &str) -> Vec<String> {
+    let discovery = server.request("OPTIONS", uri).send().unwrap();
+    assert_eq!(discovery.status().as_u16(), 405, "route discovery: {path}");
+    discovery
+        .headers()
+        .get("allow")
+        .expect("router's HTTP Allow header")
+        .to_str()
+        .unwrap()
+        .split(',')
+        .map(str::trim)
+        .filter(|method| matches!(*method, "POST" | "PUT" | "PATCH" | "DELETE"))
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn every_router_mutation_enforces_origin_and_operator_policy() {
     isolated(
@@ -271,34 +312,9 @@ fn every_router_mutation_enforces_origin_and_operator_policy() {
                 };
                 ids.into_iter().map(move |id| (path, id))
             }) {
-                let concrete = path
-                    .replace("{id}", id)
-                    .replace("{key}", "workflow.base_branch")
-                    .replace("{name}", "missing")
-                    .replace("{namespace}", "missing")
-                    .replace("{panel}", "missing")
-                    .replace("{page}", "missing")
-                    .replace("{kind}", "routine")
-                    .replace("{batch}", "missing")
-                    .replace("{step}", "requeue")
-                    .replace("{check}", "review")
-                    .replace("{*path}", "missing")
-                    .replace("{*rest}", "tasks");
-                let uri = format!("/api{concrete}?workspace=ws_http_fixture");
-                let discovery = operator.request("OPTIONS", &uri).send().unwrap();
-                assert_eq!(discovery.status().as_u16(), 405, "route discovery: {path}");
-                let allowed = discovery
-                    .headers()
-                    .get("allow")
-                    .expect("router's HTTP Allow header")
-                    .to_str()
-                    .unwrap()
-                    .to_string();
-                for method in allowed
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|method| matches!(*method, "POST" | "PUT" | "PATCH" | "DELETE"))
-                {
+                let uri = format!("/api{}?workspace=ws_http_fixture", concrete(path, id));
+                for method in write_methods(&operator, path, &uri) {
+                    let method = method.as_str();
                     mutations.insert((method.to_string(), path.to_string()));
                     // Cover CSRF, DNS rebinding, missing/malformed host, and authority mismatch.
                     for (host, origin) in [
@@ -1358,10 +1374,7 @@ fn trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin() {
                         &[("host", host), login, ("sec-fetch-site", site)],
                     );
                     assert_eq!(response.status().as_u16(), 403, "{path} {site}");
-                    assert_eq!(
-                        response.json::<Value>().unwrap(),
-                        json!({"error":"cross-origin requests not allowed"})
-                    );
+                    assert_eq!(refusal_body(response), cross_origin_refusal());
                 }
                 let response = send(
                     "GET",
@@ -1490,10 +1503,9 @@ fn trusted_host_admits_only_a_listed_tailscale_login_and_its_https_origin() {
                     403,
                     "{method} {path} {headers:?}"
                 );
-                let payload: Value = response.json().unwrap();
                 assert_eq!(
-                    payload,
-                    json!({"error":"cross-origin requests not allowed"}),
+                    refusal_body(response),
+                    cross_origin_refusal(),
                     "{method} {path} {headers:?}"
                 );
             }

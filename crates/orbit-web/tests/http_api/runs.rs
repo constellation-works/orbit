@@ -166,7 +166,7 @@ fn run_event_pages_body(fixture: &Fixture) {
     let refused = server.get(&format!("{path}?kind=late_marker"));
     assert_eq!(refused.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
-        refused.json::<Value>().unwrap(),
+        refusal_body(refused),
         json!({"error": "run-events audit rows exceed bounded scan budget; narrow the kind filter or reduce offset"})
     );
 }

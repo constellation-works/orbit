@@ -191,6 +191,12 @@ fn operational_jsonl_cuts_700kb_field_at_2kib_after_redaction_and_keeps_reader_f
         assert!(parsed["level"].is_string(), "missing level: {parsed}");
         assert!(parsed["target"].is_string(), "missing target: {parsed}");
         assert!(parsed["fields"].is_object(), "missing fields: {parsed}");
+        assert!(parsed["message"].is_string(), "missing message: {parsed}");
+        assert!(
+            parsed["host"].as_str().is_some_and(|host| !host.is_empty()),
+            "missing host: {parsed}"
+        );
+        assert_eq!(parsed["source"], "unknown", "no action runs here: {parsed}");
 
         // No part of the boundary-crossing secret may survive truncation.
         for fragment in [
@@ -212,10 +218,10 @@ fn operational_jsonl_cuts_700kb_field_at_2kib_after_redaction_and_keeps_reader_f
                 saw_step = true;
                 assert_eq!(parsed["truncated"], Value::Bool(true));
                 let fields = &parsed["fields"];
-                assert_eq!(fields["job_run_id"], "jrun-20261231-2129-c26");
+                assert_eq!(parsed["run_id"], "jrun-20261231-2129-c26");
                 assert_eq!(fields["event_id"], "evt-cut-700k");
                 assert_eq!(fields["step_id"], "implement_one");
-                assert_eq!(fields["task_id"], "ORB-44463");
+                assert_eq!(parsed["task_id"], "ORB-44463");
                 assert_eq!(fields["outcome"], "error");
                 assert_eq!(fields["success"], false);
                 assert_eq!(fields["error_message"], "step failed");
@@ -224,7 +230,7 @@ fn operational_jsonl_cuts_700kb_field_at_2kib_after_redaction_and_keeps_reader_f
                 saw_friction = true;
                 assert_eq!(parsed["truncated"], Value::Bool(true));
                 let fields = &parsed["fields"];
-                assert_eq!(fields["task_id"], "ORB-44463");
+                assert_eq!(parsed["task_id"], "ORB-44463");
                 assert_eq!(fields["agent"], "codex");
                 assert_eq!(fields["model"], "gpt-5.6-sol");
                 assert!(fields["summary"].is_string());

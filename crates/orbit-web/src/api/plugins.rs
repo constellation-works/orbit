@@ -130,7 +130,8 @@ async fn mutate_plugin(
             .map(str::to_string),
     };
     let result =
-        tokio::task::spawn_blocking(move || exec(&core, Command::DashboardToggle(toggle))).await;
+        crate::request_load::spawn_unlimited(move || exec(&core, Command::DashboardToggle(toggle)))
+            .await;
     match result {
         Ok(Ok(Outcome::DashboardToggled(Some(summary)))) => {
             let home = orbit_common::fs::path::home_dir(state.env()).ok();
@@ -350,7 +351,7 @@ pub(super) async fn call_page(
     let core = workspace.core.clone();
     let checked = {
         let (namespace, page) = (namespace.clone(), page.clone());
-        tokio::task::spawn_blocking(move || {
+        crate::request_load::spawn_unlimited(move || {
             exec(
                 &core,
                 Command::CallPage {
@@ -431,7 +432,7 @@ pub(super) async fn confirm_page_action(
     let checked = {
         let (namespace, page, tool, input) =
             (namespace.clone(), page.clone(), tool.clone(), input.clone());
-        tokio::task::spawn_blocking(move || {
+        crate::request_load::spawn_unlimited(move || {
             exec(
                 &core,
                 Command::CheckPageAction {
@@ -578,9 +579,10 @@ pub(super) async fn run_page_action(
             .map(str::to_string),
     };
     let core = workspace.core.clone();
-    let result =
-        tokio::task::spawn_blocking(move || exec(&core, Command::RunPageAction(Box::new(run))))
-            .await;
+    let result = crate::request_load::spawn_unlimited(move || {
+        exec(&core, Command::RunPageAction(Box::new(run)))
+    })
+    .await;
     match result {
         Ok(Ok(Outcome::ToolOutput(output))) => Json(bounded_panel_response(output)).into_response(),
         Ok(Ok(_)) => page_error(&unexpected_outcome("plugin page action")),

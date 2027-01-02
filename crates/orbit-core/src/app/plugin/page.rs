@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::Core;
-use crate::app::exec::{DashboardOrigin, Operation};
+use crate::app::exec::{DashboardOrigin, Operation, note_sent_name};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Run;
 use crate::runtime::plugin::grants;
@@ -173,7 +173,7 @@ impl PageActionRun {
         if let Some(tool) = &self.tool {
             arguments["tool"] = json!(tool);
         }
-        Operation::dashboard_read("plugin", "page-action")
+        let operation = Operation::dashboard_read("plugin", "page-action")
             .requires(&DASHBOARD_PLUGIN_PAGE_ACTION)
             .dashboard_row(
                 &DASHBOARD_PLUGIN_PAGE_ACTION,
@@ -184,7 +184,11 @@ impl PageActionRun {
                     session: self.session.clone(),
                     ..Default::default()
                 },
-            )
+            );
+        match &self.tool {
+            Some(tool) => operation.sent_name(Some("tool"), tool, false),
+            None => operation,
+        }
     }
 }
 
@@ -336,6 +340,13 @@ pub(super) fn run_page_action(core: &Core, run: PageActionRun) -> Result<Value, 
         session,
         ..
     } = run;
+    // Before the confirmation, so the row of a refused one names the tool.
+    if let Some(tool) = &tool
+        && resolve_page(core, &namespace, &page)
+            .is_ok_and(|source| page_tool(&source, &namespace, tool).is_ok())
+    {
+        note_sent_name("tool");
+    }
     confirmation.map_err(OrbitError::PolicyDenied)?;
     let Some(tool) = tool else {
         return Err(OrbitError::InvalidInput(
