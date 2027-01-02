@@ -41,11 +41,11 @@ Each workspace records one drain intent in its store, beside its drain runs ([de
 - An unreadable row reports `intent: "unknown"` with `error`.
 - The human output prints a `Drain intent:` line.
 - The dashboard's Auto-drain card shows a pause, with who and when, in every phase. While no drain is live it also shows `Intent on` or `Intent off`.
-- `orbit doctor` on the owner host has a `standing-drain` row. It is `skipped` on a replica.
+- `orbit doctor --check standing-drain` on the owner host reports its row. It is `skipped` on a replica.
 
 The doctor row names the intent. It also reports the time over the last 7 UTC days, today included, when `backlog` or `proposed` work existed but no auto drain held an admission window.
 
-The row gives that time summed per waiting task (task-hours), the hours drains admitted, and one figure per UTC day. This daily series is the idle-with-work figure a perf review can read with `orbit doctor --json`, row `standing-drain`.
+The row gives that time summed per waiting task (task-hours), the hours drains admitted, and one figure per UTC day. This daily series is the idle-with-work figure a perf review can read with `orbit doctor --check standing-drain --json`.
 
 ### What each intent means
 
@@ -145,7 +145,7 @@ These show the keeper's state while it is enabled:
 - `breaker` holds `open`, `threshold` and `failed_in_last_hour`. Once the breaker is open, `failed_in_last_hour` is the failures inside the hour that tripped it.
 - The human output adds a `Standing-drain keeper:` line.
 - With the keeper off, `drain_keeper` is `{"enabled": false}` and no line is printed.
-- The owner's `orbit doctor` `standing-drain` row adds the effective flags, the breaker and the last decision.
+- `orbit doctor --check standing-drain` on the owner adds the effective flags, the breaker and the last decision.
 
 Two attention kinds report it. Neither is ever raised while the keeper is off.
 

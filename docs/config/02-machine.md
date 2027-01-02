@@ -268,7 +268,7 @@ Under `warn`, each Linux worker runs in a transient systemd user scope (`orbit-w
 
 - **Fallback vs launcher failure.** If the availability check fails (such as inside a container with no user manager), workers run in the caller's cgroup and each Linux Orbit process logs one warning. Once the check succeeds, a later scoped launcher failure fails worker startup without an uncontained retry.
 - **OOM priority.** Every Linux worker, contained or not, sets its own `oom_score_adj` to at least `500` before `systemd-run` execs it (scope units take no `OOMScoreAdjust=`). Descendants inherit it, so host-wide OOM kills a worker before the user systemd manager (`100`) or the drain. It is not configurable.
-- **CPU quota.** `machine.worker_cpu_quota` adds `CPUQuota=` to each scope. `orbit doctor`'s `worker-containment` row reads `info` while unset and `ok` once set. systemd enforces it only when the user manager delegates the `cpu` controller; otherwise it is accepted without enforcement.
+- **CPU quota.** `machine.worker_cpu_quota` adds `CPUQuota=` to each scope. `orbit doctor --check worker-containment` reports `info` while unset and `ok` once set. systemd enforces it only when the user manager delegates the `cpu` controller; otherwise it is accepted without enforcement.
 - **Script steps.** A Linux script step's `orbit-script-*` scope inherits `machine.worker_*`. `orbit script grant --memory-max`, `--tasks-max` and `--cpu-quota` narrow those limits where lower than the machine value; a grant CPU quota applies even when `machine.worker_cpu_quota` is unset.
 
 ### macOS worker watchdog

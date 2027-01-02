@@ -135,7 +135,7 @@ The internal inherit seam still removes privilege-bearing `ORBIT_*` names before
 
 For a listed provider, these skip its credential variables in `pass` when they are unset:
 
-- `orbit doctor`'s `env-pass` row.
+- `orbit doctor --check env-pass`.
 - The drain, ship and job start warnings.
 - `orbit attention`.
 
@@ -171,7 +171,7 @@ All of them record the names on the run: `Unset env:` in `orbit run show`, `run.
 
 ### What `orbit doctor` checks
 
-`orbit doctor`'s `env-pass` row counts a `pass` name as held when its own environment or a non-empty `~/.orbit/clock.env` value supplies it.
+`orbit doctor --check env-pass` counts a `pass` name as held when its own environment or a non-empty `~/.orbit/clock.env` value supplies it.
 
 Inside an agent sandbox, which hides the service environment and `clock.env`, the row reports those names as `env-pass-unverified` rather than unset; see [`env-pass`](../runbooks/RB-10-health-checks.md#env-pass-and-claude-worker-token).
 

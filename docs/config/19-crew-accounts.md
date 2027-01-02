@@ -131,7 +131,7 @@ prints those warnings on stderr instead.
   excluded.
 - An activity dispatched as that crew anyway, such as with an explicit `--input crew=`,
   is refused before its provider starts. It is not run on the provider's default login.
-- `orbit doctor`'s `env-pass` row reports it.
+- `orbit doctor --check env-pass` reports it.
 
 Readiness shows tasks excluded this way as `crew_env_unset`, with the crew and source
 names. With a live drain, readiness uses that drain's recorded missing sources.
