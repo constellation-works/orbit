@@ -238,8 +238,9 @@ sandbox blocks registration of the nested worker. That is run evidence, not a te
 **The live-claim fence on pilot writes.** Apply checks each task under its lock before it writes.
 `superseded_with_current` (`crates/orbit-core/src/app/task/pilot/persist/reports.rs`) is called from
 `persist/apply_task.rs`, `apply/task.rs` and `apply/unresolved.rs`. It reads two statuses, and a claim
-taken after preparation makes them differ. The fence below was checked against base `cd6edc0dca`; its
-test was read, not run here.
+taken after preparation makes them differ. The behaviour below was checked against base `c5959e6d1d`
+with the skip under **Unresolved repilots** added, and the tests in
+`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs` were run.
 
 - **The status prepare captured** is the snapshot's `status` (`PreparedTaskSnapshot` in
   `crates/orbit-core/src/app/task/pilot/apply/admission.rs`). Prepare selects a task only in `proposed`,
@@ -247,26 +248,51 @@ test was read, not run here.
   (`crates/orbit-core/src/app/task/pilot/mod.rs`), and automatic discovery admits only `proposed` and
   `backlog` (`automatic_exclusion_reason`, `crates/orbit-core/src/app/task/pilot/prepare/exclusion.rs`).
   So it never captures `in-progress`.
-- **The status apply reads under the lock** is the task's current `status`. Owner pull admission
+- **The status apply reads** is the task's current `status`. Owner pull admission
   (`admit_locked` in `crates/orbit-store/src/claim/admission/admit.rs`) admits only a `backlog` task and
   writes its execution claim in the same locked commit that moves the task to `in-progress`. Apply
   therefore reads `in-progress` where prepare read `backlog`.
 
-For a non-CI-sweep apply, the fence settles the write as `superseded`, reason `execution_claim`, when
-the current status is `in-progress` or `review` and a footprint-protecting claim holds the task
-(`protects_footprint` in `crates/orbit-store/src/contract/task/coordination/claim.rs`). In
-`persist/apply_task.rs` this check runs before the drift check (`task_snapshot_drift`), so a status
-change that the claim caused is reported as `superseded`, not as drift. This `execution_claim`
-outcome and reported-as-superseded behavior describe the non-CI-sweep apply path.
+A claim reaches apply through two separate checks.
 
-CI-sweep applies handle a changed status separately. `superseded_with_current` handles a task that
-became `rejected` or `archived` first, as `superseded` with reason `operator_rejected`. For another
-status change, it returns no fence result before the `execution_claim` check. If a claim moved the
-task to `in-progress`, CI-sweep admission refuses the stale pilot output with
-`CI-sweep task <id> changed to <status> before admission; refusing stale pilot output`
-(`assess_ci_sweep_admission` in
-`crates/orbit-core/src/unit/sweep_filing/ci_failure/admission.rs`). That is an admission error, not
-the `execution_claim` superseded outcome or drift.
+**The store write-lock claim fence.** Apply writes under the task's write lock
+(`with_task_write_lock` in `crates/orbit-store/src/task/operations.rs`). While a footprint-protecting
+claim holds the task (`protects_footprint` in
+`crates/orbit-store/src/contract/task/coordination/claim.rs`), `refuse_unscoped_claim_write`
+(`crates/orbit-store/src/claim/admission/footprint.rs`) refuses that lock whatever the task's status,
+before anything inside it runs. The fence stops the write; it does not choose the outcome.
+
+**The non-CI-sweep `superseded` settlement.** `superseded_with_current`
+(`crates/orbit-core/src/app/task/pilot/persist/reports.rs`) settles a non-CI-sweep apply as
+`superseded`, reason `execution_claim`, when the current status is `in-progress` or `review` and a
+footprint-protecting claim holds the task. It runs before apply asks for the write lock
+(`settle_task` in `apply/task.rs`), again under the lock, and again if the lock is refused
+(`persist/apply_task.rs`). It precedes the drift check (`task_snapshot_drift`), so a status change
+that the claim caused is reported as `superseded`, not as drift.
+
+**CI-sweep applies** never report `execution_claim`. `superseded_with_current` settles a task that
+became `rejected` or `archived` as `superseded`, reason `operator_rejected`, and returns no result for
+any other status change. So while a footprint-protecting claim is live, the write-lock fence fails the
+apply as `apply_failed`, and `assess_ci_sweep_admission`
+(`crates/orbit-core/src/unit/sweep_filing/ci_failure/admission.rs`) never runs.
+
+Without a live protecting claim, CI-sweep admission handles a changed status under the lock:
+
+- A task prepared as `proposed` that is now in `backlog` settles as `superseded`, reason
+  `promoted_elsewhere` (`admit` in `apply/write.rs`), unless this operation's own receipt shows that
+  it made the promotion.
+- Any other changed status, such as `someday` or an unclaimed `in-progress`, reaches
+  `assess_ci_sweep_admission`, which settles the task as `invalid` with
+  `CI-sweep task <id> changed to <status> before admission; refusing stale pilot output`.
+
+**Unresolved repilots.** After the partitions settle, an apply with a run id records
+`task_pilot_unresolved` on stale repilots that did not settle (`record_failed_repilots` in
+`apply/unresolved.rs`). It skips a task whose write lock a live protecting claim refuses, so the
+apply still returns its report and the claimed task gets no hold. The tests
+`a_claimed_ci_sweep_task_fails_apply_without_aborting_the_report` and
+`a_claimed_task_in_a_failed_partition_keeps_the_applied_siblings_report`
+(`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) cover a CI-sweep apply and a failed
+partition beside an applied one.
 
 **The supported post-prepare outcome.** An active task-pilot preparation normally holds its backlog
 task out of the owner's pull. `active_task_pilot_preparations`
@@ -365,13 +391,15 @@ covers a repair claim committed on an `in-progress` task (`commit_repair_claim` 
   In the traced path, the sandbox's authority-root deny is the only barrier. A leaf launch that
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
-- **The claim fence has a status and workflow scope.** For non-CI-sweep applies, the `execution_claim`
-  fence checks only current status `in-progress` or `review` (§6); a claim against a `backlog` or `proposed`
-  task would not be fenced, and no test covers one. Owner-pull admission and repair admission commit
-  claims with the task `in-progress`. CI-sweep applies handle changed statuses through admission instead: a rejected or archived
-  task is reported as `superseded` with reason `operator_rejected`, while a claim that moves the task to
-  `in-progress` is refused as stale pilot output (§6). A new claim path must preserve the status conditions
-  of the non-CI-sweep fence or provide its own protection, and keep CI-sweep admission's stale-output check.
+- **The claim fence and the claim outcome have different scopes.** The store write-lock fence refuses
+  an apply's write while a footprint-protecting claim is live, whatever the task's status. The clean
+  `superseded` (`execution_claim`) settlement is narrower: non-CI-sweep applies only, with the task
+  `in-progress` or `review` (§6). A claim on a `backlog` or `proposed` task is still fenced, but apply
+  would report it as `apply_failed` unless another check superseded it first, and no test covers that
+  case. Owner-pull admission and repair admission commit claims with the task `in-progress`. A CI-sweep
+  apply against a live claim fails as `apply_failed`; its status-change outcomes apply only without one
+  (§6). A new claim path must preserve the status conditions of the settlement or accept a failed
+  apply.
 - **The CLI explicit path has no replica refusal.** `PilotRequest::submit` and `dispatch_pilot`
   do not call the replica guard in `submit_explicit_task_pilot_in_mode` and `check_task_pilot_request`
   (`crates/orbit-core/src/app/run/submit/pilot_submit.rs`). Nothing else on
