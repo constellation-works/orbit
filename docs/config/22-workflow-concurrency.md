@@ -50,7 +50,7 @@ The same holds for a task that lists only generated paths, or only one registrat
 #### Folders and selectors with no path
 
 - A `symbol:` selector follows its file.
-- A `dir:` selector takes no lock only when the folder itself matches. It still locks when a `!` pattern could match something inside it.
+- A `dir:` selector takes no lock only when one entry covers everything below the folder. Write `docs/**` to free `docs/`; a plain `docs` does not. The folder still locks when a `!` pattern could match something inside it.
 - `module:` and `command:` selectors have no path, so they always lock.
 
 #### What to leave out of the list
@@ -69,7 +69,11 @@ The list also decides which repairs get the shorter `workflow.unlocked_path_vali
 - Drain admission and readiness defer a task the claim does hold back as `context_lock_conflict`, naming the claim's task and run, until the claim settles.
 - A claim on known `no-diff-expected` work holds only its own task. Drain admission and the work-start guard both apply this exemption.
 - A missing or unsettled holder is treated as ordinary.
-- The owner's setting decides. An owner on an older version compares the full declared footprints, so its tasks wait on unlocked paths too.
+- The owner's setting decides. A follower never sends its own.
+
+#### Files you reserve by hand
+
+A reservation made with `orbit task locks reserve --file` holds exactly the files you name, unlocked ones included. Another reservation by hand that names one of them is refused, and so is a task made only of unlocked paths that needs it. A mixed task does not lock the file, so it does not wait.
 
 #### Check what a drain admitted
 
@@ -81,11 +85,11 @@ A resumed publication can bypass that check. It is recorded as `skipped`. Audit-
 
 ### Move `workflow.lock_modes` to unlocked paths
 
-`[[workflow.lock_modes]]` was a second, regex-based list of paths tasks could share. It is removed: Orbit ignores the table with a warning, and `orbit config get` and `set` refuse it. Until you move them, its `shared` paths lock like any other path, so fewer tasks run in parallel.
+`[[workflow.lock_modes]]` was a second, regex-based list of paths tasks could share. It is removed: Orbit ignores the table with a warning, and `orbit config get` and `set` refuse it. Until you move them, its `shared` paths lock unless `workflow.unlocked_context_paths` or `workflow.generated_paths` also lists them, so fewer tasks run in parallel.
 
 `orbit doctor --fix-retired-config-keys` moves a workspace's `shared` entries to `workflow.unlocked_context_paths` in one write and backs up the file first. It adds to the list in force, so nothing that was unlocked becomes locked. Entries that are only `exclusive` are deleted, since every path locks by default.
 
-It moves only patterns that name exact paths, such as `^src/lib\.rs$` or `^scripts/(ci/)?check\.sh$`. In every other case it changes no file and says why:
+It moves only patterns that name exact paths, such as `^src/lib\.rs$` or `^scripts/(ci/)?check\.sh$`. If such a path is a folder, the folder stays locked until you write the entry as `folder/**`. In every other case it changes no file and says why:
 
 | What it finds | What to do |
 |---|---|
@@ -96,6 +100,14 @@ It moves only patterns that name exact paths, such as `^src/lib\.rs$` or `^scrip
 | The table is in the global `config.toml` | List the paths in each workspace that needs them. A workspace that sets its own list does not inherit the global one. |
 
 Then delete the table and rerun the command.
+
+#### While some hosts run an older Orbit
+
+The owner decides for its followers, so upgrade the owner first. Versions that still read `workflow.lock_modes` differ in three ways:
+
+- An older owner that still has the table lets two tasks made only of shared paths run together. It makes a mixed task wait for a claim or a reservation on an unlocked path.
+- An older Orbit ignores the meaning of a leading `!`: it takes `!docs/critical.md` as a file name, so that file stays unlocked there.
+- An older Orbit refuses `!**/critical.md` as an invalid glob and does not load the config file. Add `!` entries only after every host that reads the file is upgraded. The repair never adds one.
 
 <a id="generated-paths-are-regenerated-not-merged"></a>
 

@@ -161,6 +161,36 @@ fn without_unlocked_path_commands_every_repair_runs_full_validation() {
     );
 }
 
+/// A path a `!` pattern keeps locked and a generated path the list does not name
+/// both keep the full list, though admission leaves the generated one unlocked.
+fn an_excluded_and_a_generated_path_keep_full_validation() {
+    isolated_in(
+        module_path!(),
+        "an_excluded_and_a_generated_path_keep_full_validation",
+        || {
+            let candidate = Candidate::new(true);
+            let docs = format!("printf 'docs\\n' >> '{}'", candidate.trace.display());
+            let list = ["**/*.md", "!docs/critical.md"];
+            candidate.host.set_unlocked_validation(&list, &[&docs]);
+            candidate
+                .host
+                .set_generated_path("docs/catalog.json", "true");
+            candidate.validate();
+            candidate.take_trace();
+            for (path, scope, reason) in [
+                ("docs/guide.md", "docs", "unlocked_paths_only"),
+                ("docs/critical.md", "full", "changed_locked_paths"),
+                ("docs/catalog.json", "full", "changed_locked_paths"),
+            ] {
+                commit_file(&candidate.checkout.path, path, "changed\n");
+                let validated = candidate.validate();
+                assert_eq!(candidate.take_trace(), [scope], "{path}: {validated}");
+                assert_eq!(validated["validation_scope"]["reason"], reason, "{path}");
+            }
+        },
+    );
+}
+
 /// Behavior-distinct rows share one bounded family process.
 #[test]
 fn unlocked_revalidation_contracts() {
@@ -173,6 +203,10 @@ fn unlocked_revalidation_contracts() {
             (
                 "without_unlocked_path_commands_every_repair_runs_full_validation",
                 without_unlocked_path_commands_every_repair_runs_full_validation,
+            ),
+            (
+                "an_excluded_and_a_generated_path_keep_full_validation",
+                an_excluded_and_a_generated_path_keep_full_validation,
             ),
         ]);
     });

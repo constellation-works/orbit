@@ -31,7 +31,8 @@ pub(super) fn unlocked_paths_replacing_lock_modes(
         OrbitError::InvalidInput(format!(
             "cannot automatically move workflow.lock_modes from {} to \
              {UNLOCKED_CONTEXT_PATHS_KEY}: {reason}. List the shared paths there yourself, \
-             delete workflow.lock_modes, then rerun the repair; no config files were changed",
+             a whole folder as `folder/**`, delete workflow.lock_modes, then rerun the repair; \
+             no config files were changed",
             redact_home_dir(&path.display().to_string())
         ))
     };

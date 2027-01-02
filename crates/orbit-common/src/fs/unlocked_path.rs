@@ -7,7 +7,7 @@
 
 use super::path_filter::PathFilter;
 use super::path_glob::RelativePathGlob;
-use super::selector::{OverlapScope, overlaps};
+use super::selector::{OverlapScope, canonical_selector, overlaps};
 use crate::OrbitError;
 
 /// The setting that lists the unlocked globs.
@@ -75,9 +75,11 @@ impl UnlockedContextPaths {
             .any(|a| right.iter().any(|b| overlaps(a, b)))
     }
 
-    /// Whether `selector` takes no lock beside an entry that does. A selector
-    /// with no path (`module:`, `command:`) always locks, and so does one that
-    /// contains a path a `!` pattern could match.
+    /// Whether `selector` takes no lock beside an entry that does. A folder does
+    /// only when one pattern covers everything below it, as `docs/**` does for
+    /// `dir:docs` and a plain `docs` does not. A selector with no path
+    /// (`module:`, `command:`) always locks, and so does one that contains a
+    /// path a `!` pattern could match.
     #[must_use]
     pub fn unlocks(&self, selector: &str) -> bool {
         let Some(OverlapScope::Anchored {
@@ -87,8 +89,19 @@ impl UnlockedContextPaths {
         else {
             return false;
         };
-        let included =
-            self.listed.includes(&path) || self.generated.iter().any(|glob| glob.matches(&path));
+        // A bare path with no trailing slash reads as a file, as it does when a
+        // footprint is made canonical.
+        let folder =
+            canonical_selector(selector).is_ok_and(|canonical| canonical.starts_with("dir:"));
+        let included = if folder {
+            self.listed.includes_everything_below(&path)
+                || self
+                    .generated
+                    .iter()
+                    .any(|glob| glob.covers_everything_below(&path))
+        } else {
+            self.listed.includes(&path) || self.generated.iter().any(|glob| glob.matches(&path))
+        };
         included
             && !self.listed.excludes(&path)
             && !(contains_descendants && self.listed.may_exclude_below(&path))

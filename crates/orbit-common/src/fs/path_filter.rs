@@ -55,6 +55,14 @@ impl PathFilter {
         self.include.iter().any(|glob| glob.matches(path))
     }
 
+    /// Whether one including pattern matches everything below the folder `path`.
+    #[must_use]
+    pub fn includes_everything_below(&self, path: &str) -> bool {
+        self.include
+            .iter()
+            .any(|glob| glob.covers_everything_below(path))
+    }
+
     /// Whether an excluding pattern matches `path`.
     #[must_use]
     pub fn excludes(&self, path: &str) -> bool {

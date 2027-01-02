@@ -19,8 +19,8 @@ use tempfile::TempDir;
 
 use super::follower_claims::seed_follower_claim_over;
 use super::{
-    PressureProbe, Seed, admitted, list_backlog_tasks, readiness_task, reserve_locks, running_run,
-    runtime, seed, write_files,
+    PressureProbe, Seed, admitted, as_operator, list_backlog_tasks, readiness_task, reserve_locks,
+    running_run, runtime, seed, write_files,
 };
 
 const GUIDE: &str = "file:docs/guide.md";
@@ -818,6 +818,41 @@ fn a_selector_over_an_excluded_path_keeps_its_lock() {
     }
 }
 
+/// An entry frees a folder only when it covers everything below it, whether a
+/// person wrote it or the repair did from a rule that named the folder.
+fn a_listed_folder_name_keeps_the_folder_locked() {
+    let listed = |list: &str| format!("[workflow]\nunlocked_context_paths = {list}\n");
+    let rule = "[[workflow.lock_modes]]\npattern = '^src/ui$'\nmode = \"shared\"\n";
+    for (config, frees) in [
+        (listed(r#"["src/ui"]"#), false),
+        (listed(r#"["src/ui/**"]"#), true),
+        (format!("{}{rule}", listed("[]")), false),
+    ] {
+        let (root, runtime, repo) = runtime_with_configs("", &config);
+        write_files(&repo, &["src/ui/list.rs", "src/a.rs", "src/b.rs"]);
+        remove_retired_config_keys(runtime.base()).unwrap();
+        drop(runtime);
+        let runtime = open(&root);
+        let paths = runtime.base().unlocked_context_paths().patterns();
+        assert_eq!(paths.len(), 1, "{config}: {paths:?}");
+        let folder = ["dir:src/ui", "file:src/a.rs"];
+        let holder = task(&runtime, "folder", TaskStatus::InProgress, &folder);
+        let child = ["file:src/ui/list.rs", "file:src/b.rs"];
+        let child = task(&runtime, "child", TaskStatus::Backlog, &child);
+        let output = list_backlog_tasks(&runtime, json!({}));
+        assert_eq!(admitted(&output).contains(&child), frees, "{config}");
+        if !frees {
+            assert_eq!(
+                conflicts_of(&output, &child),
+                &json!([{
+                    "requested_file": "file:src/ui/list.rs", "locking_task_id": holder
+                }]),
+                "{config}"
+            );
+        }
+    }
+}
+
 /// A generated path takes no lock beside other work, even under `[]`, because
 /// recovery regenerates it. A `!` pattern keeps it locked.
 fn generated_paths_take_no_lock_unless_excluded() {
@@ -908,7 +943,7 @@ fn follower_claims_take_no_lock_on_unlocked_paths() {
 
 /// Real follower pulls: a claim records its whole footprint but reserves only
 /// what it locks, so a second claim on the same unlocked file is granted, and a
-/// task of only that file waits for the one before it.
+/// task of only that file waits for the one before it or a reservation by hand.
 fn follower_pulls_reserve_only_what_they_lock() {
     use orbit_core::unit::distributed::{drain_probe, serve_task_pull};
     use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
@@ -943,12 +978,26 @@ fn follower_pulls_reserve_only_what_they_lock() {
         let response = serve_task_pull(&runtime, &session, &request.unwrap());
         response.unwrap().receipt.claim
     };
-    for (index, expected) in mixed.iter().chain(&only[..1]).enumerate() {
+    let by_hand = || {
+        let input = json!({"files": [app_mod], "ttl_seconds": 120});
+        as_operator(&runtime, "orbit.task.locks.reserve", input)
+    };
+    // A file reserved by hand holds back only who locks it: another
+    // reservation by hand and the tasks of only that file.
+    let reserved = by_hand();
+    assert_eq!(reserved["reserved"], true, "{reserved}");
+    let refused = by_hand();
+    assert_eq!(refused["reserved"], false, "{refused}");
+    for (index, expected) in mixed.iter().enumerate() {
         let claim = pull(index).unwrap_or_else(|| panic!("pull {index} is idle"));
         assert_eq!(&claim.task_id, expected);
         assert!(claim.footprint.contains(&app_mod.to_string()), "{claim:?}");
     }
-    assert!(pull(3).is_none(), "{} must wait for {}", only[1], only[0]);
+    assert!(pull(2).is_none(), "the reservation by hand still holds");
+    let release = json!({"reservation_id": reserved["reservation_id"]});
+    as_operator(&runtime, "orbit.task.locks.release", release);
+    assert_eq!(pull(3).map(|claim| claim.task_id).as_ref(), Some(&only[0]));
+    assert!(pull(4).is_none(), "{} must wait for {}", only[1], only[0]);
 }
 
 crate::scenario_table!(
@@ -962,6 +1011,7 @@ crate::scenario_table!(
     tasks_of_only_unlocked_paths_wait_for_each_other,
     directory_symbol_and_pathless_selectors_against_unlocked_paths,
     a_selector_over_an_excluded_path_keeps_its_lock,
+    a_listed_folder_name_keeps_the_folder_locked,
     generated_paths_take_no_lock_unless_excluded,
     follower_claims_take_no_lock_on_unlocked_paths,
     follower_pulls_reserve_only_what_they_lock

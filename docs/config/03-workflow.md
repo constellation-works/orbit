@@ -312,7 +312,7 @@ These keys are gone, deprecated or retired. Delete each from your `config.toml`.
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Removed | Delete them. |
 | `workflow.agent_corpus` | Removed | See [agent corpus](#deprecated-workflowagent_corpus). |
 | `[lease]` and `lease.*` | Removed | Path leases were removed. Nothing reads them. |
-| `[[workflow.lock_modes]]` | Removed in this release | Move its shared paths to `workflow.unlocked_context_paths`. See [moving lock modes](22-workflow-concurrency.md#footprint-lock-modes). |
+| `[[workflow.lock_modes]]` | Removed in this release | Move its shared paths to `workflow.unlocked_context_paths`. See [moving lock modes](22-workflow-concurrency.md#move-workflowlock_modes-to-unlocked-paths). |
 | The fixed CI retry, CI-sweep and final-recovery wait keys | Removed in this release | Delete them. See [removed keys](15-validation.md#removed-keys). |
 
 Except for the last two rows, a removed key is an ordinary unknown setting. It loads with the unknown-key warning, and `orbit config get` and `set` report it as an unknown key.
@@ -365,7 +365,7 @@ These questions have their own pages. Each moved section of this page links to i
 |---|---|
 | <a id="let-tasks-overlap-on-a-file"></a>[Let tasks overlap on a file](22-workflow-concurrency.md#let-tasks-overlap-on-a-file) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
 | <a id="unlocked-context-paths"></a>[Unlocked context paths](22-workflow-concurrency.md#unlocked-context-paths) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
-| <a id="footprint-lock-modes"></a>[Move `workflow.lock_modes` to unlocked paths](22-workflow-concurrency.md#footprint-lock-modes) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
+| <a id="footprint-lock-modes"></a>[Move `workflow.lock_modes` to unlocked paths](22-workflow-concurrency.md#move-workflowlock_modes-to-unlocked-paths) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
 | <a id="generated-paths-are-regenerated-not-merged"></a>[Generated paths are regenerated, not merged](22-workflow-concurrency.md#generated-paths-are-regenerated-not-merged) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
 | <a id="hold-work-while-the-host-is-busy"></a><a id="workflowresource_throttle--host-pressure"></a>[Hold work while the host is busy](22-workflow-concurrency.md#hold-work-while-the-host-is-busy) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
 | <a id="let-the-clock-start-drains"></a><a id="workflowstanding_drain--the-opt-in-drain-keeper"></a>[Let the clock start drains](22-workflow-concurrency.md#let-the-clock-start-drains) | [How do I control file overlap, host load throttling, and clock-started drains?](22-workflow-concurrency.md) |
@@ -421,7 +421,7 @@ These former subsection fragments remain as bookmarks here; each link opens the 
 | <a id="the-rules-for-the-table"></a>[The rules for the table](24-workflow-budgets-and-pilot.md#the-rules-for-the-table) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
 | <a id="the-triaging-pill"></a>[The triaging pill](24-workflow-budgets-and-pilot.md#the-triaging-pill) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
 | <a id="the-waits-around-the-budget"></a>[The waits around the budget](24-workflow-budgets-and-pilot.md#the-waits-around-the-budget) | [Agent budgets, task piloting, steering, and risk](24-workflow-budgets-and-pilot.md) |
-| <a id="validation-scope-and-defaults"></a>[Validation, scope and defaults](22-workflow-concurrency.md#footprint-lock-modes) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
+| <a id="validation-scope-and-defaults"></a>[Validation, scope and defaults](22-workflow-concurrency.md#move-workflowlock_modes-to-unlocked-paths) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
 | <a id="what-a-keeper-drain-may-do"></a>[What a keeper drain may do](22-workflow-concurrency.md#what-a-keeper-drain-may-do) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
 | <a id="what-a-shared-path-costs"></a>[What a shared path costs](22-workflow-concurrency.md#what-to-leave-out-of-the-list) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |
 | <a id="what-conflict-recovery-does"></a>[What conflict recovery does](22-workflow-concurrency.md#what-conflict-recovery-does) | [Workflow concurrency, throttling, and drains](22-workflow-concurrency.md) |

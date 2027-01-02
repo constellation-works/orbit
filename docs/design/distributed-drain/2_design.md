@@ -154,8 +154,9 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
 - An entry matching `workflow.unlocked_context_paths` (default `["**/*.md"]`, matched against
   the selector's anchor path) or a key of `workflow.generated_paths` stays in the task's
   context, so the agent envelope still lists it, but takes no context lock. A leading `!` keeps
-  what it matches locked, generated paths included; a `dir:` selector stays locked when such a
-  pattern could match below it. `module:` and `command:` selectors have no path and always lock.
+  what it matches locked, generated paths included; a `dir:` selector is free only
+  when one pattern's shape covers everything below the folder (`docs/**`, not `docs`), and stays
+  locked when a `!` pattern could match below it. `module:` and `command:` selectors have no path and always lock.
   `[]` locks every entry but the generated ones. Two tasks sharing only an unlocked file beside
   their own code run together, and landing reconciles the text by merge and conflict recovery.
 - A task whose every declared entry is unlocked (a docs-only rewrite) keeps them all locked: two
@@ -177,7 +178,9 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   on every pass [ORB-23894]. A known no-diff holder's claim still fences only its own task.
 - The setting is owner-side admission configuration. It is not in the follower request or its
   fingerprint, and receipts do not record it. An owner that predates this rule compares full
-  claimed footprints, so it waits more and never admits more. The regex list
+  claimed footprints, so mixed tasks wait there, but its shared-mode table still lets two tasks
+  of only shared paths overlap. It reads a leading `!` as part of a file name, and refuses
+  `!**/…` as an invalid glob. The regex list
   `workflow.lock_modes`, which waived single overlaps, is removed [ORB-44890].
 - A task filed by a review (tagged `code-review`, `delivery-code-review`, `qa-full-sweep`,
   `qa-sweep` or `security-review`) keeps selectors the finding names as substantive change
