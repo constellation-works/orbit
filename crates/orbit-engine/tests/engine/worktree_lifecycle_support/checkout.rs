@@ -772,6 +772,7 @@ pub(super) fn local_landing_precheck_uses_the_normalized_base_checkout() {
         ("origin/main", "jrun-land-origin"),
     ] {
         let input = landing_input("base", spelling, run_id);
+        host.add_run(job_run(run_id, JobRunState::Running, input.clone()));
         let output = action(&host, "worktree_setup", &input).unwrap_or_else(|error| {
             panic!(
                 "base spelling {spelling} must admit when only the primary checkout is dirty: {error}"
