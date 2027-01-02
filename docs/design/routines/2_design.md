@@ -886,6 +886,10 @@ Per pass:
    host restart; an alive or unprobeable owner keeps its overlap slot. Other unresolved
    entries are reclaimed after the routine's `timeout_minutes` staleness horizon, so a
    sweep that crashed between intent and dispatch cannot block `overlap: forbid` forever.
+   A run that ends `skipped` or `held` settles its fire as `skipped` (detail `run skipped` or
+   `run held`), which is neither a success nor a failure. A fire whose `created_at` cannot
+   be read is left unresolved, and the pass reports its routine as failed without
+   evaluating it.
    Fires recorded for a routine this host no longer loads are deliberately untouched.
 5. Route delivery/state definitions to the shared automation evaluator (§3.1).
    For each cron definition, compute due-ness from the cron expression and the persisted cursor
@@ -1052,9 +1056,10 @@ pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routin
 
 - **routine_cursors** — per routine: first-observation baseline + last slot consumed.
 - **routine_fires** — one row per fire attempt: `(name, slot, attempt)` idempotency key,
-  state (`intent → dispatched → succeeded/failed/timed_out/error`, or
-  `intent → skipped` for a ship slot blocked by a live drain), dispatched run id
-  when one exists. A skipped row retains the blocking drain run id in `detail`.
+  state (`intent → dispatched → succeeded/failed/timed_out/error/skipped`, or
+  `skipped` for a slot consumed without dispatch, written with its cursor advance in one
+  transaction), dispatched run id when one exists. A skipped row says why in `detail`.
+  `created_at` is the pass's clock.
 - **routine_pauses** — host-local suppressions written by `orbit routine pause <name>` /
   cleared by `resume`. Durable across reboots; invisible to git. Each CLI pause or resume
   writes a command audit row whose target is the routine.
@@ -1117,7 +1122,9 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   after the host's Orbit version or commit changes, or once after an operator
   bypass. While that fire runs the routine is skipped as
   `breaker_trial_in_flight`. A successful trial closes the breaker; a failed
-  one re-opens it with the longer backoff.
+  one re-opens it with the longer backoff, and a dry run reports it as
+  `breaker_open`. A skipped or held trial decides nothing: the trial stays
+  admitted.
 - **Operator controls.** `orbit routine breaker reset <name>` closes the breaker
   (older failures no longer count); `orbit routine breaker bypass <name>` lets
   one fire through on the next sweep. A cron routine fires then even between

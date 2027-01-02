@@ -61,7 +61,7 @@ pub(super) fn fire(
             && !unscheduled;
         if consume && !options.dry_run {
             // `guard_miss: skip` consumes the slot as a recorded skip.
-            let claimed = record_fire_intent(
+            record_skipped_slot(
                 store,
                 &RoutineFireIntentParams {
                     routine_name: name.clone(),
@@ -69,18 +69,9 @@ pub(super) fn fire(
                     attempt,
                     source_workspace: routine.source_workspace.clone(),
                 },
-                true,
+                &format!("{reason}: {detail}"),
+                now_utc,
             )?;
-            if claimed {
-                store.write(|tx| {
-                    tx.routine().update_fire(
-                        (name, slot, attempt),
-                        RoutineFireState::Skipped,
-                        None,
-                        Some(&format!("{reason}: {detail}")),
-                    )
-                })?;
-            }
         }
         return Ok(RoutineSweepReport {
             slot: Some(slot.to_string()),
@@ -101,7 +92,7 @@ pub(super) fn fire(
         attempt,
         source_workspace: routine.source_workspace.clone(),
     };
-    let claimed = record_fire_intent(store, &intent, !unscheduled)?;
+    let claimed = record_fire_intent(store, &intent, !unscheduled, now_utc)?;
     if !claimed {
         return Ok(RoutineSweepReport {
             slot: Some(slot.to_string()),
@@ -204,7 +195,26 @@ pub(super) fn sync_unresolved_fires(
         };
         let created_at = match parse_stored_timestamp(&fire.created_at) {
             Ok(value) => value,
-            Err(_) => continue,
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit.core.routines",
+                    routine = %fire.routine_name,
+                    slot = %fire.slot,
+                    attempt = fire.attempt,
+                    %error,
+                    "routine fire has an unreadable created_at; leaving it unresolved",
+                );
+                errors
+                    .entry(routine.definition.name.clone())
+                    .or_insert_with(|| {
+                        format!(
+                            "routine fire for slot '{}' attempt {} has an unreadable \
+                             created_at: {error}",
+                            fire.slot, fire.attempt
+                        )
+                    });
+                continue;
+            }
         };
         let expired = now_utc.signed_duration_since(created_at) > timeout;
 
@@ -239,6 +249,13 @@ pub(super) fn sync_unresolved_fires(
                     Some(JobRunState::Success) => Some((RoutineFireState::Succeeded, None)),
                     Some(JobRunState::Failed) => Some((RoutineFireState::Failed, None)),
                     Some(JobRunState::Timeout) => Some((RoutineFireState::TimedOut, None)),
+                    // Neither a success nor a failure, so a skipped fire: it
+                    // releases the slot and the breaker ignores it. A held run
+                    // is terminal and must not trigger failure recovery.
+                    Some(JobRunState::Skipped) => {
+                        Some((RoutineFireState::Skipped, Some("run skipped")))
+                    }
+                    Some(JobRunState::Held) => Some((RoutineFireState::Skipped, Some("run held"))),
                     // Cancellation signals the owner and verifies its
                     // termination, so a cancelled run has genuinely stopped.
                     Some(JobRunState::Cancelled) => {
@@ -304,7 +321,7 @@ pub(super) fn sync_unresolved_fires(
                     }
                     // Still in flight (or unqueryable): reclaim once past the
                     // policy timeout, otherwise leave for a later pass.
-                    _ => timed_out(),
+                    Some(JobRunState::Pending) | None => timed_out(),
                 };
 
                 if let Some((state, detail)) = outcome {
@@ -318,23 +335,56 @@ pub(super) fn sync_unresolved_fires(
                     })?;
                 }
             }
-            _ => {}
+            // An unexpired intent waits for a later pass; the rest are final.
+            RoutineFireState::Intent
+            | RoutineFireState::Succeeded
+            | RoutineFireState::Skipped
+            | RoutineFireState::Failed
+            | RoutineFireState::TimedOut
+            | RoutineFireState::Error => {}
         }
     }
 
     Ok(errors)
 }
 
-/// Insert a fire intent and, for a scheduled fire, advance the cursor
-/// atomically. A duplicate intent has already consumed its slot.
+/// Record a scheduled slot as consumed without a dispatch. The fire, its
+/// `Skipped` outcome and the cursor advance commit together, so a crash cannot
+/// leave the slot as an unfinished intent. A claimed slot is left as it is.
+pub(super) fn record_skipped_slot(
+    store: &orbit_store::Store,
+    intent: &RoutineFireIntentParams,
+    detail: &str,
+    now_utc: DateTime<Utc>,
+) -> Result<(), OrbitError> {
+    store.write(|tx| {
+        let routine = tx.routine();
+        let now = now_utc.to_rfc3339();
+        if routine.insert_fire(intent, &now)? {
+            routine.update_cursor_slot(&intent.routine_name, &intent.slot, &now)?;
+            routine.update_fire(
+                (&intent.routine_name, &intent.slot, intent.attempt),
+                RoutineFireState::Skipped,
+                None,
+                Some(detail),
+            )?;
+        }
+        Ok(())
+    })
+}
+
+/// Insert a fire intent created at `now_utc` and, for a scheduled fire,
+/// advance the cursor atomically. A duplicate intent has already consumed its
+/// slot.
 pub fn record_fire_intent(
     store: &orbit_store::Store,
     intent: &RoutineFireIntentParams,
     scheduled: bool,
+    now_utc: DateTime<Utc>,
 ) -> Result<bool, OrbitError> {
     store.write(|tx| {
         let routine = tx.routine();
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = now_utc.to_rfc3339();
         let inserted = routine.insert_fire(intent, &now)?;
         if inserted && scheduled {
             routine.update_cursor_slot(&intent.routine_name, &intent.slot, &now)?;

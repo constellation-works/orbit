@@ -348,6 +348,7 @@ fn sweep_routine(
                         starts: seen.starts,
                     },
                     options.dry_run,
+                    now_utc,
                 )?;
                 if missed.walk.more {
                     return Ok(missed_skip_report(routine, &missed));
@@ -409,6 +410,7 @@ fn sweep_routine(
                     starts: seen.starts,
                 },
                 options.dry_run,
+                now_utc,
             )?;
             Ok(missed_skip_report(routine, &missed))
         }

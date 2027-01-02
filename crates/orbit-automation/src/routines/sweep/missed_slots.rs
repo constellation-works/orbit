@@ -1,8 +1,9 @@
 use chrono::{DateTime, Duration, Local, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::{RoutineFireIntentParams, RoutineFireState, RoutinePassSpan};
+use orbit_store::contract::{RoutineFireIntentParams, RoutinePassSpan};
 
 use super::contract::RoutineSweepReport;
+use super::fire::record_skipped_slot;
 use super::pass_history::{MissedReason, history_since, missed_reason};
 use super::report::skipped;
 use crate::routines::due::{MISSED_SLOT_SKIP_DETAIL, MissedSlotWalk, missed_slots_through};
@@ -42,6 +43,7 @@ pub(super) fn record_missed_slots(
     routine: &LoadedRoutine,
     window: &SkipWindow<'_>,
     dry_run: bool,
+    now_utc: DateTime<Utc>,
 ) -> Result<MissedSlots, OrbitError> {
     let walk = missed_slots_through(
         window.cron,
@@ -69,28 +71,17 @@ pub(super) fn record_missed_slots(
         if dry_run {
             continue;
         }
-        let slot_utc = slot.to_rfc3339();
-        let claimed = super::fire::record_fire_intent(
+        record_skipped_slot(
             store,
             &RoutineFireIntentParams {
                 routine_name: routine.definition.name.clone(),
-                slot: slot_utc.clone(),
+                slot: slot.to_rfc3339(),
                 attempt: 1,
                 source_workspace: routine.source_workspace.clone(),
             },
-            true,
+            &newest_detail,
+            now_utc,
         )?;
-        if !claimed {
-            continue;
-        }
-        store.write(|tx| {
-            tx.routine().update_fire(
-                (&routine.definition.name, &slot_utc, 1),
-                RoutineFireState::Skipped,
-                None,
-                Some(&newest_detail),
-            )
-        })?;
     }
     Ok(MissedSlots {
         walk,
