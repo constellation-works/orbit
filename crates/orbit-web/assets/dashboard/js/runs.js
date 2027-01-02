@@ -2,7 +2,7 @@
 // Pure vanilla JS, split into ES module with no build step.
 //
 // Extracted from app.js (ORB-00180). Owns the runSort state, all friction-row
-// classification helpers (coerce*, first*, frictionRow*, empty*, add*), merge*,
+// classification helpers (coerce*, friction*, empty*, add*), merge*,
 // sort*, header/cell renderers, and the table renderer.
 // Also owns the action button builders and cancel/replay/resume fns (used by both the
 // runs table and run-detail.js).
@@ -721,11 +721,8 @@ function frictionRowLooksLongRun(row) {
   return text.includes("long run") || text.includes("long running");
 }
 
-function emptyRunFrictionSummary(run) {
-  return {
-    durationMs: coerceNumber(run && run.duration_ms),
-    longRun: false,
-  };
+function emptyRunFrictionSummary() {
+  return { longRun: false };
 }
 
 function addFrictionRowToSummary(summary, row) {
@@ -738,7 +735,7 @@ export function mergeRunsWithFriction(runs, frictionRows) {
   if (frictionRows === null) {
     return (runs || []).map((run) => ({
       ...run,
-      diagnostics_friction: { ...emptyRunFrictionSummary(run), unavailable: true },
+      diagnostics_friction: { ...emptyRunFrictionSummary(), unavailable: true },
     }));
   }
   const byRun = new Map();
@@ -750,18 +747,12 @@ export function mergeRunsWithFriction(runs, frictionRows) {
   }
   return (runs || []).map((run) => ({
     ...run,
-    diagnostics_friction: mergeRunFrictionSummary(run, byRun.get(run.run_id)),
+    diagnostics_friction: mergeRunFrictionSummary(byRun.get(run.run_id)),
   }));
 }
 
-function mergeRunFrictionSummary(run, friction) {
-  const base = emptyRunFrictionSummary(run);
-  if (!friction) return base;
-  return {
-    ...base,
-    ...friction,
-    durationMs: friction.durationMs == null ? base.durationMs : friction.durationMs,
-  };
+function mergeRunFrictionSummary(friction) {
+  return friction || emptyRunFrictionSummary();
 }
 
 function runTimestampValue(run) {
@@ -771,12 +762,12 @@ function runTimestampValue(run) {
 }
 
 function runFriction(run) {
-  return run.diagnostics_friction || emptyRunFrictionSummary(run);
+  return run.diagnostics_friction || emptyRunFrictionSummary();
 }
 
 function runDurationInfo(run) {
   const friction = runFriction(run);
-  return { ...elapsedDurationInfo(run, friction.durationMs), longRun: friction.longRun };
+  return { ...elapsedDurationInfo(run, coerceNumber(run.duration_ms)), longRun: friction.longRun };
 }
 
 function runSortValue(run, key) {
