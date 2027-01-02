@@ -96,16 +96,21 @@ fn accepted_heads_with_history(
     if task.status != TaskStatus::Review {
         return Ok(None);
     }
-    let Some((pull_request, way)) = pull_request_awaiting_a_person(rt, task, history)? else {
+    let Some((pull_request, way, approved_hold_head)) =
+        pull_request_awaiting_a_person(rt, task, history)?
+    else {
         return Ok(None);
     };
     // An operator's link approves the head it names, but ends no hold.
-    let approved = current_completion_hold(task.status, history)
-        .is_none()
-        .then(|| task::linked_delivery_head(history))
-        .flatten()
-        .filter(|link| link.by_operator && link.pull_request == pull_request)
-        .map(|link| link.head);
+    // A standing dashboard approval covers only the head it pinned.
+    let approved = approved_hold_head.or_else(|| {
+        current_completion_hold(task.status, history)
+            .is_none()
+            .then(|| task::linked_delivery_head(history))
+            .flatten()
+            .filter(|link| link.by_operator && link.pull_request == pull_request)
+            .map(|link| link.head)
+    });
     let certified = TaskReview(rt).certified_review_head(task)?;
     let heads: BTreeSet<String> = history
         .iter()
@@ -152,13 +157,14 @@ fn read_awaited_approval(
     )
 }
 
-/// The task's pull request and way of approval while a person is asked to
-/// approve its landing and has not.
+/// The task's pull request, way of approval and any head already approved
+/// under an owner completion hold while a person may be asked to approve its
+/// landing.
 fn pull_request_awaiting_a_person(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
-) -> Result<Option<(u64, ApprovalWay)>, OrbitError> {
+) -> Result<Option<(u64, ApprovalWay, Option<String>)>, OrbitError> {
     let completion = TaskJob(rt).delivery_completion(&task.id)?;
     if matches!(completion, DeliveryCompletion::Live) || task::manual_merge_pending(rt, task)? {
         return Ok(None);
@@ -175,17 +181,20 @@ fn pull_request_awaiting_a_person(
             Some(number) => number.parse().ok(),
             None => task::linked_delivery_head(history).map(|link| link.pull_request),
         };
-        let way = if let Some(hold) = hold {
-            let answered = number
-                .is_some_and(|number| super::owner_approval::approved_hold(history, hold, number));
-            (!answered).then_some(ApprovalWay::Hold)
+        let (way, approved_head) = if let Some(hold) = hold {
+            let approved_head = number.and_then(|number| {
+                super::owner_approval::approved_hold_head(history, hold, number)
+            });
+            (Some(ApprovalWay::Hold), approved_head)
         } else if asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized)
         {
-            Some(ApprovalWay::Review)
+            (Some(ApprovalWay::Review), None)
         } else {
-            None
+            (None, None)
         };
-        return Ok(way.zip(number).map(|(way, number)| (number, way)));
+        return Ok(way
+            .zip(number)
+            .map(|(way, number)| (number, way, approved_head)));
     };
     // Revocation before the first start request leaves the row absent and
     // marks the claim invalidated; approval and landing both refuse it.
@@ -221,7 +230,7 @@ fn pull_request_awaiting_a_person(
         }
         Some(LandingStartState::Revoked | LandingStartState::Completed) => None,
     };
-    Ok(way.map(|way| (number, way)))
+    Ok(way.map(|way| (number, way, None)))
 }
 
 /// Whether a dashboard approval recorded beside the policy authorization
