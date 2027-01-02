@@ -1,9 +1,8 @@
 //! Filesystem primitives shared across the workspace.
 //!
 //! Atomic writes, private directories, and locks live here. On Unix,
-//! `dir_at` is the one descriptor-relative directory module: `openat`,
-//! `fstatat` with `AT_SYMLINK_NOFOLLOW`, `fstat`, `unlinkat`, and directory
-//! entry reads.
+//! `dir_at` provides helpers for operations relative to a directory descriptor
+//! and implements directory entry reads.
 //!
 //! Consolidates the variants that historically existed across the workspace:
 //! - `orbit-core::fs_utils::atomic_write_text` (volatile)
@@ -50,11 +49,6 @@ pub use atomic::{
 };
 #[cfg(unix)]
 pub use beneath::{open_read_only_beneath, open_read_only_beneath_handle};
-#[cfg(unix)]
-pub use dir_at::{
-    DirEntryReadError, DirectoryStream, fstat_at_no_follow, fstat_fd, open_at, open_dir_no_follow,
-    read_dir_entry_names, read_dir_entry_names_before, read_dir_names_at, unlink_at,
-};
 pub use dir_sync::{SyncDir, is_published_not_synced, open_dir_for_sync, sync_dir};
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
