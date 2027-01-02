@@ -172,7 +172,7 @@ pub(crate) fn repair_out_of_run_pull_requests(
             &mut observation,
             hold,
         ) {
-            Verdict::Repair(repair) => match plan_repair(rt, run, *repair, &mut reads) {
+            Verdict::Repair(repair) => match plan_repair(rt, run, *repair) {
                 Verdict::Repair(repair) => start_repair(rt, run, &repair_authority, *repair),
                 verdict => verdict,
             },

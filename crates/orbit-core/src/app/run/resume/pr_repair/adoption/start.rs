@@ -2,7 +2,7 @@ use orbit_types::workflow::{JobRun, PrAutoFixBlocker, PrAutoFixOutOfRunStart};
 use serde_json::{Value, json};
 
 use super::pass_types::Repair;
-use super::{PassReads, RepairAuthority, Verdict};
+use super::{RepairAuthority, Verdict};
 use crate::app::run::resume::pr_repair::record_out_of_run_start;
 use crate::app::run::{DrainResume, plan_completion_repair_resume, submit_drain_resume};
 use crate::app::task;
@@ -13,22 +13,7 @@ pub(in crate::app::run::resume::pr_repair) fn plan_repair(
     rt: &Run,
     run: &JobRun,
     repair: Repair,
-    reads: &mut PassReads,
 ) -> Verdict {
-    // Resume planning reports an unloadable activity catalog as a
-    // validation refusal; load it first so that case reads as one.
-    let catalog = reads.catalog.get_or_insert_with(|| {
-        rt.host()
-            .v2_activity_catalog()
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    });
-    if let Err(error) = catalog {
-        return Verdict::Skip(
-            "resume_unplannable",
-            format!("load the activity catalog: {error}"),
-        );
-    }
     match plan_completion_repair_resume(rt, &run.run_id, &repair.marker) {
         Ok(_) => Verdict::Repair(Box::new(repair)),
         // Resume never overwrites a binding outside the leaf's lineage, so

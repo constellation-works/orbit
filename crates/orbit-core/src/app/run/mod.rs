@@ -382,9 +382,6 @@ pub(crate) use record::{add_delivery_repository_reads, delivery_repository_reads
 pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub use resume::observe_job_run_resumable_for_test;
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
 pub use resume::record_upgrade_interruption_for_test;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
@@ -393,6 +390,9 @@ pub use resume::submit_resume_run;
 pub use resume::with_before_quota_resume_hook;
 #[cfg(feature = "test-support")]
 pub use resume::with_merge_quota_recovery_time;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use resume::{job_run_resumability_unavailable_for_test, observe_job_run_resumable_for_test};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};

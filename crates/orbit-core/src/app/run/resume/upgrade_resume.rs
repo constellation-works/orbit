@@ -526,11 +526,6 @@ fn upgrade_resume_skip(
         ));
     }
 
-    // Resume planning reports an unloadable activity catalog as a validation
-    // refusal, which would read as final. Load it first so that case defers.
-    rt.host()
-        .v2_activity_catalog()
-        .map_err(|error| OrbitError::Execution(format!("load the activity catalog: {error}")))?;
     match plan_job_run_resume(rt, &run.run_id) {
         Ok(_) => Ok(None),
         // Validation is the planner's answer about this run; anything else

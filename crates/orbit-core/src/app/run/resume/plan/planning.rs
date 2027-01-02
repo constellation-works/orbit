@@ -97,6 +97,17 @@ pub fn observe_job_run_resumable_for_test(rt: &Run, source_run_id: &str) -> Resu
     }
 }
 
+/// Whether the observing check of `source_run_id` answers that it could not
+/// check, which [`observe_job_run_resumable_for_test`] does not tell apart
+/// from a refusal.
+#[cfg(feature = "test-support")]
+pub fn job_run_resumability_unavailable_for_test(rt: &Run, source_run_id: &str) -> bool {
+    matches!(
+        observe_job_run_resumable(rt, source_run_id),
+        RunResumableCheck::Unavailable(_)
+    )
+}
+
 /// Plan an out-of-run auto-fix of the pull request `source_run_id`
 /// opened: the ordinary resume, rewound to rerun the last completion
 /// round the source reached and everything after it, with `auto_fix`
@@ -375,13 +386,14 @@ fn plan_resume(
         Some(pinned) => pinned.spec.clone(),
         None => load_v2_job_asset_by_name(rt.host(), &source.job_id)?.1,
     };
-    orbit_engine::resolve_job_catalog_refs_for_execution(
-        &mut definition,
-        &rt.host()
-            .v2_activity_catalog()
-            .map_err(|error| OrbitError::JobValidation(error.to_string()))?,
-    )
-    .map_err(orbit_engine::dispatch_error_to_orbit)?;
+    // A catalog that does not load says nothing about this run, so it is not
+    // a validation refusal: resumability stays unchecked until it loads.
+    let catalog = rt
+        .host()
+        .v2_activity_catalog()
+        .map_err(|error| OrbitError::Execution(format!("load the activity catalog: {error}")))?;
+    orbit_engine::resolve_job_catalog_refs_for_execution(&mut definition, &catalog)
+        .map_err(orbit_engine::dispatch_error_to_orbit)?;
     if let Some(repair) = repair {
         rewind_to_completion(&definition, resume_state.as_mut())?;
         grant_completion_repair(&mut input, repair);

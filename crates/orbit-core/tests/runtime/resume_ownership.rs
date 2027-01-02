@@ -1900,6 +1900,43 @@ fn a_stop_at_a_task_hold_ends_the_resume_of_its_whole_lineage() {
     );
 }
 
+/// A global activity file that does not load says nothing about the run, so
+/// callers must not be told to discard a candidate that can still be resumed.
+#[test]
+fn an_unreadable_global_activity_file_leaves_resumability_unchecked() {
+    if run_isolated_test(
+        "resume_ownership::an_unreadable_global_activity_file_leaves_resumability_unchecked",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let task = fx.task();
+    let source = fx.failed_run(&fx.jobs, &task, "batch", None);
+    fx.bind(&task, &source);
+    orbit_core::app::run::observe_job_run_resumable_for_test(&fx.runtime, &source)
+        .expect("the run is resumable while the catalog loads");
+
+    let activities = fx._root.path().join("home/.orbit/resources/activities");
+    std::fs::create_dir_all(&activities).unwrap();
+    std::fs::write(
+        activities.join("mid_edit.yaml"),
+        "schemaVersion: 2\nkind: Activity\nmetadata: [",
+    )
+    .unwrap();
+
+    assert!(
+        orbit_core::app::run::job_run_resumability_unavailable_for_test(&fx.runtime, &source),
+        "an unloadable catalog is not a refusal of the run"
+    );
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect_err("a resume cannot be planned without the catalog");
+    assert!(
+        matches!(&error, OrbitError::Execution(message) if message.contains("activity catalog")),
+        "{error}"
+    );
+}
+
 #[test]
 fn resume_reads_an_unreadable_ancestor_only_when_it_may_hold_the_delivery() {
     if run_isolated_test(
