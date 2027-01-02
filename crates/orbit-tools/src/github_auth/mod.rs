@@ -82,7 +82,7 @@ pub fn gh_environment(env: &Env) -> Result<Vec<(String, String)>, OrbitError> {
 /// [`gh_environment`] bounded by a caller's remaining monotonic `deadline`.
 /// Lock acquisition and both GitHub App token mint requests stay within
 /// `deadline`, returning [`OrbitError::ProcessTimeout`] once it expires.
-pub fn gh_environment_by_deadline(
+fn gh_environment_by_deadline(
     env: &Env,
     deadline: Option<Instant>,
 ) -> Result<Vec<(String, String)>, OrbitError> {
@@ -145,18 +145,11 @@ pub fn bind_gh_environment_by_deadline(
     Ok(bound)
 }
 
-/// A confirmed HTTP 401 did not perform the operation. Never retry a permission
-/// refusal, timeout or ambiguous transport failure.
-pub fn retry_rejected(
-    env: &Env,
-    request: &ExecRequest,
-    result: &orbit_exec::ExecutionResult,
-) -> Result<Option<ExecRequest>, OrbitError> {
-    retry_rejected_by_deadline(env, request, result, None)
-}
-
-/// [`retry_rejected`] bounded by the caller's remaining monotonic `deadline`.
-pub fn retry_rejected_by_deadline(
+/// Prepare one replacement for a finished child that GitHub refused with a
+/// confirmed HTTP 401, which did not perform the operation. Never retry a
+/// permission refusal, timeout or ambiguous transport failure. The token
+/// refresh is bounded by the caller's remaining monotonic `deadline`.
+pub(crate) fn retry_rejected_by_deadline(
     env: &Env,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,
@@ -168,16 +161,8 @@ pub fn retry_rejected_by_deadline(
     retry_diagnostic_by_deadline(env, request, &result.stderr, deadline)
 }
 
-/// Prepare a replacement for a supervised child with a confirmed authentication refusal.
-pub fn retry_diagnostic(
-    env: &Env,
-    request: &ExecRequest,
-    diagnostic: &str,
-) -> Result<Option<ExecRequest>, OrbitError> {
-    retry_diagnostic_by_deadline(env, request, diagnostic, None)
-}
-
-/// [`retry_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
+/// Prepare a replacement for a supervised child with a confirmed authentication
+/// refusal, bounded by the caller's remaining monotonic `deadline`.
 pub fn retry_diagnostic_by_deadline(
     env: &Env,
     request: &ExecRequest,
@@ -208,16 +193,8 @@ fn confirmed_401(diagnostic: &str) -> bool {
     })
 }
 
-/// Invalidate the credential used by a final confirmed authentication refusal.
-pub fn invalidate_diagnostic(
-    env: &Env,
-    request: &ExecRequest,
-    diagnostic: &str,
-) -> Result<(), OrbitError> {
-    invalidate_diagnostic_by_deadline(env, request, diagnostic, None)
-}
-
-/// [`invalidate_diagnostic`] bounded by the caller's remaining monotonic `deadline`.
+/// Invalidate the credential used by a final confirmed authentication refusal,
+/// bounded by the caller's remaining monotonic `deadline`.
 pub fn invalidate_diagnostic_by_deadline(
     env: &Env,
     request: &ExecRequest,
@@ -233,17 +210,9 @@ pub fn invalidate_diagnostic_by_deadline(
     Ok(())
 }
 
-/// Invalidate a failed replacement without retrying it.
-pub fn invalidate_rejected(
-    env: &Env,
-    request: &ExecRequest,
-    result: &orbit_exec::ExecutionResult,
-) -> Result<(), OrbitError> {
-    invalidate_rejected_by_deadline(env, request, result, None)
-}
-
-/// [`invalidate_rejected`] bounded by the caller's remaining monotonic `deadline`.
-pub fn invalidate_rejected_by_deadline(
+/// Invalidate a failed replacement without retrying it, bounded by the caller's
+/// remaining monotonic `deadline`.
+pub(crate) fn invalidate_rejected_by_deadline(
     env: &Env,
     request: &ExecRequest,
     result: &orbit_exec::ExecutionResult,

@@ -28,6 +28,7 @@
 
 mod account;
 mod admission;
+mod api_call;
 mod consumer;
 mod deadline;
 #[cfg(any(test, feature = "test-support"))]
@@ -36,17 +37,15 @@ mod guard;
 mod request;
 pub(crate) mod store;
 
-use admission::remaining_millis;
-
+pub use crate::gh_budget::gh_request_deadline;
 pub use account::{
     SharedReset, bind_core_hold_credential, core_capacity_restored, inherited_account_key,
     request_account_key, shared_exhausted_reset,
 };
+pub(crate) use admission::remaining_deadline_ms;
 pub use admission::{
-    admit_gh_request, admit_gh_request_by_deadline, admit_gh_request_for_deadline,
-    admit_gh_request_within_budget, gh_request_deadline, gh_request_deadline_now,
-    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, remaining_deadline_ms,
-    run_bound_retry, run_bound_retry_by_deadline, run_gh_request, tighten_deadline,
+    admit_gh_request_by_deadline, admit_gh_request_within_budget, gh_request_deadline_now,
+    observe_gh_failure_by_deadline, observe_gh_result_by_deadline, run_gh_request,
 };
 pub use deadline::run_gh_request_within;
 #[cfg(any(test, feature = "test-support"))]
@@ -69,7 +68,7 @@ pub use store::{
 };
 
 /// Record the `timeout_ms` passed to each `run_process` call made by
-/// `run_bound` on this thread during `body`, in call order. Test fixtures only.
+/// this module on this thread during `body`, in call order. Test fixtures only.
 ///
 /// Scopes do not aggregate: a nested scope replaces the active recording,
 /// so a call made while an inner scope is active is recorded only by

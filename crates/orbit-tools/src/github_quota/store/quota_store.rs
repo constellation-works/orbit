@@ -7,9 +7,14 @@ use std::time::Instant;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::clock::refusal_clock;
-use super::clock::*;
-use super::record::*;
-use super::types::*;
+use super::record::{
+    ClippedClaimRelease, QuotaRecord, apply_answer, bounded_error, release_clipped_claim, rfc3339,
+};
+use super::types::{
+    GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubResourceStatus, GithubSpendWindow,
+    QuotaRefusal, RateLimitAnswer, TRACKED_RESOURCES, ranked_consumers,
+};
+use crate::gh_budget::{budget_spent, monotonic_now};
 
 /// Directory under the Orbit data root.
 const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];
@@ -284,7 +289,12 @@ impl GithubQuotaStore {
     /// Admit or refuse one read of `resource` by `caller`, first refreshing
     /// the record through `refresh` when no process on the host has read the
     /// rate-limit endpoint within the policy's interval. An admitted read is
-    /// counted against its class and the recorded remaining count.
+    /// counted against its class and the recorded remaining count, unless the
+    /// store's deadline ([`Self::bounded_by`]) has passed: its caller then never
+    /// spawns the protected call. A refusal is returned uncounted: the caller
+    /// delivers it only while its budget remains and then records it with
+    /// [`Self::record_refusal`], so a deadline crossed between the decision and
+    /// delivery leaves no refusal behind.
     pub fn admit(
         &self,
         policy: &GithubQuotaPolicy,
@@ -294,69 +304,19 @@ impl GithubQuotaStore {
         now: u64,
         refresh: &dyn Fn() -> RateLimitAnswer,
     ) -> Result<(), QuotaRefusal> {
-        let read = QuotaRead {
-            caller,
-            resource,
-            now,
-        };
-        self.admit_charging(policy, account, read, refresh, true)
-    }
-
-    /// [`Self::admit`] for a caller that never spawns its protected call once
-    /// the store's deadline has passed: a read admitted at or after that
-    /// deadline is not counted or debited, since no call follows it. A refusal
-    /// is returned uncounted: the caller delivers it only while its budget
-    /// remains and then records it with [`Self::record_refusal`], so a deadline
-    /// crossed between the decision and delivery leaves no refusal behind.
-    pub fn admit_unless_expired(
-        &self,
-        policy: &GithubQuotaPolicy,
-        account: &str,
-        caller: GithubCaller,
-        resource: &str,
-        now: u64,
-        refresh: &dyn Fn() -> RateLimitAnswer,
-    ) -> Result<(), QuotaRefusal> {
-        let read = QuotaRead {
-            caller,
-            resource,
-            now,
-        };
-        self.admit_charging(policy, account, read, refresh, false)
-    }
-
-    fn admit_charging(
-        &self,
-        policy: &GithubQuotaPolicy,
-        account: &str,
-        read: QuotaRead<'_>,
-        refresh: &dyn Fn() -> RateLimitAnswer,
-        charge_expired: bool,
-    ) -> Result<(), QuotaRefusal> {
-        let QuotaRead {
-            caller,
-            resource,
-            now,
-        } = read;
         self.refresh_if_due(policy, account, now, refresh);
         let decided = self.update(account, |record| {
             let refresh_in_flight = record.refresh_in_flight;
             let entry = record.resources.entry(resource.to_string()).or_default();
             entry.roll_window(now);
-            let refusal = entry.refusal(policy, caller, resource, now);
-            if let Some(refusal) = refusal {
-                // A deadline-bound caller counts the refusal itself once it
-                // knows the budget survived to deliver it.
-                if charge_expired {
-                    entry.refused.bump(caller);
-                }
+            if let Some(refusal) = entry.refusal(policy, caller, resource, now) {
                 return Err(refusal);
             }
             // The deadline is read under the record lock, after the refusal is
             // evaluated, so a read that ran out of budget while waiting for it,
             // probing or deciding is not charged: its caller returns the
             // timeout instead.
-            if !charge_expired && self.deadline.is_some_and(budget_spent) {
+            if self.deadline.is_some_and(budget_spent) {
                 return Ok(());
             }
             entry.count_call(caller, self.consumer.as_deref());
@@ -407,7 +367,7 @@ impl GithubQuotaStore {
         }
     }
 
-    /// Count one read of `resource` by `caller` that [`Self::admit_unless_expired`]
+    /// Count one read of `resource` by `caller` that [`Self::admit`]
     /// refused and its caller is delivering. An unwritable record counts
     /// nothing, as for any refusal the store decides from a read-only copy.
     pub fn record_refusal(&self, account: &str, caller: GithubCaller, resource: &str, now: u64) {
@@ -655,14 +615,6 @@ impl GithubQuotaStore {
             resources,
         }
     }
-}
-
-/// One read of a quota resource: who makes it, which resource it reads and the
-/// epoch second it is decided at.
-struct QuotaRead<'a> {
-    caller: GithubCaller,
-    resource: &'a str,
-    now: u64,
 }
 
 fn record_problems() -> &'static Mutex<BTreeMap<PathBuf, &'static str>> {

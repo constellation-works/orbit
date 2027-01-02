@@ -1,7 +1,8 @@
 use std::sync::RwLock;
 
 use super::admission::now_epoch_seconds;
-use super::{request, *};
+use super::request;
+use super::store::{GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore};
 
 /// The process's guard: `None` until [`enable_host_guard`].
 static HOST_STORE: RwLock<Option<GithubQuotaStore>> = RwLock::new(None);

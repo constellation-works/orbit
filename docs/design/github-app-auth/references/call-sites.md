@@ -40,14 +40,14 @@ The G1 call sites recorded below under `vcs/pr/` now live in [`vcs/delivery/`](.
 | Direct HTTP | `crates/orbit-cmd/src/update/source/http.rs:70` | unauthenticated | unchanged: out of scope |
 
 The quota chokepoint is `orbit_tools::github_quota::run_gh_request`
-(`crates/orbit-tools/src/github_quota/admission.rs:308`). At the baseline it admitted a request
+(`crates/orbit-tools/src/github_quota/admission.rs:352`). At the baseline it admitted a request
 and ran it; it did not build the environment. Today it is also the shared binding route: before
-spawning it calls `bind_gh_environment_by_deadline` (`admission.rs:318`;
+spawning it calls `bind_gh_environment_by_deadline` (`admission.rs:362`;
 `crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the request template with the
 bound `gh_env` when the template is unbound (`Inherit`, or an empty `ClearAndSet`), and always
 in App mode, where the allowlist is dropped and `GH_HOST` plus the installation's `GH_TOKEN`
 are set (see the forge note below). The admit-first helper that returns a bound request for a
-caller-spawned child, `admit_gh_request_within_budget` (`admission.rs:164`), uses the same
+caller-spawned child, `admit_gh_request_within_budget` (`admission.rs:192`), uses the same
 binder. Spawns that admit first and then spawn themselves:
 `run_vcs_process_within` (`vcs/operations/process.rs:293`), the run-log readers
 (`crates/orbit-tools/src/builtin/github/logs/stream.rs:87`, `:262`, `logs/fallback.rs:240`) and
@@ -160,7 +160,7 @@ above.
 | .../forge/review_delivery.rs (`read_base_branch_history`) | `gh api graphql` check rollups of the base's newest commits (`base_check_history_request`); `gh api repos/{owner}/{repo}/rules/branches/{base}?per_page=100` (`branch_protection_rules_request`) | `run_gh_request` via `query` with `FORGE_QUOTA_CALLER` [Delivery] | Inherit | base-branch history read, only while the tip is not green |
 | .../forge/refresh.rs:170-174, :191-205, :241-246 (runner :380-397) | `git ls-remote --heads -- origin <ref>`, `git fetch --no-tags --quiet -- origin +<ref>:<tracking>`, `git fetch --no-tags --quiet -- origin <ref>` | local `run_git` -> `orbit_common::fs::git::run_git_within` with `refresh_git_env(env, network)`; both fetches under `with_git_fetch_lock` (local `merge-base`/`merge-tree`/`rev-parse` via the same runner use `--end-of-options`) | allowlisted by `refresh_git_env`: baseline + `GH_ALLOWLIST` (incl. `GH_TOKEN`/`GITHUB_TOKEN`) + `SSH_AUTH_SOCK`/`GIT_SSH*`/`GIT_ASKPASS`; `GIT_TERMINAL_PROMPT=0` at spawn | resident PR refresh |
 
-**Template and bound environment.** The `Inherit` column is the baseline at `397e90c18d`; it no longer describes the code. `gh_exec_request` (`crates/orbit-tools/src/gh_request.rs:21-35`) builds a request template whose environment is `ClearAndSet(Vec::new())` (`gh_request.rs:32`): cleared and empty, never the parent environment. At spawn, `run_gh_request` (`crates/orbit-tools/src/github_quota/admission.rs:308`) calls `bind_gh_environment_by_deadline` (`admission.rs:318`; `crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the template with the bound `gh_env` (`gh_environment_by_deadline`, `github_auth/mod.rs:85`): the baseline plus the `gh` allowlist outside App mode; in App mode the allowlist is dropped and `GH_HOST` and the installation's `GH_TOKEN` are set. An empty `ClearAndSet` template counts as unbound (`needs_gh_environment`, `github_auth/mod.rs:268-273`), so the forge calls in this table bind the same way whether they reach `run_gh_request` through `task_forge_gh_request` (`crates/orbit-runtime/src/host/forge/gh.rs:449-469`) or directly.
+**Template and bound environment.** The `Inherit` column is the baseline at `397e90c18d`; it no longer describes the code. `gh_exec_request` (`crates/orbit-tools/src/gh_request.rs:21-35`) builds a request template whose environment is `ClearAndSet(Vec::new())` (`gh_request.rs:32`): cleared and empty, never the parent environment. At spawn, `run_gh_request` (`crates/orbit-tools/src/github_quota/admission.rs:352`) calls `bind_gh_environment_by_deadline` (`admission.rs:362`; `crates/orbit-tools/src/github_auth/mod.rs:115`), which replaces the template with the bound `gh_env` (`gh_environment_by_deadline`, `github_auth/mod.rs:85`): the baseline plus the `gh` allowlist outside App mode; in App mode the allowlist is dropped and `GH_HOST` and the installation's `GH_TOKEN` are set. An empty `ClearAndSet` template counts as unbound (`needs_gh_environment`, `github_auth/mod.rs:237-242`), so the forge calls in this table bind the same way whether they reach `run_gh_request` through `task_forge_gh_request` (`crates/orbit-runtime/src/host/forge/gh.rs:449-469`) or directly.
 
 ### orbit-tools (L4 `github.*` tools; registered `crates/orbit-tools/src/builtin/github/common/registration.rs:13-23`; brokered from sandboxes `crates/orbit-runtime/src/host/plugin/broker/mod.rs:41-47`)
 
@@ -182,7 +182,7 @@ Plugin source git (not GitHub-specific): `crates/orbit-tools/src/plugin/source.r
 
 | file:line | what runs | helper | token path | feature |
 |---|---|---|---|---|
-| crates/orbit-core/src/app/automation/source/observe.rs:18-22 | `gh api repos/{r}/commits/{sha}/pulls?per_page=100` | `Source::command` -> `capture` (command.rs:148) -> admission `admit_gh_request` (:199, request built by `gh_quota_request` :483) -> `Command::new("gh")` (:282) | **inherited process env** (no env_clear) | auto-task source observation |
+| crates/orbit-core/src/app/automation/source/observe.rs:18-22 | `gh api repos/{r}/commits/{sha}/pulls?per_page=100` | `Source::command` -> `capture` (command.rs:148) -> admission `admit_gh_request_by_deadline` (:276, request built by `gh_quota_request` :483) -> `Command::new("gh")` (:282) | **inherited process env** (no env_clear) | auto-task source observation |
 | crates/orbit-core/src/app/automation/source/replay.rs:272-276 | same `commits/{sha}/pulls` | same | inherited | auto-task history replay |
 | crates/orbit-core/src/app/automation/source/command.rs:438-446 | `gh pr view <ref> --json state,mergeCommit,url` | same | inherited | CI cover PR (auto-task) |
 | crates/orbit-core/src/app/automation/source/revision.rs:189-199 | `git fetch --no-tags --no-recurse-submodules origin <spec>` | `Source::command_with` (Command::new, inherited env) + `GIT_TERMINAL_PROMPT=0` | inherited env + global helper | auto-task source fetch |

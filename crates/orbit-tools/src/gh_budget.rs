@@ -55,9 +55,10 @@ pub(crate) fn set_offset(by: Duration) {
     clock::OFFSET.set(by);
 }
 
-/// Freeze this thread's clock for `body`. Test fixtures only.
+/// Freeze this thread's clock for `body`, a scoped deterministic fixture. Test
+/// fixtures only.
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) fn with_fixed<T>(body: impl FnOnce() -> T) -> T {
+pub fn with_fixed_clock<T>(body: impl FnOnce() -> T) -> T {
     struct Reset(Option<Instant>);
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -68,8 +69,8 @@ pub(crate) fn with_fixed<T>(body: impl FnOnce() -> T) -> T {
     body()
 }
 
-/// Advance this thread's clock to at least `deadline`, never back. Test
-/// fixtures only.
+/// Advance this thread's clock to at least `deadline`, never back: where a
+/// probe the deadline cut short leaves it in production. Test fixtures only.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn reach(deadline: Instant) {
     if clock::FIXED.get().is_some() {

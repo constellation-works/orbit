@@ -51,6 +51,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
+use super::api_call::parse_gh_api_args;
 use super::store::{ObservedQuota, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer};
 
 /// How long one rate-limit endpoint read may take.
@@ -68,27 +69,21 @@ pub(crate) fn request_resource(request: &ExecRequest) -> Option<&'static str> {
     if program != "gh" {
         return None;
     }
-    let mut args = request.args.iter().map(String::as_str);
-    match args.next()? {
+    if let Some(call) = parse_gh_api_args(&request.args) {
+        return if call.is_endpoint("graphql") {
+            Some(RESOURCE_GRAPHQL)
+        } else if call.is_endpoint("rate_limit") {
+            None
+        } else {
+            Some(RESOURCE_CORE)
+        };
+    }
+    match request.args.first()?.as_str() {
         "auth" | "version" | "--version" | "config" | "help" | "alias" | "completion" => None,
-        "api" => {
-            let rest = args.collect::<Vec<_>>();
-            if rest.iter().any(|arg| is_endpoint(arg, "graphql")) {
-                Some(RESOURCE_GRAPHQL)
-            } else if rest.iter().any(|arg| is_endpoint(arg, "rate_limit")) {
-                None
-            } else {
-                Some(RESOURCE_CORE)
-            }
-        }
         // `gh pr`, `gh issue` and `gh repo` read and write through GraphQL.
         "pr" | "issue" | "repo" | "project" => Some(RESOURCE_GRAPHQL),
         _ => Some(RESOURCE_CORE),
     }
-}
-
-fn is_endpoint(arg: &str, endpoint: &str) -> bool {
-    arg.trim_start_matches('/') == endpoint
 }
 
 /// An opaque record key for the GitHub host and credential `request` uses:
@@ -180,7 +175,7 @@ pub(super) fn authenticated_core_request(
         if env.github_app().is_some() {
             return None;
         }
-        let timeout = deadline.map_or(REFRESH_TIMEOUT_MS, super::remaining_millis);
+        let timeout = deadline.map_or(REFRESH_TIMEOUT_MS, super::remaining_deadline_ms);
         if timeout == 0 {
             return None;
         }
@@ -239,7 +234,7 @@ pub(crate) fn read_rate_limit(
     let request = match deadline {
         Some(deadline) => {
             remaining = ExecRequest {
-                timeout_ms: Some(super::remaining_millis(deadline)),
+                timeout_ms: Some(super::remaining_deadline_ms(deadline)),
                 ..request.clone()
             };
             &remaining
@@ -260,7 +255,7 @@ pub(crate) fn read_rate_limit(
         // production classification below decides what that means.
         Some(timed_out) => {
             if let Some(deadline) = deadline {
-                super::store::reach_deadline(deadline);
+                crate::gh_budget::reach(deadline);
             }
             Ok(timed_out)
         }
@@ -295,7 +290,7 @@ pub fn with_simulated_clipped_probe<T>(
     observe: impl Fn(&ExecRequest) + 'static,
     body: impl FnOnce() -> T,
 ) -> T {
-    simulated_probe::with(observe, || super::store::with_fixed_clock(body))
+    simulated_probe::with(observe, || crate::gh_budget::with_fixed_clock(body))
 }
 
 /// The tracked resources of a `GET /rate_limit` body. Anything else, and an

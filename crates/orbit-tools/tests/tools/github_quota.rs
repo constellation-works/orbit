@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
+use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
@@ -211,7 +211,15 @@ impl QuotaFixture {
     }
 
     fn admit_gh(&self, c: GithubCaller, req: &ExecRequest) -> Result<(), OrbitError> {
-        self.scoped(|| github_quota::admit_gh_request(&orbit_common::Env::capture(), c, req))
+        let deadline = github_quota::gh_request_deadline_now(req);
+        self.scoped(|| {
+            github_quota::admit_gh_request_by_deadline(
+                &orbit_common::Env::capture(),
+                c,
+                req,
+                deadline,
+            )
+        })
     }
 
     fn admit_gh_budget(
@@ -745,7 +753,7 @@ fn slow_rate_limit_probe_bounds_to_request_timeout_and_skips_expired_request() {
 }
 
 /// Regressions [ORB-26104] and [ORB-26122]: a read (`run_gh_request` or
-/// `admit_gh_request`) whose budget a slow probe spent before the child could
+/// `admit_gh_request_by_deadline`) whose budget a slow probe spent before the child could
 /// start is not charged to a known record, while a runnable read still counts
 /// once.
 #[test]
@@ -895,6 +903,32 @@ fn contended_record_lock_is_bounded_by_the_request_deadline() {
     assert_timed_out_no_gh(&res.unwrap(), &gh, "contended record lock");
 }
 
+/// A shared reset lookup takes its deadline from the admission clock, so its
+/// probe gets exactly the request's budget however far the wall clock has moved
+/// past a fixed one.
+#[test]
+fn shared_reset_deadline_uses_the_admission_clock() {
+    let (f, gh) = (QuotaFixture::new(), FakeGh::new("{}", "ok"));
+    let (req, _) = gh.view_req(Some(5_000));
+    let probed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&probed);
+    let reset = github_quota::with_simulated_clipped_probe(
+        move |probe| seen.lock().unwrap().push(probe.timeout_ms),
+        || {
+            std::thread::sleep(Duration::from_millis(5));
+            f.scoped(|| {
+                github_quota::shared_exhausted_reset(
+                    &orbit_common::Env::capture(),
+                    &req,
+                    &[RESOURCE_CORE],
+                )
+            })
+        },
+    );
+    assert_eq!(reset, github_quota::SharedReset::Guarded(None));
+    assert_eq!(*probed.lock().unwrap(), [Some(5_000)]);
+}
+
 /// Regression [ORB-26105]: a finite request whose admission spends its budget
 /// reports the timeout, not the typed throttle, when the quota record is
 /// readable and holds a live hold. A peer holds the record lock past the
@@ -982,7 +1016,7 @@ fn refusal_decided_when_budget_expires_is_not_counted_and_returns_timeout() {
             Entry::AdmitWithinBudget,
         ),
         (
-            "admit_gh_request_outcome_agrees_with_whether_the_refusal_was_counted",
+            "admit_gh_request_by_deadline_outcome_agrees_with_whether_the_refusal_was_counted",
             Background,
             Entry::Admit,
         ),
@@ -1208,7 +1242,12 @@ fn refused_log_fallback_is_a_typed_throttle_for_unscoped_and_scoped_reads() {
                 LogReadBounds::new(4096),
                 None,
                 &|req| {
-                    github_quota::admit_gh_request(&orbit_common::Env::capture(), Agent, req)?;
+                    github_quota::admit_gh_request_by_deadline(
+                        &orbit_common::Env::capture(),
+                        Agent,
+                        req,
+                        github_quota::gh_request_deadline_now(req),
+                    )?;
                     Ok(req.clone())
                 },
             )

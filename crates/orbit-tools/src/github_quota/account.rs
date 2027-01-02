@@ -1,10 +1,10 @@
 use orbit_common::GithubCoreQuotaHold;
 use orbit_exec::ExecRequest;
-use std::time::Instant;
 
-use super::admission::now_epoch_seconds;
+use super::admission::{gh_request_deadline_now, now_epoch_seconds};
 use super::guard::active_guard;
-use super::{request, *};
+use super::request;
+use super::store::{RESOURCE_CORE, RateLimitAnswer};
 
 /// The reset a completion-style caller waits for, from the shared record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub fn bind_core_hold_credential(
     if request::request_account(env, request) != hold.account {
         return None;
     }
-    let deadline = gh_request_deadline(request, Instant::now());
+    let deadline = gh_request_deadline_now(request);
     let (account, _) = request::authenticated_core_request(env, request, deadline)?;
     Some(GithubCoreQuotaHold {
         account,
@@ -57,7 +57,7 @@ pub fn core_capacity_restored(
     if now_epoch_seconds() < hold.reset_epoch_seconds {
         return false;
     }
-    let deadline = gh_request_deadline(request, Instant::now());
+    let deadline = gh_request_deadline_now(request);
     let Some((account, pinned)) = request::authenticated_core_request(env, request, deadline)
     else {
         return false;
@@ -87,7 +87,7 @@ pub fn shared_exhausted_reset(
         return SharedReset::Unguarded;
     };
     let account = request::request_account(env, request);
-    let deadline = gh_request_deadline(request, Instant::now());
+    let deadline = gh_request_deadline_now(request);
     SharedReset::Guarded(store.bounded_by(deadline).exhausted_reset(
         &policy,
         &account,
