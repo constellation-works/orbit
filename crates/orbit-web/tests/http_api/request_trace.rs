@@ -650,6 +650,29 @@ fn each_refusal_and_success_leaves_one_line_and_fast_reads_none() {
 }
 
 #[test]
+fn a_refused_decision_press_names_the_task_it_was_about() {
+    isolated(
+        "request_trace::a_refused_decision_press_names_the_task_it_was_about",
+        || {
+            let fixture = Fixture::new();
+            let asked = super::decisions::blocked_task_with_request(&fixture.runtime, "Asked");
+            let server = logged_server(&fixture, "machine-a", None);
+            let path = format!("/api/decisions/{}/answer{WS}", asked.id);
+            let refused = press(
+                &server,
+                "POST",
+                &path,
+                &page_id(1),
+                &json!({"answer": "not-a-choice"}),
+            );
+            assert_eq!(refused.status().as_u16(), 400);
+            let line = request_line(&fixture, &page_id(1));
+            assert_eq!(line["task_id"], asked.task_id, "{line}");
+        },
+    );
+}
+
+#[test]
 fn what_a_request_carries_reaches_no_log_and_no_audit_row() {
     isolated(
         "request_trace::what_a_request_carries_reaches_no_log_and_no_audit_row",

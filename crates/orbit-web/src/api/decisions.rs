@@ -11,7 +11,6 @@
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_common::observability::trace::TraceContext;
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::task::{
     DashboardAction, DecisionListQuery, Outcome, dashboard_answer_operation,
@@ -229,17 +228,12 @@ pub(super) async fn answer_decision(
     })
     .await
     {
-        Ok(request) => {
-            if let Some(action) = TraceContext::current() {
-                action.note_task(&request.task_id);
-            }
-            match serde_json::to_value(&request) {
-                Ok(value) => Json(json!({ "request": value })).into_response(),
-                Err(error) => server_error(OrbitError::Execution(format!(
-                    "serialize decision request: {error}"
-                ))),
-            }
-        }
+        Ok(request) => match serde_json::to_value(&request) {
+            Ok(value) => Json(json!({ "request": value })).into_response(),
+            Err(error) => server_error(OrbitError::Execution(format!(
+                "serialize decision request: {error}"
+            ))),
+        },
         Err(response) => *response,
     }
 }

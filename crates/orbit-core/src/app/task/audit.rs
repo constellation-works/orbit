@@ -1,5 +1,6 @@
 //! The `task.mutation` row a session's task write is owed.
 
+use orbit_common::observability::trace::TraceContext;
 use orbit_types::task::{DecisionRequest, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::Value;
@@ -54,9 +55,13 @@ impl Drop for TargetScope {
 }
 
 /// Record the request found for the active press: its task, so a failed or
-/// denied write still attributes its `task.mutation` row to it, and whether
-/// `answer` is one of its choices, so the row may keep the text.
+/// denied write still names it on the request line and its `task.mutation`
+/// row, and whether `answer` is one of its choices, so the row may keep the
+/// text.
 pub(super) fn note_decision(request: &DecisionRequest, answer: &str) {
+    if let Some(trace) = TraceContext::current() {
+        trace.note_task(&request.task_id);
+    }
     ACTIVE_TARGET_SLOT.with(|active| {
         if let Some(slot) = active.borrow().as_ref() {
             let mut located = slot.borrow_mut();
