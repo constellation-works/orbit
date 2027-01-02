@@ -158,15 +158,10 @@ fn task_record_json_with_pilot(
     if let Some(at) = orbit_types::task::task_started_at(&row.history) {
         object.insert("started_at".into(), serde_json::json!(at));
     }
-    if let Some(at) = task.not_before {
-        object.insert(
-            "scheduled_hold".into(),
-            serde_json::json!(
-                task.status == TaskStatus::Backlog
-                    && at > chrono::Utc::now()
-                    && !orbit_types::task::schedule_overridden(&row.history, at)
-            ),
-        );
+    if task.not_before.is_some() {
+        let hold =
+            task::schedule_hold_in(task, chrono::Utc::now(), &|| Ok(row.history.as_slice()))?;
+        object.insert("scheduled_hold".into(), serde_json::json!(hold.is_some()));
     }
     TaskOsReadout::new(rt.host())?.insert_into(task, &mut object);
     // Read projections must tolerate corrupt pilot receipts: the CLI contract
@@ -291,17 +286,18 @@ pub(crate) fn task_show_field_json_with_row(
     field: &str,
     status_by_id: Option<&BTreeMap<String, TaskStatus>>,
 ) -> Result<Value, OrbitError> {
+    // Each arm calls only what it needs, so a field reads no other sidecar.
+    let history = || {
+        let loaded = row.map(|row| row.history.as_slice());
+        task::given_or_read_history(runtime.stored(), &task.id, loaded)
+    };
+    let comments = || {
+        let loaded = row.map(|row| row.comments.as_slice());
+        task::given_or_read_comments(runtime.stored(), &task.id, loaded)
+    };
     match field {
         "actor" => {
-            let history;
-            let events = match row {
-                Some(row) => &row.history,
-                None => {
-                    history = task::get_task_history(runtime.stored(), &task.id)?;
-                    &history
-                }
-            };
-            serde_json::to_value(creation_actor(events)).map_err(serialize_error("actor"))
+            serde_json::to_value(creation_actor(&history()?)).map_err(serialize_error("actor"))
         }
         "readiness" => Ok(orbit_types::task::task_readiness_json(
             task,
@@ -309,70 +305,26 @@ pub(crate) fn task_show_field_json_with_row(
         )
         .unwrap_or(Value::Null)),
         "scheduled_hold" => {
-            let held = if task.status == TaskStatus::Backlog
-                && let Some(at) = task.scheduled_after(chrono::Utc::now())
-            {
-                let history_owned;
-                let history: &[orbit_types::task::TaskHistoryEntry] = match row {
-                    Some(row) => &row.history,
-                    None => {
-                        history_owned = task::get_task_history(runtime.stored(), &task.id)?;
-                        &history_owned
-                    }
-                };
-                !orbit_types::task::schedule_overridden(history, at)
-            } else {
-                false
-            };
-            Ok(serde_json::json!(held))
+            let hold = task::schedule_hold_in(task, chrono::Utc::now(), &history)?;
+            Ok(serde_json::json!(hold.is_some()))
         }
-        "started_at" => {
-            let history_owned;
-            let history: &[orbit_types::task::TaskHistoryEntry] = match row {
-                Some(row) => &row.history,
-                None => {
-                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
-                    &history_owned
-                }
-            };
-            Ok(serde_json::json!(orbit_types::task::task_started_at(
-                history
-            )))
-        }
+        "started_at" => Ok(serde_json::json!(orbit_types::task::task_started_at(
+            &history()?
+        ))),
         "experiments" => serde_json::to_value(
             TaskExperiment(runtime).task_experiment_assignment_readout(&task.id)?,
         )
         .map_err(serialize_error("experiments")),
-        "pilot_warnings" => {
-            let comments_owned;
-            let comments: &[orbit_types::task::TaskComment] = match row {
-                Some(row) => &row.comments,
-                None => {
-                    comments_owned = task::get_task_comments(runtime.stored(), &task.id)?;
-                    &comments_owned
-                }
-            };
-            Ok(serde_json::json!(pilot::task_pilot_warning_findings(
-                runtime.stored(),
-                task,
-                comments,
-                &|id: &str| task_is_done(runtime.stored(), status_by_id, id),
-            )))
-        }
-        "pilot_notes" => {
-            let comments_owned;
-            let comments: &[orbit_types::task::TaskComment] = match row {
-                Some(row) => &row.comments,
-                None => {
-                    comments_owned = task::get_task_comments(runtime.stored(), &task.id)?;
-                    &comments_owned
-                }
-            };
-            Ok(
-                pilot_notes_readout(runtime.stored(), &task.id, comments, false)
-                    .unwrap_or(Value::Null),
-            )
-        }
+        "pilot_warnings" => Ok(serde_json::json!(pilot::task_pilot_warning_findings(
+            runtime.stored(),
+            task,
+            &comments()?,
+            &|id: &str| task_is_done(runtime.stored(), status_by_id, id),
+        ))),
+        "pilot_notes" => Ok(
+            pilot_notes_readout(runtime.stored(), &task.id, &comments()?, false)
+                .unwrap_or(Value::Null),
+        ),
         "os_requirement" => Ok(TaskOsReadout::new(runtime.host())?.requirement(task)),
         "placement_wait" => Ok(TaskOsReadout::new(runtime.host())?
             .placement_wait(task)
@@ -382,28 +334,10 @@ pub(crate) fn task_show_field_json_with_row(
         // a list projection must mark unknown rather than answer from the
         // sidecars alone. `task_show_json` uses the `_in` form separately.
         "open_decisions" => task::open_decisions_json(runtime, &task.id),
-        "final_recovery" => {
-            let history_owned;
-            let history: &[orbit_types::task::TaskHistoryEntry] = match row {
-                Some(row) => &row.history,
-                None => {
-                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
-                    &history_owned
-                }
-            };
-            Ok(task::FinalRecoveryRecord::last(history)
-                .map_or(Value::Null, |record| final_recovery_json(&record)))
-        }
+        "final_recovery" => Ok(task::FinalRecoveryRecord::last(&history()?)
+            .map_or(Value::Null, |record| final_recovery_json(&record))),
         "completion_hold" => {
-            let history_owned;
-            let history: &[orbit_types::task::TaskHistoryEntry] = match row {
-                Some(row) => &row.history,
-                None => {
-                    history_owned = task::get_task_history(runtime.stored(), &task.id)?;
-                    &history_owned
-                }
-            };
-            orbit_types::workflow::current_completion_hold(task.status, history)
+            orbit_types::workflow::current_completion_hold(task.status, &history()?)
                 .map_or(Ok(Value::Null), |hold| {
                     serde_json::to_value(hold).map_err(serialize_error("completion_hold"))
                 })
@@ -434,14 +368,8 @@ pub(crate) fn task_show_field_json_with_row(
             };
             Ok(identity.unwrap_or(Value::Null))
         }
-        "comments" => match row {
-            Some(row) => comments_json(&row.comments),
-            None => comments_json(&task::get_task_comments(runtime.stored(), &task.id)?),
-        },
-        "history" => match row {
-            Some(row) => history_json(task, &row.history),
-            None => history_json(task, &task::get_task_history(runtime.stored(), &task.id)?),
-        },
+        "comments" => comments_json(&comments()?),
+        "history" => history_json(task, &history()?),
         "artifacts" => match row {
             Some(row) => Ok(serialize_task_artifacts(&row.artifacts)),
             None => Ok(serialize_task_artifacts(&task::get_task_artifact_manifest(

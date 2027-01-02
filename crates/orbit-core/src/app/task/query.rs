@@ -189,6 +189,19 @@ pub(crate) fn given_or_read_history<'a>(
     })
 }
 
+/// `comments` when the caller already loaded them; otherwise task `id`'s
+/// comments, read from the store.
+pub(crate) fn given_or_read_comments<'a>(
+    rt: &Stored,
+    id: &str,
+    comments: Option<&'a [TaskComment]>,
+) -> Result<Cow<'a, [TaskComment]>, OrbitError> {
+    Ok(match comments {
+        Some(comments) => Cow::Borrowed(comments),
+        None => Cow::Owned(get_task_comments(rt, id)?),
+    })
+}
+
 /// Read the history of each listed task in request order, checking
 /// partition settledness once per batch rather than per task. A worker
 /// still reads each history through its owner.
