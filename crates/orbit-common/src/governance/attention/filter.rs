@@ -51,8 +51,7 @@ impl AttentionFilter {
         let kinds = AttentionKind::NAMES
             .iter()
             .filter(|kind| {
-                ((requested.is_empty() && AttentionKind::DEFAULT_NAMES.contains(kind))
-                    || requested.iter().any(|v| v == **kind))
+                (requested.is_empty() || requested.iter().any(|v| v == **kind))
                     && !excluded.iter().any(|v| v == **kind)
             })
             .map(|kind| {

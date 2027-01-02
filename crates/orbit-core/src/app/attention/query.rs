@@ -676,7 +676,7 @@ impl WorkspaceRead {
                     filter
                         .kinds
                         .iter()
-                        .filter(|kind| AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str()))
+                        .filter(|kind| kind.is_task_level())
                         .map(|kind| {
                             source::workspace_degraded(
                                 &workspace,

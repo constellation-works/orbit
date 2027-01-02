@@ -115,22 +115,6 @@ fn read_non_task_and_guard_sources(
         filter,
         now,
     } = *context;
-    // Kinds whose sources later slices own are accepted by name and reported
-    // as unreadable, never as an empty all-clear. `host_unhealthy` is read by
-    // the caller, beside these task-level sources.
-    for kind in filter
-        .kinds
-        .iter()
-        .filter(|kind| !AttentionKind::DEFAULT_NAMES.contains(&kind.as_str()))
-    {
-        result.degraded.push(item::workspace_degraded(
-            workspace,
-            kind.as_str(),
-            "source_unavailable",
-            "This source belongs to a later attention slice and is not implemented on this host",
-        ));
-        progress.publish(result, [*kind]);
-    }
     // routine_tripped reads this host's scheduler store, never task records,
     // so a pending task commit does not hold it.
     if filter.selected(K::RoutineTripped) {
@@ -162,7 +146,7 @@ fn read_non_task_and_guard_sources(
                 || *kind == K::ResidentStalled
                 || *kind == K::DrainPaused
                 || *kind == K::DrainBreakerOpen
-                || AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str())
+                || kind.is_task_level()
         }) {
             result.degraded.push(item::workspace_degraded(
                 workspace,
@@ -318,7 +302,7 @@ fn prepare_task_candidates<'a>(
         .kinds
         .iter()
         .copied()
-        .filter(|kind| AttentionKind::TASK_LEVEL_NAMES.contains(&kind.as_str()))
+        .filter(|kind| kind.is_task_level())
         .collect::<Vec<_>>();
     if task_kinds.is_empty() {
         return Ok(None);
