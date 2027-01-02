@@ -178,8 +178,23 @@ fn only_a_person_with_operator_authority_ends_the_completion_hold() {
                     );
                 }
             }
-            // A write that names a model is an agent's, whoever serves it.
+            // A write that names a model is not a person's, whoever serves
+            // it, even when the name reads like a person's.
             let operator = server(&fixture, true, &HEADLESS);
+            for (slot, model) in ["human:daniel", "human"].into_iter().enumerate() {
+                let id = held_task(&fixture, &format!("person-like-model-{slot}"));
+                let response = operator.send(
+                    "PATCH",
+                    &format!("/api/tasks/{id}{WORKSPACE}"),
+                    json!({"status": "backlog", "model": model}),
+                );
+                assert_eq!(response.status().as_u16(), 400, "{model}");
+                assert_eq!(
+                    held(&fixture, &id),
+                    Some("security-paths".to_string()),
+                    "{model}"
+                );
+            }
             let id = held_task(&fixture, "model-named");
             operator.send(
                 "PATCH",
