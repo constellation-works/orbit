@@ -1,9 +1,14 @@
 //! Priority-aware surface reservations for lock-blocked work.
 //!
-//! Dispatch order (band, census affinity, priority, expiry, age) only ranks
-//! the tasks that are eligible at a pass. A high-priority task that needs
-//! several locks is excluded until all of them are free. Each time one frees,
-//! a smaller, lower-ranked task overlapping just that lock takes it, and the
+//! Reservations rank the backlog candidate sequence before the exclusion
+//! gates run, so a lock-blocked task keeps its rank. The shared dispatch
+//! comparator (`automatic_dispatch_cmp_with_affinity` in orbit-types) sets
+//! that precedence, with two separate affinity keys: requester exclusivity
+//! ranks within a band ahead of priority under the production reach
+//! (`ADMISSION_AFFINITY`), and the eligible-executor count ranks after
+//! priority and expiry. A high-priority task that needs several locks is
+//! excluded until all of them are free. Each time one frees, a smaller,
+//! lower-ranked task overlapping just that lock takes it, and the
 //! high-priority task never sees all of its locks free at once.
 //!
 //! A reservation closes that race. A critical or high-priority task held back

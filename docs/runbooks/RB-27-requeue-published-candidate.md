@@ -418,9 +418,17 @@ retries once they pass:
 
 - its run, or an execution claim of the task, has not conclusively stopped
   (its failure handoff may still publish);
-- the last attempt hit a transient error (the remote, the forge or the store
-  did not answer). It is recorded as `transient_infra_requeue_deferred` and
-  retried no sooner than ten minutes later.
+- the last attempt hit a transient error: the remote, the forge or the store
+  did not answer, or the activity catalog would not load, for example a global
+  activity file caught mid-edit. It is recorded as
+  `transient_infra_requeue_deferred` and retried no sooner than ten minutes
+  later. Once the unreadable file is repaired, the first attempt after the
+  backoff loads the catalog and, if the publication authenticates, requeues
+  the same candidate.
+
+An unreadable catalog is a deferral, not a refusal: it does not record
+`transient_infra_requeue_refused`, and the publication is still authenticated
+once the catalog loads.
 
 The other holds leave the block for an operator `orbit task requeue`:
 
