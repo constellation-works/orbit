@@ -20,9 +20,10 @@ use orbit_common::OrbitError;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::app::task::EngineHostPort;
+use crate::app::task::{self, EngineHostPort};
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -58,20 +59,36 @@ enum PrivateMergeAuditMode {
     Auto,
 }
 
-/// Clear all members recorded by the authenticated delivery run.
+/// Clear the merge of the delivery that `id` belongs to: no task that delivery
+/// run `run_id` carries, and no other task bound to the run `id` is bound to,
+/// may carry a hold.
 pub(crate) fn clear_delivery_merge(
     rt: &Run,
     id: &str,
     run_id: Option<&str>,
 ) -> Result<orbit_engine::MergeClearance, OrbitError> {
-    let mut delivered = match run_id {
-        Some(run_id) => orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?,
-        None => Vec::new(),
-    };
-    if !delivered.iter().any(|member| member == id) {
-        delivered.push(id.to_string());
+    let unread = |error: OrbitError| orbit_engine::unread_task_refusal(id, &error);
+    let named = task::get_task(rt.stored(), id).map_err(unread)?;
+    let mut delivered = BTreeSet::from([named.id.clone()]);
+    if let Some(run_id) = run_id {
+        delivered.extend(orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?);
     }
-    orbit_engine::clear_merge(&rt.engine_host(), &delivered)
+    if let Some(bound_run) = named.job_run_id.as_deref() {
+        // A run ID is unique on one machine only.
+        let bound =
+            task::list_tasks_filtered(rt.stored(), None, None, None, Some(bound_run), None, None)
+                .map_err(unread)?;
+        delivered.extend(
+            bound
+                .into_iter()
+                .filter(|other| other.job_run_machine == named.job_run_machine)
+                .map(|other| other.id),
+        );
+    }
+    orbit_engine::clear_merge(
+        &rt.engine_host(),
+        &delivered.into_iter().collect::<Vec<_>>(),
+    )
 }
 
 /// Send `merge` through `forge`, auditing the request and its outcome. The

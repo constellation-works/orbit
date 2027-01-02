@@ -13,12 +13,25 @@ use crate::context::RunLifecycle;
 #[must_use]
 pub struct MergeClearance(());
 
-/// Read the immutable membership recorded on the delivery run.
+/// The tasks delivery run `run_id` carries: those its input records, and any
+/// other task bound to it. A recorded task counts whatever it is bound to now,
+/// and a bound one counts although the input leaves it out. A membership that
+/// cannot be read refuses the merge, as a task that cannot be read does.
 pub fn delivery_task_ids<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
 ) -> Result<Vec<String>, OrbitError> {
-    let unread = |detail: String| unread_task_refusal(run_id, &OrbitError::Execution(detail));
+    let unread = |detail: String| {
+        tracing::warn!(%run_id, %detail, "a merge waits: its delivery could not be read");
+        OrbitError::DeliveryRefused {
+            cause: None,
+            refusal: DeliveryRefusal::TaskHeld,
+            message: format!(
+                "the tasks of delivery run {run_id} could not be read directly before the merge, \
+                 so a hold cannot be ruled out and nothing was merged: {detail}"
+            ),
+        }
+    };
     let run = host
         .get_job_run(run_id)
         .map_err(|error| unread(error.to_string()))?
@@ -55,6 +68,14 @@ pub fn delivery_task_ids<H: RunLifecycle + ?Sized>(
     }
     if ids.is_empty() {
         return Err(unread("delivery has no recorded task membership".into()));
+    }
+    let bound = host
+        .list_run_tasks(run_id)
+        .map_err(|error| unread(error.to_string()))?;
+    for task in bound {
+        if !ids.contains(&task.id) {
+            ids.push(task.id);
+        }
     }
     Ok(ids)
 }

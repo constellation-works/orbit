@@ -1010,45 +1010,48 @@ fn setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold() {
 }
 
 /// Two tasks of one run share its pull request. Landing one of them by name
-/// waits for the other's hold too.
+/// waits for the other's hold too, also once the other is bound to a later run.
 fn a_hold_on_another_task_of_the_delivery_holds_the_merge() {
-    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
-    let other = fx.add_task(
-        "another task of the delivery",
-        TaskStatus::Review,
-        &[LAND_PR],
-    );
-    let run = delivery_run_for_tasks_at(
-        &fx,
-        &[&task, &other],
-        "done",
-        JobRunState::Held,
-        Some("delivery_task_held"),
-        Utc::now(),
-    );
-    for id in [&task, &other] {
-        EngineHost::new(&fx.runtime)
-            .apply_task_automation_update(
-                id,
-                TaskAutomationUpdate {
-                    job_run_id: Some(run.clone()),
-                    ..TaskAutomationUpdate::default()
-                },
-            )
-            .unwrap();
+    for rebound in [false, true] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        let other = fx.add_task(
+            "another task of the delivery",
+            TaskStatus::Review,
+            &[LAND_PR],
+        );
+        let run = delivery_run_for_tasks_at(
+            &fx,
+            &[&task, &other],
+            "done",
+            JobRunState::Held,
+            Some("delivery_task_held"),
+            Utc::now(),
+        );
+        let other_run = if rebound { "jrun-later" } else { &run };
+        for (id, bound) in [(&task, run.as_str()), (&other, other_run)] {
+            EngineHost::new(&fx.runtime)
+                .apply_task_automation_update(
+                    id,
+                    TaskAutomationUpdate {
+                        job_run_id: Some(bound.to_string()),
+                        ..TaskAutomationUpdate::default()
+                    },
+                )
+                .unwrap();
+        }
+        crate::task_hold_fixture::set(&fx.runtime, &other);
+        let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err("the other task is held")
+            .to_string();
+        assert!(
+            refused.contains(&format!("task {other} is held")),
+            "rebound {rebound}: {refused}"
+        );
+        assert!(forge.merges().is_empty(), "rebound {rebound}");
+        crate::task_hold_fixture::release(&fx.runtime, &other);
+        task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("released");
+        assert_eq!(forge.merges().len(), 1, "rebound {rebound}");
     }
-    crate::task_hold_fixture::set(&fx.runtime, &other);
-    let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
-        .expect_err("the other task is held")
-        .to_string();
-    assert!(
-        refused.contains(&format!("task {other} is held")),
-        "{refused}"
-    );
-    assert!(forge.merges().is_empty());
-    crate::task_hold_fixture::release(&fx.runtime, &other);
-    task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("released");
-    assert_eq!(forge.merges().len(), 1);
 }
 
 fn a_bare_no_drain_tag_does_not_hold_the_merge() {

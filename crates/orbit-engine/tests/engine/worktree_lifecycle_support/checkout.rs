@@ -998,6 +998,14 @@ pub(super) fn recorded_batch_members_must_be_readable_and_released() {
     host.tasks.lock().unwrap().get_mut("T-PEER").unwrap().hold = Some(crate::held_fixture::hold());
     assert_held(merge(&host, run_id, BASE, &checkout.path).expect_err("held member"));
     host.tasks.lock().unwrap().get_mut("T-PEER").unwrap().hold = None;
+    // A task bound to the run counts although the recorded input leaves it out.
+    host.add_task("T-BOUND", TaskStatus::Backlog);
+    host.link_run("T-BOUND", run_id);
+    host.edit_task("T-BOUND", |task| {
+        task.hold = Some(crate::held_fixture::hold())
+    });
+    assert_held(merge(&host, run_id, BASE, &checkout.path).expect_err("held bound task"));
+    host.edit_task("T-BOUND", |task| task.hold = None);
     merge(&host, run_id, BASE, &checkout.path).expect("released members land");
     assert_eq!(head(&fixture.repo), head(&checkout.path));
 }
