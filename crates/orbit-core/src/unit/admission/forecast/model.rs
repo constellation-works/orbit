@@ -79,7 +79,6 @@ pub(crate) struct ForecastAdmission {
     pub(super) root: Vec<usize>,
     pub(super) roots: usize,
     pub(super) reserves: Vec<bool>,
-    pub(super) expiring: BTreeMap<String, DateTime<Utc>>,
     pub(super) forecast_at: DateTime<Utc>,
     pub(super) surface_hash: Vec<String>,
     pub(super) review_lock_overlaps: Vec<bool>,

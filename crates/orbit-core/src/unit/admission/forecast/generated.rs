@@ -99,7 +99,6 @@ impl ForecastAdmission {
                 .collect(),
             roots: self.roots + len,
             reserves: copy(&self.reserves),
-            expiring: self.expiring.clone(),
             forecast_at: self.forecast_at,
             surface_hash: templates
                 .iter()

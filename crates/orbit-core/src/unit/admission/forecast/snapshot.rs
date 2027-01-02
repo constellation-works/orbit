@@ -187,7 +187,6 @@ pub(crate) fn forecast_admission(
         root,
         roots: root_ids.len(),
         reserves,
-        expiring,
         forecast_at: now,
         surface_hash: surfaces
             .iter()
