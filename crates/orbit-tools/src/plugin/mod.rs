@@ -72,7 +72,7 @@ pub use schema::CompiledSchema;
 pub use source::{
     PluginSourceRequest, ResolvedCommit, ResolvedSource, resolve_plugin_root, resolve_plugin_source,
 };
-pub use tool::{PluginBackend, PluginTool, PluginToolBinding};
+pub use tool::{PluginBackend, PluginTool, PluginToolBinding, take_plugin_input_refusal};
 pub use tree_digest::{plugin_program_digest, plugin_tree_digest};
 
 #[cfg(test)]

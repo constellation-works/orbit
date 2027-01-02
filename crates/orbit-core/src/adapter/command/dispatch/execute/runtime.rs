@@ -774,6 +774,7 @@ where
         .tool_registry()
         .plugin_binding(name)
         .map(|binding| binding.provenance.clone());
+    let input_refused = rt.tool_registry().refuses_input(name, &input);
     let mut audit = audit;
     if audit.orchestrator_model.is_none() {
         audit.orchestrator_model = audit
@@ -793,6 +794,7 @@ where
             execution_kind,
             plugin,
             record_only,
+            input_refused,
         },
         audit,
         rt.stored(),

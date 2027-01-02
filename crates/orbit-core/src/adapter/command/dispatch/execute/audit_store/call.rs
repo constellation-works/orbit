@@ -7,7 +7,9 @@ use orbit_store::contract::{
     AuditCallKey, AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
 };
 use orbit_tools::ToolExecutionKind;
-use orbit_tools::plugin::{take_delivered_plugin_secret_names, take_plugin_secret_updates};
+use orbit_tools::plugin::{
+    take_delivered_plugin_secret_names, take_plugin_input_refusal, take_plugin_secret_updates,
+};
 use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
@@ -120,6 +122,9 @@ pub(in crate::adapter::command::dispatch::execute) struct AuditedToolCall<'a> {
     /// The call only records an error already in hand: nothing runs here,
     /// so nothing is reserved, whatever the tool's kind.
     pub(in crate::adapter::command::dispatch::execute) record_only: bool,
+    /// The plugin's input schema refuses this input, so the call cannot
+    /// start. Its reservation then records nothing taken from the input.
+    pub(in crate::adapter::command::dispatch::execute) input_refused: bool,
 }
 
 pub(in crate::adapter::command::dispatch::execute) fn execute_tool_dispatch_with_audit_store<F, R>(
@@ -143,6 +148,7 @@ where
         execution_kind,
         plugin,
         record_only,
+        input_refused,
     } = call;
     let ToolDispatchAuditContext {
         agent_override,
@@ -159,6 +165,21 @@ where
     let destination_workspace_id = brokered
         .as_ref()
         .and_then(|brokered| brokered.destination_workspace_id.clone());
+    let is_brokered = brokered.is_some();
+    // Who the row names when the call is not brokered: read from the input,
+    // or from `Value::Null` to leave out everything the caller sent.
+    let call_identity = |input: &Value| {
+        (
+            audit_role_label_for_entry_point_with_env(
+                env,
+                input,
+                agent_override.as_deref(),
+                model_override.as_deref(),
+                entry_point,
+            ),
+            resolve_audit_context(env, input, entry_point, session_context.as_ref()),
+        )
+    };
     let (role_label, working_directory, audit_context, brokered_peer_pid, call_key) = match brokered
     {
         Some(brokered) => (
@@ -168,21 +189,18 @@ where
             brokered.peer_pid,
             brokered.call_key,
         ),
-        None => (
-            audit_role_label_for_entry_point_with_env(
-                env,
-                &input,
-                agent_override.as_deref(),
-                model_override.as_deref(),
-                entry_point,
-            ),
-            std::env::current_dir()
-                .map(|path| path.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| ".".to_string()),
-            resolve_audit_context(env, &input, entry_point, session_context.as_ref()),
-            None,
-            claimed_owner_call_key(name, &input, session_context.as_ref()),
-        ),
+        None => {
+            let (role_label, audit_context) = call_identity(&input);
+            (
+                role_label,
+                std::env::current_dir()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| ".".to_string()),
+                audit_context,
+                None,
+                claimed_owner_call_key(name, &input, session_context.as_ref()),
+            )
+        }
     };
 
     // Keep the callback inside the audit boundary so setup, policy, and
@@ -195,6 +213,7 @@ where
     let _ = take_delivered_plugin_secret_names();
     let _ = take_plugin_secret_updates();
     let _ = take_plugin_call_binding();
+    let _ = take_plugin_input_refusal();
     // Minted before the tool runs so a callback it binds can record this
     // row's id as `entry_execution_id`. The frame pops when this dispatch
     // ends, including when the tool fails.
@@ -222,6 +241,14 @@ where
         // The reservation is audit bookkeeping, never a step of a call this
         // one is nested in.
         let _bookkeeping = AuditStepScope::paused();
+        // A reservation outlives a completion that fails, so input the schema
+        // refuses stays out of it as it stays out of the final row.
+        let (reserved_role, reserved_context) = if input_refused && !is_brokered {
+            call_identity(&Value::Null)
+        } else {
+            (role_label.clone(), audit_context.clone())
+        };
+        let target = reservation_target(if input_refused { &Value::Null } else { &input });
         reserve_before_dispatch(
             &mut recorder,
             name,
@@ -229,18 +256,18 @@ where
                 execution_id: execution_frame.id().to_owned(),
                 tool_name: name.to_string(),
                 entry_point: entry_point.audit_subcommand().to_string(),
-                role: role_label.clone(),
+                role: reserved_role,
                 workspace_id: session_context
                     .as_ref()
                     .and_then(|context| context.workspace_id.clone()),
-                task_id: audit_context.task_id.clone(),
-                job_run_id: audit_context.job_run_id.clone(),
-                activity_id: audit_context.activity_id.clone(),
+                task_id: reserved_context.task_id,
+                job_run_id: reserved_context.job_run_id,
+                activity_id: reserved_context.activity_id,
                 pid: std::process::id(),
                 pid_start_time: own_start_identity(),
                 peer_pid: brokered_peer_pid,
                 host: host.clone(),
-                target: Some(reservation_target(&input)),
+                target: Some(target),
                 destination_workspace_id: destination_workspace_id.clone(),
             },
             call_key.as_ref(),
@@ -258,6 +285,13 @@ where
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
     let plugin_binding = take_plugin_call_binding();
+    let plugin_input_refused =
+        take_plugin_input_refusal() && matches!(result, Err(OrbitError::InvalidInput(_)));
+    let (role_label, audit_context) = if plugin_input_refused && !is_brokered {
+        call_identity(&Value::Null)
+    } else {
+        (role_label, audit_context)
+    };
     let callback = take_callback_plugin_provenance();
     let decision = match &callback {
         Some(callback) => callback.decision.clone(),
@@ -285,6 +319,7 @@ where
     };
 
     let arguments_json = match &result {
+        _ if plugin_input_refused => None,
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }

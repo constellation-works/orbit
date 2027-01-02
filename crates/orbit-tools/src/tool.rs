@@ -40,6 +40,11 @@ pub trait Tool: Send + Sync {
     fn audited_kind(&self) -> ToolExecutionKind {
         self.execution_kind()
     }
+    /// Whether this tool's own input schema refuses `input`, so a call with it
+    /// never starts. Asked before the call, without running any of it.
+    fn refuses_input(&self, _input: &Value) -> bool {
+        false
+    }
     /// Check `input` against this tool's own input contract without running
     /// it, and return the fields the contract does not declare. The default
     /// reads the advertised parameters: a tool that parses its own input
