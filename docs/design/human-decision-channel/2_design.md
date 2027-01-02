@@ -433,6 +433,12 @@ that changes during every one of them is served from local records, without deri
 and with its recommendations unchecked. A request answered by **Approve and land** keeps that
 answer in every read, because local records alone decide it.
 
+Other callers still make the full read while they hold a task's write lock: the digest's
+raise of an approval request, the approval guard for an open decision, the raises of
+resident and script grant requests, and the admission of a resident delivery recovery. Such
+a read checks an open act request or block-triage request that the task also holds, which
+can use Git or the forge. This follows from the code and no test shows it.
+
 A derived request-owner index resolves an observed opaque request id to its task;
 showing or answering it reads that task and rechecks its effective state. A
 missing or stale owner entry falls back to discovery, including legacy requests
