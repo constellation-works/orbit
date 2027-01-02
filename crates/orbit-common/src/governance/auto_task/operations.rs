@@ -55,6 +55,8 @@ pub const DEDUPE_VALUES: &[EnumValue] = &[
 
 const TOGGLE_STATE_VALUES: &[EnumValue] = &[EnumValue::plain("on"), EnumValue::plain("off")];
 
+const AUTO_TASK_LIST_VIEW_VALUES: &[EnumValue] = &[EnumValue::plain("bounded")];
+
 const DELIVERIES_LANDED_HELP: &str = "Delivery trigger as JSON, e.g. branch and threshold";
 
 /// `--granted-tools`: repeatable or comma-separated, as `orbit task` spells it.
@@ -267,7 +269,11 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
     verb: AutoTaskVerb::List,
     cli_path: &["list"],
     tool_name: "orbit.auto_task.list",
-    tool_description: "List auto-task definitions in this workspace. Definitions seeded by a plugin that is switched off here are omitted unless include_inactive_plugins is true.",
+    tool_description: concat!(
+        "List auto-task definitions as compact rows (no template body), or pass `name` for one ",
+        "full definition. Plugin-off definitions are omitted unless include_inactive_plugins is ",
+        "true.",
+    ),
     cli_about: "List every auto-task definition in this workspace",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -302,9 +308,15 @@ const LIST: AutoTaskOperation = AutoTaskOperation {
             Redaction::None,
         ),
         mcp_only(
-            "view",
+            "name",
             ParamType::String,
-            "Bounded metadata view; requires `workspace` and operator capability (only value: `bounded`); omit `view` to list without it.",
+            "Return one full definition by name.",
+            Redaction::None,
+        ),
+        mcp_only(
+            "view",
+            ParamType::Enum(AUTO_TASK_LIST_VIEW_VALUES),
+            "Bounded operator view; requires `workspace` (omit for compact list).",
             Redaction::None,
         ),
         mcp_only(

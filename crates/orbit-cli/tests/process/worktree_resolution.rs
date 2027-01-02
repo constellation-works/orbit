@@ -817,19 +817,30 @@ fn auto_task_show_reports_and_honors_the_selected_definition_source() {
     assert_eq!(shown["layering"]["settings"]["priority"], "high");
     assert_eq!(shown["enabled"], false, "disabled remains inspectable");
     assert_definition_source(&shown, mo, &primary_path);
-    for cmd in [
-        "auto-task list --format json",
+    let listed = fx.auto_tasks(linked, false);
+    assert!(
+        json_rows(&listed)
+            .iter()
+            .any(|row| row["name"] == "candidate-probe"
+                && row["description"] == "Primary checkout definition"),
+        "workspace definition missing from {listed}"
+    );
+    let compact = fx.jv(
+        linked,
         r#"tool run orbit.auto_task --input {"action":"list"}"#,
-    ] {
-        let listed = fx.jv(linked, cmd);
-        assert!(
-            json_rows(&listed)
-                .iter()
-                .any(|row| row["name"] == "candidate-probe"
-                    && row["description"] == "Primary checkout definition"),
-            "workspace definition missing from {listed}"
-        );
-    }
+    );
+    assert!(
+        json_rows(&compact)
+            .iter()
+            .any(|row| row["name"] == "candidate-probe" && row.get("template").is_none()),
+        "compact workspace row missing from {compact}"
+    );
+    let named = fx.jv(
+        linked,
+        r#"tool run orbit.auto_task --input {"action":"list","name":"candidate-probe"}"#,
+    );
+    assert_eq!(named["description"], "Primary checkout definition");
+    assert_eq!(named["template"]["priority"], "high");
     let missing = fx.out(linked, "auto-task show absent-probe --json");
     let refusal = refusal_code(&missing, "missing auto-task");
     let error = refusal["error"].as_str().expect("refusal message");

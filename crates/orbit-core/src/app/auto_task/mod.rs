@@ -192,6 +192,11 @@ pub(crate) const BASE_BRANCH_PLACEHOLDER: &str = "__ORBIT_BASE_BRANCH__";
 pub enum Command {
     /// One registry verb and the fields it is called with.
     Operation(AutoTaskVerb, Input),
+    /// The CLI `orbit auto-task list` read, keeping full definition records.
+    CliList {
+        /// Also list definitions whose seeding plugin is off here.
+        include_inactive_plugins: bool,
+    },
     /// An operator-acknowledged unconditional mint from the guarded MCP mode.
     AcknowledgedMint {
         /// The definition's name.
@@ -332,6 +337,12 @@ impl App for AutoTaskApp {
                     _ => operation,
                 }
             }
+            Command::CliList {
+                include_inactive_plugins,
+            } => Operation::of(
+                AutoTaskVerb::List,
+                &json!({ "include_inactive_plugins": include_inactive_plugins }),
+            ),
             Command::AcknowledgedMint {
                 name,
                 acknowledge_unconditional,
@@ -350,6 +361,13 @@ impl App for AutoTaskApp {
                 verb,
                 input,
                 |_runtime, input, caller| operation::dispatch(core, verb, input, caller),
+            )?),
+            Command::CliList {
+                include_inactive_plugins,
+            } => Outcome::Value(operation::list_rows(
+                core.run()?,
+                include_inactive_plugins,
+                AutoTaskListingProfile::Cli,
             )?),
             Command::AcknowledgedMint {
                 name,

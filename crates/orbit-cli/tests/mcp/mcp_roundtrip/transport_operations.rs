@@ -148,16 +148,27 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
         .iter()
         .find(|item| item["name"] == "stdio-chore")
         .unwrap();
-    assert_eq!(chore["description"], "Updated over stdio");
+    assert_eq!(chore["title"], "Wire chore");
     assert_eq!(chore["enabled"], false);
-    assert!(chore.get("schemaVersion").is_some(), "{chore}");
-    assert_eq!(
-        chore["template"]["acceptance_criteria"],
-        json!(["Persisted"])
-    );
+    assert!(chore.get("template").is_none(), "{chore}");
+    assert!(chore.get("schemaVersion").is_none(), "{chore}");
     assert!(chore.get("plugin_inactive").is_none());
     assert!(chore.get("condition").is_none());
     assert!(chore["last_fire"].is_null());
+    let full_chore = client.call_tool_ok(
+        "orbit_auto_task",
+        json!({"action": "list", "workspace":selector,"name":"stdio-chore"}),
+    );
+    assert_eq!(full_chore["description"], "Updated over stdio");
+    assert_eq!(full_chore["enabled"], false);
+    assert!(full_chore.get("schemaVersion").is_some(), "{full_chore}");
+    assert_eq!(
+        full_chore["template"]["acceptance_criteria"],
+        json!(["Persisted"])
+    );
+    assert!(full_chore.get("plugin_inactive").is_none());
+    assert!(full_chore.get("condition").is_none());
+    assert!(full_chore["last_fire"].is_null());
     let bounded = client.call_tool_ok(
         "orbit_auto_task",
         json!({"action": "list", "workspace":selector,"view":"bounded","limit":50}),
@@ -207,12 +218,18 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
             .iter()
             .find(|row| row["name"] == name)
             .unwrap();
+        let single = client.call_tool_ok(
+            "orbit_auto_task",
+            json!({"action": "list", "workspace":selector,"name":name}),
+        );
         if name == "stdio-profile" {
-            // Tool mutation redacts before persistence. Ordinary listing keeps
-            // that entire stored text; only the bounded row applies a byte cap.
+            // Tool mutation redacts before persistence. Compact list keeps the
+            // full title; single-definition read keeps the full description and
+            // template; only the bounded row applies a byte cap.
             let stored = format!("  [REDACTED_SECRET] {}", "π".repeat(2200));
-            assert_eq!(ordinary_row["description"], stored);
-            assert_eq!(ordinary_row["template"]["title"], stored);
+            assert_eq!(ordinary_row["title"], stored);
+            assert_eq!(single["description"], stored);
+            assert_eq!(single["template"]["title"], stored);
             for field in ["description", "target"] {
                 let text = bounded_row[field].as_str().unwrap();
                 assert!(text.starts_with("  [REDACTED_SECRET] "));
@@ -224,10 +241,11 @@ fn stdio_auto_task_crud_mints_without_dispatch_and_reopens_definition_state() {
         } else {
             assert!(ordinary_row["condition"].is_object(), "{ordinary_row}");
         }
+        assert!(ordinary_row.get("dedupe").is_none(), "{ordinary_row}");
         assert!(bounded_row.get("condition").is_none());
         assert!(bounded_row.get("template").is_none());
         assert_eq!(bounded_row["schedule"], ordinary_row["schedule"]);
-        assert_eq!(bounded_row["dedupe"], ordinary_row["dedupe"]);
+        assert_eq!(bounded_row["dedupe"], single["dedupe"]);
     }
     client.call_tool_err(
         "orbit_auto_task",
