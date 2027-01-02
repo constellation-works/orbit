@@ -69,7 +69,8 @@ enum TaskMutationFailure {
 }
 
 /// Refuse a malformed request to a governed task route: check the task app's
-/// early session admission first so a non-operator gets 403 before 400.
+/// early session admission first so a non-operator gets 403 before 400. The
+/// denial's row names `target` only when it has the form of an ID.
 pub(super) async fn governed_bad_request(
     state: &DashboardState,
     core: &Arc<Core>,
@@ -78,7 +79,11 @@ pub(super) async fn governed_bad_request(
     response: Response,
 ) -> Response {
     let core = Arc::clone(core);
-    let target = target.to_string();
+    let target = if target.is_empty() || validate_id(target).is_ok() {
+        target.to_string()
+    } else {
+        "unknown".to_string()
+    };
     let origin = dashboard_caller(state, None, "");
     match helpers::blocking_join("task malformed request admission", move || {
         task::admit_malformed_dashboard(&core, operation, target, origin)

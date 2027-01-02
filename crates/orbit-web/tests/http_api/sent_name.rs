@@ -20,7 +20,8 @@ const QUERY: &str = "workspace=ws_http_fixture&q=marker-query";
 const TOOL: &str = "orbit.task.update";
 
 /// Every word below that Orbit cannot match.
-const MARKERS: [&str; 12] = [
+const MARKERS: [&str; 13] = [
+    "marker-address",
     "marker-answer",
     "marker-author",
     "marker-check",
@@ -182,6 +183,13 @@ fn a_denied_press_keeps_only_names_orbit_knows() {
                 }
             }
             assert_eq!(request_line(&fixture, &page_id(1))["task_id"], task);
+            // An address that has no ID's form, on two routes of one helper.
+            for (n, press) in [(8, "next-steps/requeue/run"), (9, "requeue")] {
+                let path = format!("/api/tasks/marker-address%20x/{press}");
+                let (row, arguments) = pressed(&fixture, &server, (n, &path, &body), 403);
+                assert_eq!(row.target_id.as_deref(), Some("unknown"), "{path}");
+                assert_eq!(arguments, json!({}), "{path}");
+            }
             // The decision is found before the session is judged.
             let answer = format!("/api/decisions/{asked}/answer");
             let (row, arguments) = pressed(&fixture, &server, (7, &answer, &body), 403);

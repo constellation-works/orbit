@@ -155,7 +155,7 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
             assert!(
                 requeue_denials
                     .iter()
-                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+                    .any(|row| row.target_id.as_deref() == Some("unknown"))
             );
             assert!(
                 requeue_denials
@@ -172,7 +172,7 @@ fn recovery_routes_gate_and_requeue_and_settle_refusal() {
             assert!(
                 settle_denials
                     .iter()
-                    .any(|row| row.target_id.as_deref() == Some("bad!id"))
+                    .any(|row| row.target_id.as_deref() == Some("unknown"))
             );
             assert!(settle_denials.iter().all(|row| row.error_message.is_some()));
             assert!(task_mutation_audits(&fixture, "requeue", AuditEventStatus::Denied).is_empty());
