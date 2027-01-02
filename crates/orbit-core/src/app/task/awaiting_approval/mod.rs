@@ -50,11 +50,23 @@ pub struct AwaitedApproval {
 }
 
 /// What the records alone say: a person is asked about `pull_request`, and
-/// each of `heads` is accepted and not approved.
+/// each of `heads` is accepted and not approved, except that `approved` may
+/// name one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct AcceptedHeads {
     pull_request: u64,
     heads: BTreeSet<String>,
+    /// A dashboard approval's pin. Its head asks a person only while the pull
+    /// request targets another base branch, which only the forge can tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved: Option<ApprovedPin>,
+}
+
+/// The head and base branch name one dashboard approval covers together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ApprovedPin {
+    head: String,
+    base_branch: String,
 }
 
 /// The pull request of `task` that waits only for a person, or `None`.
@@ -62,7 +74,8 @@ struct AcceptedHeads {
 /// All of these hold for the pull request's current head:
 /// - a `completion.hold` rule holds the delivery, or
 ///   `workflow.distributed_completion = "review"` asks a person to approve
-///   every landing, and nobody has approved yet;
+///   every landing, and nobody has approved yet (a dashboard approval of a
+///   hold covers only the head and base branch name it pinned);
 /// - someone other than the author accepted exactly this head: Orbit's own
 ///   review certificate, or a recorded verdict, and no later verdict asks for
 ///   changes on it;
@@ -96,28 +109,24 @@ fn accepted_heads_with_history(
     if task.status != TaskStatus::Review {
         return Ok(None);
     }
-    let Some((pull_request, way, approved_hold_head)) =
-        pull_request_awaiting_a_person(rt, task, history)?
+    let Some((pull_request, way, approved)) = pull_request_awaiting_a_person(rt, task, history)?
     else {
         return Ok(None);
     };
     // An operator's link approves the head it names, but ends no hold.
-    // A standing dashboard approval covers only the head it pinned.
-    let approved = approved_hold_head.or_else(|| {
-        current_completion_hold(task.status, history)
-            .is_none()
-            .then(|| task::linked_delivery_head(history))
-            .flatten()
-            .filter(|link| link.by_operator && link.pull_request == pull_request)
-            .map(|link| link.head)
-    });
+    let linked = current_completion_hold(task.status, history)
+        .is_none()
+        .then(|| task::linked_delivery_head(history))
+        .flatten()
+        .filter(|link| link.by_operator && link.pull_request == pull_request)
+        .map(|link| link.head);
     let certified = TaskReview(rt).certified_review_head(task)?;
     let heads: BTreeSet<String> = history
         .iter()
         .filter_map(RecordedReviewVerdict::from_entry)
         .map(|verdict| verdict.head.clone())
         .chain(certified.clone())
-        .filter(|head| approved.as_ref() != Some(head))
+        .filter(|head| linked.as_ref() != Some(head))
         .filter(
             |head| match newest_independent_verdict(task, history, pull_request, head) {
                 Some(verdict) => verdict.decision == DesktopReviewDecision::Accept,
@@ -129,13 +138,15 @@ fn accepted_heads_with_history(
         AcceptedHeads {
             pull_request,
             heads,
+            approved,
         },
         way,
     )))
 }
 
 /// Whether the pull request's current head is one of the `accepted` ones, with
-/// its required checks passed and no conflict.
+/// its required checks passed and no conflict, and no approval covers it on the
+/// base branch it targets now.
 fn read_awaited_approval(
     rt: &Run,
     accepted: &AcceptedHeads,
@@ -149,22 +160,32 @@ fn read_awaited_approval(
         && checks.failed_required_checks.is_empty()
         && checks.pending_required_checks.is_empty()
         && task::incomplete_required_checks_reason(&checks).is_none();
-    Ok(
-        (green && accepted.heads.contains(&checks.head_sha)).then_some(AwaitedApproval {
-            pull_request: accepted.pull_request,
-            head: checks.head_sha,
-        }),
-    )
+    if !green || !accepted.heads.contains(&checks.head_sha) {
+        return Ok(None);
+    }
+    if let Some(pin) = accepted
+        .approved
+        .as_ref()
+        .filter(|pin| pin.head == checks.head_sha)
+    {
+        let pull = forge.pull_request_identity(repo_root, accepted.pull_request)?;
+        if pull.is_none_or(|pull| pull.base_branch == pin.base_branch) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(AwaitedApproval {
+        pull_request: accepted.pull_request,
+        head: checks.head_sha,
+    }))
 }
 
-/// The task's pull request, way of approval and any head already approved
-/// under an owner completion hold while a person may be asked to approve its
-/// landing.
+/// The task's pull request, way of approval and any dashboard approval of an
+/// owner completion hold while a person may be asked to approve its landing.
 fn pull_request_awaiting_a_person(
     rt: &Run,
     task: &Task,
     history: &[TaskHistoryEntry],
-) -> Result<Option<(u64, ApprovalWay, Option<String>)>, OrbitError> {
+) -> Result<Option<(u64, ApprovalWay, Option<ApprovedPin>)>, OrbitError> {
     let completion = TaskJob(rt).delivery_completion(&task.id)?;
     if matches!(completion, DeliveryCompletion::Live) || task::manual_merge_pending(rt, task)? {
         return Ok(None);
@@ -181,20 +202,18 @@ fn pull_request_awaiting_a_person(
             Some(number) => number.parse().ok(),
             None => task::linked_delivery_head(history).map(|link| link.pull_request),
         };
-        let (way, approved_head) = if let Some(hold) = hold {
-            let approved_head = number.and_then(|number| {
-                super::owner_approval::approved_hold_head(history, hold, number)
-            });
-            (Some(ApprovalWay::Hold), approved_head)
+        let (way, approved) = if let Some(hold) = hold {
+            let approved = number
+                .and_then(|number| super::owner_approval::approved_hold_head(history, hold, number))
+                .map(|(head, base_branch)| ApprovedPin { head, base_branch });
+            (Some(ApprovalWay::Hold), approved)
         } else if asks_for_every_landing && matches!(completion, DeliveryCompletion::NotAuthorized)
         {
             (Some(ApprovalWay::Review), None)
         } else {
             (None, None)
         };
-        return Ok(way
-            .zip(number)
-            .map(|(way, number)| (number, way, approved_head)));
+        return Ok(way.zip(number).map(|(way, number)| (number, way, approved)));
     };
     // Revocation before the first start request leaves the row absent and
     // marks the claim invalidated; approval and landing both refuse it.

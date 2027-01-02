@@ -352,13 +352,14 @@ fn merge_pending(rt: &Run, task: &Task, hist: &[TaskHistoryEntry]) -> Result<boo
     Ok(manual_merge_pending(rt, task)? || has_unresolved_native_merge_for_pr(hist, pr))
 }
 
-/// The head pinned by the latest approval for `hold` on `pull_request` if it
-/// still stands (neither withdrawn nor refused). Reads no forge.
+/// The head and base branch name pinned by the latest approval for `hold` on
+/// `pull_request` if it still stands (neither withdrawn nor refused). The
+/// approval answers only for both together. Reads no forge.
 pub(crate) fn approved_hold_head(
     hist: &[TaskHistoryEntry],
     hold: &CompletionHold,
     pull_request: u64,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let Ok(Some(approval)) = latest(hist) else {
         return None;
     };
@@ -366,7 +367,7 @@ pub(crate) fn approved_hold_head(
         && approval.refused.is_none()
         && &approval.version.hold == hold
         && approval.version.number == pull_request)
-        .then_some(approval.version.head)
+        .then_some((approval.version.head, approval.version.base_branch))
 }
 
 /// Whether `landing` matches a standing dashboard approval of the task's
