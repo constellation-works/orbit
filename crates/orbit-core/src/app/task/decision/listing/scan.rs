@@ -308,7 +308,8 @@ pub(super) fn scan_decision_projections(
                     observed_at,
                     stamp,
                 } = if tolerate_unreadable {
-                    let Some(read) = task_bundle_scan_result(read, &mut listing.warnings)? else {
+                    let Some(read) = decision_bundle_scan_result(read, &id, &mut listing.warnings)?
+                    else {
                         continue;
                     };
                     read
@@ -355,6 +356,24 @@ pub(super) fn scan_decision_projections(
         (a.request.raised_at, &a.request.id).cmp(&(b.request.raised_at, &b.request.id))
     });
     Ok(listing)
+}
+
+/// A workspace scan may snapshot a registered task just as its unpublished
+/// bundle disappears. Match the store's aggregate listing behavior by omitting
+/// that task; an explicitly scoped lookup remains strict.
+fn decision_bundle_scan_result<T>(
+    result: Result<T, OrbitError>,
+    task_id: &str,
+    warnings: &mut Vec<String>,
+) -> Result<Option<T>, OrbitError> {
+    match result {
+        Err(OrbitError::NotFound {
+            kind: orbit_common::NotFoundKind::Task,
+            id,
+            ..
+        }) if id == task_id => Ok(None),
+        result => task_bundle_scan_result(result, warnings),
+    }
 }
 
 /// Whether an unchanged bundle proves `requests` unchanged: none is open, and
