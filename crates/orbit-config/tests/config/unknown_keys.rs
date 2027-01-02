@@ -349,3 +349,59 @@ model = "fixture"
     });
     assert_warns(&logs, &layered, "layered");
 }
+
+// A removed and a deprecated key each warn with their text as the message and
+// their details as fields; the name of the constant holding the text never
+// reaches the log (ORB-45515).
+#[test]
+fn removed_and_deprecated_key_warnings_print_their_text_as_the_message() {
+    if !isolated("removed_and_deprecated_key_warnings_print_their_text_as_the_message") {
+        return;
+    }
+    let directory = tempfile::tempdir().expect("config roots");
+    let roots = ConfigRoots::new(
+        directory.path().join("global"),
+        directory.path().join("workspace"),
+    );
+    fs::create_dir_all(roots.global()).expect("global config directory");
+    let path = roots.global().join("config.toml");
+    fs::write(
+        &path,
+        "[tasks]\nid_start = 7\n[machine]\nworker_containment_strict = true\n",
+    )
+    .expect("config file");
+
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(Capture(buffer.clone()))
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        ResolvedConfig::load(&orbit_common::Env::capture(), &roots)
+            .expect("removed and deprecated keys do not prevent loading");
+    });
+
+    let logs = String::from_utf8(buffer.lock().expect("logs").clone()).expect("utf8");
+    assert!(
+        !logs.contains("REMOVED_CONFIG_KEY_WARNING")
+            && !logs.contains("DEPRECATED_CONFIG_KEY_WARNING"),
+        "warnings print their text, not the name of the constant holding it (ORB-45515): {logs}"
+    );
+    let config = redact_home_dir(&path.display().to_string());
+    // Pins the opening sentence of each warning; the message is that text.
+    for (key, message) in [
+        ("tasks.id_start", "config key is removed and ignored"),
+        (
+            "machine.worker_containment_strict",
+            "config key is deprecated",
+        ),
+    ] {
+        assert!(
+            logs.lines().any(|line| line.contains(&format!(": {message}"))
+                && line.contains(&format!("config={config}"))
+                && line.contains(&format!("key=\"{key}\""))
+                && line.contains(" note=\"")),
+            "{key} warns with its text as the message and config, key and note as fields (ORB-45515): {logs}"
+        );
+    }
+}
