@@ -34,25 +34,12 @@ use crate::app::tool_fields::serialize_error;
 use crate::runtime::Base;
 use crate::runtime::Run;
 use crate::runtime::Stored;
-use crate::runtime::audit::run::{
-    MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
-};
+use crate::runtime::audit::run::{RunExecutionProgress, RunRecoveryAttempts};
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
 
 const DEFAULT_RUN_LIST_LIMIT: usize = 25;
 
 const MAX_RUN_LIST_LIMIT: usize = 200;
-
-/// Query counts for one list-page projection. Reconciliation reads that happen
-/// inside `list_job_runs` are excluded: they are not this enrichment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RunListProjectionReads {
-    pub pipeline_state_queries: usize,
-    pub recovery_event_queries: usize,
-    pub recovery_presence_queries: usize,
-    pub per_run_recovery_fetch_limit: usize,
-    pub per_run_recovery_projection_limit: usize,
-}
 
 impl<'a> Command<'a, Value> {
     pub(crate) fn workflow(
@@ -286,23 +273,13 @@ fn list(runtime: &Run, input: Value) -> Result<Value, OrbitError> {
     )?;
     // Default list stays the enriched projection. A summary mode, if added,
     // must be an explicit opt-in and cannot replace this path [ORB-11625].
-    let (items, _reads) = project_workflow_run_list(runtime.stored(), &runs)?;
+    let items = project_workflow_run_list(runtime.stored(), &runs);
     Ok(json!({ "items": items }))
 }
 
-fn project_workflow_run_list(
-    runtime: &Stored,
-    runs: &[JobRun],
-) -> Result<(Vec<Value>, RunListProjectionReads), OrbitError> {
-    let reads = RunListProjectionReads {
-        pipeline_state_queries: usize::from(!runs.is_empty()),
-        recovery_event_queries: 2 * usize::from(!runs.is_empty()),
-        recovery_presence_queries: usize::from(!runs.is_empty()),
-        per_run_recovery_fetch_limit: RECOVERY_FETCH_PER_RUN,
-        per_run_recovery_projection_limit: MAX_RECOVERY_ATTEMPTS,
-    };
+fn project_workflow_run_list(runtime: &Stored, runs: &[JobRun]) -> Vec<Value> {
     if runs.is_empty() {
-        return Ok((Vec::new(), reads));
+        return Vec::new();
     }
 
     let run_ids = runs
@@ -312,10 +289,8 @@ fn project_workflow_run_list(
     let states = read_job_run_list_states(runtime, runs).unwrap_or_default();
     let recoveries = runtime
         .collect_run_recovery_attempts_for_runs(&run_ids)
-        .map(|page| page.by_run_id)
         .unwrap_or_default();
-    let items = runs
-        .iter()
+    runs.iter()
         .map(|run| {
             run_json_enriched(
                 runtime,
@@ -326,8 +301,7 @@ fn project_workflow_run_list(
                 None,
             )
         })
-        .collect::<Vec<_>>();
-    Ok((items, reads))
+        .collect()
 }
 
 fn resume(

@@ -22,7 +22,7 @@ pub const MAX_RECOVERY_ATTEMPTS: usize = 8;
 
 /// One extra recovery row per run so `truncated` is visible without a
 /// page-wide LIMIT that would starve later runs [ORB-11625].
-pub const RECOVERY_FETCH_PER_RUN: usize = MAX_RECOVERY_ATTEMPTS + 1;
+const RECOVERY_FETCH_PER_RUN: usize = MAX_RECOVERY_ATTEMPTS + 1;
 
 /// Provider children carried on the progress projection. A run spawns a
 /// handful per step; the budget only bites on a long retry history.
@@ -194,16 +194,6 @@ impl RunRecoveryAttempts {
             truncated: false,
         }
     }
-}
-
-/// Recovery evidence for a list page, plus the query counts the list
-/// projection uses to prove it did not scan one full envelope per run.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RunRecoveryAttemptsPage {
-    pub by_run_id: HashMap<String, RunRecoveryAttempts>,
-    pub event_queries: usize,
-    pub presence_queries: usize,
-    pub per_run_fetch_limit: usize,
 }
 
 /// One finished CLI invocation. Surfaces render it through a named
@@ -537,14 +527,9 @@ impl Stored {
     pub fn collect_run_recovery_attempts_for_runs(
         &self,
         run_ids: &[String],
-    ) -> Result<RunRecoveryAttemptsPage, OrbitError> {
+    ) -> Result<HashMap<String, RunRecoveryAttempts>, OrbitError> {
         if run_ids.is_empty() {
-            return Ok(RunRecoveryAttemptsPage {
-                by_run_id: HashMap::new(),
-                event_queries: 0,
-                presence_queries: 0,
-                per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-            });
+            return Ok(HashMap::new());
         }
 
         let workspace_id = self.base().workspace_id()?;
@@ -583,12 +568,7 @@ impl Stored {
             by_run_id.insert(run_id.clone(), attempts);
         }
 
-        Ok(RunRecoveryAttemptsPage {
-            by_run_id,
-            event_queries: 2,
-            presence_queries: 1,
-            per_run_fetch_limit: RECOVERY_FETCH_PER_RUN,
-        })
+        Ok(by_run_id)
     }
 
     /// Reconstruct the current in-flight or latest finished step from a run's
@@ -713,9 +693,8 @@ impl Stored {
         &self,
         run_id: &str,
     ) -> Result<RunRecoveryAttempts, OrbitError> {
-        let page = self.collect_run_recovery_attempts_for_runs(&[run_id.to_string()])?;
-        Ok(page
-            .by_run_id
+        let attempts = self.collect_run_recovery_attempts_for_runs(&[run_id.to_string()])?;
+        Ok(attempts
             .get(run_id)
             .cloned()
             .unwrap_or_else(RunRecoveryAttempts::unavailable))

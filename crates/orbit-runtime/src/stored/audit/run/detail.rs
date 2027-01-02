@@ -78,15 +78,6 @@ pub(crate) const BOUNDED_PROGRESS_ROW_BUDGET: usize = STEP_LIFECYCLE_ROW_BUDGET
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BoundedRunProgress {
     pub progress: RunExecutionProgress,
-    /// Steps reconstructed from the bounded lifecycle prefix.
-    pub steps: Vec<RunAuditStep>,
-    /// Whether the lifecycle prefix includes every lifecycle row.
-    pub steps_complete: bool,
-    /// False when some class of progress metadata exceeded its budget.
-    pub complete: bool,
-    /// Audit rows this read loaded, never more than
-    /// [`BOUNDED_PROGRESS_ROW_BUDGET`].
-    pub rows_read: usize,
     /// `activity.started` names of provider children that have not finished
     /// and whose process is still alive. Taken from the structural window
     /// before the display cap, so a long retry history cannot hide a live
@@ -110,7 +101,6 @@ struct ProgressProjection {
     steps: Vec<RunAuditStep>,
     step_indices: HashMap<String, u32>,
     known: HashMap<String, RunTrailRow>,
-    ancestry_complete: bool,
     live_activity_names: Vec<String>,
 }
 
@@ -253,7 +243,6 @@ impl Stored {
             steps,
             step_indices,
             known,
-            ancestry_complete,
             live_activity_names,
         })
     }
@@ -282,10 +271,6 @@ impl Stored {
         if !present {
             return Ok(BoundedRunProgress {
                 progress: RunExecutionProgress::unavailable(),
-                steps: Vec::new(),
-                steps_complete: true,
-                complete: true,
-                rows_read: 0,
                 live_activity_names: Vec::new(),
             });
         }
@@ -299,13 +284,6 @@ impl Stored {
         let projection = Self::project_bounded_progress(&mut reader, &windows, &[], run_id, probe)?;
         Ok(BoundedRunProgress {
             progress: projection.progress,
-            steps: projection.steps,
-            steps_complete: windows.steps_complete,
-            complete: windows.steps_complete
-                && windows.structural_complete
-                && windows.samples_complete
-                && projection.ancestry_complete,
-            rows_read: reader.rows_read,
             live_activity_names: projection.live_activity_names,
         })
     }
@@ -403,6 +381,7 @@ impl Stored {
             })
             .collect();
 
+        let complete = projection.progress.complete;
         Ok(BoundedRunDetail {
             state: "observed",
             progress: projection.progress,
@@ -410,10 +389,7 @@ impl Stored {
             steps_complete: windows.steps_complete,
             logs_total,
             logs,
-            complete: windows.steps_complete
-                && windows.structural_complete
-                && windows.samples_complete
-                && projection.ancestry_complete,
+            complete,
             rows_read: reader.rows_read,
             row_budget,
         })
