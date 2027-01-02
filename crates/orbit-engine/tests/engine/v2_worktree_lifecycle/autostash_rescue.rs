@@ -1078,6 +1078,35 @@ fn the_other_rebase_state_files_are_read_under_the_same_limits() {
     }
 }
 
+/// A leftover state directory without `head-name` keeps a checkout that is
+/// back on its branch, clean, and would be collected without the directory.
+fn an_incomplete_rebase_state_directory_keeps_an_attached_worktree() {
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let path = &stopped.checkout.path;
+        let state = stopped.autostash.parent().unwrap();
+        git(path, &["checkout", "--force", &stopped.checkout.branch]);
+        fs::remove_file(&stopped.autostash).unwrap();
+        fs::remove_file(state.join("head-name")).unwrap();
+
+        for delete in [false, true] {
+            let report = &stopped.collect(delete).reports[0];
+            assert_eq!(
+                report.action, "skipped:branch_unknown",
+                "{backend}: {report:?}"
+            );
+            let detail = report.detail.as_deref().unwrap_or("");
+            assert!(detail.contains("has no head-name"), "{backend}: {report:?}");
+            assert!(path.exists(), "{backend}");
+        }
+
+        fs::remove_dir_all(state).unwrap();
+        let report = &stopped.collect(true).reports[0];
+        assert_eq!(report.action, "removed", "{backend}: {report:?}");
+        assert!(!path.exists(), "{backend}");
+    }
+}
+
 /// The one ref a save leaves for `repo`'s put-aside edits.
 fn saved_edits(repo: &Path) -> String {
     git(
@@ -1264,6 +1293,10 @@ fn autostash_gc_contracts() {
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",
                 the_other_rebase_state_files_are_read_under_the_same_limits,
+            ),
+            (
+                "an_incomplete_rebase_state_directory_keeps_an_attached_worktree",
+                an_incomplete_rebase_state_directory_keeps_an_attached_worktree,
             ),
             (
                 "run_setup_keeps_the_put_aside_edits_of_a_hand_deleted_worktree",

@@ -229,7 +229,9 @@ A detached worktree in a rebase is eligible only when Git's rebase metadata
 names a local branch and the same settlement and worker gates pass. Collection
 validates rebase branch metadata (`head-name`) before running `git status`, so
 malformed or missing metadata stays `skipped:branch_unknown` with a diagnostic
-(including when a branch is checked out over a leftover rebase directory). On a full
+(including when a branch is checked out over a leftover rebase directory). A
+`rebase-merge` or `rebase-apply` directory without `head-name` counts as missing
+metadata, and an unfinished `git am` leaves one too. On a full
 sweep, a kept interrupted rebase retains its ignored output, including while
 its task remains unsettled. For output-only reclamation, pass `--run <id>` to
 `orbit gc worktrees --reclaim` (`--target-only`) to preview eligible declared

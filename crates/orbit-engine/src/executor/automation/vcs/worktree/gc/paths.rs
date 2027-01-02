@@ -133,6 +133,9 @@ pub(super) fn on_disk_worktrees(
     Ok(paths)
 }
 
+/// The local branch an interrupted rebase names, `None` when there is no
+/// rebase state. A state directory without `head-name` is refused, because
+/// nothing says what it was rebasing; `git am` leaves one too.
 fn rebase_branch(
     process_env: &dyn VcsEnvironment,
     worktree: &Path,
@@ -162,6 +165,11 @@ fn rebase_branch(
                     ));
                 }
                 found = Some(short.to_owned());
+            }
+            Ok(None) if autostash::present(admin, directory) => {
+                return Err(OrbitError::Execution(format!(
+                    "incomplete rebase state: '{directory}' has no head-name"
+                )));
             }
             Ok(None) => {}
             Err(error) => {
