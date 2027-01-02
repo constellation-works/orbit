@@ -62,20 +62,36 @@ fn event_counts(summary: &AuditSummary) -> [(&'static str, i64); 7] {
         ),
         (
             "tools",
-            summary.tool_aggs.iter().map(|tool| tool.failures).sum(),
+            summary
+                .callable_failures_by_tool
+                .rows
+                .iter()
+                .map(|row| row.calls.failed)
+                .sum(),
         ),
         (
             "models",
-            summary.tool_model_aggs.iter().map(|row| row.failures).sum(),
+            summary
+                .callable_failures_by_model
+                .rows
+                .iter()
+                .map(|row| row.calls.failed)
+                .sum(),
         ),
         (
             "actors",
-            summary.actor_aggs.iter().map(|actor| actor.total).sum(),
+            summary
+                .actor_split
+                .rows
+                .iter()
+                .map(|actor| actor.total)
+                .sum(),
         ),
         (
             "attribution",
             summary
-                .attribution_aggs
+                .attribution_split
+                .rows
                 .iter()
                 .map(|row| i64::try_from(row.total).unwrap())
                 .sum(),
@@ -109,14 +125,14 @@ fn a_failure_recorded_mid_summary_is_in_no_figure() {
     for (figure, count) in event_counts(&during) {
         assert_eq!(count, 1, "{figure}");
     }
-    assert_eq!(during.duration_by_tool[0].p95, 1);
+    assert_eq!(during.duration_by_tool.rows[0].p95, 1);
 
     // The write did land: the next summary counts it everywhere.
     let after = summarize();
     for (figure, count) in event_counts(&after) {
         assert_eq!(count, 2, "{figure}");
     }
-    assert_eq!(after.duration_by_tool[0].p95, 500);
+    assert_eq!(after.duration_by_tool.rows[0].p95, 500);
 }
 
 crate::scenario_table!(
