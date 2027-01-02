@@ -2824,11 +2824,16 @@ fn source_repair_completion_hold_continuity_respects_ordinary_transitions() {
         unresolved_source_repair_completion_hold(TaskStatus::Blocked, &stopped),
         Some(&hold)
     );
-    stopped.push(status_entry(
+    let mut requeue = status_entry(
         "operator_requeued",
         TaskStatus::Blocked,
         TaskStatus::Backlog,
-    ));
+    );
+    requeue.actor = Some(Box::new(orbit_types::identity::RecordActor::new(
+        orbit_types::identity::RecordActorKind::Human,
+        "human",
+    )));
+    stopped.push(requeue);
     assert_eq!(
         unresolved_source_repair_completion_hold(TaskStatus::Backlog, &stopped),
         None

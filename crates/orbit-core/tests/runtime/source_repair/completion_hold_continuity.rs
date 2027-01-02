@@ -74,7 +74,7 @@ impl TaskPrForge for MergedReplacementForge {
     }
 }
 
-fn configure_completion_hold_rules(f: &mut Fixture, rules_toml: &str) {
+pub(super) fn configure_completion_hold_rules(f: &mut Fixture, rules_toml: &str) {
     let path = f.repo.join(".orbit/config.toml");
     let cfg = std::fs::read_to_string(&path).unwrap();
     std::fs::write(&path, format!("{cfg}\n{rules_toml}\n")).unwrap();
@@ -86,7 +86,7 @@ fn configure_completion_hold_rules(f: &mut Fixture, rules_toml: &str) {
     forge.set(&f.head, &["help-entrypoint"], &[], &[]);
 }
 
-fn seed_completion_hold(f: &Fixture, hold: &CompletionHold) {
+pub(super) fn seed_completion_hold(f: &Fixture, hold: &CompletionHold) {
     host(f)
         .apply_task_automation_update(
             &f.task,

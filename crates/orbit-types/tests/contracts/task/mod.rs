@@ -1,4 +1,5 @@
 mod artifacts;
+mod completion_hold_stop;
 #[path = "context/creation.rs"]
 mod context_creation;
 mod council_ballot;

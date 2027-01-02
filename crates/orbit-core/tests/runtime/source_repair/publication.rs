@@ -314,6 +314,10 @@ pub(super) struct Publication {
     pub(super) id: String,
     checkout: PathBuf,
     candidate: String,
+    /// The `worktree_setup` and `git_commit` outputs, for a test that runs the
+    /// failure handoff and must record them as checkpoints.
+    pub(super) setup: Value,
+    pub(super) commit: Value,
     pub(super) state: orbit_types::workflow::PipelineState,
     pub(super) input: Value,
     old: Value,
@@ -325,10 +329,14 @@ impl Publication {
         Self::with_worker(|_, _, _| {})
     }
 
-    /// Prepare the publication, letting `worker` act as the repair run's
-    /// agent in its checkout before the host commit.
-    fn with_worker(worker: impl FnOnce(&Fixture, &str, &std::path::Path)) -> Self {
-        let f = Fixture::publication();
+    /// [`Self::with_worker`], with `prepare` shaping the task before the repair
+    /// is reserved.
+    pub(super) fn prepared(
+        prepare: impl FnOnce(&mut Fixture),
+        worker: impl FnOnce(&Fixture, &str, &std::path::Path),
+    ) -> Self {
+        let mut f = Fixture::publication();
+        prepare(&mut f);
         let binding = f.inspect();
         let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
             &f.runtime,
@@ -347,7 +355,16 @@ impl Publication {
         f.action("candidate_resume", json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}));
         std::fs::write(checkout.join("source.txt"), "metadata settling repair\n").unwrap();
         worker(&f, &id, &checkout);
-        f.action("git_commit", json!({"job_run_id":id,"scope":"all","workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
+        let commit = f.action(
+            "git_commit",
+            json!({
+                "job_run_id": id,
+                "scope": "all",
+                "workspace_path": checkout,
+                "base_sha": setup["base_sha"],
+                "base_ref": setup["base_ref"],
+            }),
+        );
         f.action("candidate_validate", json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
         let pushed = f.action("git_push", json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]}));
         let candidate = git(&checkout, &["rev-parse", "HEAD"]);
@@ -383,11 +400,19 @@ impl Publication {
             id,
             checkout,
             candidate,
+            setup,
+            commit,
             state,
             input,
             old,
             current,
         }
+    }
+
+    /// Prepare the publication, letting `worker` act as the repair run's
+    /// agent in its checkout before the host commit.
+    fn with_worker(worker: impl FnOnce(&Fixture, &str, &std::path::Path)) -> Self {
+        Self::prepared(|_| {}, worker)
     }
 
     pub(super) fn open(&self) -> Result<Value, orbit_common::OrbitError> {

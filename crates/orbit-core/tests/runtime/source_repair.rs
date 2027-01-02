@@ -17,6 +17,8 @@ mod board_decision;
 mod completion;
 #[path = "source_repair/completion_hold_continuity.rs"]
 mod completion_hold_continuity;
+#[path = "source_repair/completion_hold_stop.rs"]
+mod completion_hold_stop;
 #[path = "source_repair/crew_redraw.rs"]
 mod crew_redraw;
 #[path = "source_repair/decision_answer.rs"]

@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use super::{SOURCE_REPAIR_READMITTED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED};
-use crate::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
+use crate::identity::RecordActorKind;
+use crate::task::{
+    CANDIDATE_DISCARDED_EVENT, TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType,
+};
 
 /// The dotted config path of the rule list.
 pub const COMPLETION_HOLD_KEY: &str = "completion.hold";
@@ -29,22 +32,14 @@ pub const COMPLETION_HOLD_PENDING_EVENT: &str = "completion_hold_pending";
 /// [`TaskDecision::CompletionHoldReconciled`].
 pub const COMPLETION_HOLD_RECONCILED_EVENT: &str = "completion_hold_reconciled";
 
-/// Status transition events recorded when a managed `source_repair` run
-/// terminates or hands off without an ordinary operator release.
-const MANAGED_REPAIR_STOP_EVENTS: &[&str] = &[
-    "workflow_run_failed",
-    "workflow_run_interrupted",
-    "workflow_run_cancelled",
-    "workflow_run_held",
-    "failure_handoff",
-    "conflict_blocked",
-    "review_gate_blocked",
-    "baseline_red_hold",
-    "provider_failure_hold",
-    "upgrade_pending_requeued",
-    "upgrade_readmission_exhausted",
-    "footprint_unavailable_requeued",
-    "foreign_rebase_refused",
+/// History events with which a person releases an unresolved completion hold
+/// ([`releases_completion_hold`]). Automation writes some of these names too,
+/// so the name alone releases nothing.
+const HOLD_RELEASE_EVENTS: &[&str] = &[
+    "status_changed",
+    "forced",
+    "operator_requeued",
+    CANDIDATE_DISCARDED_EVENT,
 ];
 
 /// One `[[completion.hold]]` rule as written in `config.toml`.
@@ -492,15 +487,25 @@ pub fn pending_source_repair_completion_hold(
     None
 }
 
-/// The unresolved completion hold carried across an unbroken managed
-/// `source_repair` chain (including after a repair run failed, cancelled, or
-/// was interrupted into `blocked` or `backlog` without an ordinary lifecycle
-/// release).
+/// Whether `entry` is a person's release: a release event whose recorded
+/// actor is a human. An agent session, a job run, a routine and an entry that
+/// records no actor release nothing.
+fn releases_completion_hold(entry: &TaskHistoryEntry) -> bool {
+    HOLD_RELEASE_EVENTS.contains(&entry.event.as_str())
+        && entry
+            .actor
+            .as_ref()
+            .is_some_and(|actor| actor.actor_kind == RecordActorKind::Human)
+}
+
+/// The unresolved completion hold carried out of `review` or a managed
+/// `source_repair` readmission into `blocked` or `backlog`.
 ///
-/// Ordinary transitions (`done`, `archived`, `rejected`, `status_changed`,
-/// `operator_requeued`, `candidate_discarded`, `started`, etc.) break the
-/// chain and return `None`, so resolved or unrelated holds are never
-/// resurrected.
+/// Every entry into `blocked` or `backlog` keeps the hold, whether its event
+/// is known or not, until a person releases it: `status_changed`, `forced`,
+/// `operator_requeued` or `candidate_discarded` recorded by a human actor.
+/// Any other status (`done`, `archived`, `rejected`, a fresh `started`) ends
+/// the chain, so a resolved or unrelated hold never comes back.
 pub fn unresolved_source_repair_completion_hold(
     status: TaskStatus,
     history: &[TaskHistoryEntry],
@@ -509,31 +514,26 @@ pub fn unresolved_source_repair_completion_hold(
         TaskStatus::Review => review_completion_hold(history),
         TaskStatus::InProgress => pending_source_repair_completion_hold(status, history),
         TaskStatus::Blocked | TaskStatus::Backlog => {
-            let mut cursor = history.len();
-            while let Some((index, entry)) = history[..cursor]
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, entry)| entry.to_status.is_some())
-            {
-                if entry.event == SOURCE_REPAIR_READMITTED
-                    && entry.to_status == Some(TaskStatus::InProgress)
-                {
-                    return pending_source_repair_completion_hold(
-                        TaskStatus::InProgress,
-                        &history[..=index],
-                    );
+            for (index, entry) in history.iter().enumerate().rev() {
+                if releases_completion_hold(entry) {
+                    return None;
                 }
-                if MANAGED_REPAIR_STOP_EVENTS.contains(&entry.event.as_str())
-                    && matches!(
-                        entry.to_status,
-                        Some(TaskStatus::Blocked | TaskStatus::Backlog)
-                    )
-                {
-                    cursor = index;
-                    continue;
+                match entry.to_status {
+                    None => {}
+                    Some(TaskStatus::InProgress) if entry.event == SOURCE_REPAIR_READMITTED => {
+                        return pending_source_repair_completion_hold(
+                            TaskStatus::InProgress,
+                            &history[..=index],
+                        );
+                    }
+                    Some(TaskStatus::Blocked | TaskStatus::Backlog) => {
+                        // A stop straight out of review leaves that stay's hold.
+                        if entry.from_status == Some(TaskStatus::Review) {
+                            return review_completion_hold(&history[..index]);
+                        }
+                    }
+                    Some(_) => return None,
                 }
-                return None;
             }
             None
         }
