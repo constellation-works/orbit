@@ -1345,3 +1345,152 @@ fn replica_workspace_refuses_confirmed_blob_repair() {
         "refusal should cite replica/owner coordination fence, got: {stderr}"
     );
 }
+
+#[test]
+fn foreign_dependency_missing_blob_names_owning_workspace_and_previews_there() {
+    let fixture = Fixture::new();
+    let dep_work = fixture.temp.path().join("dep workspace");
+    crate::git_repo::init(&dep_work);
+    fixture
+        .orbit_operator()
+        .current_dir(&dep_work)
+        .args(["workspace", "init", "--name", "dep-repair-fixture"])
+        .assert()
+        .success();
+
+    let dep_ws_show = fixture
+        .orbit_operator()
+        .current_dir(&dep_work)
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("dep workspace show");
+    assert!(
+        dep_ws_show.status.success(),
+        "dep workspace show failed: {}",
+        String::from_utf8_lossy(&dep_ws_show.stderr)
+    );
+    let dep_ws_json = parse_json_stdout(&dep_ws_show);
+    let dep_ws_id = dep_ws_json["workspace"]["id"]
+        .as_str()
+        .expect("dep workspace id")
+        .to_string();
+
+    let dep_fixture = Fixture {
+        temp: tempdir().expect("unused placeholder tempdir"),
+        home: fixture.home.clone(),
+        work: dep_work,
+    };
+    let dep_id = dep_fixture.add_task_with_artifacts(
+        "Foreign dependency blob target",
+        &[("logs/dep.log", b"dependency artifact payload\n")],
+    );
+    dep_fixture.complete_task(&dep_id);
+    fs::remove_file(dep_fixture.blob_path(&dep_id, "logs/dep.log")).expect("remove dep blob");
+
+    // Doctor run in the first workspace stays workspace-scoped and rejects the
+    // foreign task ID.
+    let local_doctor = fixture
+        .orbit_operator()
+        .args(["doctor", "artifact-blobs", "--task", &dep_id, "--json"])
+        .output()
+        .expect("doctor in first workspace");
+    assert!(
+        !local_doctor.status.success(),
+        "doctor in first workspace must stay scoped and refuse foreign task {dep_id}"
+    );
+    assert!(
+        String::from_utf8_lossy(&local_doctor.stderr).contains("task not found"),
+        "expected task not found, got: {}",
+        String::from_utf8_lossy(&local_doctor.stderr)
+    );
+
+    // Reading the dependency from the first workspace surfaces the missing-blob
+    // error naming the owning workspace and a working `--workspace` preview
+    // command.
+    let first_ws_show = fixture
+        .orbit_operator()
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("first workspace show");
+    assert!(
+        first_ws_show.status.success(),
+        "first workspace show failed: {}",
+        String::from_utf8_lossy(&first_ws_show.stderr)
+    );
+    let first_ws_json = parse_json_stdout(&first_ws_show);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        Path::new(first_ws_json["orbit_root"].as_str().unwrap()),
+    )
+    .expect("open first workspace runtime");
+
+    let err = orbit_core::app::task::get_dependency_task(runtime.stored(), &dep_id)
+        .expect_err("foreign dependency with missing blob must fail");
+    let text = err.to_string();
+    assert!(
+        matches!(
+            &err,
+            orbit_common::OrbitError::TaskBundleCorrupt {
+                task_id,
+                payload_fault: Some(orbit_common::ArtifactPayloadFault::Missing),
+                ..
+            } if task_id == &dep_id
+        ),
+        "expected Missing TaskBundleCorrupt for {dep_id}, got: {err:?}"
+    );
+    assert!(
+        text.contains("artifact manifest references missing file")
+            && text.contains(&format!("workspace '{dep_ws_id}'"))
+            && text.contains(&format!("doctor artifact-blobs --task {dep_id}")),
+        "missing owning-workspace repair guidance: {text}"
+    );
+
+    let prefix = "`orbit --workspace ";
+    let suffix = &format!(" doctor artifact-blobs --task {dep_id}`");
+    let start = text
+        .find(prefix)
+        .unwrap_or_else(|| panic!("missing `{prefix}` in: {text}"))
+        + prefix.len();
+    let rest = &text[start..];
+    let end = rest
+        .find(suffix)
+        .unwrap_or_else(|| panic!("missing `{suffix}` in: {text}"));
+    let raw_selector = &rest[..end];
+    let selector = raw_selector
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .map(|s| s.replace("'\\''", "'"))
+        .unwrap_or_else(|| raw_selector.to_string());
+    assert!(
+        raw_selector.starts_with('\'') && raw_selector.ends_with('\''),
+        "selector containing a space must be POSIX-quoted: {raw_selector}"
+    );
+
+    let preview = fixture
+        .orbit_operator()
+        .args([
+            "--workspace",
+            &selector,
+            "doctor",
+            "artifact-blobs",
+            "--task",
+            &dep_id,
+            "--json",
+        ])
+        .output()
+        .expect("preview in owning workspace");
+    assert!(
+        preview.status.success(),
+        "preview in owning workspace failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let doc = parse_json_stdout(&preview);
+    assert_eq!(doc["dry_run"], true);
+    assert_eq!(doc["missing_entries"], 1);
+    assert_eq!(doc["entries"][0]["task_id"], dep_id);
+}

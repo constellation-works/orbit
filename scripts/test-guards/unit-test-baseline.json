@@ -920,7 +920,6 @@
         "task/tests/coordination/claim_section.rs::exclusive_claim_sections_stay_short_under_concurrent_durable_mutations",
         "task/tests/coordination/commit_replay.rs::a_bind_interrupted_after_its_decision_converges_to_the_committed_state",
         "task/tests/coordination/commit_replay.rs::a_commit_interrupted_during_tail_repair_replays_once_and_settles",
-        "task/tests/coordination/commit_replay.rs::commit_locked_effects_returns_finalized_rows_from_make_rows",
         "task/tests/coordination/commit_replay.rs::damaged_committed_log_prefix_refuses_replay_without_apply_effects",
         "task/tests/coordination/commit_replay.rs::journal_retention_keeps_an_interrupted_decision_for_its_replay",
         "task/tests/coordination/commit_replay.rs::opening_a_boundary_replays_a_decision_whose_lease_was_lost",
