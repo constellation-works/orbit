@@ -377,14 +377,14 @@ pub(crate) fn reject_human_crew_name_collisions(
 /// council crew named a human crew, which the agent registry does not hold,
 /// into the human-crew refusal. Any other error passes through unchanged.
 ///
-/// `acts_human_crews` is the global file's human crews, which the council
+/// `council_human_crews` is the global file's human crews, which the council
 /// alone resolves against (a layered load), so a council refusal is explained
 /// by them and keeps its trailing global-scope note. Every other refusal is
 /// explained by `human_crews`, the effective workspace context.
 pub(crate) fn explain_human_crew_reference(
     error: OrbitError,
     human_crews: &BTreeMap<String, HumanCrew>,
-    acts_human_crews: Option<&BTreeMap<String, HumanCrew>>,
+    council_human_crews: Option<&BTreeMap<String, HumanCrew>>,
 ) -> OrbitError {
     let message = match &error {
         OrbitError::InvalidInput(message) | OrbitError::InvalidInputDiagnostic { message, .. } => {
@@ -392,7 +392,7 @@ pub(crate) fn explain_human_crew_reference(
         }
         _ => return error,
     };
-    let human_crews = match acts_human_crews {
+    let human_crews = match council_human_crews {
         Some(global) if message.starts_with(COUNCIL_REFUSAL_PREFIX) => global,
         _ => human_crews,
     };

@@ -299,7 +299,7 @@ impl ServerMcpHost {
     /// Workspace resolution for `orbit.decision.raise`: validates any explicit
     /// `host`, routes task-targeted raises by task owner, and routes non-task
     /// act raises that name `host`, run in an unbound session, or run from a
-    /// replica binding to `acts.host_workspace`.
+    /// replica binding to `decision.host_workspace`.
     fn decision_raise_workspace_selection(
         &self,
         explicit: Option<&str>,
@@ -426,7 +426,7 @@ impl ServerMcpHost {
                 return Ok(selected);
             }
         }
-        orbit_cmd::hosts::resolve_acts_host_workspace(&self.env, &self.global_root)
+        orbit_cmd::hosts::resolve_decision_host_workspace(&self.env, &self.global_root)
     }
 
     /// An active local checkout that can lend the aggregate its runtime.

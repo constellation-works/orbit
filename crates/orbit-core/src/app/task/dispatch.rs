@@ -78,6 +78,10 @@ impl<'a> App for TaskApp<'a> {
             Command::Publication(command) => publication::run(core.base(), command),
             Command::Record(write) => web::write(core.run()?, *write, core.caller()),
             Command::Read(read) => web::read(core.run()?, read),
+            Command::StandingAct(command) => surface::standing_act(core, command),
+            Command::CouncilShow => decision::council_status(core.base())
+                .map(|status| Outcome::Council(Box::new(status))),
+            Command::CouncilReport => surface::council_report(core.run()?),
             Command::ActCheck { line, cwd } => {
                 decision::check_allowed_line(core.base(), &line, &cwd)
                     .map(|check| Outcome::ActCheck(Box::new(check)))

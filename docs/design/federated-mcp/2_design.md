@@ -137,7 +137,7 @@ This is a read, not a merge of state: nothing is written, nothing is cached betw
 
 - **Task IDs.** The raise's `task_id`, and the task IDs its acts name, route by task-ID prefix to the host that holds them ([host-routing](../host-registry/specs/host-routing.md)). They must all sit on one host, and a `host` that names a different host is refused as `invalid_input`.
 - **`host`.** Otherwise a `host` routes the call to that one destination. It takes a case-insensitive host or display name, or an exact `machine_id`, resolved against the configured destinations. A value matching multiple destinations is refused as `ambiguous_destination` before delivery; a value matching none is refused as `unknown_host`. The mux rewrites the resolved `host` to that destination's `machine_id` before delivery.
-- **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `acts.host_workspace` instead of the replica checkout [ORB-35761].
+- **Neither.** A session bound to a workspace routes by that workspace. Otherwise a raise with `acts` runs on the accepting machine, and a raise without `acts` must carry a task ID. A taskless act raise from a session bound to a replica workspace still routes to that host, but the mux omits the ambient workspace argument so the destination resolves `decision.host_workspace` instead of the replica checkout [ORB-35761].
 
 A `workspace` selector routes the call by its `machine_id`; a `host` that names another machine is refused as `invalid_input`. The workspace selector itself cannot produce per-call `ambiguous_destination`, but an accompanying `host` is resolved separately and can produce that error.
 
@@ -209,6 +209,6 @@ checkout capability checks [ORB-21263]. See the [MCP roles spec](./specs/mcp-rol
 - [ORB-24631] — re-landed that session pool with a bounded `ping` reuse check and one parked session per destination
 - [ORB-31790] — let host-bound worker projection fields cross the argument gate; the mux exempts only the named fields and the destination authenticates them
 - [ORB-34927] — operator acts stage 2: `orbit.decision.raise` raises an act with no task, the second named exception to the selector rule
-- [ORB-35761] — kept taskless act raises from a replica-bound session off the replica checkout, so the destination resolves `acts.host_workspace`
+- [ORB-35761] — kept taskless act raises from a replica-bound session off the replica checkout, so the destination resolves `decision.host_workspace`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

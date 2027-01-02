@@ -180,7 +180,7 @@ Linking is the governed operation `orbit.task.link_delivery`. Orbit checks it wh
 - A link identifies the delivered head. A session's link can settle when that head merges, provided the link was written while the pull request was open. A person's own link can identify a version that has already merged.
 - A managed run, a runner, automation and any caller nothing identifies are refused with `capability_denied`, and so is an agent's own session unless [this host lets it link](#a-session-the-host-lets-link). A name, a label, a comment or `ORBIT_OPERATOR` in an agent's shell grants nothing.
 - A session served with operator authority that names no agent is refused with `policy_denied`, because its link could not be attributed to a writer. Link from a session whose client identifies its agent, or from your terminal. Settlement applies the same rule when it reads a link, so no link is recorded that could never settle.
-- An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). The `[acts]` table never lets an agent link.
+- An agent that is refused raises the update as an `orbit` act with `orbit.decision` (`action: "raise"`). No act council approves it: only the operator links a pull request.
 
 ### A session the host lets link
 

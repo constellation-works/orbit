@@ -27,7 +27,6 @@ Operate:
   tool         Manage and run Orbit tools, including external MCP plugins
   experiment   Define, run and conclude experiments over agent treatments
   resident     Grant, narrow and inspect resident orchestrator mandates
-  act          Check command lines against the pre-approved act entries
 
 Scheduler:
   clock        Inspect, control, and manually tick the machine scheduler

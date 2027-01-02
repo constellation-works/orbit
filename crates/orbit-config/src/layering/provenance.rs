@@ -43,7 +43,7 @@ impl BelowFiles {
                     require_default_crew: false,
                     auto_memory_threshold: AutoConcurrencyMemoryThreshold::EffectiveLayer,
                     scope: AdmissionScope::Layered,
-                    acts_crews: None,
+                    council_crews: None,
                 },
             )
             .ok()
@@ -106,7 +106,7 @@ pub(super) fn effective_values(
     resolved: &ResolvedConfig,
     global: Option<&ConfigDocument>,
     workspace: Option<&ConfigDocument>,
-    acts_crews: Option<&BTreeMap<String, Crew>>,
+    council_crews: Option<&BTreeMap<String, Crew>>,
 ) -> Vec<EffectiveConfigValue> {
     let env_default = env
         .constellation_default_provider()
@@ -131,7 +131,7 @@ pub(super) fn effective_values(
                         key,
                         &document.path,
                         &resolved.crews,
-                        acts_crews,
+                        council_crews,
                     )
                     .ok()
                     .flatten()

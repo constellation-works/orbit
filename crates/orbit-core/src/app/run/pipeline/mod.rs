@@ -91,7 +91,7 @@ pub(crate) use script_step::{
 };
 #[cfg(test)]
 pub(in crate::app::run) use script_step::{
-    ceiling_write_roots_or_message, council_masked_trees, keep_declared_outputs, script_env,
+    council_masked_trees, council_write_roots_or_message, keep_declared_outputs, script_env,
     script_launcher_env_from,
 };
 pub use script_step::{grant_script_from_dashboard, script_grant_overview};

@@ -1,6 +1,7 @@
 pub(crate) mod authority;
 pub(crate) mod commit_step;
 pub mod host;
+pub(crate) mod standing_act;
 pub(crate) mod task_index;
 
 // SQLite text ordering requires every writer to use the same timestamp encoding.

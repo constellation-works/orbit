@@ -52,11 +52,11 @@ acts unrun. An `orbit` act calls a registered write tool with its input; a
 `script` act runs a workspace script with its manifest input as its own run; a
 `free_form` act runs one command line in an absolute checkout directory as its
 own run. A line the operator approves runs unsandboxed; a line a council
-approves runs under the script sandbox at the host's
-`[acts.council_ceiling]` — its directory read-only unless a ceiling write root
-holds it, the ceiling's write roots, the ceiling's network, and only the `env`
-names the ceiling passes — unless the host sets `acts.council_runs = "host"`,
-which runs it on the host like an operator press. A `script` or `free_form` act
+approves runs in the script sandbox with no network — its directory read-only
+unless one of `decision.council.write_roots` holds it, and only the `env` names
+in `decision.council.env_pass` — unless the host sets
+`decision.council.sandbox = false`, which runs it on the host like an operator
+press. A `script` or `free_form` act
 must be last in its option. With acts, `--options` may contain one option;
 Orbit adds a “Leave it” choice. You may omit `--task` only for an act request
 with no task. Orbit files a human-crew holder for that request in the routed
@@ -66,8 +66,8 @@ filed in the task owner's workspace; an explicit or bound workspace, or a
 checkout this machine owns, keeps the holder in that workspace. A taskless
 raise with no owned workspace — a host-level call, or one raised from a
 replica checkout or through a replica-bound client — files the holder in the
-host's global `acts.host_workspace`
-(`orbit config set --global acts.host_workspace <workspace>`), which must name
+host's global `decision.host_workspace`
+(`orbit config set --global decision.host_workspace <workspace>`), which must name
 a workspace this machine owns.
 
 An act request has the `act_request` gate; find it with
@@ -164,29 +164,34 @@ as one from the local CLI, skips that per-session cap. Past any cap the raise is
 refused and no new request is created.
 
 By default, only the operator approves an act request, from `orbit decision
-answer` or the dashboard. A configured act council can approve when host
-configuration enables machine approval and the `act-council` routine is enabled
-in the workspace holding the request. Of `orbit` acts it can approve only an
-auto-task's `add` or `update`. The host sets the approval threshold separately
-for `orbit`, `script` and `free_form` acts; the operator can always approve
-directly. A council-approved `free_form` line runs under the sandbox
-described above, not on the host, unless the host sets
-`acts.council_runs = "host"`.
+answer` or the dashboard. An act council can approve while it is on in the
+workspace holding the request. Name its crews in the host's global config, then
+turn it on:
 
-A single recommended `free_form` act can also settle automatically under the
-operator's [`acts.allow` rules](/reference/config/#decisions-seeding-and-housekeeping)
-when no other option carries acts and all pre-approval conditions hold.
-A matching command alone is insufficient.
+```bash
+orbit config set --global decision.council.crews '["crew-a","crew-b"]'
+orbit decision council on
+orbit decision council show
+```
+
+Every member that sits must approve; one crew on its own decides alone. Of
+`orbit` acts the council can approve only an auto-task's `add` or `update`. The
+operator can always approve directly. `orbit decision council off` leaves every
+act to the operator again.
+
+A single recommended `free_form` act can also settle automatically under one of
+the operator's [standing acts](/reference/cli/#standing-acts) when no other
+option carries acts and all pre-approval conditions hold. A matching command
+alone is insufficient.
 
 ### Compare the council with your own answers
 
-Before you set `acts.machine_approval` to `"on"`, run the council in
-`shadow` — ballots are recorded while you still decide every request — and
-read how often the council reached your answer:
+Read how often the council reached your answer on the requests you settled
+yourself, and how many of its approvals you reversed:
 
 ```bash
-orbit decision council-report
-orbit decision council-report --json
+orbit decision council report
+orbit decision council report --json
 ```
 
 The report is read-only: it approves nothing, runs no act and changes no
@@ -201,16 +206,15 @@ council sat on it and you answered it yourself:
 
 - a request with no council record, or with no recorded answer yet, is
   skipped;
-- a request the council itself answered (`act:council`) is counted only
-  in `council_answered`, never in an agreement denominator below, because
-  there is no operator answer to compare it with;
+- a request the council itself answered (`act:council`) counts as an
+  approval and in `council_answered`, never in an agreement denominator
+  below, because there is no operator answer to compare it with;
 - a request another automation answer settled — for example a precedent,
   a model answer or a pre-approved `act:allow` line — is skipped entirely.
 
-For each counted request, the council *approved* when it reached its
-threshold on the option it judged, normally the recommended one. A
-council that was still open when you pressed, that passed the request up
-to you, or that could no longer reach its threshold counts as not
+For each counted request, the council *approved* when every member that sat
+approved the option it judged, the recommended one. A council that was still
+open when you pressed, or that passed the request up to you, counts as not
 approving. You approved that judged option when your answer chose it; any
 other answer counts as not approving it. The two sides *agree* when both
 approved it or neither did.
@@ -222,30 +226,27 @@ their fraction (`AGREEMENT` in the table, a percentage to one decimal;
 | Row | Observations |
 |---|---|
 | `Requests` | Every request a council sat on that you answered yourself, as defined above. |
-| `Requests in shadow` | The subset of `Requests` whose council sat while `machine_approval` was `shadow`. Use this row as the pre-`"on"` evidence: in shadow the council cannot answer, so every seated request you settle is comparable. |
 | `Requests with a <kind> act` | One row per act kind (`orbit`, `script` or `free_form`) on the option the council judged, counted once per request per kind. A judged option carrying two kinds counts in both rows, so these totals can sum to more than `Requests`; a kind with no counted request has no row. |
 | `Ballots, raiser's model family` / `another model family` / `family unknown` | Individual ballots on counted requests, split by whether the member's model family matched the raiser's when both were known. One request contributes one observation per ballot cast, so ballot totals are not request totals. A ballot agrees when its `approve` verdict matches your approval of the judged option as defined above: `decline` and `pass_up` ballots agree exactly when you did not approve that option. |
 
-The summary line under the table splits the same `Requests` observations
-into four outcomes — both approved, council only, operator only, and
-neither approved — which sum to the `Requests` total. `answered by the
-council` adds the separate `council_answered` count described above.
-Read the split, not just the agreement share: agreement includes
-*neither approved*, so a high share can rest mostly on refusals to
-approve. The disagreement that matters most before turning machine
-approval on is `council only`, where the council would have released acts
-you refused; `operator only` is the opposite miss, and under `"on"` those
-requests still come to you. Check `total` beside every share — a share
-over a handful of observations moves with a single answer, and a `—`
-means nothing was counted there yet. After you set `"on"`, expect
-`council_answered` to grow and the agreement rows to cover only the
-requests you still settle yourself.
+The text above the table counts every approval the council gave and the ones
+you reversed: requests every member approved and you answered another way. That
+can happen only when the approval did not release the request, for example
+because the council's settings changed while it sat. It also splits the
+`Requests` observations into four outcomes — both approved, council only,
+operator only, and neither approved — which sum to the `Requests` total.
+Read the split, not just the agreement share: agreement includes *neither
+approved*, so a high share can rest mostly on refusals to approve. `council
+only` matters most, because there the council approved an act you refused.
+Check `total` beside every share — a share over a handful of observations moves
+with a single answer, and a `—` means nothing was counted there yet.
 
-In `--json`, the same figures are `requests`, `shadow_requests`,
-`by_kind`, `ballots` (`same_family`, `different_family`, `unknown_family`),
-`outcomes` (`both_approved`, `council_approved_operator_did_not`,
-`operator_approved_council_did_not`, `neither_approved`) and
-`council_answered`.
+In `--json`, the same figures are `council_approvals`, `operator_reversals`,
+`requests`, `by_kind`, `ballots` (`same_family`, `different_family`,
+`unknown_family`), `outcomes` (`both_approved`,
+`council_approved_operator_did_not`, `operator_approved_council_did_not`,
+`neither_approved`) and `council_answered`, the requests the council answered
+itself.
 
 ### Answer a raised decision
 

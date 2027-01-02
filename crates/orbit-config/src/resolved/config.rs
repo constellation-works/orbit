@@ -28,11 +28,11 @@ struct DocumentAdmissionOptions<'a> {
     scoped: bool,
     operation_layer_source: OperationLayerSource,
     auto_memory_threshold: AutoConcurrencyMemoryThreshold,
-    /// The global file's crews, when `acts.council` must resolve against
+    /// The global file's crews, when `decision.council.crews` must resolve against
     /// them instead of the merged registry (a layered load).
-    acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    council_crews: Option<&'a BTreeMap<String, Crew>>,
     /// The global file's human crews, which explain a council refusal.
-    acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
+    council_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
 }
 
 /// What a layered load resolves from its layers rather than from the merged
@@ -40,10 +40,10 @@ struct DocumentAdmissionOptions<'a> {
 pub(crate) struct LayeredInputs<'a> {
     /// The global layer's `workflow.resource_throttle.memory_high_percent`.
     pub(crate) global_memory_high_percent: u8,
-    /// The global file's crews, when `acts.council` names any.
-    pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
-    /// The global file's human crews, when `acts.council` names any.
-    pub(crate) acts_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
+    /// The global file's crews, when `decision.council.crews` names any.
+    pub(crate) council_crews: Option<&'a BTreeMap<String, Crew>>,
+    /// The global file's human crews, when `decision.council.crews` names any.
+    pub(crate) council_human_crews: Option<&'a BTreeMap<String, HumanCrew>>,
 }
 
 /// The crews a council resolves against, read from the global file alone.
@@ -136,6 +136,9 @@ pub struct ResolvedConfig {
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
+    /// The deprecated `[[acts.allow]]` list, which a host reads only until it
+    /// holds its first standing act.
+    pub legacy_act_allow: crate::ActAllowList,
 }
 
 impl ResolvedConfig {
@@ -175,6 +178,7 @@ impl ResolvedConfig {
             tag_instructions: crate::TagInstructionSettings::default(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
+            legacy_act_allow: crate::ActAllowList::default(),
         }
     }
 
@@ -198,7 +202,7 @@ impl ResolvedConfig {
         let mut document = toml::from_str::<toml::Value>(raw)
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
         reject_boolean_containment_and_review_gates(&document, config_path)?;
-        crate::alias::translate_worker_containment_strict(&mut document, config_path)?;
+        crate::alias::translate_deprecated_keys(&mut document, config_path)?;
         let resolved = Self::from_document_with_warnings(
             env,
             document,
@@ -214,8 +218,8 @@ impl ResolvedConfig {
                 } else {
                     AutoConcurrencyMemoryThreshold::Skip
                 },
-                acts_crews: None,
-                acts_human_crews: None,
+                council_crews: None,
+                council_human_crews: None,
             },
         )?;
         // A merged layered document is checked once its layers resolve, with
@@ -240,8 +244,8 @@ impl ResolvedConfig {
     ) -> Result<Self, OrbitError> {
         let LayeredInputs {
             global_memory_high_percent,
-            acts_crews,
-            acts_human_crews,
+            council_crews,
+            council_human_crews,
         } = layers;
         Self::from_document_with_warnings(
             env,
@@ -256,8 +260,8 @@ impl ResolvedConfig {
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Global(
                     global_memory_high_percent,
                 ),
-                acts_crews,
-                acts_human_crews,
+                council_crews,
+                council_human_crews,
             },
         )
     }
@@ -282,8 +286,8 @@ impl ResolvedConfig {
                 scoped: true,
                 operation_layer_source: OperationLayerSource::Workspace,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::Skip,
-                acts_crews: None,
-                acts_human_crews: None,
+                council_crews: None,
+                council_human_crews: None,
             },
         )
     }
@@ -323,13 +327,13 @@ impl ResolvedConfig {
                 } else {
                     AdmissionScope::Layered
                 },
-                acts_crews: options.acts_crews,
+                council_crews: options.council_crews,
             },
         );
         // A pool, default, review or council crew naming a human crew fails as
         // an unknown agent crew; say why instead.
         let snapshot = admitted.map_err(|error| {
-            explain_human_crew_reference(error, &human_crews, options.acts_human_crews)
+            explain_human_crew_reference(error, &human_crews, options.council_human_crews)
         })?;
         // One document is one layer. The layered loader replaces this with
         // the exact global/workspace resolution; a store passes the scope of
@@ -363,6 +367,12 @@ impl ResolvedConfig {
         let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
+        let legacy_act_allow =
+            crate::act_allow::admit_act_allow(config_document::read_typed_config_value(
+                &document,
+                crate::ACTS_ALLOW_KEY,
+                config_path,
+            )?)?;
 
         let SnapshotProjection {
             pr,
@@ -396,12 +406,13 @@ impl ResolvedConfig {
             tag_instructions,
             pilot_notes,
             review_skip_tags,
+            legacy_act_allow,
         })
     }
 
     /// The agent and human crews a host reading the global file alone would
     /// load for the references in `council_names`, used to resolve
-    /// `acts.council` in a layered load: the host reads `[acts]` from that
+    /// `decision.council.crews` in a layered load: the host reads `[decision]` from that
     /// file only, so a crew only a workspace defines cannot seat a council,
     /// while unrelated global crews keep their per-field workspace layering.
     /// An absent file or human-only `[crews]` table yields the built-in crews,

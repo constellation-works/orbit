@@ -13,6 +13,8 @@ mod free_form_act;
 mod history;
 mod listing;
 mod script_act;
+#[cfg(unix)]
+mod standing_act;
 
 use orbit_common::OrbitError;
 use orbit_core::app::task;
@@ -138,6 +140,31 @@ impl Fixture {
         input["model"] = json!(filer);
         orbit_core::adapter::tool_execution::run_tool(&self.runtime, "orbit.decision.raise", input)
     }
+}
+
+/// The workspace's council routine, enabled or not.
+pub(crate) fn council_routine(enabled: bool) -> Value {
+    json!({
+        "schemaVersion": 1, "name": "act-council-fixture", "enabled": enabled,
+        "target": "job:act_council_pipeline",
+        "trigger": {"state": {
+            "kind": "act_requested", "owner_machine": "fixture-machine", "branch": "main",
+            "debounce_minutes": 1, "max_wait_minutes": 5, "max_items": 50,
+            "batch_size": 1, "retries": 1, "deadline_minutes": 120,
+        }},
+    })
+}
+
+/// Write [`council_routine`], the council's one switch, in `fx`'s workspace.
+#[cfg(unix)]
+fn write_council_routine(fx: &Fixture, enabled: bool) {
+    let routines = fx.repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("act-council-fixture.yaml"),
+        council_routine(enabled).to_string(),
+    )
+    .unwrap();
 }
 
 fn options() -> Value {

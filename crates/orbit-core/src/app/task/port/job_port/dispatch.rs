@@ -140,7 +140,7 @@ pub(crate) trait TaskDispatchPort {
     /// Check what only this host can say of a proposed `free_form` act:
     /// `cwd` resolves, on its physical path, inside a checkout or linked
     /// worktree registered here, and each `env` name is in the host's
-    /// `acts.env_pass`. Returns the directory's physical path, or why the
+    /// `decision.env_pass`. Returns the directory's physical path, or why the
     /// act is refused.
     fn check_free_form_act(&self, cwd: &str, env: &[String]) -> Result<String, String>;
 

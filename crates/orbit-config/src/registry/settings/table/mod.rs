@@ -25,7 +25,7 @@ use serde_json::{Value as JsonValue, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::act;
+use super::decision;
 use super::resolve;
 use super::resolve::{
     DEFAULT_RETENTION_DAYS, DEFAULT_WORKER_MEMORY_HIGH, DEFAULT_WORKER_MEMORY_MAX,
@@ -140,7 +140,7 @@ macro_rules! define_config_settings {
                     require_default_crew,
                     auto_memory_threshold,
                     scope,
-                    acts_crews,
+                    council_crews,
                 } = options;
                 $(let $field: $resolved = {
                     let raw_value: Option<$raw> = $crate::config_document::read_typed_config_value(document, $key, config_path)?;
@@ -169,7 +169,7 @@ macro_rules! define_config_settings {
                     env_default,
                     require_default_crew,
                     scope,
-                    acts_crews,
+                    council_crews,
                 )?;
                 let memory_high = match auto_memory_threshold {
                     AutoConcurrencyMemoryThreshold::EffectiveLayer =>
@@ -195,7 +195,7 @@ macro_rules! define_config_settings {
                 key: &str,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
-                acts_crews: Option<&BTreeMap<String, Crew>>,
+                council_crews: Option<&BTreeMap<String, Crew>>,
             ) -> Result<Option<JsonValue>, OrbitError> {
                 let mut snapshot = self.clone();
                 match key {
@@ -210,7 +210,7 @@ macro_rules! define_config_settings {
                     None,
                     false,
                     AdmissionScope::Layered,
-                    acts_crews,
+                    council_crews,
                 )?;
                 Ok(snapshot.value_for(key))
             }

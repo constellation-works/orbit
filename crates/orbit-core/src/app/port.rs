@@ -25,9 +25,9 @@ use crate::app::run::{
     JobDrainPort, JobExperimentPort, JobGcPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::app::task::{
-    TaskAgentPort, TaskAutoTaskPort, TaskAutomationPort, TaskCodebasePort, TaskCrewPoolPort,
-    TaskDispatchPort, TaskDistributedPort, TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort,
-    TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
+    TaskAgentPort, TaskAutoTaskPort, TaskAutomationPort, TaskCodebasePort, TaskCouncilRoutinePort,
+    TaskCrewPoolPort, TaskDispatchPort, TaskDistributedPort, TaskExperimentPort, TaskNoticePort,
+    TaskPluginApplyPort, TaskPublicationPort, TaskResidentPort, TaskResidentTicket, TaskReviewPort,
     TaskRiskinessEstimator, TaskRunReadPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 use crate::app::{codebase, gc};
@@ -62,7 +62,7 @@ pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
 };
-pub(crate) use super::routine::ResidentRoutineStatus;
+pub(crate) use super::routine::{ResidentRoutineStatus, TaskPort as TaskCouncilRoutine};
 pub(crate) use super::run::TaskPort as TaskJob;
 pub(crate) use super::workspace::DoctorWorkspaceConvergence;
 pub(crate) use crate::unit::admission::{
@@ -97,6 +97,7 @@ const _: () = {
     const fn binds_task_agent<T: TaskAgentPort>() {}
     const fn binds_task_auto_task<T: TaskAutoTaskPort>() {}
     const fn binds_task_automation<T: TaskAutomationPort>() {}
+    const fn binds_task_council_routine<T: TaskCouncilRoutinePort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_crew_pool<T: TaskCrewPoolPort>() {}
     const fn binds_task_dispatch<T: TaskDispatchPort>() {}
@@ -112,6 +113,7 @@ const _: () = {
     binds_task_agent::<TaskAgent<'_>>();
     binds_task_auto_task::<TaskAutoTask>();
     binds_task_automation::<TaskAutomation<'_>>();
+    binds_task_council_routine::<TaskCouncilRoutine<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_crew_pool::<TaskJob<'_>>();
     binds_task_dispatch::<TaskJob<'_>>();

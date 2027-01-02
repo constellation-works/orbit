@@ -8,14 +8,17 @@
 //! enabled review-gate keys require explicit operator migration and refuse
 //! blind deletion. A `tasks.id_start` floor moves into the task registry
 //! before its key goes, so a machine that cannot hold one yet keeps the key.
+//! The deprecated `[acts]` table moves into `[decision]`, and its list of
+//! pre-approved lines is never deleted while it still settles any.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
-    compatibility_config_keys_present, read_config_toml, reject_retired_strict_or_review_gate_keys,
-    unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
+    compatibility_config_keys_present, decision_keys_replacing_acts, read_config_toml,
+    reject_retired_strict_or_review_gate_keys, unknown_config_keys_at, unknown_config_keys_present,
+    workspace_config_sets_policy,
 };
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_store::maintenance::task_registry::AllocatorSeedOutcome;
@@ -24,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use super::retired_lock_mode::unlocked_paths_replacing_lock_modes;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
+use crate::app::task::StandingActs;
 use crate::bootstrap::task_migration::persist_retired_id_start_floor;
 use crate::runtime::Base;
 
@@ -418,6 +422,13 @@ fn prepare_layer<'a>(
         )?;
         written_keys.push(UNLOCKED_CONTEXT_PATHS_KEY.to_string());
     }
+    if layer.scope == ConfigScope::Global {
+        refuse_live_allow_list(runtime, &document, &layer.path)?;
+        for (key, value) in decision_keys_replacing_acts(&document, &layer.path)? {
+            store.set_value(key, &value.to_string())?;
+            written_keys.push(key.to_string());
+        }
+    }
     let mut removed_keys = Vec::new();
     for key in keys {
         // A deprecated value form was rewritten in place; its key stays.
@@ -456,6 +467,30 @@ fn prepare_layer<'a>(
         removed_keys,
         written_keys,
     }))
+}
+
+/// Refuse while the file's `[[acts.allow]]` list still settles lines: only
+/// the operator decides which of them become standing acts.
+fn refuse_live_allow_list(
+    runtime: &Base,
+    document: &toml::Value,
+    path: &Path,
+) -> Result<(), OrbitError> {
+    let listed = document
+        .get("acts")
+        .and_then(|acts| acts.get("allow"))
+        .and_then(toml::Value::as_array)
+        .is_some_and(|entries| !entries.is_empty());
+    if !listed || StandingActs(runtime).list()?.legacy.is_empty() {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(format!(
+        "cannot automatically remove acts.allow from {}: its entries still settle lines on this \
+         host. Add each one you still need with `orbit decision act add`, which retires the \
+         list, or delete the [[acts.allow]] tables yourself, then rerun the repair; no config \
+         files were changed",
+        redact_home_dir(&path.display().to_string())
+    )))
 }
 
 fn validate_edited(

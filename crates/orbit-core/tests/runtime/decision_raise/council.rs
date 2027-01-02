@@ -1,10 +1,9 @@
 //! The act council: the `act_requested` trigger starts one council per open
-//! act request the `[acts]` table gives to a council; each member casts one
-//! sealed ballot through its run's broker; the threshold is counted against
-//! the members who sat; a decline under `all`, a `pass_up`, a split or two
-//! hours hands the request to the operator with the tally; an approval is
-//! recorded as `act:council`; and in shadow the ballots are only recorded
-//! while the operator decides.
+//! act request a council may approve; each member casts one sealed ballot
+//! through its run's broker; every member who sat must approve; a decline, a
+//! `pass_up` or two hours hands the request to the operator with the tally;
+//! an approval is recorded as `act:council`; and while the council's routine
+//! is disabled or no crew is listed, nothing sits and no ballot counts.
 
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
@@ -85,26 +84,26 @@ struct Council {
 }
 
 impl Council {
-    /// A fixture whose host table is `acts` over a council of all four crews,
-    /// each of whose executors can inspect a pinned source.
-    fn new(acts: &str) -> Self {
-        let council = Self::bare(acts);
+    /// A fixture whose council is on and seats all four crews, each of whose
+    /// executors can inspect a pinned source.
+    fn new() -> Self {
+        let council = Self::bare();
         council.declare_inspection();
         council
     }
 
     /// As [`Council::new`], with the shipped executors alone: `gemini` and
     /// `grok` declare no `inspection_args`.
-    fn bare(acts: &str) -> Self {
-        Self::bare_in(Fixture::new(), acts)
+    fn bare() -> Self {
+        Self::bare_in(Fixture::new())
     }
 
     /// As [`Council::bare`], in a workspace that is no Git checkout.
-    fn bare_outside_git(acts: &str) -> Self {
-        Self::bare_in(Fixture::new_outside_git(), acts)
+    fn bare_outside_git() -> Self {
+        Self::bare_in(Fixture::new_outside_git())
     }
 
-    fn bare_in(mut fx: Fixture, acts: &str) -> Self {
+    fn bare_in(mut fx: Fixture) -> Self {
         std::fs::write(fx.repo.join(".orbit/config.toml"), CREWS).unwrap();
         // The shipped member, where a host's catalog reads it.
         let activities = fx.global.join("resources/activities");
@@ -117,7 +116,8 @@ impl Council {
             fx.runtime.base().workspace_id().unwrap(),
         );
         let council = Self { fx, jobs };
-        council.table(acts);
+        council.settings("");
+        council.switch(true);
         council
     }
 
@@ -133,14 +133,33 @@ impl Council {
         }
     }
 
-    /// Rewrite the host's `[acts]` table.
-    fn table(&self, acts: &str) {
+    /// Rewrite the host's `[decision.council]` table: all four crews, and
+    /// `rest`.
+    fn settings(&self, rest: &str) {
         std::fs::write(
             self.fx.global.join("config.toml"),
-            format!("{CREWS}\n[acts]\ncouncil = [\"sol\", \"gem\", \"opus\", \"grk\"]\n{acts}"),
+            format!(
+                "{CREWS}\n[decision.council]\ncrews = [\"sol\", \"gem\", \"opus\", \"grk\"]\n{rest}"
+            ),
         )
         .unwrap();
         orbit_core::composition::seed_identity(&self.fx.global).unwrap();
+    }
+
+    /// Write the workspace's council routine, enabled or not: the council's
+    /// one switch.
+    fn switch(&self, on: bool) {
+        super::write_council_routine(&self.fx, on);
+    }
+
+    /// An approving ballot from every seated member, and the last one's
+    /// outcome.
+    fn approve_by_all(&self, run: &str, request: &str) -> Value {
+        for seat in [GEM, OPUS] {
+            let open = self.ballot(run, seat, request, "approve").unwrap();
+            assert_eq!(open["council"], "open", "{open}");
+        }
+        self.ballot(run, GRK, request, "approve").unwrap()
     }
 
     /// A pending run of `job` for `holder`, as a routine admits it.
@@ -290,12 +309,12 @@ impl Council {
         })
     }
 
-    /// The operator's `orbit decision council-report`.
+    /// The operator's `orbit decision council report`.
     fn report(&self) -> Value {
         with_env(&[("ORBIT_OPERATOR", Some("1"))], || {
             task::exec(
                 &core_for_command(self.fx.operator()),
-                Command::Decision(DecisionVerb::CouncilReport, Input::new(Default::default())),
+                Command::CouncilReport,
             )
             .and_then(|outcome| outcome.into_answer())
             .unwrap()
@@ -536,10 +555,10 @@ pub(crate) fn member_broker(
     orbit_core::test_support::start_test_run_broker(runtime, broker_run).unwrap()
 }
 
-/// Under `all`, the first decline settles the council: the request is the
+/// The first decline settles the council: the request is the
 /// operator's, with the tally, and no later ballot counts.
-fn under_all_one_decline_sends_the_request_to_the_operator_with_the_tally() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+fn one_decline_sends_the_request_to_the_operator_with_the_tally() {
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-all");
@@ -636,7 +655,7 @@ fn under_all_one_decline_sends_the_request_to_the_operator_with_the_tally() {
 /// A ballot is admitted only from the broker of the council run seated on
 /// the request, once per member, with `checked`.
 fn a_ballot_from_a_run_that_is_not_the_requests_council_is_refused() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-own");
@@ -732,26 +751,32 @@ fn a_ballot_from_a_run_that_is_not_the_requests_council_is_refused() {
     );
 }
 
-/// Reaching the threshold under `on` answers the request as `act:council`,
+/// Only the last member's approval answers the request, as `act:council`,
 /// and the call's writer is the council, never a person.
-fn a_quorum_approves_as_act_council_and_no_person_is_the_writer() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+fn every_member_approves_as_act_council_and_no_person_is_the_writer() {
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
-    let run = council.council_run(&holder, "council-quorum");
+    let run = council.council_run(&holder, "council-unanimous");
     let seated = council.seat(&run, &holder);
-    assert_eq!(seated["approval"], "quorum", "{seated}");
+    assert_eq!(seated["approval"], "all", "{seated}");
     assert_eq!(
         council.shown(&request)["act_council"]["panel"]["required"],
-        2
+        3
     );
 
     let first = council.ballot(&run, GEM, &request, "approve").unwrap();
     assert_eq!(first["council"], "open", "{first}");
     assert!(!council.has_chore(target));
     let second = council.ballot(&run, GRK, &request, "approve").unwrap();
-    assert_eq!(second["council"], "approved", "{second}");
-    assert_eq!(second["request_state"], "answered", "{second}");
+    assert_eq!(
+        second["council"], "open",
+        "a majority is not enough: {second}"
+    );
+    assert!(!council.has_chore(target));
+    let last = council.ballot(&run, OPUS, &request, "approve").unwrap();
+    assert_eq!(last["council"], "approved", "{last}");
+    assert_eq!(last["request_state"], "answered", "{last}");
 
     let answered = council.request(&holder);
     assert_eq!(answered.state, DecisionRequestState::Answered);
@@ -780,7 +805,7 @@ fn a_quorum_approves_as_act_council_and_no_person_is_the_writer() {
 /// A ballot carrying a field resident consensus took (`consensus`, `term` or
 /// `add_tag`) is refused before it counts.
 fn a_ballot_carrying_a_retired_consensus_field_is_refused() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-retired-fields");
@@ -807,14 +832,14 @@ fn a_ballot_carrying_a_retired_consensus_field_is_refused() {
     assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
     assert!(!council.has_chore(target));
     // The member's real ballot still counts.
-    let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+    let approved = council.approve_by_all(&run, &request);
     assert_eq!(approved["council"], "approved", "{approved}");
 }
 
 fn a_crew_that_would_fail_at_launch_is_never_seated() {
     // `gem` and `grk` run on executors that declare no `inspection_args`, and
     // the fixture workspace is a Git checkout, so members read a pinned revision.
-    let council = Council::bare("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::bare();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-no-inspection");
@@ -849,7 +874,7 @@ fn a_crew_that_would_fail_at_launch_is_never_seated() {
 /// workspace, and seats it once that crew can.
 fn a_crew_that_cannot_inspect_is_never_seated_outside_git() {
     // `gem` and `grk` run on executors that declare no `inspection_args`.
-    let council = Council::bare_outside_git("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::bare_outside_git();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-outside-git");
@@ -882,7 +907,7 @@ fn a_crew_that_cannot_inspect_is_never_seated_outside_git() {
 }
 
 fn a_disabled_crew_is_never_seated() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::new();
     let disabled = CREWS.replace("[crews.opus]\n", "[crews.opus]\nenabled = false\n");
     std::fs::write(council.fx.repo.join(".orbit/config.toml"), disabled).unwrap();
     let target = "design-chore";
@@ -905,15 +930,15 @@ fn crews_with_effort_grok() -> String {
     CREWS.replace("grok-test", "grok-4.7")
 }
 
-/// An effort-qualified `acts.council` entry names its base crew's table: it
+/// An effort-qualified `decision.council.crews` entry names its base crew's table: it
 /// seats at the configured effort, and a disabled base crew is refused under
 /// its own name.
 fn an_effort_qualified_crew_is_seated_under_its_base_crew() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::new();
     let global = council.fx.global.join("config.toml");
     let listed = std::fs::read_to_string(&global).unwrap().replace(
-        "council = [\"sol\", \"gem\", \"opus\", \"grk\"]",
-        "council = [\"sol\", \"gem\", \"opus@high\", \"grk\"]",
+        "crews = [\"sol\", \"gem\", \"opus\", \"grk\"]",
+        "crews = [\"sol\", \"gem\", \"opus@high\", \"grk\"]",
     );
     std::fs::write(&global, listed).unwrap();
     let target = "design-chore";
@@ -954,10 +979,9 @@ fn an_effort_qualified_crew_is_seated_under_its_base_crew() {
 /// The effort is validated against the workspace's crews, so a workspace that
 /// overlays the crew onto a model that cannot run it refuses the seating.
 fn an_effort_the_workspace_crew_cannot_run_is_never_seated() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::new();
     let global = format!(
-        "{}\n[acts]\ncouncil = [\"sol\", \"gem\", \"grk@xhigh\"]\n\
-         machine_approval = \"on\"\norbit = \"all\"\n",
+        "{}\n[decision.council]\ncrews = [\"sol\", \"gem\", \"grk@xhigh\"]\n",
         crews_with_effort_grok()
     );
     std::fs::write(council.fx.global.join("config.toml"), global).unwrap();
@@ -993,11 +1017,11 @@ fn an_effort_the_workspace_crew_cannot_run_is_never_seated() {
 /// A raiser whose record names its crew but no model sits out for every
 /// effort of that crew.
 fn a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"all\"\n");
+    let council = Council::new();
     let global = council.fx.global.join("config.toml");
     let listed = std::fs::read_to_string(&global).unwrap().replace(
-        "council = [\"sol\", \"gem\", \"opus\", \"grk\"]",
-        "council = [\"opus@xhigh\", \"gem\", \"grk\"]",
+        "crews = [\"sol\", \"gem\", \"opus\", \"grk\"]",
+        "crews = [\"opus@xhigh\", \"gem\", \"grk\"]",
     );
     std::fs::write(&global, listed).unwrap();
     let target = "design-chore";
@@ -1046,12 +1070,12 @@ fn a_raiser_on_one_effort_of_a_crew_sits_out_for_the_family() {
 }
 
 /// A council hand-recorded as seated on `holder`'s request for `run`: what
-/// the table would never seat, to prove the gate itself.
+/// would never be seated now, to prove the gate itself.
 fn seat_by_hand(
     council: &Council,
     holder: &str,
     run: &str,
-    approval: ActApproval,
+    shadow: bool,
     opened_at: chrono::DateTime<Utc>,
 ) {
     use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -1072,12 +1096,12 @@ fn seat_by_hand(
         request_id: request.id.clone(),
         run_id: run.into(),
         answer_id: "1".into(),
-        approval,
-        shadow: false,
+        approval: ActApproval::Single,
+        shadow,
         table_revision: "hand-seated".into(),
         panel: CouncilPanel {
             seats: members.iter().map(|member| member.member.clone()).collect(),
-            required: ActCouncil::required_of(approval, members.len()),
+            required: ActCouncil::required_of(ActApproval::Single, members.len()),
             opened_at,
             ballots: Vec::new(),
             tally: Default::default(),
@@ -1101,12 +1125,14 @@ fn seat_by_hand(
         .unwrap();
 }
 
-/// An act on a floor operation is the operator's under every table: no
+/// An act on a floor operation is always the operator's: no
 /// council sits on it, and an approval that reached the gate is refused.
 fn a_council_approved_act_on_a_floor_operation_is_refused() {
-    let council = Council::new("machine_approval = \"off\"\n");
+    let council = Council::new();
     let target = "design-chore";
-    let holder = council.fx.task("Withdraw and turn the council on", "dk");
+    let holder = council
+        .fx
+        .task("File the chore and widen the council", "dk");
     let request = council.raise(
         &holder,
         json!([
@@ -1115,15 +1141,14 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
                 "kind": "orbit",
                 "tool": "orbit.config.set",
                 "input": {
-                    "key": "acts.machine_approval",
-                    "value": "\"on\"",
-                    "old_value": "\"off\"",
+                    "key": "decision.council.crews",
+                    "value": "[\"gem\"]",
+                    "old_value": "[\"sol\",\"gem\",\"opus\",\"grk\"]",
                 },
-                "reason": "Turn the council on.",
+                "reason": "Leave one crew on the council.",
             },
         ]),
     );
-    council.table("machine_approval = \"on\"\norbit = \"single\"\n");
 
     // No council sits on a request with a floor act, and no ballot counts.
     let run = council.council_run(&holder, "council-floor");
@@ -1142,7 +1167,7 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
 
     // Even a council recorded as seated cannot release it: the approval is
     // judged again at the gate, nothing runs and the request stays open.
-    seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+    seat_by_hand(&council, &holder, &run, false, Utc::now());
     let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
     assert_eq!(refused["council"], "approved", "{refused}");
     let why = refused["approval_refused"].as_str().unwrap();
@@ -1165,20 +1190,18 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
         "{shown}"
     );
 
-    // A table edited after the council sat withdraws its approval too.
+    // Settings edited after the council sat withdraw its approval too.
     let other_target = "other-chore";
     let (other_holder, other_request) = council.raise_chore(other_target);
     let other_run = council.council_run(&other_holder, "council-table");
     assert_eq!(council.seat(&other_run, &other_holder)["seated"], true);
-    council.table("machine_approval = \"on\"\norbit = \"all\"\n");
-    let moved = council
-        .ballot(&other_run, GEM, &other_request, "approve")
-        .unwrap();
+    council.settings("sandbox = false\n");
+    let moved = council.approve_by_all(&other_run, &other_request);
     assert!(
         moved["approval_refused"]
             .as_str()
             .unwrap()
-            .contains("the [acts] table changed since the council sat"),
+            .contains("[decision.council] settings changed since the council sat"),
         "{moved}"
     );
     assert!(!council.has_chore(other_target));
@@ -1188,10 +1211,10 @@ fn a_council_approved_act_on_a_floor_operation_is_refused() {
 }
 
 /// An act whose operation is not on the council's list is the operator's
-/// under every table: no council sits on it, an approval recorded for a
+/// alone: no council sits on it, an approval recorded for a
 /// council earlier calls nothing, and the operator's own press runs it.
 fn an_act_outside_the_councils_list_stays_with_the_operator() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let council = Council::new();
     let target = council.fx.task("Design part", "sol");
     let config = council.fx.repo.join(".orbit/config.toml");
     let before = std::fs::read_to_string(&config).unwrap();
@@ -1219,18 +1242,15 @@ fn an_act_outside_the_councils_list_stays_with_the_operator() {
             &holder,
             json!([{"kind": "orbit", "tool": tool, "input": input, "reason": "Do it once."}]),
         );
-        for table in ["quorum", "all", "single"] {
-            council.table(&format!("machine_approval = \"on\"\norbit = \"{table}\"\n"));
-            let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
-            assert_eq!(card["approval"], "operator", "{label} {table}: {card}");
-        }
+        let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
+        assert_eq!(card["approval"], "operator", "{label}: {card}");
         let run = council.council_run(&holder, &format!("council-unlisted-{label}"));
         let seated = council.seat(&run, &holder);
         assert_eq!(seated["seated"], false, "{label}: {seated}");
         let reason = seated["reason"].as_str().unwrap();
         assert!(reason.contains(NOT_LISTED), "{label}: {reason}");
 
-        seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+        seat_by_hand(&council, &holder, &run, false, Utc::now());
         let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
         let why = refused["approval_refused"].as_str().unwrap();
         assert!(why.contains(NOT_LISTED), "{label}: {why}");
@@ -1251,10 +1271,10 @@ fn an_act_outside_the_councils_list_stays_with_the_operator() {
 }
 
 /// An `orbit.auto_task` act (`add` or `update`) carrying `granted_tools` or
-/// `expected_enabled` stays the operator's under `machine_approval = "on"`,
-/// while the same calls without those fields keep the `[acts]` threshold.
+/// `expected_enabled` stays the operator's while the council is on,
+/// while the same calls without those fields may still go to the council.
 fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let council = Council::new();
     let workspace = council.fx.runtime.base().workspace_id().unwrap();
     orbit_core::adapter::tool_execution::run_tool(
         &council.fx.runtime,
@@ -1376,11 +1396,11 @@ fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
         let holder = council.fx.task(&format!("Auto-task plain {label}"), "dk");
         let request = council.raise(&holder, json!([act]));
         let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
-        assert_eq!(card["approval"], "quorum", "{label}: {card}");
+        assert_eq!(card["approval"], "all", "{label}: {card}");
         let run = council.council_run(&holder, &format!("council-at-{label}"));
         let seated = council.seat(&run, &holder);
         assert_eq!(seated["seated"], true, "{label}: {seated}");
-        assert_eq!(seated["approval"], "quorum", "{label}: {seated}");
+        assert_eq!(seated["approval"], "all", "{label}: {seated}");
     }
 }
 
@@ -1388,7 +1408,7 @@ fn auto_task_tool_grants_and_expected_enabled_stay_with_the_operator() {
 /// the operator's: no council sits on it, an approval recorded for one calls
 /// nothing, and the operator's own press passes the authority check.
 fn a_council_never_stops_a_shipped_review() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let council = Council::new();
     let review = "code-review";
     // Adding under a shipped review's name is itself the operator's.
     dispatch::execute_tool_command_dispatch_with_session_context(
@@ -1449,7 +1469,7 @@ fn a_council_never_stops_a_shipped_review() {
         let seated = council.seat(&run, &holder);
         assert_eq!(seated["seated"], false, "{label}: {seated}");
         assert!(seated["reason"].as_str().unwrap().contains(why), "{seated}");
-        seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+        seat_by_hand(&council, &holder, &run, false, Utc::now());
         let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
         assert!(
             refused["approval_refused"].as_str().unwrap().contains(why),
@@ -1480,10 +1500,10 @@ fn a_council_never_stops_a_shipped_review() {
 }
 
 /// An `orbit.task.add` or `orbit.task.update` act carrying `granted_tools`
-/// stays the operator's under `machine_approval = "on"`, and the card names
+/// stays the operator's while the council is on, and the card names
 /// the grant as the reason.
 fn task_tool_grants_stay_with_the_operator() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"quorum\"\n");
+    let council = Council::new();
     let target = council.fx.task("Task target", "sol");
     let workspace = council.fx.runtime.base().workspace_id().unwrap();
 
@@ -1542,12 +1562,12 @@ fn task_tool_grants_stay_with_the_operator() {
 }
 
 /// A task update act that would release a proposal a tag holds for a person
-/// stays the operator's under `machine_approval = "on"`, and the card names the
+/// stays the operator's while the council is on, and the card names the
 /// tag: moving it out of `proposed` as well as taking the tag off. An approval
 /// recorded for a council earlier does not move it, and the operator's own
 /// press still releases it.
 fn a_council_never_releases_a_proposal_held_for_a_person() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let council = Council::new();
     let proposal = |title: &str, tags: &[&str]| {
         task::add_task(
             &council.fx.runtime,
@@ -1602,7 +1622,7 @@ fn a_council_never_releases_a_proposal_held_for_a_person() {
     let holder = council.fx.task("Move it on", "dk");
     let request = council.raise(&holder, update(&target, json!({"status": "backlog"})));
     let run = council.council_run(&holder, "council-held-by-hand");
-    seat_by_hand(&council, &holder, &run, ActApproval::Single, Utc::now());
+    seat_by_hand(&council, &holder, &run, false, Utc::now());
     let refused = council.ballot(&run, GEM, &request, "approve").unwrap();
     let why = refused["approval_refused"].as_str().unwrap();
     assert!(why.contains("a proposal tagged `security`"), "{why}");
@@ -1615,11 +1635,11 @@ fn a_council_never_releases_a_proposal_held_for_a_person() {
 
 /// A council that does not settle within two hours hands the request up.
 fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
-    let council = Council::new("machine_approval = \"on\"\norbit = \"single\"\n");
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
     let run = council.council_run(&holder, "council-pass");
-    assert_eq!(council.seat(&run, &holder)["approval"], "single");
+    assert_eq!(council.seat(&run, &holder)["approval"], "all");
     let passed = council.ballot(&run, OPUS, &request, "pass_up").unwrap();
     assert_eq!(passed["council"], "to_operator", "{passed}");
     let shown = council.shown(&request);
@@ -1640,7 +1660,7 @@ fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
         &council,
         &slow_holder,
         &slow_run,
-        ActApproval::Single,
+        false,
         Utc::now() - Duration::minutes(121),
     );
     let timed_out = council.request(&slow_holder);
@@ -1658,12 +1678,13 @@ fn a_pass_up_or_two_hours_sends_the_request_to_the_operator() {
     assert!(!council.has_chore(slow_target));
 }
 
-/// A line the council approved runs under the script profile at the
-/// ceiling, where Orbit's global root is never writable; on a host that
-/// cannot apply the profile no council sits on a line at all. Only
-/// `acts.council_runs = "host"` runs it unconfined, as `act:council`.
+/// A line the council approved runs under the script profile with no network
+/// and the host's write roots, where Orbit's global root is never writable;
+/// on a host that cannot apply the profile no council sits on a line at all.
+/// Only `decision.council.sandbox = false` runs it unconfined, as
+/// `act:council`.
 fn a_council_approved_line_cannot_write_the_global_root() {
-    let council = Council::new("machine_approval = \"on\"\nfree_form = \"single\"\n");
+    let council = Council::new();
     install_worker(&council.fx);
     let cwd = council.fx.repo.canonicalize().unwrap();
     let global = council.fx.global.canonicalize().unwrap();
@@ -1675,14 +1696,9 @@ fn a_council_approved_line_cannot_write_the_global_root() {
             "reason": "Rebuild the index.",
         }])
     };
-    let sandboxed = |ceiling: &str| {
-        council.table(&format!(
-            "machine_approval = \"on\"\nfree_form = \"single\"\n\n[acts.council_ceiling]\n{ceiling}"
-        ));
-    };
 
-    // The ceiling names the global root itself as a write root.
-    sandboxed(&format!(
+    // The settings name the global root itself as a write root.
+    council.settings(&format!(
         "write_roots = [{:?}]\n",
         global.display().to_string()
     ));
@@ -1712,7 +1728,7 @@ fn a_council_approved_line_cannot_write_the_global_root() {
         }
         Ok(_) => {
             assert_eq!(seated["seated"], true, "{seated}");
-            let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+            let approved = council.approve_by_all(&run, &request);
             assert_eq!(approved["request_state"], "answered", "{approved}");
             let row = only_row(&council.request(&holder));
             let row = match row.run_id {
@@ -1724,9 +1740,9 @@ fn a_council_approved_line_cannot_write_the_global_root() {
     }
     assert!(!written.exists(), "the global root was written");
 
-    // A line asking for a name above the ceiling is the operator's.
-    council
-        .table("machine_approval = \"on\"\nfree_form = \"single\"\nenv_pass = [\"LINE_TOKEN\"]\n");
+    // A line asking for a name the council's own list does not pass is the
+    // operator's, even where `decision.env_pass` passes it.
+    council.settings("\n[decision]\nenv_pass = [\"LINE_TOKEN\"]\n");
     let asking_holder = council.fx.task("Rebuild with a token", "dk");
     let mut asking = line("true");
     asking[0]["env"] = json!(["LINE_TOKEN"]);
@@ -1738,13 +1754,13 @@ fn a_council_approved_line_cannot_write_the_global_root() {
         above["reason"]
             .as_str()
             .unwrap()
-            .contains("acts.council_ceiling.env_pass does not pass"),
+            .contains("decision.council.env_pass does not pass"),
         "{above}"
     );
 
-    // `council_runs = "host"` is the bypass: the line runs unconfined, as
-    // the council and never as a person.
-    council.table("machine_approval = \"on\"\nfree_form = \"single\"\ncouncil_runs = \"host\"\n");
+    // `sandbox = false` is the bypass: the line runs unconfined, as the
+    // council and never as a person.
+    council.settings("sandbox = false\n");
     let evidence = global.join("line-evidence");
     std::fs::create_dir_all(&evidence).unwrap();
     let ran = evidence.join("ran");
@@ -1752,9 +1768,7 @@ fn a_council_approved_line_cannot_write_the_global_root() {
     let host_request = council.raise(&host_holder, line(&format!("echo ran > {}", ran.display())));
     let host_run = council.council_run(&host_holder, "council-host");
     assert_eq!(council.seat(&host_run, &host_holder)["seated"], true);
-    let approved = council
-        .ballot(&host_run, GEM, &host_request, "approve")
-        .unwrap();
+    let approved = council.approve_by_all(&host_run, &host_request);
     assert_eq!(approved["request_state"], "answered", "{approved}");
     let answered = council.request(&host_holder);
     assert_eq!(
@@ -1782,7 +1796,7 @@ fn a_council_approved_line_cannot_write_the_global_root() {
 
 /// A line a council approved runs under the script profile with the `.orbit/`
 /// of every workspace registered on the host masked, whichever workspace
-/// holds its request: a ceiling write root over another checkout reaches
+/// holds its request: a write root over another checkout reaches
 /// that checkout's source and never its state, a line run from a directory
 /// inside it sees none of its state, and a write root inside that state
 /// runs nothing.
@@ -1791,7 +1805,7 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
         Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,
     };
 
-    let council = Council::new("machine_approval = \"on\"\nfree_form = \"single\"\n");
+    let council = Council::new();
     install_worker(&council.fx);
     let root = council.fx._root.path().canonicalize().unwrap();
     let repo = council.fx.repo.canonicalize().unwrap();
@@ -1846,16 +1860,12 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
     ));
     orbit_registry::workspace_registry::save_registry_to(&registry, &registry_path).unwrap();
 
-    let ceiling = |roots: &[&Path]| {
+    let write_roots = |roots: &[&Path]| {
         let roots: Vec<String> = roots
             .iter()
             .map(|root| format!("{:?}", root.display().to_string()))
             .collect();
-        council.table(&format!(
-            "machine_approval = \"on\"\nfree_form = \"single\"\n\n[acts.council_ceiling]\n\
-             write_roots = [{}]\n",
-            roots.join(", ")
-        ));
+        council.settings(&format!("write_roots = [{}]\n", roots.join(", ")));
     };
 
     if let Err(reason) = orbit_exec::probe_script_sandbox() {
@@ -1884,7 +1894,7 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
         let run = council.council_run(&holder, key);
         let seated = council.seat(&run, &holder);
         assert_eq!(seated["seated"], true, "{seated}");
-        let approved = council.ballot(&run, GEM, &request, "approve").unwrap();
+        let approved = council.approve_by_all(&run, &request);
         assert_eq!(approved["request_state"], "answered", "{approved}");
         let row = only_row(&council.request(&holder));
         match row.run_id {
@@ -1893,9 +1903,9 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
         }
     };
 
-    // A ceiling root over the other checkout, a line run from a directory
+    // A write root over the other checkout, a line run from a directory
     // inside it: its source is writable, its state is neither read nor written.
-    ceiling(&[&repo, &other]);
+    write_roots(&[&repo, &other]);
     let read = repo.join("read-evidence");
     let command = format!(
         "cat {state}/secret > {read}; echo tampered > {state}/tampered; \
@@ -1926,7 +1936,7 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
         "the line wrote another workspace's state"
     );
 
-    // The same ceiling, a line run from this checkout.
+    // The same write roots, a line run from this checkout.
     run_line(
         "Rebuild from this checkout",
         "council-other-root",
@@ -1946,7 +1956,7 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
 
     // A write root inside another workspace's state runs nothing.
     let state = other.join(".orbit");
-    ceiling(&[&state]);
+    write_roots(&[&state]);
     let row = run_line(
         "Rebuild into the other state",
         "council-other-state",
@@ -1963,96 +1973,151 @@ fn a_council_approved_line_cannot_reach_another_registered_workspaces_state() {
     assert!(!state.join("tampered").exists(), "the line wrote the state");
 }
 
-/// In shadow the council's ballots are recorded and sealed, its threshold
-/// releases nothing, the operator decides, and the report compares the two.
-fn in_shadow_the_ballots_are_recorded_and_the_operator_still_decides() {
-    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+/// The routine is the one switch: disabled, or with no crew listed, the card
+/// names the operator, no council sits, and a council that already sat casts
+/// no ballot and releases nothing.
+fn a_disabled_routine_or_an_empty_council_approves_nothing() {
+    let council = Council::new();
     let target = "design-chore";
     let (holder, request) = council.raise_chore(target);
-    // The card still names the operator: shadow releases nothing.
-    let card = &council.shown(&request)["answers"][0]["acts"][0]["card"]["approval"];
-    assert_eq!(card["approval"], "operator", "{card}");
-    let run = council.council_run(&holder, "council-shadow");
-    let seated = council.seat(&run, &holder);
-    assert_eq!(seated["seated"], true, "{seated}");
-    assert_eq!(seated["shadow"], true, "{seated}");
+    let approver = || {
+        let shown = council.shown(&request);
+        let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
+        card["approval"].as_str().unwrap().to_string()
+    };
+    assert_eq!(approver(), "all");
 
-    council.ballot(&run, GEM, &request, "approve").unwrap();
-    let reached = council.ballot(&run, OPUS, &request, "approve").unwrap();
-    assert_eq!(reached["council"], "approved", "{reached}");
-    assert_eq!(reached["shadow"], true, "{reached}");
-    assert!(reached.get("request_state").is_none(), "{reached}");
-    assert_eq!(council.settle(&run, &holder)["outcome"], "shadow_approved");
+    let off: [(&str, &dyn Fn()); 2] = [
+        ("disabled routine", &|| council.switch(false)),
+        ("no crew", &|| {
+            council.switch(true);
+            std::fs::write(council.fx.global.join("config.toml"), CREWS).unwrap();
+        }),
+    ];
+    for (label, turn_off) in off {
+        turn_off();
+        assert_eq!(approver(), "operator", "{label}");
+        let run = council.council_run(&holder, &format!("council-off-{label}"));
+        let seated = council.seat(&run, &holder);
+        assert_eq!(seated["seated"], false, "{label}: {seated}");
+        assert!(council.request(&holder).act_council.is_none(), "{label}");
+    }
 
-    // Nothing ran, and the ballots stay sealed while the operator decides.
-    let open = council.request(&holder);
-    assert_eq!(open.state, DecisionRequestState::Open);
-    assert_eq!(open.act_council.as_deref().unwrap().panel.ballots.len(), 2);
+    // Turned off between a seat and the last ballot, nothing is released.
+    council.settings("");
+    let run = council.council_run(&holder, "council-switched-off");
+    assert_eq!(council.seat(&run, &holder)["seated"], true);
+    for seat in [GEM, OPUS] {
+        council.ballot(&run, seat, &request, "approve").unwrap();
+    }
+    council.switch(false);
+    match council.ballot(&run, GRK, &request, "approve") {
+        Ok(last) => assert!(last.get("request_state").is_none(), "{last}"),
+        Err(refused) => assert!(refused.contains("council"), "{refused}"),
+    }
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
     assert!(!council.has_chore(target));
-    let sealed = council.shown(&request);
-    assert_eq!(sealed["act_council"]["panel"]["votes_cast"], 2, "{sealed}");
+    council.answer(&request, "1").unwrap();
+    assert!(council.has_chore(target));
+}
+
+/// A council an earlier release seated to record its ballots only still reads,
+/// and its approval never answers the request.
+fn a_council_recorded_in_the_retired_shadow_mode_answers_nothing() {
+    let council = Council::new();
+    let target = "design-chore";
+    let (holder, request) = council.raise_chore(target);
+    let run = council.council_run(&holder, "council-shadow-record");
+    seat_by_hand(&council, &holder, &run, true, Utc::now());
+    if let Ok(reached) = council.ballot(&run, GEM, &request, "approve") {
+        assert!(reached.get("request_state").is_none(), "{reached}");
+    }
+    assert_eq!(council.request(&holder).state, DecisionRequestState::Open);
+    assert!(!council.has_chore(target));
+    let record = council.answer(&request, "1").unwrap().act_council.unwrap();
+    assert!(record.shadow);
+}
+
+/// The report sets the council's approvals beside what the operator answered:
+/// an approval the operator answered another way is a reversal. Until the
+/// operator answers, its ballots stay sealed and a member reads blind.
+fn the_report_compares_the_council_with_the_operator() {
+    let council = Council::new();
+
+    // Approved by the council alone.
+    let (holder, request) = council.raise_chore("design-chore");
+    let run = council.council_run(&holder, "council-report-1");
+    council.seat(&run, &holder);
+    council.approve_by_all(&run, &request);
+
+    // Approved by a council whose settings moved, then declined by the
+    // operator.
+    let reversed = "other-chore";
+    let (reversed_holder, reversed_request) = council.raise_chore(reversed);
+    let reversed_run = council.council_run(&reversed_holder, "council-report-2");
+    council.seat(&reversed_run, &reversed_holder);
+    council.settings("sandbox = false\n");
+    let refused = council.approve_by_all(&reversed_run, &reversed_request);
+    assert!(refused.get("request_state").is_none(), "{refused}");
+    let sealed = council.shown(&reversed_request);
+    assert_eq!(sealed["act_council"]["panel"]["votes_cast"], 3, "{sealed}");
     assert!(sealed["act_council"]["panel"].get("ballots").is_none());
-    assert!(sealed["act_council"]["panel"].get("tally").is_none());
     // A member reads blind: no council record, and no crew or model.
     let read = council
-        .member_call(&run, None, "orbit.decision.show", json!({"id": request}))
+        .member_call(
+            &reversed_run,
+            None,
+            "orbit.decision.show",
+            json!({"id": reversed_request}),
+        )
         .unwrap();
     assert!(read.get("act_council").is_none(), "{read}");
     assert_eq!(read["filer"], "hidden", "{read}");
     let holder_read = council
-        .member_call(&run, None, "orbit.task.show", json!({"id": holder}))
+        .member_call(
+            &reversed_run,
+            None,
+            "orbit.task.show",
+            json!({"id": reversed_holder}),
+        )
         .unwrap();
     let text = holder_read.to_string();
     assert!(!text.contains("act_council_ballot"), "{text}");
     assert!(!text.contains("gemini-test"), "{text}");
-
-    // The operator's answer is what runs the act and closes the request.
-    let answered = council.answer(&request, "1").unwrap();
-    let resolution = answered.resolution.as_ref().unwrap();
-    assert_eq!(resolution.answered_by, "human:operator");
-    assert!(council.has_chore(target));
-    let record = answered.act_council.as_deref().unwrap();
-    assert!(record.shadow);
-    assert_eq!(record.panel.ballots.len(), 2, "both records are kept");
-    let closed = council.shown(&request);
-    let shown_ballots = closed["act_council"]["panel"]["ballots"]
+    council.answer(&reversed_request, "2").unwrap();
+    assert!(!council.has_chore(reversed));
+    assert_eq!(council.status(&reversed_holder), TaskStatus::Done);
+    let closed = council.shown(&reversed_request);
+    let ballots = closed["act_council"]["panel"]["ballots"]
         .as_array()
         .unwrap();
-    assert_eq!(shown_ballots.len(), 2, "{closed}");
-    assert_eq!(shown_ballots[0]["same_family"], false, "{closed}");
-    assert_eq!(
-        closed["act_council"]["members"][0]["crew"], "gem",
-        "{closed}"
-    );
+    assert_eq!(ballots.len(), 3, "{closed}");
+    assert_eq!(ballots[0]["same_family"], false, "{closed}");
 
-    // A second request the council approves and the operator does not.
-    let kept = "other-chore";
-    let (kept_holder, kept_request) = council.raise_chore(kept);
-    let kept_run = council.council_run(&kept_holder, "council-shadow-2");
-    council.seat(&kept_run, &kept_holder);
+    // Declined by a member, then approved by the operator.
+    let (split_holder, split_request) = council.raise_chore("third-chore");
+    let split_run = council.council_run(&split_holder, "council-report-3");
+    council.seat(&split_run, &split_holder);
     council
-        .ballot(&kept_run, GEM, &kept_request, "approve")
+        .ballot(&split_run, GEM, &split_request, "decline")
         .unwrap();
-    council
-        .ballot(&kept_run, GRK, &kept_request, "approve")
-        .unwrap();
-    council.answer(&kept_request, "2").unwrap();
-    assert!(!council.has_chore(kept));
-    assert_eq!(council.status(&kept_holder), TaskStatus::Done);
+    council.answer(&split_request, "1").unwrap();
 
     let report = council.report();
+    assert_eq!(report["council_approvals"], 2, "{report}");
+    assert_eq!(report["operator_reversals"], 1, "{report}");
+    assert_eq!(report["council_answered"], 1, "{report}");
     assert_eq!(
         report["requests"],
-        json!({"total": 2, "agreed": 1, "share": 0.5}),
+        json!({"total": 2, "agreed": 0, "share": 0.0}),
         "{report}"
     );
-    assert_eq!(report["shadow_requests"], report["requests"], "{report}");
     assert_eq!(
         report["outcomes"],
         json!({
-            "both_approved": 1,
+            "both_approved": 0,
             "council_approved_operator_did_not": 1,
-            "operator_approved_council_did_not": 0,
+            "operator_approved_council_did_not": 1,
             "neither_approved": 0,
         }),
         "{report}"
@@ -2060,16 +2125,19 @@ fn in_shadow_the_ballots_are_recorded_and_the_operator_still_decides() {
     assert_eq!(report["by_kind"]["orbit"]["total"], 2, "{report}");
     assert_eq!(
         report["ballots"]["different_family"],
-        json!({"total": 4, "agreed": 2, "share": 0.5}),
+        json!({"total": 4, "agreed": 0, "share": 0.0}),
         "{report}"
     );
-    assert_eq!(report["council_answered"], 0, "{report}");
+    assert!(
+        !report.to_string().contains("shadow"),
+        "the retired shadow counts are gone: {report}"
+    );
 }
 
 /// A member's task reads hide the planner and implementer labels, whether the
 /// task is shown whole or narrowed to one bare field.
 fn a_member_reads_no_identity_through_a_task_show() {
-    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let council = Council::new();
     let target = "design-chore";
     let (holder, _request) = council.raise_chore(target);
     task::update_task_with_identity(
@@ -2246,34 +2314,26 @@ fn a_member_reads_no_identity_through_a_task_show() {
     assert_eq!(title, json!("File the recurring work"));
 }
 
-fn council_routine() -> RoutineDefinition {
-    serde_json::from_value(json!({
-        "schemaVersion": 1, "name": "act-council-fixture", "enabled": true,
-        "target": "job:act_council_pipeline",
-        "trigger": {"state": {
-            "kind": "act_requested", "owner_machine": "fixture-machine", "branch": "main",
-            "debounce_minutes": 1, "max_wait_minutes": 5, "max_items": 50,
-            "batch_size": 1, "retries": 1, "deadline_minutes": 120,
-        }},
-    }))
-    .unwrap()
-}
-
-/// The trigger is inert while the table is off, then yields one member for
+/// The trigger is inert while the council is off, then yields one member for
 /// each open act request a council may approve, and none for a request that
 /// is the operator's.
 fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
-    let council = Council::new("machine_approval = \"off\"\n");
+    let council = Council::new();
+    council.switch(false);
     let target = "design-chore";
     let (holder, _) = council.raise_chore(target);
-    let floor_holder = council.fx.task("Stand the council down", "dk");
+    let floor_holder = council.fx.task("Drop the sandbox", "dk");
     council.raise(
         &floor_holder,
         json!([{
             "kind": "orbit",
             "tool": "orbit.config.set",
-            "input": {"key": "acts.machine_approval", "value": "\"on\"", "old_value": "\"off\""},
-            "reason": "Turn the council on.",
+            "input": {
+                "key": "decision.council.sandbox",
+                "value": "false",
+                "old_value": "true",
+            },
+            "reason": "Run its lines on the host.",
         }]),
     );
     let runtime = orbit_core::runtime::with_automation_machine_identity(
@@ -2281,7 +2341,7 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
             .unwrap(),
         Some("fixture-machine".into()),
     );
-    let routine = council_routine();
+    let routine: RoutineDefinition = serde_json::from_value(super::council_routine(true)).unwrap();
     let now = Utc::now();
     let due = |at| evaluate_routine(&runtime, &routine, true, at).unwrap();
 
@@ -2289,7 +2349,7 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
     let off = due(now + Duration::minutes(2));
     assert!(off.batch.is_empty(), "off is inert: {off:?}");
 
-    council.table("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    council.switch(true);
     let observed = evaluate_routine(&runtime, &routine, false, now).unwrap();
     assert_eq!(observed.reason, "debouncing", "{observed:?}");
     let fires = due(now + Duration::minutes(2));
@@ -2299,7 +2359,7 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
     assert_eq!(fires.batch[0].task_ids, vec![holder.clone()]);
 
     // Turned off again, the pending member is not started.
-    council.table("machine_approval = \"off\"\n");
+    council.switch(false);
     evaluate_routine(&runtime, &routine, false, now + Duration::minutes(2)).unwrap();
     let operators = due(now + Duration::minutes(5));
     assert!(operators.batch.is_empty(), "{operators:?}");
@@ -2307,12 +2367,11 @@ fn the_trigger_yields_one_council_for_each_request_a_council_may_approve() {
 
 /// A free-form line that names an `ORBIT_*` variable only after quote and
 /// backslash removal stays the operator's at council admission, as does a
-/// line whose words cannot be read. An ordinary line keeps the configured
-/// threshold. Seating does not run the line.
-fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_its_threshold() {
-    let council = Council::new(
-        "machine_approval = \"on\"\nfree_form = \"quorum\"\ncouncil_runs = \"host\"\n",
-    );
+/// line whose words cannot be read. An ordinary line goes to the council.
+/// Seating does not run the line.
+fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_gets_a_council() {
+    let council = Council::new();
+    council.settings("sandbox = false\n");
     let cwd = council.fx.repo.canonicalize().unwrap();
     // The line runs at `cwd`; keep its shell words independent of the temp-root spelling.
     let marker_arg = "orbit-floor-marker";
@@ -2380,7 +2439,7 @@ fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_it
     let run = council.council_run(&holder, "council-floor-ordinary");
     let seated = council.seat(&run, &holder);
     assert_eq!(seated["seated"], true, "{command}: {seated}");
-    assert_eq!(seated["approval"], "quorum", "{command}: {seated}");
+    assert_eq!(seated["approval"], "all", "{command}: {seated}");
     let open = council.request(&holder);
     assert_eq!(open.state, DecisionRequestState::Open, "{command}");
     assert!(open.resolution.is_none(), "{command}: seating answered it");
@@ -2390,9 +2449,9 @@ fn a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_it
 
 crate::scenario_table!(
     mutable_scenarios,
-    under_all_one_decline_sends_the_request_to_the_operator_with_the_tally,
+    one_decline_sends_the_request_to_the_operator_with_the_tally,
     a_ballot_from_a_run_that_is_not_the_requests_council_is_refused,
-    a_quorum_approves_as_act_council_and_no_person_is_the_writer,
+    every_member_approves_as_act_council_and_no_person_is_the_writer,
     a_ballot_carrying_a_retired_consensus_field_is_refused,
     a_council_approved_act_on_a_floor_operation_is_refused,
     an_act_outside_the_councils_list_stays_with_the_operator,
@@ -2403,8 +2462,10 @@ crate::scenario_table!(
     a_pass_up_or_two_hours_sends_the_request_to_the_operator,
     a_council_approved_line_cannot_write_the_global_root,
     a_council_approved_line_cannot_reach_another_registered_workspaces_state,
-    a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_keeps_its_threshold,
-    in_shadow_the_ballots_are_recorded_and_the_operator_still_decides,
+    a_normalized_orbit_line_stays_with_the_operator_and_an_ordinary_line_gets_a_council,
+    a_disabled_routine_or_an_empty_council_approves_nothing,
+    a_council_recorded_in_the_retired_shadow_mode_answers_nothing,
+    the_report_compares_the_council_with_the_operator,
     a_member_reads_no_identity_through_a_task_show,
     the_trigger_yields_one_council_for_each_request_a_council_may_approve,
     a_crew_that_would_fail_at_launch_is_never_seated,
@@ -2418,7 +2479,7 @@ crate::scenario_table!(
 );
 
 fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
-    let council = Council::new("machine_approval = \"shadow\"\norbit = \"quorum\"\n");
+    let council = Council::new();
     let (holder, request) = council.raise_chore("sealed-ballot-chore");
     let run = council.council_run(&holder, "council-sealed-reads");
     assert_eq!(council.seat(&run, &holder)["seated"], true);
@@ -2626,7 +2687,7 @@ fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
     );
     assert!(
         open_dec["act_council"]["panel"].get("tally").is_none(),
-        "resident card must seal shadow tally while open: {open_dec}"
+        "resident card must seal the tally while open: {open_dec}"
     );
 
     // 5. Once the operator closes the request, task history and decision show unseal the ballot.
@@ -2647,7 +2708,7 @@ fn open_council_ballots_stay_sealed_on_task_reads_and_resident_cards() {
 
 fn doctor_checks_each_council_member_for_inspection() {
     use orbit_core::app::doctor::{WorkspaceDoctorStatus, doctor_report_probes};
-    let council = Council::bare("");
+    let council = Council::bare();
     let row = || {
         let probe = doctor_report_probes()
             .find(|probe| probe.name == "council")
@@ -2663,7 +2724,7 @@ fn doctor_checks_each_council_member_for_inspection() {
     };
     std::fs::write(
         council.fx.global.join("config.toml"),
-        format!("{CREWS}\n[acts]\ncouncil = [\"sol\", \"gem\"]\n"),
+        format!("{CREWS}\n[decision.council]\ncrews = [\"sol\", \"gem\"]\n"),
     )
     .unwrap();
     let warning = row();
@@ -2686,7 +2747,7 @@ fn doctor_checks_each_council_member_for_inspection() {
     let disabled = CREWS.replace("[crews.opus]\n", "[crews.opus]\nenabled = false\n");
     std::fs::write(
         council.fx.global.join("config.toml"),
-        format!("{disabled}\n[acts]\ncouncil = [\"opus@high\"]\n"),
+        format!("{disabled}\n[decision.council]\ncrews = [\"opus@high\"]\n"),
     )
     .unwrap();
     let warning = row();

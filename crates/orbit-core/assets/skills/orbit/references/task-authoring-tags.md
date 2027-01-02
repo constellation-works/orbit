@@ -161,15 +161,15 @@ Refusals by route:
   the task".
 - Council act route (an `orbit` act the council calls): the call is refused
   before it runs, with `caller_not_allowed` and the message "releasing a
-  proposal tagged `<tag>` stays the operator's under any [acts] table, so the
-  call was not made". The call is on the floor when it moves a held proposal
-  out of `proposed` or takes its hold tag off. Approval of such an act is also
-  reserved for an operator, whatever the `[acts]` table says.
+  proposal tagged `<tag>` stays the operator's whatever the council's settings
+  say, so the call was not made". The call is on the floor when it moves a held
+  proposal out of `proposed` or takes its hold tag off. Approval of such an act
+  is also reserved for an operator, whether or not the council is on.
 - Setting route: an act that changes the `workflow.approval_hold_tags` list,
   adding a tag or removing one, is on the floor. A council call is refused
   with `caller_not_allowed` and the message "changing which proposals wait for
-  a person stays the operator's under any [acts] table, so the call was not
-  made".
+  a person stays the operator's whatever the council's settings say, so the
+  call was not made".
 - Machine approval (drain, CI sweep, resident, and act council auto-approval)
   never approves a proposal carrying a hold tag. These skip it and show no
   refusal message.

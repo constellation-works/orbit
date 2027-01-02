@@ -862,6 +862,32 @@ fn non_operator_roles_and_run_bound_surfaces_are_unchanged() {
     let mut all = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
     let listed = all.tools_list();
     let names = tool_names(&listed);
+    // The operator's standing acts and the council switch are command-line
+    // only: no role and no toolset has a tool for them.
+    let decisions: Vec<_> = names
+        .iter()
+        .copied()
+        .filter(|name| name.contains("decision"))
+        .collect();
+    assert_eq!(
+        decisions,
+        [
+            "orbit_decision",
+            "orbit_decision_digest",
+            "orbit_decision_submit"
+        ],
+        "{names:?}"
+    );
+    let decision = listed["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .find(|tool| tool["name"] == "orbit_decision")
+        .expect("the decision tool")
+        .to_string();
+    for action in ["act_add", "act_list", "act_check", "council"] {
+        assert!(!decision.contains(action), "{action}: {decision}");
+    }
     for retired in [
         "orbit_memory_show",
         "orbit_memory_write",

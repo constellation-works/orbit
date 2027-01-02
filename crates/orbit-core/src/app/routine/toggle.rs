@@ -22,8 +22,17 @@ pub(super) fn set_enabled(
     enabled: bool,
     statuses: Statuses,
 ) -> Result<RoutineEnabledOutcome, OrbitError> {
+    set_enabled_in(runtime, &statuses()?, name, enabled)
+}
+
+/// [`set_enabled`] on a status report already read.
+pub(super) fn set_enabled_in(
+    runtime: &Run,
+    report: &RoutineStatusReport,
+    name: &str,
+    enabled: bool,
+) -> Result<RoutineEnabledOutcome, OrbitError> {
     let shared_root = runtime.base().shared_root();
-    let report = statuses()?;
     // Observe the definition's current source, state and target, then hand them
     // back as the expectation the atomic edit re-checks against the file it
     // rewrites. An unlisted name observes nothing; the shared selection refuses it.
@@ -42,7 +51,7 @@ pub(super) fn set_enabled(
         .unwrap_or_default();
     let edit = toggle_enabled(
         runtime.clone(),
-        &report,
+        report,
         name,
         Some((&source_workspace, &shared_root)),
         &target,

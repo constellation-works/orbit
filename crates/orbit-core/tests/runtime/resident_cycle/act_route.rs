@@ -1,8 +1,8 @@
 //! A resident cycle raises a configuration change, an auto-task definition
 //! and store GC as `orbit` acts through `orbit.decision` action `raise`.
-//! Under `[acts] machine_approval = "on"` the act council releases an auto-task
-//! definition at the `orbit` threshold, and Orbit runs the call itself as
-//! `act:council`; a config change and store GC run on the operator's approval.
+//! While the act council is on it releases an auto-task definition, and Orbit
+//! runs the call itself as `act:council`; a config change and store GC run on
+//! the operator's approval.
 
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_core::adapter::command::{self as dispatch, ToolCommandCall};
@@ -26,8 +26,8 @@ const JUDGE: Seat = ("gemini", "gemini-judge");
 
 const JUDGE_CREW: &str = "\n[crews.judge]\nprovider = \"gemini\"\nmodel = \"gemini-judge\"\n";
 
-/// A fixture whose host table gives `orbit` acts to a council of `judge` at
-/// the `single` threshold, with the shipped member activity and store GC job.
+/// A fixture whose council is on and seats `judge` alone, with the shipped
+/// member activity and store GC job.
 fn council_fixture() -> Fixture {
     let mut fx = fixture();
     std::fs::write(
@@ -37,10 +37,14 @@ fn council_fixture() -> Fixture {
     .unwrap();
     std::fs::write(
         fx.global.join("config.toml"),
-        format!(
-            "{CONFIG}{JUDGE_CREW}\n[acts]\ncouncil = [\"judge\"]\nmachine_approval = \"on\"\n\
-             orbit = \"single\"\n"
-        ),
+        format!("{CONFIG}{JUDGE_CREW}\n[decision.council]\ncrews = [\"judge\"]\n"),
+    )
+    .unwrap();
+    let routines = fx.repo.join(".orbit/routines");
+    std::fs::create_dir_all(&routines).unwrap();
+    std::fs::write(
+        routines.join("act-council-fixture.yaml"),
+        crate::decision_raise::council_routine(true).to_string(),
     )
     .unwrap();
     fx.runtime = orbit_core::composition::from_roots(&fx.global, &fx.repo.join(".orbit")).unwrap();
@@ -119,7 +123,7 @@ fn approve_by_council(fx: &Fixture, holder: &str, request: &str, key: &str) -> V
         )
         .unwrap();
     assert_eq!(seated["seated"], true, "{seated}");
-    assert_eq!(seated["approval"], "single", "{seated}");
+    assert_eq!(seated["approval"], "all", "{seated}");
 
     let host = [
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
@@ -173,7 +177,7 @@ fn released_as_act_council(fx: &Fixture, label: &str, act: Value) {
     let (holder, request) = raise_from_cycle(fx, label, act);
     let shown = task::decision_request_shown(&fx.runtime, &request, None).unwrap();
     let card = &shown["answers"][0]["acts"][0]["card"]["approval"];
-    assert_eq!(card["approval"], "single", "{label}: {card}");
+    assert_eq!(card["approval"], "all", "{label}: {card}");
 
     let ballot = approve_by_council(fx, &holder, &request, &format!("council-{label}"));
     assert_eq!(ballot["council"], "approved", "{label}: {ballot}");

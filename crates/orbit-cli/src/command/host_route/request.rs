@@ -96,11 +96,15 @@ fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, O
                 },
             })
         }
-        Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
-            let mut input = Value::Object(decision.command.input.clone());
+        Commands::Decision(decision) => {
+            let raise = decision
+                .operation()
+                .filter(|invocation| invocation.spec.verb == DecisionVerb::Raise)
+                .ok_or_else(not_routable)?;
+            let mut input = Value::Object(raise.input.clone());
             carry_declared_model(None, None, &mut input, env);
             Ok(RoutedCall {
-                name: decision.command.spec.tool_name.into(),
+                name: raise.spec.tool_name.into(),
                 input,
                 render: Render::DecisionRaise,
             })

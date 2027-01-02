@@ -107,16 +107,20 @@ fn wait_for_row(fixture: &Fixture, request_id: &str) -> Value {
     }
 }
 
-/// Write a `[[acts.allow]]` entry releasing `line` in `dir` to any caller,
-/// in the host's global config, which the raise reads.
+/// Add a standing act releasing `line` in `dir` to any caller.
 fn release_line(fixture: &Fixture, line: &str, dir: &Path) {
-    let config = fixture.root.join("config.toml");
-    let mut text = std::fs::read_to_string(&config).unwrap_or_default();
-    text.push_str(&format!(
-        "\n[[acts.allow]]\nline = {line:?}\ncwd = {:?}\nby = \"any\"\n",
-        dir.display().to_string()
-    ));
-    std::fs::write(config, text).unwrap();
+    let dir = dir.display().to_string();
+    fixture.json_as_operator(&[
+        "decision",
+        "act",
+        "add",
+        line,
+        "--cwd",
+        &dir,
+        "--resident-only",
+        "false",
+        "--json",
+    ]);
 }
 
 /// The plain `orbit decision show` card for `request_id`.
@@ -339,13 +343,13 @@ fn a_pre_approved_line_that_ran_says_so_and_keeps_its_citation() {
     let card = card_of(&fixture, &request_id);
     assert!(
         card.contains(
-            "pre-approved: acts.allow[1] (`mkdir *`), ran with no shell: `mkdir` `released`"
+            "pre-approved: standing act 1 (`mkdir *`), ran with no shell: `mkdir` `released`"
         ),
         "{card}"
     );
     let shown = fixture.json(&["decision", "show", &request_id, "--json"]);
     assert_eq!(
-        shown["resolution"]["allowed"]["entry"], "acts.allow[1]",
+        shown["resolution"]["allowed"]["entry"], "standing act 1",
         "{shown}"
     );
     assert_eq!(
@@ -381,7 +385,7 @@ fn a_pre_approved_line_refused_before_it_starts_claims_no_run() {
     let card = card_of(&fixture, &request_id);
     assert!(
         card.contains(
-            "pre-approved: acts.allow[1] (`orbit-no-such-program-for-acts *`), approved words: `orbit-no-such-program-for-acts` `made`"
+            "pre-approved: standing act 1 (`orbit-no-such-program-for-acts *`), approved words: `orbit-no-such-program-for-acts` `made`"
         ),
         "{card}"
     );

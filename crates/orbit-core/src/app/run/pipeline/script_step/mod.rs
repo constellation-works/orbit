@@ -15,7 +15,7 @@ pub(crate) use act::{
 };
 pub(crate) use attach::attach_script_files;
 #[cfg(test)]
-pub(in crate::app::run) use council_line::{ceiling_write_roots_or_message, council_masked_trees};
+pub(in crate::app::run) use council_line::{council_masked_trees, council_write_roots_or_message};
 #[cfg(test)]
 pub(in crate::app::run) use execution::{script_env, script_launcher_env_from};
 pub use grant_request::ScriptGrantOverview;

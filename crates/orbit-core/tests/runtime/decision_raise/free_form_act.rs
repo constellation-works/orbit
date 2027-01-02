@@ -42,7 +42,7 @@ const ALLOWED_ENV: &[&str] = &[
 fn allow_passed(fx: &Fixture) {
     std::fs::write(
         fx.global.join("config.toml"),
-        format!("[acts]\nenv_pass = [\"{PASSED}\"]\n"),
+        format!("[decision]\nenv_pass = [\"{PASSED}\"]\n"),
     )
     .unwrap();
 }
@@ -563,7 +563,7 @@ fn a_raise_refuses_a_line_that_cannot_run_as_written() {
         (
             "a name the host does not pass",
             with("env", json!([PASSED, "GH_TOKEN"])),
-            "`GH_TOKEN`, which is not in this host's `acts.env_pass`",
+            "`GH_TOKEN`, which is not in this host's `decision.env_pass`",
         ),
         (
             "an ORBIT_* name",
@@ -900,7 +900,7 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     let mut act = line_act(&refused_line, &cwd);
     act["env"] = json!([PASSED]);
     let request_id = raised(&fx, &holder, act);
-    std::fs::write(fx.global.join("config.toml"), "[acts]\nenv_pass = []\n").unwrap();
+    std::fs::write(fx.global.join("config.toml"), "[decision]\nenv_pass = []\n").unwrap();
     let shown = card(&fx, &request_id);
     assert_eq!(
         shown["unavailable"]["code"],
@@ -911,7 +911,7 @@ fn a_line_that_fails_or_cannot_start_records_why() {
     allow_passed(&fx);
     let config = fx.global.join("config.toml");
     let (row, run_id) = with_decision_answer_checkpoint(
-        move || std::fs::write(config, "[acts]\nenv_pass = []\n").unwrap(),
+        move || std::fs::write(config, "[decision]\nenv_pass = []\n").unwrap(),
         || approve_and_settle(&fx, &holder, &request_id),
     );
     assert_eq!(row.state, DecisionActState::Failed, "{row:?}");
@@ -1025,9 +1025,10 @@ fn a_council_never_approves_a_line_naming_an_orbit_variable() {
         fx.global.join("config.toml"),
         "[workflow]\ndefault_crew = \"sol\"\n\n\
          [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
-         [acts]\nmachine_approval = \"on\"\nfree_form = \"single\"\ncouncil = [\"sol\"]\n",
+         [decision.council]\ncrews = [\"sol\"]\n",
     )
     .unwrap();
+    super::write_council_routine(&fx, true);
     let cwd = repo(&fx);
     let plain = raised(
         &fx,
@@ -1042,7 +1043,10 @@ fn a_council_never_approves_a_line_naming_an_orbit_variable() {
     let approval = |request_id: &str| card(&fx, request_id)["approval"].clone();
     assert_eq!(
         approval(&plain),
-        json!({"approval": "single", "reason": "acts.free_form = \"single\""})
+        json!({
+            "approval": "all",
+            "reason": "the act council is on: every member that sits must approve",
+        })
     );
     let shown = approval(&overriding);
     assert_eq!(shown["approval"], "operator", "{shown}");

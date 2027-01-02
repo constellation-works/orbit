@@ -374,24 +374,28 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
     global_body.push_str("\n[crews.dk]\nkind = \"human\"\n");
     std::fs::write(&global_config, global_body).unwrap();
 
-    // `[acts]` in a workspace config file is refused.
+    // `[decision]` in a workspace config file is refused.
     let workspace_config = workspace_root.join("config.toml");
     let previous_ws_config = std::fs::read_to_string(&workspace_config).unwrap_or_default();
     std::fs::write(
         &workspace_config,
-        format!("{previous_ws_config}\n[acts]\nhost_workspace = \"{workspace_id}\"\n"),
+        format!("{previous_ws_config}\n[decision]\nhost_workspace = \"{workspace_id}\"\n"),
     )
     .unwrap();
-    let ws_acts_refused = fixture
+    let ws_decision_refused = fixture
         .command_at_root(no_root, &["config", "show"])
         .assert()
         .failure();
-    let ws_acts_stderr = String::from_utf8_lossy(&ws_acts_refused.get_output().stderr).to_string();
-    assert!(ws_acts_stderr.contains("[acts]"), "{ws_acts_stderr}");
+    let ws_decision_stderr =
+        String::from_utf8_lossy(&ws_decision_refused.get_output().stderr).to_string();
+    assert!(
+        ws_decision_stderr.contains("[decision]"),
+        "{ws_decision_stderr}"
+    );
     std::fs::write(&workspace_config, previous_ws_config).unwrap();
 
     // Outside any workspace (or when `--host` names this host with no workspace and no task),
-    // raising an act without `acts.host_workspace` is refused, naming the key.
+    // raising an act without `decision.host_workspace` is refused, naming the key.
     let outside_dir = tempfile::tempdir_in(orbit_common::test_env::unenclosed_temp_dir()).unwrap();
     let raise_payload = serde_json::json!({
         "action": "raise",
@@ -424,12 +428,12 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
         .failure();
     let missing_stderr = String::from_utf8_lossy(&missing_key.get_output().stderr).to_string();
     assert!(
-        missing_stderr.contains("acts.host_workspace"),
+        missing_stderr.contains("decision.host_workspace"),
         "{missing_stderr}"
     );
 
-    // Configure `acts.host_workspace` in the global config, then raise from outside any workspace
-    // with no task and a single option.
+    // Configure `decision.host_workspace` in the global config, then raise
+    // from outside any workspace with no task and a single option.
     fixture
         .command_at_root(
             no_root,
@@ -437,7 +441,7 @@ fn host_raise_requires_acts_host_workspace_and_one_press_runs_act_and_completes_
                 "config",
                 "set",
                 "--global",
-                "acts.host_workspace",
+                "decision.host_workspace",
                 &workspace_id,
             ],
         )

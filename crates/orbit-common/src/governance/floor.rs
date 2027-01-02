@@ -1,5 +1,5 @@
 //! The floor: calls that are `operator_only` and that an act only the
-//! operator approves whatever `[acts]` says.
+//! operator approves whatever `[decision.council]` says.
 //!
 //! Without it two residents, or a council's members, could approve each
 //! other into anything. The floor is code so that no configuration can
@@ -17,6 +17,10 @@ use super::consensus_policy::{Selector, SelectorValue, consensus_operation, is_d
 const GRANTING_RIGHTS: &str = "granting or widening resident rights";
 
 const ACTS_CHANGE: &str = "changing the operator act configuration";
+
+const STANDING_ACTS: &str = "changing the operator's standing acts";
+
+const COUNCIL_SWITCH: &str = "switching the act council";
 
 const CREDENTIALS: &str = "changing credentials";
 
@@ -48,7 +52,7 @@ const AUTO_TASK_EXPECTED_ENABLED: &str = "toggling an auto-task with expected_en
 const BATCH_WAIVER: &str = "waiving a failed delivery batch";
 
 /// Fields whose presence in an `orbit` act keeps the call with the operator
-/// under any `[acts]` table, matching the tool chokepoint's presence rules.
+/// whatever `[decision.council]` says, matching the tool chokepoint's presence rules.
 /// Empty lists, empty strings, `false` and `null` all count: an empty
 /// `granted_tools` clears a grant, and `expected_enabled` stays operator-only
 /// whatever its value.
@@ -74,8 +78,8 @@ const ACT_PRESENT_FLOOR: &[(&str, &str, &str)] = &[
 ];
 
 /// The operations of an `orbit` act that a council may release, by resolved
-/// name. Every other operation is the operator's under any `[acts]` table, so
-/// a new tool starts there. The floor's own rules stand ahead of this list.
+/// name. Every other operation is the operator's whatever `[decision.council]`
+/// says, so a new tool starts there. The floor's own rules stand ahead of this list.
 pub const COUNCIL_RELEASES: &[&str] = &["orbit.auto_task.add", "orbit.auto_task.update"];
 
 const NOT_RELEASED: &str = "an operation that is not on the council's list";
@@ -107,8 +111,18 @@ const FLOOR: &[FloorRule] = &[
         reason: ACTS_CHANGE,
     },
     FloorRule {
+        operation: DASHBOARD_CONFIG_SET.id,
+        input: FloorInput::Prefix("key", "decision."),
+        reason: ACTS_CHANGE,
+    },
+    FloorRule {
         operation: CONFIG_SET_TOOL,
         input: FloorInput::Prefix("key", "acts"),
+        reason: ACTS_CHANGE,
+    },
+    FloorRule {
+        operation: CONFIG_SET_TOOL,
+        input: FloorInput::Prefix("key", "decision."),
         reason: ACTS_CHANGE,
     },
     FloorRule {
@@ -150,6 +164,41 @@ const FLOOR: &[FloorRule] = &[
         operation: "orbit.decision.channel_register",
         input: FloorInput::Any,
         reason: CHANNEL_REGISTRATION,
+    },
+    FloorRule {
+        operation: "decision act-add",
+        input: FloorInput::Any,
+        reason: STANDING_ACTS,
+    },
+    FloorRule {
+        operation: "decision act-update",
+        input: FloorInput::Any,
+        reason: STANDING_ACTS,
+    },
+    FloorRule {
+        operation: "decision act-on",
+        input: FloorInput::Any,
+        reason: STANDING_ACTS,
+    },
+    FloorRule {
+        operation: "decision act-off",
+        input: FloorInput::Any,
+        reason: STANDING_ACTS,
+    },
+    FloorRule {
+        operation: "decision act-remove",
+        input: FloorInput::Any,
+        reason: STANDING_ACTS,
+    },
+    FloorRule {
+        operation: "decision council-on",
+        input: FloorInput::Any,
+        reason: COUNCIL_SWITCH,
+    },
+    FloorRule {
+        operation: "decision council-off",
+        input: FloorInput::Any,
+        reason: COUNCIL_SWITCH,
     },
     FloorRule {
         operation: DASHBOARD_PLUGIN_ENABLE.id,
@@ -225,7 +274,7 @@ fn act_present_floor_reason(
 }
 
 /// Why an act calling `operation` with raw JSON `input` must be approved by
-/// the operator whatever the approval table says (operator acts §5, rule 1),
+/// the operator whatever the council may approve (operator acts §5, rule 1),
 /// if it must. Unlike [`act_floor_reason`], this also checks non-scalar
 /// fields (such as `granted_tools` arrays, including empty lists, and nulls)
 /// that [`call_inputs`] drops.
@@ -240,7 +289,7 @@ pub fn act_call_floor_reason(operation: &str, input: &Value) -> Option<&'static 
 }
 
 /// Why an act calling `operation` with these canonical inputs must be
-/// approved by the operator whatever the approval table says (operator acts
+/// approved by the operator whatever the council may approve (operator acts
 /// §5, rule 1), if it must: the floor rules, a presence-keyed tool-grant,
 /// `expected_enabled` or `waive_batch` field, a setting of the resident configuration floor or
 /// under `resident.*`, and any operation not in [`COUNCIL_RELEASES`].
@@ -285,7 +334,7 @@ pub(crate) fn floor_reachable(selector: &Selector) -> Option<&'static str> {
 }
 
 /// Why a resident may never set configuration `key`, if it may not: the
-/// acts configuration, seats, default rights, the keeper, the approval hold
+/// decision and acts configuration, seats, default rights, the keeper, the approval hold
 /// tags and credentials.
 /// Refused to a resident whatever its rights say.
 pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
@@ -296,7 +345,7 @@ pub fn resident_config_floor_reason(key: &str) -> Option<&'static str> {
                 .strip_prefix(root)
                 .is_some_and(|rest| rest.starts_with('.'))
     };
-    if under("acts") {
+    if under("decision") || under("acts") {
         return Some(ACTS_CHANGE);
     }
     if RESIDENT_FLOOR_KEYS.iter().any(|root| under(root)) {

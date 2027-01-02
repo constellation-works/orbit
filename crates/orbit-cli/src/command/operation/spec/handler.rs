@@ -1,4 +1,5 @@
 use super::model::{DispatchContext, dispatch_mismatch};
+use crate::command::routine::selected_global_root;
 use crate::command::{CommandOut, CommandOutput, Commands, ExecuteCore, web};
 
 pub(in crate::command::operation) fn dispatch_init(
@@ -184,6 +185,20 @@ pub(in crate::command::operation) fn dispatch_clock(
             context.output_mode,
         ),
         _ => dispatch_mismatch("Clock"),
+    }
+}
+
+pub(in crate::command::operation) fn dispatch_decision(
+    command: Commands,
+    context: DispatchContext<'_>,
+) -> CommandOut {
+    match command {
+        Commands::Decision(command) => command.execute_in(
+            context.core()?,
+            context.env,
+            &selected_global_root(context.root_override, context.env, context.resolved)?,
+        ),
+        _ => dispatch_mismatch("Decision"),
     }
 }
 

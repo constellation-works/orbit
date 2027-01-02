@@ -4,9 +4,9 @@
 
 - [Common settings: host, execution and machine](#common-settings-host-execution-and-machine)
 - [Operator acts and council approval](#operator-acts-and-council-approval)
+- [Turn the council on and off](#turn-the-council-on-and-off)
 - [Pre-approve command lines](#pre-approve-command-lines)
 - [What stays on the operator floor](#what-stays-on-the-operator-floor)
-- [Enablement order](#enablement-order)
 - [Verify](#verify)
 
 ## Common settings: host, execution and machine
@@ -104,68 +104,90 @@ See
 
 ## Operator acts and council approval
 
-`[acts]` configures host-level operator act requests (`act_request` decisions
-with `orbit`, `script` or `free_form` acts). It is **host-global only**
-(`~/.orbit/config.toml`): workspace config setting `[acts]`,
-`[acts.council_ceiling]` or `[[acts.allow]]` is refused at load,
-`orbit config set` requires `--global`, and every key is on the resident config
-floor (resident writes are refused).
+`[decision]` and `[decision.council]` configure operator act requests
+(`act_request` decisions with `orbit`, `script` or `free_form` acts). Both are
+**host-global only** (`~/.orbit/config.toml`): a workspace config that sets
+either is refused at load, `orbit config set` requires `--global`, and every key
+is on the resident config floor (resident writes are refused).
 
 | Key | Default | Allowed | Purpose |
 |---|---|---|---|
-| `acts.host_workspace` | unset | Owned name or `ws_*` | Holds raises with no task or owned workspace (unbound MCP, replica, or `host` without task/workspace). Missing/unowned refused. |
-| `acts.env_pass` | `[]` | Env names (no `ORBIT_*`) | Names a `free_form` act may pass. Unlisted names refuse raise; removal seen at an operator press refuses `request_superseded` (request stays open, card marks `script_act_unavailable`), while removal seen by the worker fails the answered act row as `script_act_unavailable` (nothing runs). Values are redacted. |
-| `acts.machine_approval` | `off` | `off`, `shadow`, `on` | `off`: operator only. `shadow`: record council ballots beside operator answer. `on`: council releases at threshold. |
-| `acts.orbit` | `single` | `single`, `quorum`, `all` | Threshold for `orbit` acts that add or update an auto-task; the operator approves every other (`single`: 1 approve, 0 decline; `quorum`: majority; `all`: unanimous). |
-| `acts.script` | `single` | `single`, `quorum`, `all` | Threshold for `script` acts. |
-| `acts.free_form` | `all` | `single`, `quorum`, `all` | Threshold for `free_form` acts. |
-| `acts.council` | `[]` | Global crew names (`<crew>@<effort>`) | One read-only member per crew; raiser's crew sits out across all efforts. Empty with `shadow`/`on` fails load; must be dispatchable (`enabled`, CLI `inspection_args`). |
-| `acts.council_runs` | `sandbox` | `sandbox`, `host` | `sandbox`: runs in script sandbox at ceiling. `host`: bypass; runs unconfined with access to `[acts]`, store and grants. |
-| `acts.council_ceiling.write_roots` | `[]` | Abs paths, no `..` | Writable dirs in sandbox. |
-| `acts.council_ceiling.network` | `none` | `none`, `https`, `any` | Network access in sandbox. |
-| `acts.council_ceiling.env_pass` | `[]` | Env names (no `ORBIT_*`) | Env names allowed in sandbox; others get no council. |
-| `acts.allow` | `[]` | `[[acts.allow]]` tables | Pre-approved plain `free_form` lines for an exact `cwd`. |
+| `decision.host_workspace` | unset | Owned name or `ws_*` | Holds raises with no task or owned workspace (unbound MCP, replica, or `host` without task/workspace). Missing/unowned refused. |
+| `decision.env_pass` | `[]` | Env names (no `ORBIT_*`) | Names a `free_form` act may pass. Unlisted names refuse raise; removal seen at an operator press refuses `request_superseded` (request stays open, card marks `script_act_unavailable`), while removal seen by the worker fails the answered act row as `script_act_unavailable` (nothing runs). Values are redacted. |
+| `decision.council.crews` | `[]` | Global crew names (`<crew>@<effort>`) | One read-only member per crew, and every member that sits must approve. The raiser's crew sits out across all efforts. Empty seats no council; each crew must be dispatchable (`enabled`, CLI `inspection_args`). |
+| `decision.council.sandbox` | `true` | `true`, `false` | `true`: an approved `free_form` line runs in the script sandbox, with no network. `false`: bypass; runs unconfined with access to these settings, store and grants. |
+| `decision.council.write_roots` | `[]` | Abs paths, no `..` | Writable dirs in sandbox. |
+| `decision.council.env_pass` | `[]` | Env names (no `ORBIT_*`) | Env names allowed in sandbox; others get no council. |
 
-- `acts.council` resolves only against the host-global crew registry:
+- `decision.council.crews` resolves only against the host-global crew registry:
   workspace-only crews and overlays are ignored/refused. Any global
   `[crews.<name>]` agent table replaces shipped built-ins; no global
   `[crews]` table, or only non-colliding human crews, keeps them. Human
   crews and duplicate base crews across efforts fail load.
-- Under `sandbox`, `free_form` lines run with `PATH=/usr/bin:/bin`, scratch
+- In the sandbox, `free_form` lines run with `PATH=/usr/bin:/bin`, scratch
   `HOME`/`TMPDIR`, `LANG=C.UTF-8`, and `TZ` (host or `UTC`) plus approved
   `env_pass`. Hosts without a script sandbox give no council to `free_form`; an
   unreadable workspace registry refuses execution.
-- Changing a council-read `[acts]` key while a council sits voids its
-  approval: `machine_approval`, `orbit`, `script`, `free_form`, `council`,
-  `council_runs`, `council_ceiling.*`. Changing `host_workspace`,
-  `env_pass` or `allow` does not.
+- Changing any `[decision.council]` key while a council sits voids its
+  approval. Changing `host_workspace`, `env_pass` or a standing act does not.
+- The older `[acts]` table is read for one release with a warning.
+  `orbit doctor --fix-retired-config-keys` moves what carries over; it refuses
+  while an `[[acts.allow]]` entry still settles lines, so the operator re-adds
+  those with `orbit decision act add` first.
+
+### Turn the council on and off
+
+The `act-council-<workspace>` routine is the council's only switch. It seeds
+disabled, pinned to this host ([automation-routines.md](automation-routines.md)).
+The operator lists the crews, then turns it on:
+
+```bash
+orbit config set --global decision.council.crews '["crew-a","crew-b"]'
+orbit decision council on       # refused while crews is empty
+orbit decision council show     # settings, config.toml path, on or off and why
+orbit decision council off
+```
+
+`on` and `off` are refused to an agent. Any `pass_up`, any decline, or two hours
+returns the request to the operator.
 
 ### Pre-approve command lines
 
-Each `[[acts.allow]]` entry matches a plain `free_form` line word by word (no
-shell expansion or operators) for an exact `cwd`:
+A standing act matches a plain `free_form` line word by word (no shell expansion
+or operators) for an exact directory. The operator manages them; an agent is
+refused, and no MCP tool carries the commands:
 
-- `line` (required): pattern, no wildcard in word 1 (`*`/`?` match
+```bash
+orbit decision act add 'make install' --cwd /abs/checkout --branch agent-main
+orbit decision act list
+orbit decision act update <id> --timeout-seconds 1800
+orbit decision act off <id>     # or: on, remove
+orbit decision act check 'make install' --cwd /abs/checkout
+```
+
+- Line (required): pattern, no wildcard in word 1 (`*`/`?` match
   `[A-Za-z0-9._-/]` without leading `-` or `..`; `**` matches one word).
-- `cwd` (required): absolute path without `.` or `..`, matched exactly.
-- `branch` (optional): checkout must be on it, clean (no untracked files).
-- `by`: `resident` (default) or `any`.
-- `approval`: `none` (default, answers as `act:allow`), or
-  `single`/`quorum`/`all` (waits for operator press; no council yet).
-- `timeout_seconds` (optional): `1`–`3600`.
+- `--cwd` (required): absolute path, matched exactly.
+- `--branch` (optional): checkout must be on it, clean (no untracked files).
+- `--resident-only`: `true` (default) or `false`, any caller.
+- `--require-approval`: `false` (default, answers as `act:allow`) or `true`
+  (each use waits for its approval).
+- `--timeout-seconds` (optional): `1`–`3600`.
+- `--host <name>` changes that registered host's list instead.
+
+They live in the host's private decision store, which agent sandboxes mask.
 
 ### What stays on the operator floor
 
-No `[acts]` setting lowers these acts, even with `acts.machine_approval = "on"`:
+No setting lowers these acts, even while the council is on:
 
 - `orbit` acts granting/widening resident rights, answering
   `resident_authority`, granting a script, editing plugin apply-tool allowlists,
   registering a decision channel, enabling a dashboard plugin, or setting
-  `acts.*`, `resident.*` or credential keys.
+  `decision.*`, `resident.*` or credential keys.
 - `granted_tools` on `orbit.task.add`, `orbit.task.update`,
   `orbit.auto_task.add` and `orbit.auto_task.update` (presence-keyed: empty,
-  `false` and `null` count). Review existing grants if `machine_approval` was
-  already `on` before upgrading to this rule.
+  `false` and `null` count).
 - Presence-keyed `delivery_pr`/`delivery_head`/`delivery_reading` on
   `orbit.task.update` (the host setting `machine.delivery.agent_link`, default
   off, opens these alone to an identified agent session) and
@@ -175,34 +197,20 @@ No `[acts]` setting lowers these acts, even with `acts.machine_approval = "on"`:
   `enabled` to `true`.
 - `script` acts that would first grant the script ("Grant and run").
 - `free_form` acts naming `ORBIT_*` (checked after quote/backslash removal; any
-  word containing `ORBIT_` counts, including `[[acts.allow]]`) or with
+  word containing `ORBIT_` counts, including in a standing act) or with
   unreadable shell words (`$`/backtick outside single quotes — unquoted
   or inside double quotes, e.g. `"$HOME"`; unclosed quote, trailing
   backslash, control char; `'$HOME'` stays literal).
 - Any act with `needs` (refused at raise).
 
-### Enablement order
-
-`act-council-<workspace>` seeds disabled, pinned to this host
-([automation-routines.md](automation-routines.md)); `orbit routine list`
-shows the exact name. Enable in order:
-
-```bash
-orbit config set --global acts.council '["crew-a","crew-b","crew-c"]'
-orbit config set --global acts.machine_approval shadow
-orbit routine enable act-council-<workspace>
-```
-
-Any `pass_up`, decline under `all`/`single`, unrecoverable split, or two hours
-returns the request to the operator. Review `shadow` before setting `on`.
-
 ### Verify
 
 - `orbit decision show <id>` (`--json`): `approval` line (who may approve and
-  why; unreadable `[acts]` shows `operator`), sealed `act_council` members and
-  ballot count while open (full ballots once closed), and `[[acts.allow]]`
-  entry/words.
-- `orbit decision council-report` (`--json`): operator-only (agents refused);
-  compares council vs. operator answers (overall, `shadow`, by kind, and by
-  shared model family).
-- `orbit act check '<line>' --cwd <dir>` (`--json`): dry-checks `[[acts.allow]]`.
+  why; an unreadable `[decision.council]` shows `operator`), sealed `act_council`
+  members and ballot count while open (full ballots once closed), and the
+  standing act and words of a pre-approved line.
+- `orbit decision council report` (`--json`): operator-only (agents refused);
+  counts the council's approvals and the operator's reversals, and compares the
+  two (overall, by kind, and by shared model family).
+- `orbit decision act check '<line>' --cwd <dir>` (`--json`): dry-checks the
+  standing acts.

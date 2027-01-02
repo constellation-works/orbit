@@ -5,6 +5,7 @@ pub(in crate::app::task) mod agent_port;
 pub(in crate::app::task) mod auto_task_port;
 pub(in crate::app::task) mod automation_port;
 pub(in crate::app::task) mod ci_sweep_filing;
+pub(in crate::app::task) mod council_routine_port;
 pub(in crate::app::task) mod crew_draw;
 pub(in crate::app::task) mod distributed_port;
 pub(in crate::app::task) mod engine_host_port;

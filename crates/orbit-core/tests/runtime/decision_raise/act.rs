@@ -740,7 +740,7 @@ fn approvals(fx: &Fixture, request_id: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
+fn the_switch_decides_who_approves_and_the_floor_stays_the_operators() {
     let fx = Fixture::new();
     let holder = fx.task("File work and stand down", "dk");
     let raised = raise_acts(
@@ -759,9 +759,9 @@ fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
             act(
                 "orbit.config.set",
                 json!({
-                    "key": "acts.machine_approval",
-                    "value": "\"on\"",
-                    "old_value": "\"off\"",
+                    "key": "decision.council.sandbox",
+                    "value": "false",
+                    "old_value": "true",
                 }),
             ),
         ]),
@@ -772,23 +772,24 @@ fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
     // Off by default: every act waits for the operator.
     for (approval, reason) in approvals(&fx, request_id) {
         assert_eq!(approval, "operator");
-        assert_eq!(reason, "acts.machine_approval is off");
+        assert_eq!(reason, "the act council is off");
     }
 
-    let table = |mode: &str| {
-        std::fs::write(
-            fx.global.join("config.toml"),
-            format!(
-                "[workflow]\ndefault_crew = \"sol\"\n\n\
-                 [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
-                 [acts]\nmachine_approval = \"{mode}\"\norbit = \"quorum\"\ncouncil = [\"sol\"]\n"
-            ),
-        )
-        .unwrap();
-    };
-    table("on");
+    std::fs::write(
+        fx.global.join("config.toml"),
+        "[workflow]\ndefault_crew = \"sol\"\n\n\
+         [crews.sol]\nprovider = \"codex\"\nmodel = \"test\"\n\n\
+         [decision.council]\ncrews = [\"sol\"]\n",
+    )
+    .unwrap();
+    // Crews alone seat nothing: the routine is the switch.
+    for (approval, reason) in approvals(&fx, request_id) {
+        assert_eq!(approval, "operator");
+        assert_eq!(reason, "the act council is off");
+    }
+    super::write_council_routine(&fx, true);
     let on = approvals(&fx, request_id);
-    assert_eq!(on[0], ("quorum".into(), "acts.orbit = \"quorum\"".into()));
+    assert_eq!(on[0].0, "all", "{on:?}");
     // A call that changes the act configuration is on the floor.
     assert_eq!(on[1].0, "operator", "{on:?}");
     assert!(
@@ -796,16 +797,10 @@ fn the_table_decides_who_approves_and_the_floor_stays_the_operators() {
         "{on:?}"
     );
 
-    table("shadow");
-    let shadow = approvals(&fx, request_id);
-    assert_eq!(shadow[0].0, "operator", "{shadow:?}");
-    assert!(shadow[0].1.contains("shadow"), "{shadow:?}");
-    assert_eq!(shadow[1].0, "operator", "{shadow:?}");
-
-    // A table that cannot be read leaves every act to the operator.
+    // Settings that cannot be read leave every act to the operator.
     std::fs::write(
         fx.global.join("config.toml"),
-        "[acts]\nmachine_approval = \"on\"\n",
+        "[decision.council]\ncrews = [\"nobody\"]\n",
     )
     .unwrap();
     for (approval, reason) in approvals(&fx, request_id) {
@@ -1541,7 +1536,7 @@ crate::scenario_table!(
     retired_consensus_fields_are_refused_before_any_write,
     a_no_task_single_option_raise_files_holder_adds_leave_it_deduplicates_and_completes,
     unidentified_mcp_session_is_refused_and_session_cap_bounds_open_raises,
-    the_table_decides_who_approves_and_the_floor_stays_the_operators,
+    the_switch_decides_who_approves_and_the_floor_stays_the_operators,
     refused_act_is_never_marked_recommended,
     raising_same_acts_after_bindings_move_yields_an_approvable_request,
     a_card_shows_only_effects_supported_by_current_records,

@@ -81,8 +81,8 @@
 //! - `experiment_keys` — typed workflow keys admitted for task-local experiments.
 //! - `review_skip_tags` — the `[workflow.review_skip_tags.<tag>]` review-skip mapping.
 //! - `completion_hold` — admission of the `[[completion.hold]]` rules.
-//! - `act_allow` — the `[[acts.allow]]` pre-approved command lines, the word
-//!   reader and the matcher (operator acts §5.1).
+//! - `act_allow` — standing act lines, the word reader and the matcher, plus the
+//!   deprecated `[[acts.allow]]` list (operator acts §5.1).
 //! - `store` — comment-preserving [`ConfigStore`] edits, the per-file write lock
 //!   and an atomic save that refuses to replace a file changed since the store
 //!   read it.
@@ -130,10 +130,10 @@ use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as cr
 use document::{io as config_io, parse as config_toml, paths as config_document};
 
 pub use act_allow::{
-    ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowList, ActAllowMiss, AllowApproval,
-    AllowBy, NotPlain, read_plain_words, read_shell_words,
+    ACTS_ALLOW_KEY, ActAllowCheck, ActAllowEntry, ActAllowFields, ActAllowList, ActAllowMiss,
+    NotPlain, read_plain_words, read_shell_words,
 };
-pub use alias::WorkerContainmentMode;
+pub use alias::{WorkerContainmentMode, decision_keys_replacing_acts};
 pub use config_toml::read_config_toml;
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
@@ -177,9 +177,9 @@ pub use reader::ConfigReader;
 pub use registry::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
+    AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
-    CouncilCeiling, ExperimentSettings, MachineDeliverySettings, MachineSettings,
+    CouncilSettings, ExperimentSettings, MachineDeliverySettings, MachineSettings,
     MachineWebSettings, MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings,
     StandingDrainSettings, WorkerContainmentSettings, admit_config_key, admit_settable_config_key,
     config_key_options, describe as describe_config_key, immutable_key_note, is_global_only_key,

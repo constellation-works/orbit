@@ -46,7 +46,7 @@ archives it when the request ends):
 - Pass `host` on `raise` for another registered host or an unbound MCP
   session. An `orbit` act on a task routes to its owner's workspace and host;
   a host-level or replica raise without a task uses the host's global
-  `acts.host_workspace` setting (refused naming it if unset).
+  `decision.host_workspace` setting (refused naming it if unset).
 - Without an explicit workspace, all known task targets must share a host, and
   a requested host must match their owner; mixed hosts are refused before
   delivery.
@@ -78,7 +78,7 @@ A `free_form` act carries one command line and the directory it runs in:
   checkout registered on the holding host, or a linked worktree of one.
 - `timeout_seconds` is 1 to 3,600 and defaults to 120.
 - `env` lists environment variable names to pass. Each must be in the host's
-  global `acts.env_pass`; none may start with `ORBIT_`.
+  global `decision.env_pass`; none may start with `ORBIT_`.
 - `at_head` is optional: the full commit id the directory's checkout must be at
   when the line runs.
 - On operator approval it runs once, as its own run, as the Orbit host
@@ -87,11 +87,11 @@ A `free_form` act carries one command line and the directory it runs in:
   `SHELL`, `TERM`, `TMPDIR`, `TZ` and `USER` plus the `env` names, and never
   an `ORBIT_*` variable. A line that prompts fails. An `orbit` command it
   starts is an unidentified local caller, not the operator.
-- A council-approved line instead runs under the script profile at the host's
-  `[acts.council_ceiling]` — directory read-only unless a ceiling write root
-  holds it, the ceiling's write roots and network, and only the `env` names
-  the ceiling passes — unless `acts.council_runs = "host"` runs it on the host
-  like an operator press (see [Council approval](#council-approval)).
+- A council-approved line instead runs in the script sandbox with no network —
+  directory read-only unless one of the host's `decision.council.write_roots`
+  holds it, and only the `env` names in `decision.council.env_pass` — unless
+  `decision.council.sandbox = false` runs it on the host like an operator press
+  (see [Council approval](#council-approval)).
 - It must be the option's last act. A line you would raise twice belongs in a
   script: raise a `script` act instead.
 
@@ -147,17 +147,19 @@ Read the task and status that caused withdrawal in `orbit decision show <id>`.
 The request leaves For you, Attention and the open decision list. Withdrawal
 runs no calls and records no answer.
 
-A `free_form` line matching a live host `[[acts.allow]]` entry settles at the
+A `free_form` line matching one of the host's standing acts settles at the
 raise with no press: the raise returns it `answered` by `act:allow`, with
-`resolution.allowed` naming the entry and words, and its run already started.
+`resolution.allowed` naming the standing act and words, and its run already started.
 It runs those words directly, with no shell.
 
 Settling needs a lone act on the recommended option, no `ORBIT_*` in the line,
-an `approval = "none"` entry, a clean checkout on its `branch` if set, and
-the caller its `by` names: `resident` takes only a resident cycle's brokered
-call in that checkout's workspace.
+a standing act that does not require approval, a clean checkout on its branch if
+set, and a caller it admits: a resident-only one takes only a resident cycle's
+brokered call in that checkout's workspace. Only the operator adds or changes a
+standing act.
 
-Anything else waits for its approval. `orbit act check '<line>' --cwd <dir>` shows what a line would match.
+Anything else waits for its approval. `orbit decision act check '<line>' --cwd
+<dir>` shows what a line would match.
 A failed run is an `act_failed` attention item.
 
 The raise is refused, naming the act, when:
@@ -174,7 +176,7 @@ The raise is refused, naming the act, when:
   (`interpreter_changed`), this host has no script sandbox
   (`script_sandbox_unavailable`), or another act follows it;
 - a `free_form` act's `cwd` is outside every registered checkout, an `env`
-  name is not in `acts.env_pass`, its `command`, `timeout_seconds` or `at_head`
+  name is not in `decision.env_pass`, its `command`, `timeout_seconds` or `at_head`
   is out of the bounds above, or another act follows it;
 - the kind is not `orbit`, `script` or `free_form`, or the act carries a field
   this page does not list for its kind.
@@ -185,20 +187,13 @@ Read Orbit’s effect, undo and quoted Why in the card or `orbit decision show
 <id>`. Open **Exact call and instructions** for the input and digest. Commands
 and unpreviewed calls stay open.
 
-Each call's `approval` line says who may release it under the host's `[acts]`
-table. It reads the kind's threshold (`single`, `quorum` or `all`) only when
-`acts.machine_approval` is `on` and no floor applies. Otherwise it reads
-`operator`, with a reason; under `shadow` the reason names the threshold a
-council's ballots are recorded against.
+Each call's `approval` line says who may release it now. It reads `all` only
+while the act council is on and no floor applies: every member that sits must
+approve. Otherwise it reads `operator`, with a reason.
 
 An `orbit` act is off the floor only as a plain `orbit.auto_task` `add` or
 `update`: one without `granted_tools`, `expected_enabled` or `waive_batch`, and
 doing nothing to a review Orbit ships except setting `enabled` to `true`.
-
-The line gives the configured threshold, not whether a council sits. A council
-seats only while the `act-council` routine is enabled in the workspace holding
-the request ([Council approval](#council-approval)). Until then, only the
-operator's press releases the act.
 
 Your label, consequence and reason come last, marked as the raiser's. Write
 them to match the calls, because the operator sees both.
@@ -223,9 +218,7 @@ The operator approves with `orbit decision answer <id> <answer>` from their own
 terminal, or with one press on the request's card on a dashboard served with
 `--operator`, which shows the same account. An agent session, or a dashboard
 without the operator session, is refused. The only other approver is a
-[council](#council-approval), and only under `on`, for an act the host's
-`[acts]` table gives to a council, in a workspace that enables the `act-council`
-routine.
+[council](#council-approval), while it is on, for an act a council may approve.
 
 Each act stores its call's digest and these bindings. A moved binding refuses
 the answer as `request_superseded`, naming what changed; nothing is called.
@@ -234,7 +227,7 @@ Raise the acts again.
 For the operator's own answer, the host also checks whether each call can still
 be made as approved: a tool no longer admits it, changed script bytes or grant,
 a checkout not at `at_head`, a gone directory, or an `env` name that left
-`acts.env_pass`. If one cannot, the answer is refused the same way before it is
+`decision.env_pass`. If one cannot, the answer is refused the same way before it is
 recorded, and the request stays open.
 
 Council-approved and pre-approved answers use their own admission entries
@@ -270,7 +263,7 @@ A refused line ran nothing:
 | --- | --- |
 | `script_act_head_moved` | The checkout is not at `at_head` |
 | `script_root_unavailable` | The directory is gone or no longer registered |
-| `script_act_unavailable` | An `env` name left `acts.env_pass` |
+| `script_act_unavailable` | An `env` name left `decision.env_pass` |
 
 If the host or its worker died first, the row reads `unknown`: the line may
 have run in part, and nothing runs it again.
@@ -280,31 +273,27 @@ retries an act. Read the rows with `orbit.decision` action `show`.
 
 ## Council approval
 
-While the host's `acts.machine_approval` is `off`, the default, no council
-exists. The `act-council` routine ships disabled, so under `shadow` or `on` no
-council sits in a workspace until that workspace enables it. Once enabled, the
-routine starts one `act_council_pipeline` run for each open act request whose
-recommended option carries only acts the `[acts]` table gives to a council:
+The act council is on in a workspace while the operator has turned it on there
+(`orbit decision council on`) and the host's `decision.council.crews` lists a
+crew. It ships off. `orbit decision council show` says which. While it is on, one
+`act_council_pipeline` run starts for each open act request whose recommended
+option carries only acts a council may approve:
 
-- One member sits for each crew in `acts.council`, except a crew the raiser
-  runs on. Each reads the request and the checkout with read tools only and
-  casts one ballot: `approve`, `decline` or `pass_up`, each with `checked`.
+- One member sits for each crew in `decision.council.crews`, except a crew the
+  raiser runs on. Each reads the request and the checkout with read tools only
+  and casts one ballot: `approve`, `decline` or `pass_up`, each with `checked`.
 - The council judges your recommended option only. Recommend the option whose
   acts you want run.
-- The threshold (`single`, `quorum` or `all`) is counted against the members
-  who sat. A `pass_up`, a split that cannot reach it, or two hours hands the
-  request to the operator with the tally.
-- Under `shadow` the ballots are only recorded and the operator decides.
-  Under `on`, reaching the threshold answers the request:
+- Every member that sat must approve. Then the request is answered:
   `resolution.answered_by` reads `act:council` and `provenance` names the
-  council run.
-- A council-approved `free_form` line runs under the script profile at
-  `[acts.council_ceiling]`, not on the host, unless `acts.council_runs` is
-  `host`. In sandbox mode, a line that asks for an `env` name outside
-  `acts.council_ceiling.env_pass` gets no council. In host mode this ceiling
-  does not limit eligibility, but each requested name must still be listed in
-  `acts.env_pass`, which is checked when the request is raised and again when
-  the line runs.
+  council run. Any `decline`, any `pass_up`, or two hours hands the request to
+  the operator with the tally.
+- A council-approved `free_form` line runs in the script sandbox, not on the
+  host, unless `decision.council.sandbox` is `false`. In the sandbox, a line
+  that asks for an `env` name outside `decision.council.env_pass` gets no
+  council. On the host that list does not limit eligibility, but each requested
+  name must still be in `decision.env_pass`, which is checked when the request
+  is raised and again when the line runs.
 
 Ballots stay sealed until the request closes. You cannot vote on, or read the
 ballots of, a request while it is open.

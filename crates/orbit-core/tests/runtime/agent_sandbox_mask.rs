@@ -6,13 +6,13 @@
 //! `execution.env.pass` admits, so the file itself must stay out of every
 //! sandboxed agent's reach. The decision-channel store mirrors every
 //! channel's token key, so it is masked whole, including a registration
-//! written after the agent started [ORB-19338]. The compiled plans are pinned
+//! written after the agent started [ORB-19338], and so are the operator's
+//! standing acts beside it. The compiled plans are pinned
 //! by the sandbox goldens; this checks the resolution through the public
 //! runtime API.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use orbit_core::adapter::engine_host::EngineHost;
-#[cfg(target_os = "linux")]
 use orbit_core::app::task;
 use orbit_core::runtime::Run;
 use orbit_engine::Dispatch;
@@ -57,7 +57,7 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
         assert_eq!(
             names,
             vec![std::ffi::OsString::from(".orbit-brokered")],
-            "neither the registration nor a staged write is visible"
+            "neither the registration, a staged write nor the standing acts are visible"
         );
         assert!(std::fs::read(store.join("channels.json")).is_err());
         return;
@@ -110,6 +110,29 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
     let clock_env =
         canonical_global.join(orbit_common::security::operator_env::CLOCK_ENV_FILE_NAME);
     let decision_store = canonical_global.join("state/decision-channels");
+    // The operator's standing acts live in the same store. The host keeps the
+    // database open while the agents run, so its sidecars are there too.
+    orbit_common::fs::io::create_private_dir_all(&decision_store).expect("private store");
+    let standing_acts = decision_store.join(orbit_store::standing_act::FILE_NAME);
+    let standing_act_store = orbit_store::standing_act::StandingActStore::open(&standing_acts)
+        .expect("open the standing acts");
+    standing_act_store
+        .add(
+            &task::StandingActFields {
+                enabled: true,
+                line: "make install".into(),
+                cwd: "/srv/checkouts/orbit".into(),
+                branch: None,
+                resident_only: true,
+                require_approval: false,
+                timeout_seconds: None,
+            },
+            "human:operator",
+            chrono::Utc::now(),
+        )
+        .expect("add a standing act");
+    let standing_act_files =
+        ["", "-wal", "-shm"].map(|suffix| format!("{}{suffix}", standing_acts.display()));
     #[cfg(target_os = "linux")]
     let mut registrations = 0;
     let sandbox = if cfg!(target_os = "linux") {
@@ -140,6 +163,19 @@ fn agent_mask_hides_clock_env_under_a_relocated_global_root() {
                  configured global root: {:?}",
                 mask.targets
             );
+            for file in &standing_act_files {
+                let file = std::path::Path::new(file);
+                assert!(
+                    file.is_file(),
+                    "{} is on the host, for the mask to hide",
+                    file.display()
+                );
+                assert!(
+                    mask.targets.iter().any(|target| file.starts_with(target)),
+                    "{provider} ({fs_profile:?}) must mask {}",
+                    file.display()
+                );
+            }
             assert!(
                 decision_store.is_dir(),
                 "the host creates the store before launch, so a later registration lands under \

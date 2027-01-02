@@ -16,7 +16,9 @@ use super::request::{
     caller_authority, caller_authority_for_declared_model, carry_declared_model, deliver,
     input_declared_model, is_workspace_routed_task,
 };
+use super::standing_act;
 use crate::command::attention::AttentionCommand;
+use crate::command::decision::{DecisionCommand, DecisionSubcommand};
 use crate::command::run::RunSubcommand;
 use crate::command::task::operation::{require_update_fields, retry_owner_workspace};
 use crate::command::task::{TaskInvocation, TaskSubcommand};
@@ -49,6 +51,23 @@ pub(crate) fn preflight(
     command_changed: &mut bool,
     forward_warning: &mut ForwardWarning,
 ) -> Result<Preflight, OrbitError> {
+    if let Commands::Decision(decision) = &cli.command
+        && let DecisionSubcommand::Act(act) = &decision.command
+    {
+        if let Some(answer) = standing_act::on_other_host(&act.command, env, resolved)? {
+            return Ok(Preflight::Remote(Ok(answer.into())));
+        }
+        // A change is audited in a workspace; away from any, the host's own.
+        if !act.command.reads()
+            && workspace_less(cli, env)?
+            && let Some(selected) =
+                hosts::configured_decision_host_workspace(env, resolved.global_root()?)?
+        {
+            set_workspace_value(cli, selected.workspace.id)?;
+            *command_changed = true;
+        }
+        return Ok(Preflight::Local);
+    }
     let host = requested_host(&cli.command);
     if host.is_none() && !may_route(cli) {
         return Ok(Preflight::Local);
@@ -321,9 +340,15 @@ fn workspace_less(cli: &Cli, env: &Env) -> Result<bool, OrbitError> {
     )
 }
 
+fn is_raise(decision: &DecisionCommand) -> bool {
+    decision
+        .operation()
+        .is_some_and(|invocation| invocation.spec.verb == DecisionVerb::Raise)
+}
+
 fn is_cli_decision_raise(command: &Commands) -> bool {
     match command {
-        Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
+        Commands::Decision(decision) => is_raise(decision),
         Commands::Tool(tool) => match &tool.command {
             ToolSubcommand::Run(args) => {
                 !args.dry_run
@@ -349,7 +374,10 @@ fn decision_raise_preflight(
         return Ok(Preflight::Local);
     }
     let (input_val, cli_host_flag, tool_name) = match &cli.command {
-        Commands::Decision(decision) => (Value::Object(decision.command.input.clone()), None, None),
+        Commands::Decision(decision) => match decision.operation() {
+            Some(raise) => (Value::Object(raise.input.clone()), None, None),
+            None => return Ok(Preflight::Local),
+        },
         Commands::Tool(tool) => match &tool.command {
             ToolSubcommand::Run(args) => (
                 args.parsed_input()?,
@@ -447,7 +475,7 @@ fn decision_raise_preflight(
                 return deliver(cli, global_root, holder, None, env);
             }
             orbit_registry::hosts::ResolvedHost::Local(_) => {
-                let selected = hosts::resolve_acts_host_workspace(env, global_root)?;
+                let selected = hosts::resolve_decision_host_workspace(env, global_root)?;
                 set_workspace_value(cli, selected.workspace.id)?;
                 *command_changed = true;
                 return Ok(Preflight::Local);
@@ -482,7 +510,7 @@ fn decision_raise_preflight(
         }
     }
 
-    let selected = hosts::resolve_acts_host_workspace(env, global_root)?;
+    let selected = hosts::resolve_decision_host_workspace(env, global_root)?;
     set_workspace_value(cli, selected.workspace.id)?;
     *command_changed = true;
     Ok(Preflight::Local)
@@ -797,7 +825,7 @@ fn may_route(cli: &Cli) -> bool {
                     .is_some_and(|selector| selector.parse::<MachineQualifiedSelector>().is_ok())
         }
         Commands::Tool(_) | Commands::PluginGroup(_) => tool_call(&cli.command).is_some(),
-        Commands::Decision(decision) => decision.command.spec.verb == DecisionVerb::Raise,
+        Commands::Decision(decision) => is_raise(decision),
         Commands::Notice(_) | Commands::Attention(_) => true,
         Commands::Run(run) => {
             matches!(&run.command, RunSubcommand::Auto(auto) if auto.pull.is_some())
@@ -819,9 +847,11 @@ fn requested_host(command: &Commands) -> Option<String> {
             ToolSubcommand::Run(args) => args.host.as_deref(),
             _ => None,
         },
-        Commands::Decision(decision) if decision.command.spec.verb == DecisionVerb::Raise => {
-            decision.command.input.get("host").and_then(Value::as_str)
-        }
+        Commands::Decision(decision) => decision
+            .operation()
+            .filter(|invocation| invocation.spec.verb == DecisionVerb::Raise)
+            .and_then(|raise| raise.input.get("host"))
+            .and_then(Value::as_str),
         Commands::Run(run) => match &run.command {
             RunSubcommand::Auto(auto) => auto.host.as_deref(),
             _ => None,

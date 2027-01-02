@@ -13,6 +13,7 @@
 //!
 //! Tier: composing. Names: task, run, automation, review, notice, resident, plugin, auto_task.
 
+mod council;
 mod dashboard;
 mod edit_contract;
 mod guarded_edit;
@@ -37,6 +38,8 @@ use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 
 pub use crate::unit::store_opener::StoreOpener;
+pub use council::CouncilSwitched;
+pub(crate) use council::TaskPort;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
 };
@@ -110,6 +113,14 @@ pub enum Command {
     SetEnabled {
         /// The routine's name.
         name: String,
+        /// The requested state.
+        enabled: bool,
+        /// The host's routine status read.
+        statuses: Statuses,
+    },
+    /// Switch the bound workspace's act council, as `orbit decision council
+    /// on|off` does: set its routine's versioned `enabled` field.
+    SwitchCouncil {
         /// The requested state.
         enabled: bool,
         /// The host's routine status read.
@@ -248,6 +259,8 @@ pub enum ClockControlled {
 pub enum Outcome {
     /// What `enable`/`disable` changed.
     EnabledSet(RoutineEnabledOutcome),
+    /// What switching the act council changed.
+    CouncilSwitched(CouncilSwitched),
     /// A dashboard write: what it did, or why the session was refused.
     Dashboard(DashboardWritten),
 }
@@ -270,6 +283,16 @@ impl App for RoutineApp {
                     .target(Some("routine"), Some(name.clone()))
                     .arguments(&json!({ "enabled": enabled }))
             }
+            Command::SwitchCouncil { enabled, .. } => Operation::command(
+                "decision",
+                if *enabled {
+                    "council-on"
+                } else {
+                    "council-off"
+                },
+            )
+            .target(Some("routine"), Some("act-council".to_string()))
+            .arguments(&json!({ "enabled": enabled })),
             Command::Dashboard(origin, write) => dashboard::operation(origin, write),
         }
     }
@@ -281,6 +304,9 @@ impl App for RoutineApp {
                 enabled,
                 statuses,
             } => Outcome::EnabledSet(toggle::set_enabled(core.run()?, &name, enabled, statuses)?),
+            Command::SwitchCouncil { enabled, statuses } => {
+                Outcome::CouncilSwitched(council::switch(core.run()?, enabled, statuses)?)
+            }
             Command::Dashboard(origin, write) => {
                 Outcome::Dashboard(dashboard::write(core, &origin.machine_name, write)?)
             }

@@ -19,7 +19,8 @@ use crate::plugin_enablement::{
     plugin_enablement_from_document, reject_global_plugin_enablement, strip_plugin_enablement,
 };
 use crate::registry::{
-    CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
+    CONFIG_KEY_REGISTRY, GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_DECISION_KEY_PREFIX,
+    GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range,
 };
 use crate::resolved::{
     LayeredInputs, ResolvedConfig, reject_boolean_containment_and_review_gates,
@@ -36,7 +37,7 @@ pub(crate) struct LoadedResolvedConfig {
     pub(crate) resolved: ResolvedConfig,
     global: Option<ConfigDocument>,
     workspace: Option<ConfigDocument>,
-    acts_crews: Option<BTreeMap<String, Crew>>,
+    council_crews: Option<BTreeMap<String, Crew>>,
 }
 
 impl ResolvedConfig {
@@ -68,7 +69,7 @@ pub fn load_effective_config(
         &loaded.resolved,
         loaded.global.as_ref(),
         loaded.workspace.as_ref(),
-        loaded.acts_crews.as_ref(),
+        loaded.council_crews.as_ref(),
     );
     Ok(EffectiveConfig {
         snapshot: loaded.resolved.snapshot,
@@ -215,7 +216,7 @@ pub(crate) fn resolve_workspace_file_document(
 ) -> Result<ResolvedConfig, OrbitError> {
     let workspace = parse_config_document(workspace_path, raw)?;
     reject_workspace_machine_table(&workspace.value, workspace_path)?;
-    reject_workspace_acts_table(&workspace.value, workspace_path)?;
+    reject_workspace_decision_tables(&workspace.value, workspace_path)?;
     reject_workspace_crew_env(&workspace.value, workspace_path)?;
     let mut global = parse_config_document(global_path, global_raw)?;
     reject_workspace_run_bindings(Some(&global.value), &workspace.value, workspace_path)?;
@@ -223,7 +224,7 @@ pub(crate) fn resolve_workspace_file_document(
         reject_boolean_containment_and_review_gates(&document.value, &document.path)?;
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
-    crate::alias::translate_worker_containment_strict(&mut global.value, &global.path)?;
+    crate::alias::translate_deprecated_keys(&mut global.value, &global.path)?;
 
     let mut table = toml::map::Map::new();
     if let Some(crews) = global.value.get("crews") {
@@ -316,14 +317,11 @@ fn load_layered_resolved_from_documents(
         reject_unpoolable_crew_names_in_document(&document.value, &document.path)?;
     }
     if let Some(global_document) = &mut global {
-        crate::alias::translate_worker_containment_strict(
-            &mut global_document.value,
-            &global_document.path,
-        )?;
+        crate::alias::translate_deprecated_keys(&mut global_document.value, &global_document.path)?;
     }
     if let Some(workspace_document) = &workspace {
         reject_workspace_machine_table(&workspace_document.value, &workspace_document.path)?;
-        reject_workspace_acts_table(&workspace_document.value, &workspace_document.path)?;
+        reject_workspace_decision_tables(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_crew_env(&workspace_document.value, &workspace_document.path)?;
         reject_workspace_run_bindings(
             global.as_ref().map(|document| &document.value),
@@ -385,15 +383,15 @@ fn load_layered_resolved_from_documents(
             .path
             .unwrap_or_else(|| config_path.to_path_buf())
     };
-    // The host reads `[acts]` from the global file alone, so the council must
+    // The host reads `[decision]` from the global file alone, so the council must
     // resolve against the global crews here too: a crew only the workspace
     // defines would admit now and fail every host-side read. Scope the global
     // resolution to the crews the council names so unrelated global crews keep
     // their per-field layering across both files.
-    let council_refs = config_document::config_value_at_path(&merged, "acts.council")
+    let council_refs = config_document::config_value_at_path(&merged, "decision.council.crews")
         .and_then(toml::Value::as_array)
         .filter(|council| !council.is_empty());
-    let (acts_crews, acts_human_crews) = if let Some(council) = council_refs {
+    let (council_crews, council_human_crews) = if let Some(council) = council_refs {
         let global_path = global
             .as_ref()
             .map_or(config_path, |document| document.path.as_path());
@@ -420,8 +418,8 @@ fn load_layered_resolved_from_documents(
         persistence,
         LayeredInputs {
             global_memory_high_percent,
-            acts_crews: acts_crews.as_ref(),
-            acts_human_crews: acts_human_crews.as_ref(),
+            council_crews: council_crews.as_ref(),
+            council_human_crews: council_human_crews.as_ref(),
         },
     )?;
     for document in [global.as_ref(), workspace.as_ref()].into_iter().flatten() {
@@ -460,7 +458,7 @@ fn load_layered_resolved_from_documents(
         resolved,
         global,
         workspace,
-        acts_crews,
+        council_crews,
     })
 }
 
@@ -487,11 +485,12 @@ fn resolve_operation_layers(
 }
 
 /// Remove from a global document being copied into a new workspace file every
-/// key the workspace layer refuses: `[machine]`, `[acts]`, `[run_bindings]`
+/// key the workspace layer refuses: `[machine]`, `[decision]`, `[acts]`, `[run_bindings]`
 /// and each `[crews.<name>] env`. It pairs with the `reject_workspace_*` checks below
 /// and reads the same key definitions, so a seeded file always passes them.
 pub(crate) fn strip_workspace_refused_keys(document: &mut toml_edit::DocumentMut) {
     document.remove(GLOBAL_ONLY_KEY_PREFIX.trim_end_matches('.'));
+    document.remove(GLOBAL_ONLY_DECISION_KEY_PREFIX.trim_end_matches('.'));
     document.remove(GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.'));
     document.remove(RUN_BINDINGS_KEY);
     if let Some(crews) = document
@@ -556,21 +555,26 @@ pub(crate) fn reject_workspace_machine_table(
     )))
 }
 
-/// Refuse an `[acts]` table in a workspace `config.toml`.
+/// Refuse a `[decision]` table, or the `[acts]` table it replaced, in a
+/// workspace `config.toml`.
 ///
-/// Operator act settings govern what acts this host may hold and run, so a
-/// checked-out workspace may not supply or override them.
-pub(crate) fn reject_workspace_acts_table(
+/// Operator act settings govern what acts this host may hold, approve and run,
+/// so a checked-out workspace may not supply or override them.
+pub(crate) fn reject_workspace_decision_tables(
     document: &toml::Value,
     path: &Path,
 ) -> Result<(), OrbitError> {
-    let table = GLOBAL_ONLY_ACTS_KEY_PREFIX.trim_end_matches('.');
-    if config_document::config_value_at_path(document, table).is_none() {
+    let Some(table) = [GLOBAL_ONLY_DECISION_KEY_PREFIX, GLOBAL_ONLY_ACTS_KEY_PREFIX]
+        .map(|prefix| prefix.trim_end_matches('.'))
+        .into_iter()
+        .find(|table| config_document::config_value_at_path(document, table).is_some())
+    else {
         return Ok(());
-    }
+    };
     Err(OrbitError::InvalidInput(format!(
         "[{table}] is not a workspace setting: remove it from '{}'. Operator act settings live \
-         only in the global config.toml; `orbit config set --global acts.<key> <value>` edits them",
+         only in the global config.toml; `orbit config set --global decision.<key> <value>` edits \
+         them",
         redact_home_dir(&path.display().to_string())
     )))
 }

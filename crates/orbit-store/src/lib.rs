@@ -67,6 +67,12 @@ pub mod recovery_authority {
     };
 }
 
+/// The operator's standing acts (`standing-acts.db`).
+pub mod standing_act {
+    pub use crate::driver::sqlite::standing_act::FILE_NAME;
+    pub use crate::repository::standing_act::StandingActStore;
+}
+
 /// Hooks for tests in crates that depend on `orbit-store`, behind the
 /// `test-support` feature. Enable it only from `[dev-dependencies]`.
 #[cfg(feature = "test-support")]

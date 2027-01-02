@@ -1,5 +1,6 @@
 use orbit_common::Env;
 
+use super::decision::decision_operation;
 use super::plugin::plugin_operation;
 use super::run::run_operation;
 use super::spec::*;
@@ -27,20 +28,6 @@ impl Commands {
                 operation.skip_generation_pin = true;
                 operation
             }
-            // A host read: the check reads the global `[[acts.allow]]` and
-            // needs no workspace.
-            Commands::Act(command) => CommandOperation::new(
-                RuntimeNeed::HostReadOnly,
-                Some(admin_meta(
-                    "act",
-                    Some(command.command.name()),
-                    Some("config"),
-                    None,
-                )),
-                None,
-                core_dispatch!(Act),
-            )
-            .beside_run_broker(BesideRunBroker::Reads),
             Commands::Init(_) => {
                 let mut operation = CommandOperation::new(
                     RuntimeNeed::Forbidden,
@@ -393,9 +380,7 @@ impl Commands {
             // They run through the task app's `exec`. Answering, reversing
             // and marking a rule auto are the operator's: `exec` authorizes
             // them and applies each as a human write.
-            Commands::Decision(command) => {
-                registry_operation(&command.command, core_dispatch!(Decision))
-            }
+            Commands::Decision(command) => decision_operation(command),
             Commands::Audit(command) => {
                 use crate::command::audit::AuditSubcommand;
                 let runtime_need = match &command.command {

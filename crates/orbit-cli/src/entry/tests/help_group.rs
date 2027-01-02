@@ -625,15 +625,7 @@ fn assert_builtin_pages_match_std01_v9_order(tree: &Command) {
         ),
         (
             "Operate",
-            &[
-                "run",
-                "job",
-                "script",
-                "tool",
-                "experiment",
-                "resident",
-                "act",
-            ],
+            &["run", "job", "script", "tool", "experiment", "resident"],
         ),
         (
             "Scheduler",
@@ -742,9 +734,19 @@ fn assert_builtin_pages_match_std01_v9_order(tree: &Command) {
         (
             &["decision"],
             &[
-                ("Read", &["list", "show", "council-report"]),
+                ("Read", &["list", "show"]),
                 ("Create", &["raise", "digest"]),
-                ("Change", &["reverse", "channel", "rule-auto", "apply-tool"]),
+                (
+                    "Change",
+                    &[
+                        "act",
+                        "council",
+                        "reverse",
+                        "channel",
+                        "rule-auto",
+                        "apply-tool",
+                    ],
+                ),
                 ("Finish", &["answer", "submit"]),
             ],
         ),

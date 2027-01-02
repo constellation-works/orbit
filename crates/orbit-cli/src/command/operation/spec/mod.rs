@@ -18,9 +18,9 @@ pub(super) use declare::{
 };
 pub(super) use dispatch::{boxed_context_dispatch, core_dispatch, core_env_dispatch};
 pub(super) use handler::{
-    dispatch_clock, dispatch_config, dispatch_host, dispatch_init, dispatch_mcp, dispatch_migrate,
-    dispatch_ps, dispatch_routine, dispatch_run, dispatch_sweep, dispatch_update, dispatch_web,
-    dispatch_workspace,
+    dispatch_clock, dispatch_config, dispatch_decision, dispatch_host, dispatch_init, dispatch_mcp,
+    dispatch_migrate, dispatch_ps, dispatch_routine, dispatch_run, dispatch_sweep, dispatch_update,
+    dispatch_web, dispatch_workspace,
 };
 pub(super) use model::dispatch_mismatch;
 pub use model::{

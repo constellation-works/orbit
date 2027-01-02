@@ -1,14 +1,13 @@
-//! Who releases an act: the host's `[acts]` table, under the rules no
-//! configuration lowers (operator acts §5).
+//! Who releases an act: the operator, or the act council while it is on,
+//! under the rules no configuration lowers (operator acts §5).
 //!
-//! While `acts.machine_approval` is `off`, the default, every act is the
-//! operator's and the table is not read. Under `shadow` the operator still
-//! decides; a council sits at the kind's threshold and its ballots are only
-//! recorded. Under `on` the act's kind sets the threshold that releases it.
-//! A call on the floor, a call that would release a proposal a tag holds for
-//! a person, a press that would grant a script, and a host whose table cannot
-//! be read stay the operator's whatever the table says. The
-//! operator's own press is accepted under every value.
+//! The council is on while the workspace's act council routine is enabled and
+//! the host's `[decision.council]` lists crews. Otherwise every act is the
+//! operator's. A council releases an act only when every member that sits
+//! approves it. A call on the floor, a call that would release a proposal a
+//! tag holds for a person, a press that would grant a script, and a host whose
+//! configuration cannot be read stay the operator's whatever the council's
+//! settings say. The operator's own press is always accepted.
 
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
@@ -16,16 +15,17 @@ use orbit_common::governance::floor::act_call_floor_reason;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::task::{TaskVerb, task_id_alias_str};
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
-use orbit_config::{ActsSettings, ConfigRoots, ResolvedConfig};
-use orbit_types::task::{ActApproval, DecisionAct, MachineApproval, TaskStatus};
+use orbit_config::{ConfigRoots, CouncilSettings, ResolvedConfig};
+use orbit_types::task::{ActApproval, DecisionAct, TaskStatus};
 use serde_json::Value;
 use std::borrow::Cow;
+use std::path::PathBuf;
 
-use crate::app::port::TaskAutoTask;
+use crate::app::port::{TaskAutoTask, TaskCouncilRoutine};
 use crate::app::task;
 use crate::app::task::ActFailure;
-use crate::app::task::TaskAutoTaskPort;
 use crate::app::task::pilot::{auto_approval_hold, drops_auto_approval_hold};
+use crate::app::task::{CouncilRoutine, TaskAutoTaskPort, TaskCouncilRoutinePort};
 use crate::runtime::{Base, Host};
 
 /// Who releases one act, and why: Orbit's own words.
@@ -52,64 +52,99 @@ impl ActRelease {
     }
 }
 
-/// The host's `[acts]` table, read from its global configuration only: a
-/// workspace file never carries one.
-pub(crate) fn host_acts(rt: &Base) -> Result<ActsSettings, OrbitError> {
-    ResolvedConfig::load(rt.env(), &ConfigRoots::global_only(rt.global_root()))
-        .map(|config| config.snapshot.acts())
+/// The act council as one check reads it: the host's settings and the
+/// workspace's switch.
+#[derive(Debug, Clone)]
+pub(crate) struct HostCouncil {
+    pub(crate) settings: CouncilSettings,
+    /// The act council routine is enabled.
+    pub(crate) routine_on: bool,
 }
 
-/// Who releases `act` under `acts`, or the operator when the table could
-/// not be read.
+impl HostCouncil {
+    /// Read the council now. Every approval, ballot and trigger check goes
+    /// through here, so they share one switch.
+    pub(crate) fn read(rt: &Base) -> Result<Self, OrbitError> {
+        Ok(Self {
+            settings: host_council_settings(rt)?,
+            routine_on: TaskCouncilRoutine(rt)
+                .council_routines()
+                .iter()
+                .any(|routine| routine.enabled),
+        })
+    }
+
+    /// Why no council sits, or `None` while the council is on.
+    pub(crate) fn off_reason(&self) -> Option<&'static str> {
+        if !self.routine_on {
+            Some("the act council is off")
+        } else if self.settings.crews.is_empty() {
+            Some("decision.council.crews lists no crew")
+        } else {
+            None
+        }
+    }
+}
+
+/// The act council as the operator surfaces show it.
+#[derive(Debug, Clone)]
+pub struct CouncilStatus {
+    /// The host's `[decision.council]` settings.
+    pub settings: CouncilSettings,
+    /// The file that holds them: the global `config.toml`.
+    pub config_path: PathBuf,
+    /// The bound workspace's council routines.
+    pub routines: Vec<CouncilRoutine>,
+    /// Why no council sits; absent while the council is on.
+    pub off_reason: Option<&'static str>,
+}
+
+/// The act council's settings, its switch and whether it sits now.
+pub(crate) fn council_status(rt: &Base) -> Result<CouncilStatus, OrbitError> {
+    let council = HostCouncil::read(rt)?;
+    let off_reason = council.off_reason();
+    Ok(CouncilStatus {
+        settings: council.settings,
+        config_path: rt.global_root().join("config.toml"),
+        routines: TaskCouncilRoutine(rt).council_routines(),
+        off_reason,
+    })
+}
+
+/// The host's `[decision.council]` table, read from its global configuration
+/// only: a workspace file never carries one.
+pub(crate) fn host_council_settings(rt: &Base) -> Result<CouncilSettings, OrbitError> {
+    ResolvedConfig::load(rt.env(), &ConfigRoots::global_only(rt.global_root()))
+        .map(|config| config.snapshot.council())
+}
+
+/// Who releases `act`: the council's unanimous vote, or the operator
+/// wherever no council may approve (the council is off or unreadable, or the
+/// act is on the floor).
 pub(crate) fn act_release(
     rt: &Host,
-    acts: Result<&ActsSettings, &OrbitError>,
+    council: Result<&HostCouncil, &OrbitError>,
     act: &DecisionAct,
 ) -> ActRelease {
-    let release = council_release(rt, acts, act);
-    let shadow = acts.is_ok_and(|acts| acts.machine_approval == MachineApproval::Shadow);
-    if shadow && release.approval != ActApproval::Operator {
-        return ActRelease::operator(format!(
-            "acts.machine_approval is shadow: a council's ballots at `{}` are only recorded",
-            release.approval
-        ));
-    }
-    release
-}
-
-/// The threshold a council sits at for `act`: the table's entry for its
-/// kind under `shadow` as under `on`, and the operator wherever no council
-/// may approve (the table is off or unreadable, or the act is on the
-/// floor). Under `shadow` the council's approval releases nothing;
-/// [`act_release`] says who does.
-pub(crate) fn council_release(
-    rt: &Host,
-    acts: Result<&ActsSettings, &OrbitError>,
-    act: &DecisionAct,
-) -> ActRelease {
-    let acts = match acts {
-        Ok(acts) => acts,
+    let council = match council {
+        Ok(council) => council,
         Err(error) => {
             return ActRelease::operator(format!(
-                "the host's [acts] table could not be read: {error}"
+                "the host's [decision.council] settings could not be read: {error}"
             ));
         }
     };
-    if acts.machine_approval == MachineApproval::Off {
-        return ActRelease::operator("acts.machine_approval is off");
+    if let Some(reason) = council.off_reason() {
+        return ActRelease::operator(reason);
     }
     if let Some(reason) = floor_reason(rt, act) {
         return ActRelease::operator(format!(
-            "{reason} stays the operator's under any [acts] table"
+            "{reason} stays the operator's whatever the council's settings say"
         ));
     }
-    let kind = act.kind();
-    match acts.table_entry(kind) {
-        Some(entry) => ActRelease {
-            approval: entry,
-            reason: format!("acts.{kind} = \"{entry}\""),
-        },
-        None => ActRelease::operator("acts.machine_approval is off"),
+    ActRelease {
+        approval: ActApproval::All,
+        reason: "the act council is on: every member that sits must approve".to_string(),
     }
 }
 
@@ -127,7 +162,7 @@ pub(crate) fn ensure_council_may_call(rt: &Host, act: &DecisionAct) -> Result<()
         Some(reason) => Err(ActFailure {
             code: "caller_not_allowed".into(),
             message: format!(
-                "{reason} stays the operator's under any [acts] table, so the call was not made"
+                "{reason} stays the operator's whatever the council's settings say, so the call was not made"
             ),
         }),
     }

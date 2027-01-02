@@ -401,38 +401,48 @@ pub fn checkout_owned_by_local_host(
     Ok(true)
 }
 
-/// Resolve `acts.host_workspace` from this host's global configuration and
+/// Resolve `decision.host_workspace` from this host's global configuration and
 /// confirm this machine owns the workspace it names.
-pub fn resolve_acts_host_workspace(
+pub fn resolve_decision_host_workspace(
     env: &orbit_common::Env,
     global_root: &Path,
 ) -> Result<crate::registry_runtime::ResolvedWorkspaceSelection, OrbitError> {
+    configured_decision_host_workspace(env, global_root)?.ok_or_else(|| {
+        OrbitError::InvalidInput(
+            "this act request needs `decision.host_workspace` in the host's global config.toml \
+             (`orbit config set --global decision.host_workspace <workspace>`), naming a \
+             workspace this machine owns"
+                .into(),
+        )
+    })
+}
+
+/// [`resolve_decision_host_workspace`], or `None` when the key is unset.
+pub fn configured_decision_host_workspace(
+    env: &orbit_common::Env,
+    global_root: &Path,
+) -> Result<Option<crate::registry_runtime::ResolvedWorkspaceSelection>, OrbitError> {
     let config = orbit_config::ResolvedConfig::load(
         env,
         &orbit_config::ConfigRoots::global_only(global_root),
     )?;
-    let Some(selector) = config.snapshot.acts_host_workspace.as_deref() else {
-        return Err(OrbitError::InvalidInput(
-            "this act request needs `acts.host_workspace` in the host's global config.toml \
-             (`orbit config set --global acts.host_workspace <workspace>`), naming a workspace \
-             this machine owns"
-                .into(),
-        ));
+    let Some(selector) = config.snapshot.decision_host_workspace.as_deref() else {
+        return Ok(None);
     };
     let selected = RegisteredRuntimeFactory::resolve_workspace_selector(env, global_root, selector)
         .map_err(|error| {
             OrbitError::InvalidInput(format!(
-                "`acts.host_workspace` ('{selector}') does not resolve to an active local \
+                "`decision.host_workspace` ('{selector}') does not resolve to an active local \
                  workspace on this host: {error}"
             ))
         })?;
     if !checkout_owned_by_local_host(global_root, &selected)? {
         return Err(OrbitError::InvalidInput(format!(
-            "`acts.host_workspace` ('{selector}') must name a workspace this machine owns, not a \
+            "`decision.host_workspace` ('{selector}') must name a workspace this machine owns, not a \
              replica checkout"
         )));
     }
-    Ok(selected)
+    Ok(Some(selected))
 }
 
 /// The registered host a host-qualified selector names, when it is a remote

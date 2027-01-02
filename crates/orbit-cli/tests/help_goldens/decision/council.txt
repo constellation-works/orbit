@@ -1,0 +1,21 @@
+Show, switch and review the act council.
+
+While the council is on, one read-only member per crew in `decision.council.crews` reads each open act request, and the request is approved only when every member that sits approves. Turned off, or with no crews listed, every act waits for the operator.
+
+Usage: orbit decision council [OPTIONS] <COMMAND>
+
+Commands:
+  show    Show the council's settings, where they are set and whether it is on
+  report  Compare the council's approvals with what the operator did
+  on      Let the council approve this workspace's act requests
+  off     Leave every act request to the operator
+
+Options:
+  -h, --help  Print help (-h prints a summary)
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header

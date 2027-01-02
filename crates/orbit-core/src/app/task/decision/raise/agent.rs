@@ -147,7 +147,7 @@ impl DecisionRaiseInput<'_> {
         {
             raised.request = checked;
         }
-        // With every lock released, a line a live `[[acts.allow]]` entry
+        // With every lock released, a line a live standing act
         // releases settles in this call.
         if prepared.gate == DecisionGate::ActRequest {
             raised.request = ActAllows(rt).settle_raise(raised.request, raiser);
@@ -210,10 +210,10 @@ impl DecisionRaiseInput<'_> {
                 &orbit_config::ConfigRoots::global_only(rt.base().global_root()),
             )?
             .snapshot
-            .acts_host_workspace
+            .decision_host_workspace
             .is_none()
         {
-            return Err(missing_acts_host_workspace_error());
+            return Err(missing_decision_host_workspace_error());
         }
         rt.stored().ensure_coordination_task_write_permitted()?;
         let invalid = |error: &dyn std::fmt::Display| OrbitError::InvalidInput(error.to_string());
@@ -730,12 +730,12 @@ pub(crate) fn normalize_decision_question(question: &str) -> Result<&str, OrbitE
     Ok(question)
 }
 
-/// Refusal returned when a raise needs `acts.host_workspace` and the host has
+/// Refusal returned when a raise needs `decision.host_workspace` and the host has
 /// not configured it.
-pub(crate) fn missing_acts_host_workspace_error() -> OrbitError {
+pub(crate) fn missing_decision_host_workspace_error() -> OrbitError {
     OrbitError::InvalidInput(
-        "this act request needs `acts.host_workspace` in the host's global config.toml \
-         (`orbit config set --global acts.host_workspace <workspace>`), naming a workspace \
+        "this act request needs `decision.host_workspace` in the host's global config.toml \
+         (`orbit config set --global decision.host_workspace <workspace>`), naming a workspace \
          this machine owns"
             .into(),
     )

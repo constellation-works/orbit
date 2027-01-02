@@ -10,7 +10,7 @@ created_date: 2026-11-08
 
 ## What it owns
 
-Owner of `config.toml`: key registry, workspace-over-global layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Ordinary keys inherit per key: a workspace value overrides the matching global value, and global fills omissions. Three replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace policy layer exists, so an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` is not a policy layer. `[machine]` and `[acts]` are global-only: a workspace file that supplies either is refused. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
+Owner of `config.toml`: key registry, workspace-over-global layering, provenance, resolved views, comment-preserving atomic edits via `ConfigStore`. Ordinary keys inherit per key: a workspace value overrides the matching global value, and global fills omissions. Three replace-only security keys (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace policy layer exists, so an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` is not a policy layer. `[machine]` and `[decision]` (with the retiring `[acts]`) are global-only: a workspace file that supplies any of them is refused. Callers pass explicit roots, so the crate never discovers the cwd or `$HOME`.
 
 ## Main modules and types
 
@@ -33,7 +33,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 ## Ownership by module
 
-- `act_allow`: The `[[acts.allow]]` pre-approved command lines (operator acts §5.1): the shell-quoting word reader, the plain-line test, the word-by-word pattern matcher and entry admission for the `acts.allow` registry row; imports `orbit-common` and `orbit-types` only.
+- `act_allow`: The matcher for standing acts (operator acts §5.1): the shell-quoting word reader, the plain-line test, the word-by-word pattern matcher and entry admission, used by `orbit-core` for stored acts and by the loader for the retiring `[[acts.allow]]` tables; imports `orbit-common` and `orbit-types` only.
 - `alias`: Read-time translation aliases for deprecated configuration spellings; imports `document`, `operation`, and `orbit-common`.
 - `completion_hold`: Parsing and validation for `[[completion.hold]]` rules; imports `orbit-common` and `orbit-types` only.
 - `crew`: Crew admission, task types, auto-effort policies, and weighted crew pools; imports `orbit-common` and `orbit-types`.

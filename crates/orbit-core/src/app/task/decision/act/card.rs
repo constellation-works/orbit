@@ -24,8 +24,8 @@ const NO_PREVIEW: &str = "No preview. Orbit shows the call, not its effect.";
 /// Add the approver's card to each act of the open `request` in its shown
 /// form `value`: the call, what the registry declares about its tool, its
 /// targets as they read now, a preview where the tool has one, whether the
-/// call would be admitted, and who releases it under the host's `[acts]`
-/// table. The raiser's words stay on the act and the
+/// call would be admitted, and who releases it while the act council is on or
+/// off. The raiser's words stay on the act and the
 /// answer; the card is Orbit's own account, and a surface renders it first.
 /// A request that is no longer open gets none: its rows say what happened.
 /// `dry_run` asks the tool dispatch whether one act's call would be admitted,
@@ -44,7 +44,7 @@ pub(in crate::app::task::decision) fn attach_act_cards(
         return;
     }
     let rt = rt_run.host();
-    let acts = approval::host_acts(rt.base());
+    let council = approval::HostCouncil::read(rt.base());
     let has_acts = request.answers.iter().any(|answer| !answer.acts.is_empty());
     if has_acts {
         value["act_asker"] = json!(summary::asker(request));
@@ -138,7 +138,7 @@ pub(in crate::app::task::decision) fn attach_act_cards(
             if admissibility::act_card_refused(&card) {
                 any_refused = true;
             }
-            let release = approval::act_release(rt, acts.as_ref(), act);
+            let release = approval::act_release(rt, council.as_ref(), act);
             if let Some(shown) = card.as_object_mut() {
                 shown.insert("approval".to_string(), release.shown());
             }

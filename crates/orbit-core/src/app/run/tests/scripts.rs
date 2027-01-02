@@ -285,14 +285,14 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
 
 // Unit admission (test_strategy criteria 3 and 4, a safety invariant): a
 // council-approved line's mask holds the `.orbit/` of every checkout the host
-// registers and of every directory enclosing its cwd, and a ceiling write
+// registers and of every directory enclosing its cwd, and a council write
 // root inside any of them runs nothing. A crate-root replay would need a real
 // sandboxed run, which the nested kernel sandbox refuses in agent lanes.
 #[test]
 #[cfg(unix)]
 fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
-    use crate::app::run::pipeline::{ceiling_write_roots_or_message, council_masked_trees};
-    use orbit_config::CouncilCeiling;
+    use crate::app::run::pipeline::{council_masked_trees, council_write_roots_or_message};
+    use orbit_config::CouncilSettings;
     use orbit_types::workspace::{
         Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus,
     };
@@ -373,14 +373,16 @@ fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
 
     // A write root inside any registered workspace's state is refused; the
     // checkout around it is not.
-    let ceiling = |roots: Vec<PathBuf>| CouncilCeiling {
+    let settings = |roots: Vec<PathBuf>| CouncilSettings {
+        crews: vec!["sol".into()],
+        sandbox: true,
         write_roots: roots,
-        ..CouncilCeiling::default()
+        env_pass: Vec::new(),
     };
     for inside in [other_state.clone(), repo.join(".orbit")] {
-        let refused = ceiling_write_roots_or_message(
+        let refused = council_write_roots_or_message(
             base.env(),
-            &ceiling(vec![inside.clone()]),
+            &settings(vec![inside.clone()]),
             &masked,
             base.env().home(),
         )
@@ -391,9 +393,9 @@ fn a_council_line_masks_and_refuses_every_registered_workspaces_state() {
             inside.display()
         );
     }
-    let roots = ceiling_write_roots_or_message(
+    let roots = council_write_roots_or_message(
         base.env(),
-        &ceiling(vec![other.clone()]),
+        &settings(vec![other.clone()]),
         &masked,
         base.env().home(),
     )

@@ -44,7 +44,7 @@ pub mod script_refusal {
     /// A `decision-act:script` step whose run is not the one an approval
     /// started for a pending `script` or `free_form` act, or whose act no
     /// longer matches its digest. Also a `free_form` act that asks for an
-    /// environment name the host's `acts.env_pass` no longer lists.
+    /// environment name the host's `decision.env_pass` no longer lists.
     pub const ACT_UNAVAILABLE: &str = "script_act_unavailable";
 
     /// A `free_form` act names `at_head`, and its directory's checkout is
@@ -170,7 +170,7 @@ pub struct ScriptExecutionRecord {
     /// Capabilities the attempt ran with beyond a profile:
     /// [`SCRIPT_CAPABILITY_HOST`] for a `free_form` line that runs under no
     /// profile (the operator's approval, or a council's on a host with
-    /// `acts.council_runs = "host"`). Empty for a catalogue script and for
+    /// `decision.council.sandbox = false`). Empty for a catalogue script and for
     /// a council-approved line under the profile.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub capabilities: Vec<String>,

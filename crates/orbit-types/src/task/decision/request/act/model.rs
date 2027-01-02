@@ -51,8 +51,8 @@ impl DecisionAct {
         }
     }
 
-    /// The act's kind, as the approval table keys it: `orbit`, `script` or
-    /// `free_form`.
+    /// The act's kind, as its card and the council's report name it: `orbit`,
+    /// `script` or `free_form`.
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Orbit(_) => ORBIT_ACT_KIND,
@@ -149,7 +149,7 @@ pub struct FreeFormAct {
     /// Seconds the line may run before its process group is killed.
     pub timeout_seconds: u64,
     /// Names of host environment variables the line is passed, each from
-    /// the host's `acts.env_pass` at the raise.
+    /// the host's `decision.env_pass` at the raise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
     /// The commit the directory's checkout must be at when the line runs.

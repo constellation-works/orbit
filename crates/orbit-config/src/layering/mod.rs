@@ -14,7 +14,7 @@
 //!   replaces only the same type and tier from global;
 //! - the replace-only keys below never inherit from global once a distinct
 //!   workspace file exists;
-//! - the `[machine]` and `[acts]` tables are global-only: a workspace file
+//! - the `[machine]`, `[decision]` and `[acts]` tables are global-only: a workspace file
 //!   that supplies either is refused before the merge;
 //! - a crew name containing `:` is refused per layer, before the merge, so the
 //!   error names the file that defines it — the only way back from a persisted
@@ -41,7 +41,7 @@ mod types;
 
 pub use load::{config_layers_fingerprint, load_effective_config};
 pub(crate) use load::{
-    reject_workspace_acts_table, reject_workspace_crew_env, reject_workspace_machine_table,
+    reject_workspace_crew_env, reject_workspace_decision_tables, reject_workspace_machine_table,
     resolve_workspace_file_document, strip_workspace_refused_keys,
     validate_effective_config_with_fingerprint, validate_staged_global_document,
     validate_staged_workspace_document,

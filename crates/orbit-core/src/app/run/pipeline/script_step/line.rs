@@ -14,7 +14,7 @@
 //!
 //! The raise checks what only this host can: the directory resolves, on its
 //! physical path, inside a checkout or linked worktree registered here, and
-//! every `env` name is in the host's global `acts.env_pass`. The step reads
+//! every `env` name is in the host's global `decision.env_pass`. The step reads
 //! both again, with the checkout's head, before anything is spawned.
 //!
 //! The shell is `/bin/sh -c <line>`, never a login shell. Its environment
@@ -23,17 +23,17 @@
 //! authority, session or envelope. It has no stdin and no terminal. Passed
 //! values are redacted from the log and the recorded line.
 //!
-//! A line a pre-approved `[[acts.allow]]` entry settled (operator acts
+//! A line a standing act settled (operator acts
 //! §5.1) never meets a shell: its words run directly, with the same
 //! environment and supervision. The step reads the entry again before it
 //! spawns, and runs nothing when the entry no longer releases the line.
-//! A `by = "resident"` entry also runs nothing unless the stored citation
+//! A resident-only entry also runs nothing unless the stored citation
 //! records that a resident raised the act.
 //!
 //! A line a council approved never gets the `host` capability on the
 //! council's word: it runs under the script profile at the host's
-//! `[acts.council_ceiling]` ([`super::council_line`]), unless the operator
-//! set `acts.council_runs = "host"`.
+//! `[decision.council]` ([`super::council_line`]), unless the operator set
+//! `decision.council.sandbox = false`.
 
 use orbit_common::fs::git::{CheckoutGit, CurrentBranchStatus, current_branch, run_git};
 use orbit_common::process::Launch;
@@ -42,7 +42,6 @@ use orbit_common::security::redaction::{
     redact_secret_values_with_redactor,
 };
 use orbit_common::{Env, env_vars};
-use orbit_config::AllowBy;
 use orbit_engine::{
     ScriptStepEnd, ScriptStepLine, ScriptStepOutputs, ScriptStepRan, ScriptStepRun,
 };
@@ -60,7 +59,7 @@ use std::time::Duration;
 
 use super::act::{ScriptActStart, script_act_key};
 use super::council_line::{
-    CouncilLine, CouncilLineRuns, council_line_runs, name_above_ceiling, run_council_line,
+    CouncilLine, CouncilLineRuns, council_line_runs, name_not_passed, run_council_line,
 };
 use super::step::{Refusal, refuse};
 use crate::app::task::live_allowed_line;
@@ -293,34 +292,34 @@ pub(crate) fn free_form_checkout_git(rt: &Base, requested: &str) -> Result<Check
 }
 
 /// The names the host's operator lets a line ask for: the global
-/// `acts.env_pass`.
-fn acts_env_pass(rt: &Base) -> Result<Vec<String>, String> {
+/// `decision.env_pass`.
+fn decision_env_pass(rt: &Base) -> Result<Vec<String>, String> {
     orbit_config::ResolvedConfig::load(
         rt.env(),
         &orbit_config::ConfigRoots::global_only(rt.global_root()),
     )
-    .map(|config| config.snapshot.acts_env_pass)
-    .map_err(|error| format!("the host's `acts.env_pass` could not be read: {error}"))
+    .map(|config| config.snapshot.decision_env_pass)
+    .map_err(|error| format!("the host's `decision.env_pass` could not be read: {error}"))
 }
 
-/// The first of `names` the host's `acts.env_pass` does not list.
+/// The first of `names` the host's `decision.env_pass` does not list.
 fn env_name_not_passed(rt: &Base, names: &[String]) -> Result<Option<String>, String> {
     if names.is_empty() {
         return Ok(None);
     }
-    let allowed = acts_env_pass(rt)?;
+    let allowed = decision_env_pass(rt)?;
     Ok(names.iter().find(|name| !allowed.contains(name)).cloned())
 }
 
 /// Check what only this host can say of a proposed `free_form` act, and
 /// return its directory on the physical path: the directory sits inside a
 /// registered checkout or linked worktree, and each `env` name is in the
-/// host's `acts.env_pass`.
+/// host's `decision.env_pass`.
 pub(crate) fn check_free_form_act(rt: &Base, cwd: &str, env: &[String]) -> Result<String, String> {
     let cwd = registered_cwd(rt, cwd)?;
     if let Some(name) = env_name_not_passed(rt, env)? {
         return Err(format!(
-            "`env` names `{name}`, which is not in this host's `acts.env_pass`; the operator lists the names a line may ask for with `orbit config set --global acts.env_pass`"
+            "`env` names `{name}`, which is not in this host's `decision.env_pass`; the operator lists the names a line may ask for with `orbit config set --global decision.env_pass`"
         ));
     }
     Ok(cwd.path.display().to_string())
@@ -427,7 +426,7 @@ pub(crate) fn free_form_act_card(rt: &Base, act: &FreeFormAct) -> Value {
                 "unavailable".into(),
                 json!({
                     "code": script_refusal::ACT_UNAVAILABLE,
-                    "message": format!("`{name}` is no longer in this host's `acts.env_pass`"),
+                    "message": format!("`{name}` is no longer in this host's `decision.env_pass`"),
                 }),
             );
         }
@@ -443,7 +442,7 @@ pub(crate) fn free_form_act_card(rt: &Base, act: &FreeFormAct) -> Value {
 
 /// Phase 2 of the approval of `request_id`, for its `free_form` act: the
 /// one run to start, bound to the act by its durable action key. The step
-/// reads the directory, its head and the host's `acts.env_pass` again
+/// reads the directory, its head and the host's `decision.env_pass` again
 /// before it spawns anything.
 pub(crate) fn prepare_free_form_act(
     request_id: &str,
@@ -567,23 +566,23 @@ fn prepare_and_run(
 
     // The approver is read from the stored resolution. A council's approval
     // is not the operator's consent to run code outside the profile.
-    let ceiling = if line.grantor == ACT_COUNCIL_ACTOR {
+    let sandboxed = if line.grantor == ACT_COUNCIL_ACTOR {
         match council_line_runs(base)? {
             CouncilLineRuns::Host => None,
-            CouncilLineRuns::Sandbox(ceiling) => Some(ceiling),
+            CouncilLineRuns::Sandbox(settings) => Some(settings),
         }
     } else {
         None
     };
-    if let Some(ceiling) = &ceiling {
+    if let Some(settings) = &sandboxed {
         record.capabilities = Vec::new();
         record.cwd_mode = None;
-        record.network = ceiling.network;
-        if let Some(name) = name_above_ceiling(ceiling, &line.env) {
+        record.network = ScriptNetwork::None;
+        if let Some(name) = name_not_passed(settings, &line.env) {
             return Err(refuse(
                 script_refusal::ACT_UNAVAILABLE,
                 format!(
-                    "`{name}` is not in this host's `acts.council_ceiling.env_pass`, and a \
+                    "`{name}` is not in this host's `decision.council.env_pass`, and a \
                      council-approved line is passed no other name; nothing was run"
                 ),
             ));
@@ -594,7 +593,7 @@ fn prepare_and_run(
     {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,
-            format!("`{name}` is no longer in this host's `acts.env_pass`; nothing was run"),
+            format!("`{name}` is no longer in this host's `decision.env_pass`; nothing was run"),
         ));
     }
     record.env_pass = composed
@@ -641,10 +640,10 @@ fn prepare_and_run(
     }
 
     let timeout = Duration::from_secs(line.timeout_seconds.max(1));
-    if let Some(ceiling) = &ceiling {
+    if let Some(settings) = &sandboxed {
         let run = run_council_line(
             base,
-            ceiling,
+            settings,
             &CouncilLine {
                 run_id,
                 step_id,
@@ -727,9 +726,9 @@ fn prepare_and_run(
 }
 
 /// Refuse, with nothing run, a pre-approved line whose entry no longer
-/// releases it: the host's list or the checkout changed since the raise, or
+/// releases it: the host's standing acts or the checkout changed since the raise, or
 /// the first entry the line matches now is another, or names other words.
-/// A `by = "resident"` entry also refuses unless the citation stores that a
+/// A resident-only entry also refuses unless the citation stores that a
 /// resident raised the act. Missing and false are the same stored bit, so
 /// the live entry is not that evidence.
 fn still_allowed(
@@ -747,18 +746,16 @@ fn still_allowed(
             ),
         )
     })?;
-    if live.entry.name() != allowed.entry || live.words != allowed.words {
+    if live.entry.name != allowed.entry || live.words != allowed.words {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,
             format!(
                 "the line now matches `{}`, not `{}` that settled it; nothing was run",
-                live.entry.name(),
-                allowed.entry
+                live.entry.name, allowed.entry
             ),
         ));
     }
-    // The entry's place in the list names it, so an edit in place keeps the
-    // name: compare what settled the line with what the entry says now.
+    // An edit keeps the entry's name: compare what settled the line with what the entry says now.
     if live.entry.line != allowed.pattern {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,
@@ -785,9 +782,9 @@ fn still_allowed(
     }
     // A citation this binary writes for a non-resident omits the flag, and
     // so does one written before the flag existed. Both read false. The
-    // live `by` does not say which, including when the entry was already
-    // `resident` and nothing else changed.
-    if live.entry.by == AllowBy::Resident && !allowed.by_resident {
+    // live entry does not say which, including when it was already
+    // resident-only and nothing else changed.
+    if live.entry.resident_only && !allowed.by_resident {
         return Err(refuse(
             script_refusal::ACT_UNAVAILABLE,
             format!(

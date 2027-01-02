@@ -29,11 +29,9 @@ fn decision_submit_cli_preserves_signed_raw_message() {
     let Commands::Decision(command) = cli.command else {
         panic!("expected decision submit");
     };
+    let submit = command.operation().expect("a registry verb");
     assert_eq!(
-        command.command.input["raw_message"]
-            .as_str()
-            .unwrap()
-            .as_bytes(),
+        submit.input["raw_message"].as_str().unwrap().as_bytes(),
         signed.as_bytes(),
         "CLI forwarding must preserve the signed simple body, including its final space and CRLF (ORB-18396)"
     );

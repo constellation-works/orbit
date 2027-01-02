@@ -134,15 +134,46 @@ pub(super) fn read_store_file(
     match read_private_store_file(&path) {
         Ok(body) => Ok(Some((path, body))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        // A plugin child's sandbox denies the store's contents.
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            Err(not_visible("the decision channel store"))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
-            Err(unsafe_store(&path, &error.to_string()))
-        }
-        Err(error) => Err(OrbitError::Io(format!("read {}: {error}", path.display()))),
+        Err(error) => Err(map_store_read_error(&path, error)),
     }
+}
+
+fn map_store_read_error(path: &Path, error: std::io::Error) -> OrbitError {
+    match error.kind() {
+        // A plugin child's sandbox denies the store's contents.
+        std::io::ErrorKind::PermissionDenied => not_visible("the decision channel store"),
+        std::io::ErrorKind::InvalidInput => unsafe_store(path, &error.to_string()),
+        _ => OrbitError::Io(format!("read {}: {error}", path.display())),
+    }
+}
+
+/// The path of one database of the private store directory under
+/// `global_root`, or `None` when it (or the directory) does not exist yet. A
+/// masked store, a link, and a file another user owns or can read are
+/// refused.
+pub(super) fn private_store_file(
+    global_root: &Path,
+    file: &str,
+) -> Result<Option<PathBuf>, OrbitError> {
+    refuse_masked_store(global_root)?;
+    let dir = decision_channel_store_dir(global_root);
+    if !require_private_store_dir(&dir)? {
+        return Ok(None);
+    }
+    let path = dir.join(file);
+    match open_private_store_file(&path) {
+        Ok(_) => Ok(Some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(map_store_read_error(&path, error)),
+    }
+}
+
+/// Create the private store directory under `global_root` if it is missing.
+pub(super) fn create_private_store_dir(global_root: &Path) -> Result<PathBuf, OrbitError> {
+    let dir = decision_channel_store_dir(global_root);
+    create_private_dir_all(&dir)
+        .map_err(|error| OrbitError::Io(format!("create {}: {error}", dir.display())))?;
+    Ok(dir)
 }
 
 /// Take the exclusive lock `lock_file` of the private store directory.
@@ -171,10 +202,7 @@ pub(super) fn write_store_file(
     file: &str,
     body: &str,
 ) -> Result<(), OrbitError> {
-    let dir = decision_channel_store_dir(global_root);
-    create_private_dir_all(&dir)
-        .map_err(|error| OrbitError::Io(format!("create {}: {error}", dir.display())))?;
-    let path = dir.join(file);
+    let path = create_private_store_dir(global_root)?.join(file);
     #[cfg(feature = "test-support")]
     run_store_write_hook(&path);
     atomic_write_private_text_no_follow(&path, body)
@@ -285,10 +313,17 @@ fn require_private_store_dir(dir: &Path) -> Result<bool, OrbitError> {
     Ok(dir.exists())
 }
 
-/// Open the state file without following a link, check the opened handle's
-/// type, owner and mode, and only then read it. Unsafe metadata comes back as
-/// `InvalidInput` carrying the reason.
+/// Read the state file once its handle is checked.
 fn read_private_store_file(path: &Path) -> std::io::Result<String> {
+    let mut body = String::new();
+    open_private_store_file(path)?.read_to_string(&mut body)?;
+    Ok(body)
+}
+
+/// Open a state file without following a link and check the opened handle's
+/// type, owner and mode. Unsafe metadata comes back as `InvalidInput`
+/// carrying the reason.
+fn open_private_store_file(path: &Path) -> std::io::Result<std::fs::File> {
     let invalid = |why: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, why);
     let linked = std::fs::symlink_metadata(path)?;
     if linked.file_type().is_symlink() {
@@ -297,7 +332,7 @@ fn read_private_store_file(path: &Path) -> std::io::Result<String> {
     if !linked.is_file() {
         return Err(invalid("is not a regular file".to_string()));
     }
-    let mut file = open_read_only_no_follow(path)?;
+    let file = open_read_only_no_follow(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -315,7 +350,5 @@ fn read_private_store_file(path: &Path) -> std::io::Result<String> {
             return Err(invalid(format!("has mode {mode:03o}; it must be 0600")));
         }
     }
-    let mut body = String::new();
-    file.read_to_string(&mut body)?;
-    Ok(body)
+    Ok(file)
 }

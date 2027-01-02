@@ -58,10 +58,10 @@ pub enum StateTriggerKind {
     /// or a corroboration does not notify again. The member settles when
     /// the notice leaves open or its notification is assessed.
     NoticeStanding,
-    /// An open act request a council may approve under the host's `[acts]`
-    /// table: one member per request, admitted one at a time, keyed by the
-    /// task that holds it and fingerprinted by the request. Inert while
-    /// `acts.machine_approval` is `off`. The member settles when the
+    /// An open act request a council may approve: one member per request,
+    /// admitted one at a time, keyed by the task that holds it and
+    /// fingerprinted by the request. Inert while the council is off: its
+    /// routine disabled, or no crew listed. The member settles when the
     /// request leaves `open`, its council approved it or its council handed
     /// it to the operator.
     ActRequested,

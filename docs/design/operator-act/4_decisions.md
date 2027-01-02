@@ -2,13 +2,13 @@
 title: Operator Acts — Decisions
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-23
+updated_date: 2027-01-01
 last_validated: 2026-12-10
 status: Accepted
 feature: operator-act
 doc_role: decisions
 type: design
-summary: "Standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval has its own table, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
+summary: "Standing rules for acts: an approval supplies the caller and never a second path, the approver reads Orbit's rendering before the raiser's, act approval is separate from question routing and has one switch and one rule, a machine approval is never a person's, and code runs unconfined only on the operator's consent and never from a glob through a shell."
 tags: [operator-act, human-decision-channel]
 related_features: [human-decision-channel, script-steps]
 related_artifacts: [ORB-34865, ORB-33806, ORB-22824]
@@ -83,7 +83,8 @@ preview stay open. Approval still binds the exact stored call and digest.
 ## Act approval has its own table
 
 **Recorded:** 2026-12-10 · [ORB-34865]
-**Note (2026-12-20):** The `[consensus.decisions]` routing table referenced in the context below was subsequently retired in v0.62.0 ([ORB-38938], [ORB-38939]); `[acts]` remains the sole act approval table.
+**Note (2026-12-20):** The `[consensus.decisions]` routing table referenced in the context below was subsequently retired in v0.62.0 ([ORB-38938], [ORB-38939]); `[acts]` remained the sole act approval table.
+**Superseded in part (2027-01-01):** acts still keep their own approval, apart from every routing list, but the table is gone: [One switch, one rule, and standing acts in a store](#one-switch-one-rule-and-standing-acts-in-a-store).
 **Principles:** CP-9 over CP-3: the operator set approval per kind of act, at the cost of a second table beside the routing lists.
 
 ### Context
@@ -224,6 +225,44 @@ council may be turned on.
   decision, and where the build already runs under it, a migration of the behaviour in
   flight.
 
+## One switch, one rule, and standing acts in a store
+
+**Recorded:** 2027-01-01 · [ORB-44845]
+**Principles:** CP-3 over CP-7: one switch and one rule in place of a table of choices, at the cost of thresholds and a trial mode an operator could have used.
+**Paths:** `crates/orbit-core/src/app/task/decision/approval.rs`, `crates/orbit-store/src/repository/standing_act.rs`
+
+### Context
+
+The `[acts]` table had two switches for one council, `machine_approval` and the routine. Either
+could be on while the other was off, and a card could not show which. It had a threshold per kind
+of act that nothing measured a need for, a shadow mode, and a network key on the sandbox. The
+pre-approved lines were tables in the same file: an operator edited TOML by hand to add one, and
+could not turn one off without deleting it.
+
+### Decision
+
+- The act council is on while its routine is enabled and `[decision.council] crews` is not empty.
+  Every check reads that one state.
+- Every member that sits must approve. No threshold is set anywhere.
+- A council-approved command line in the sandbox has no network, and no key gives it one.
+- Standing acts are rows in a database in the host's decision store directory, which the agent
+  sandbox masks. Only the operator changes them, with `orbit decision act`, which is not an MCP
+  tool.
+- `[acts]`, `[[acts.allow]]`, `orbit act` and `orbit decision council-report` are accepted for
+  one release, with a warning, and removed at 1.0. The old table turns nothing on by itself: a
+  host whose old settings left the council off still has it off. The old list applies only until
+  the first standing act is added on the host, so a removed line cannot return from the file.
+
+### Consequences
+
+- One command, `orbit decision council show`, answers whether the council may release an act.
+- A council record written under a threshold or in shadow still reads, and an old shadow council
+  can never approve.
+- Cost: there is no trial mode. An operator who wants to watch the council first compares it with
+  his own answers on requests both judged, and has no way to seat it without letting it approve.
+- Cost: the routine is a workspace file, so the switch is less protected than the crews list,
+  which only the global file holds.
+
 ## Task References
 
 - [ORB-34865] — asked for the design these decisions belong to.
@@ -231,6 +270,7 @@ council may be turned on.
 - [ORB-22824] — recorded that a plugin's effect is never written under the human's label, which the fourth entry extends to a council.
 - [ORB-35161] — answered what an approved act passes as `request_id`: nothing extra.
 - [ORB-35808] — confirmed the council's twelve points stand as built.
+- [ORB-44845] — replaced the `[acts]` table and its pre-approved list.
 - [ORB-38938] — removed resident consensus in favour of the act route.
 - [ORB-38939] — retired the `[consensus]` configuration table.
 

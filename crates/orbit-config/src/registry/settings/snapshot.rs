@@ -127,11 +127,11 @@ pub(crate) struct AdmissionOptions<'a> {
     pub(crate) auto_memory_threshold: AutoConcurrencyMemoryThreshold,
     /// Which document the admission sees.
     pub(crate) scope: AdmissionScope,
-    /// The crews `acts.council` resolves against when they are not the
+    /// The crews `decision.council.crews` resolves against when they are not the
     /// view's own: a layered load passes the global file's crews, because
-    /// the host reads `[acts]` from the global file alone. `None` resolves
+    /// the host reads `[decision]` from the global file alone. `None` resolves
     /// the council against the same crews as every other setting.
-    pub(crate) acts_crews: Option<&'a BTreeMap<String, Crew>>,
+    pub(crate) council_crews: Option<&'a BTreeMap<String, Crew>>,
 }
 
 impl ConfigSnapshot {
@@ -141,7 +141,7 @@ impl ConfigSnapshot {
         env_default: Option<&str>,
         require_default_crew: bool,
         scope: AdmissionScope,
-        acts_crews: Option<&BTreeMap<String, Crew>>,
+        council_crews: Option<&BTreeMap<String, Crew>>,
     ) -> Result<(), OrbitError> {
         crate::crew_auto_effort::admit_auto_effort_bands(&self.workflow_auto_effort_bands, crews)?;
         // `<crew>@auto` needs bands for its crew. A single-file view may
@@ -227,9 +227,9 @@ impl ConfigSnapshot {
             env_default,
             require_default_crew,
         )?;
-        match acts_crews {
-            Some(global_crews) => self.admit_acts(global_crews, true)?,
-            None => self.admit_acts(crews, false)?,
+        match council_crews {
+            Some(global_crews) => self.admit_council(global_crews, true)?,
+            None => self.admit_council(crews, false)?,
         }
         for (seat, crew_ref) in &mut self.resident_seats {
             let resolved =
@@ -383,7 +383,7 @@ impl Default for ConfigSnapshot {
                 require_default_crew: true,
                 auto_memory_threshold: AutoConcurrencyMemoryThreshold::EffectiveLayer,
                 scope: AdmissionScope::Layered,
-                acts_crews: None,
+                council_crews: None,
             },
         )
         .unwrap_or_else(|error| panic!("built-in configuration defaults must admit: {error}"))

@@ -90,7 +90,7 @@ A state trigger watches for members of its `kind` (tasks, open decision requests
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
 | `decision_requested` | `job:decision_request_pipeline` (not shipped) | Open decision requests Orbit has not recorded as notified. One member per request; none while the decision channel is off. |
-| `act_requested` | `job:act_council_pipeline` | Open act requests the host's `[acts]` table lets a council approve. One member per request; none while `acts.machine_approval` is `off`. `batch_size` must be 1. |
+| `act_requested` | `job:act_council_pipeline` | Open act requests a council may approve. One member per request; none while `decision.council.crews` is empty. `batch_size` must be 1. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for 60 minutes. One member per notice. |
 | `pilot_warnings_held`, `block_escalated` | Retired trigger | An old file is skipped as retired regardless of its job catalog. |
 | `finding_unverified` | `job:finding_verification_pipeline` | Legacy finding verification; observes no members even when its job resolves. See the removed-job rule below. |

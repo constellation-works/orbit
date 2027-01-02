@@ -1,6 +1,6 @@
 //! A pre-approved line's settlement (operator acts §5.1): the act request
-//! settled at its raise because its `free_form` line matched an
-//! `[[acts.allow]]` entry the operator wrote.
+//! settled at its raise because its `free_form` line matched a
+//! standing act the operator wrote.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +12,8 @@ pub const ACT_ALLOW_ACTOR: &str = "act:allow";
 /// the words its run executes with no shell.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActAllowCitation {
-    /// The entry that matched (`acts.allow[n]`).
+    /// The entry that matched (`standing act 3`, or `acts.allow[n]` from the
+    /// deprecated configuration list).
     pub entry: String,
     /// The entry's pattern, as the operator wrote it.
     pub pattern: String,
@@ -26,7 +27,7 @@ pub struct ActAllowCitation {
     /// Whether this settlement recorded that a resident the entry admits
     /// raised the act. Missing and `false` both read as `false` and are
     /// omitted on write, so they do not say who raised it. A later run of
-    /// a `by = "resident"` entry requires this flag to be `true`.
+    /// a resident-only entry requires this flag to be `true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_resident: bool,
 }

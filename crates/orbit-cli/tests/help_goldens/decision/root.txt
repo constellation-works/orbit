@@ -3,23 +3,24 @@ List, show and answer human decision requests on held work
 Usage: orbit decision [OPTIONS] <COMMAND>
 
 Read:
-  list            List decision requests held work is waiting on
-  show            Show one decision request with its answers and binding
-  council-report  Show how often the act council agreed with the operator
+  list        List decision requests held work is waiting on
+  show        Show one decision request with its answers and binding
 
 Create:
-  raise           Raise a multiple-choice decision request on a human-crew task
-  digest          Raise missing approval requests and show the decision digest
+  raise       Raise a multiple-choice decision request on a human-crew task
+  digest      Raise missing approval requests and show the decision digest
 
 Change:
-  reverse         Re-open a precedent or model answer
-  channel         Register, list, revoke and rotate this host's decision channels
-  rule-auto       Set auto on one current corpus rule
-  apply-tool      Allow, revoke and list the plugin tools a decision answer may apply
+  act         Manage the command lines this host runs without asking
+  council     Show, switch and review the act council
+  reverse     Re-open a precedent or model answer
+  channel     Register, list, revoke and rotate this host's decision channels
+  rule-auto   Set auto on one current corpus rule
+  apply-tool  Allow, revoke and list the plugin tools a decision answer may apply
 
 Finish:
-  answer          Answer one open decision request as the operator
-  submit          Submit a human's answer through a registered decision channel
+  answer      Answer one open decision request as the operator
+  submit      Submit a human's answer through a registered decision channel
 
 Options:
   -h, --help  Print help

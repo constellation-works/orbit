@@ -55,116 +55,57 @@ macro_rules! with_housekeeping_keys {
         section: ConfigSection::Housekeeping, order: 95,
         resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
     },
-    acts_host_workspace: Option<String> => String {
-        key: "acts.host_workspace", value_type: "string",
+    decision_host_workspace: Option<String> => String {
+        key: "decision.host_workspace", value_type: "string",
         description: "Owned workspace that holds operator act requests about this machine itself.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("owned workspace name or ws_* ID"),
         resolve: |raw: Option<String>| {
-            resolve_optional_non_empty(raw, "acts.host_workspace")
+            resolve_optional_non_empty(raw, "decision.host_workspace")
         },
     },
-    acts_env_pass: Vec<String> => Vec<String> {
-        key: "acts.env_pass", value_type: "array<string>",
+    decision_env_pass: Vec<String> => Vec<String> {
+        key: "decision.env_pass", value_type: "array<string>",
         description: "Environment variable names a free_form operator act may ask to be passed.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("environment variable names, none starting ORBIT_"),
-        resolve: |raw: Option<Vec<String>>| act::resolve_env_pass(raw, "acts.env_pass"),
+        resolve: |raw: Option<Vec<String>>| decision::resolve_env_pass(raw, "decision.env_pass"),
     },
-    acts_machine_approval: orbit_types::task::MachineApproval => String {
-        key: "acts.machine_approval", value_type: "string",
-        description: "Whether a council reads the act approval table; off leaves every act to the \
-                      operator.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(orbit_types::task::MachineApproval::NAMES),
-        detail: "shadow records a council's ballots while the operator still decides. Any value \
-                 but off needs a non-empty acts.council.",
-        resolve: act::resolve_machine_approval,
-    },
-    acts_orbit: orbit_types::task::ActApproval => String {
-        key: "acts.orbit", value_type: "string",
-        description: "Council approval an orbit act needs while acts.machine_approval is shadow \
-                      or on.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
-        resolve: |raw: Option<String>| {
-            act::resolve_table_entry(raw, orbit_types::task::ActApproval::Single, "acts.orbit")
-        },
-    },
-    acts_script: orbit_types::task::ActApproval => String {
-        key: "acts.script", value_type: "string",
-        description: "Council approval a script act needs while acts.machine_approval is shadow \
-                      or on.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
-        resolve: |raw: Option<String>| {
-            act::resolve_table_entry(raw, orbit_types::task::ActApproval::Single, "acts.script")
-        },
-    },
-    acts_free_form: orbit_types::task::ActApproval => String {
-        key: "acts.free_form", value_type: "string",
-        description: "Council approval a free_form act needs while acts.machine_approval is \
-                      shadow or on.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(orbit_types::task::ActApproval::TABLE_NAMES),
-        resolve: |raw: Option<String>| {
-            act::resolve_table_entry(raw, orbit_types::task::ActApproval::All, "acts.free_form")
-        },
-    },
-    acts_council: Vec<String> => Vec<String> {
-        key: "acts.council", value_type: "array<string>",
-        description: "Crews whose runs approve acts, one member per crew.",
+    decision_council_crews: Vec<String> => Vec<String> {
+        key: "decision.council.crews", value_type: "array<string>",
+        description: "Crews whose runs approve acts, one member per crew; all of them must \
+                      approve.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("accepted crew references"),
-        resolve: act::resolve_council,
+        detail: "orbit decision council on turns the council on. An empty list seats no council.",
+        resolve: decision::resolve_council_crews,
     },
-    acts_council_runs: orbit_types::task::CouncilRuns => String {
-        key: "acts.council_runs", value_type: "string",
-        description: "What a council-approved free_form act runs with: the script sandbox, or the \
-                      host unconfined.",
+    decision_council_sandbox: bool => bool {
+        key: "decision.council.sandbox", value_type: "bool",
+        description: "Run a council-approved free_form act in the script sandbox, with no \
+                      network.",
         section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(orbit_types::task::CouncilRuns::NAMES),
-        detail: "host is the bypass mode: a line a council approved then runs as the operator's \
-                 own press runs it.",
-        resolve: act::resolve_council_runs,
+        detail: "false is the bypass mode: a line a council approved then runs on the host as \
+                 the operator's own press runs it.",
+        resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(true)),
     },
-    acts_council_ceiling_write_roots: Vec<std::path::PathBuf> => Vec<String> {
-        key: "acts.council_ceiling.write_roots", value_type: "array<string>",
+    decision_council_write_roots: Vec<std::path::PathBuf> => Vec<String> {
+        key: "decision.council.write_roots", value_type: "array<string>",
         description: "Directories a council-approved free_form act may write in the script \
                       sandbox.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("absolute paths with no .."),
-        resolve: act::resolve_council_ceiling_write_roots,
+        resolve: decision::resolve_council_write_roots,
     },
-    acts_council_ceiling_network: orbit_types::workflow::activity_job::ScriptNetwork => String {
-        key: "acts.council_ceiling.network", value_type: "string",
-        description: "Network a council-approved free_form act may reach in the script sandbox.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: one_of(act::COUNCIL_CEILING_NETWORKS),
-        resolve: act::resolve_council_ceiling_network,
-    },
-    acts_council_ceiling_env_pass: Vec<String> => Vec<String> {
-        key: "acts.council_ceiling.env_pass", value_type: "array<string>",
+    decision_council_env_pass: Vec<String> => Vec<String> {
+        key: "decision.council.env_pass", value_type: "array<string>",
         description: "Environment variable names a council-approved free_form act may be passed \
                       in the script sandbox.",
         section: ConfigSection::Housekeeping, order: 96,
         allowed: format("environment variable names, none starting ORBIT_"),
         resolve: |raw: Option<Vec<String>>| {
-            act::resolve_env_pass(raw, "acts.council_ceiling.env_pass")
+            decision::resolve_env_pass(raw, "decision.council.env_pass")
         },
-    },
-    acts_allow: crate::act_allow::ActAllowList => Vec<crate::act_allow::RawActAllowEntry> {
-        key: "acts.allow", value_type: "array<table>",
-        description: "Command lines the operator approves ahead of time for free_form acts.",
-        section: ConfigSection::Housekeeping, order: 96,
-        allowed: format("ordered tables of line and cwd, with optional branch, by, approval and \
-                         timeout_seconds"),
-        detail: "A line matches when it is plain and its words match the entry's line word by \
-                 word, in exactly the entry's cwd. In a pattern, * matches a run of letters, \
-                 digits, '.', '_', '-' and '/', ? one of them, and a word that is exactly ** any \
-                 one word. An entry with a wildcard in its first word or a shell operator fails \
-                 the load. orbit act check shows what a line would match.",
-        resolve: crate::act_allow::admit_act_allow,
     },
     resident_default_rights: Vec<orbit_types::workflow::ResidentRight> => Vec<String> {
         key: "resident.default_rights", value_type: "array<string>",

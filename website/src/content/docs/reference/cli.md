@@ -145,7 +145,9 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 |---|---|
 | `orbit decision list` | List open decision requests. `--all` adds closed ones; narrow with `--state`, `--gate`, `--task`, `--topic`, or `--q`. See [Filter and page decision lists](#filter-and-page-decision-lists). |
 | `orbit decision show <id>` | Show one request with its allowed answers. |
-| `orbit decision council-report` | Show how often the act council agreed with the operator, by request, act kind and ballot. Operator only. |
+| `orbit decision council show` | Show the act council's settings, the global `config.toml` that holds them and whether the council is on. |
+| `orbit decision council on` \| `off` | Turn the act council on or off in this workspace. `on` is refused while `decision.council.crews` is empty. Operator only. |
+| `orbit decision council report` | Show how often the act council agreed with the operator, by request, act kind and ballot. Operator only. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-and-acts-an-agent-raises) on a human-crew task. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
 | `orbit decision reverse <id>` | Re-open a request that a precedent or model answer settled. Operator only. |
@@ -313,14 +315,23 @@ with `workspace` omitted, the mandate deadline also refuses it as
 `resident_right_refused` before the act route.
 The resident [raises the requested call as an act](/reference/resident-authority/#raise-a-config-auto-task-or-store-gc-act)
 instead. The act council releases an auto-task definition
-under `[acts] machine_approval = "on"`; a config change and store GC run on the
+while it is on; a config change and store GC run on the
 operator's approval.
 
-### Pre-approved act lines
+### Standing acts
+
+A standing act is a command line the operator approves ahead of time on one
+host. Only the operator adds or changes one. These commands are not MCP tools.
 
 | Command | Purpose |
 |---|---|
-| `orbit act check '<line>' --cwd <dir>` | Print the `[[acts.allow]]` entry a command line would match in a directory and the words it would run, or why it matches none. Reads the global config and changes nothing. |
+| `orbit decision act list` | List this host's standing acts, on or off. |
+| `orbit decision act add '<line>' --cwd <dir>` | Add a standing act. Narrow or widen it with `--branch`, `--resident-only`, `--require-approval` and `--timeout-seconds`. |
+| `orbit decision act update <id>` | Change a standing act; fields not named stay as they are. |
+| `orbit decision act on <id>` \| `off <id>` \| `remove <id>` | Turn a standing act on or off, or remove it. |
+| `orbit decision act check '<line>' --cwd <dir>` | Print the standing act a command line would match in a directory and the words it would run, or why it matches none. Changes nothing. |
+
+Add `--host <name>` to run any of them on another registered host.
 
 ## Scheduler
 

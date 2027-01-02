@@ -3403,9 +3403,15 @@ fn federated_taskless_act_uses_host_workspace_from_replica_and_owner_binding() {
     let miss_err = connect(&replica)
         .err("orbit_decision", input.clone())
         .to_string();
-    assert!(miss_err.contains("acts.host_workspace"), "{miss_err}");
+    assert!(miss_err.contains("decision.host_workspace"), "{miss_err}");
 
-    ws.run_ok(&["config", "set", "--global", "acts.host_workspace", owner_id]);
+    ws.run_ok(&[
+        "config",
+        "set",
+        "--global",
+        "decision.host_workspace",
+        owner_id,
+    ]);
     for (bind_sel, holder_ws, question) in [
         (&replica, &owner, "Post maintenance notice?"),
         (&other, &other, "Post an owner notice?"),

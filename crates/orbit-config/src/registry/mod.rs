@@ -21,7 +21,9 @@ pub(crate) use key::{
     DEPRECATED_CONFIG_KEYS, REMOVED_CONFIG_KEYS, is_compatibility_config_key,
     is_machine_identity_key, parse_crew_field_key,
 };
-pub(crate) use key::{GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX};
+pub(crate) use key::{
+    GLOBAL_ONLY_ACTS_KEY_PREFIX, GLOBAL_ONLY_DECISION_KEY_PREFIX, GLOBAL_ONLY_KEY_PREFIX,
+};
 pub use key::{
     admit_config_key, admit_settable_config_key, config_key_options, describe, immutable_key_note,
     is_global_only_key,
@@ -29,8 +31,8 @@ pub use key::{
 pub use settings::{
     AUTO_CONCURRENCY_ADMIT_MEMORY_PERCENT, AUTO_CONCURRENCY_HEAD_MAX_WAIT_MINUTES,
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
-    AUTO_CONCURRENCY_PROFILE_WINDOW, ActsSettings, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
-    ConfigSnapshot, CouncilCeiling, ExperimentSettings, MachineDeliverySettings, MachineSettings,
+    AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY, ConfigSnapshot,
+    CouncilSettings, ExperimentSettings, MachineDeliverySettings, MachineSettings,
     MachineWebSettings, MidRunSteeringSettings, ResidentSeatSettings, ResourceThrottleSettings,
     StandingDrainSettings, WorkerContainmentSettings, parse_resident_shift_start,
 };

@@ -324,7 +324,9 @@ pub(super) async fn routine_write(
     .await?
     {
         Outcome::Dashboard(written) => Ok(written),
-        Outcome::EnabledSet(_) => Err(Box::new(unexpected_outcome(label))),
+        Outcome::EnabledSet(_) | Outcome::CouncilSwitched(_) => {
+            Err(Box::new(unexpected_outcome(label)))
+        }
     }
 }
 

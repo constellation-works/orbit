@@ -35,7 +35,7 @@ Open a file only when its condition holds; each stands alone.
 | MCP role choice, global MCP roles and toolsets, server flag precedence, the advertised surface | [configuration-mcp-roles](references/configuration-mcp-roles.md) |
 | Workflow policy settings: base branch, default crew, crew pools, generated paths, unlocked paths, CI infrastructure retries, provider limits, task types | [configuration-settings-workflow](references/configuration-settings-workflow.md) |
 | Host settings: pressure, forecast admission, GitHub quota, `execution.*`, fixed limits | [configuration-settings-host](references/configuration-settings-host.md) |
-| Operator acts (`[acts]`), act-council approval, `[[acts.allow]]` | [configuration-settings-host](references/configuration-settings-host.md#operator-acts-and-council-approval) |
+| Operator acts (`[decision]`), the act council, standing acts (pre-approved command lines) | [configuration-settings-host](references/configuration-settings-host.md#operator-acts-and-council-approval) |
 | `review.*` settings, review baseline commands and owed host evidence | [configuration-review](references/configuration-review.md) |
 | PR, commit and branch templates, PR labels and reviewers, the PR screenshot section | [configuration-pull-requests](references/configuration-pull-requests.md) |
 | Per-tag instruction files, review-skip tag mappings, and per-task pilot notes | [configuration-tags](references/configuration-tags.md) |
