@@ -76,6 +76,25 @@ provider = "claude"
 model = "opus-model"
 "#;
 
+/// Codex crews configured with both the deprecated alias and the canonical
+/// name, plus a Claude default.
+const ALIASED_CODEX_CREWS: &str = r#"[workflow]
+default_crew = "opus"
+medium_complexity_crews = ["sol", "luna"]
+
+[crews.sol]
+provider = "openai"
+model = "sol-model"
+
+[crews.luna]
+provider = "codex"
+model = "luna-model"
+
+[crews.opus]
+provider = "claude"
+model = "opus-model"
+"#;
+
 /// Every crew runs on Codex.
 const CODEX_ONLY: &str = r#"[workflow]
 default_crew = "sol"
@@ -539,6 +558,37 @@ fn a_hold_after_an_effort_reference_run_excludes_the_crews_whole_family() {
             "{class:?}: another provider takes it: {hold:?}"
         );
     }
+}
+
+/// A codex refusal hold matches crews by parsed provider, so both the
+/// deprecated `openai` spelling and canonical `codex` spelling are excluded
+/// while the Claude default remains eligible.
+fn a_refusal_hold_excludes_crews_configured_with_a_provider_alias() {
+    let fx = fixture(ALIASED_CODEX_CREWS);
+    let task = fx.task("sol");
+    let run = fx.admit(&task, "sol");
+    fx.fail(
+        &run,
+        &step_failure(
+            ProviderFailureClass::Refusal,
+            &format!(
+                "cli subprocess exited with code 1: codex provider refused the request: {CONTENT_FILTER}"
+            ),
+        ),
+    );
+
+    assert_eq!(fx.status(&task), TaskStatus::Backlog);
+    let hold = fx.last_hold(&task);
+    assert_eq!(hold.class, ProviderFailureClass::Refusal);
+    assert_eq!(hold.provider.as_deref(), Some("codex"));
+    assert_eq!(
+        hold.excluded_crews,
+        ["luna", "sol"],
+        "both openai and codex crews: {hold:?}"
+    );
+    assert!(!fx.admitted(&task, &["sol"]));
+    assert!(!fx.admitted(&task, &["luna"]));
+    assert!(fx.admitted(&task, &["opus"]));
 }
 
 /// When the hold excludes every crew the task could run as, the drain defers
@@ -1070,5 +1120,6 @@ crate::scenario_table!(
     a_hold_that_excludes_every_crew_defers_the_task_until_not_before,
     a_providerless_failure_with_no_crew_to_exclude_defers_until_not_before,
     an_unavailable_login_keeps_this_host_off_the_crew_for_every_task,
-    a_hold_after_an_effort_reference_run_excludes_the_crews_whole_family
+    a_hold_after_an_effort_reference_run_excludes_the_crews_whole_family,
+    a_refusal_hold_excludes_crews_configured_with_a_provider_alias
 );

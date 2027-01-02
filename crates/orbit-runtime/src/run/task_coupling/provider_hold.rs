@@ -184,10 +184,7 @@ impl Host {
             let mut outage_crews: Vec<String> = registry
                 .values()
                 .filter(|crew| {
-                    Some(&crew.assignment.provider) == failure.provider.as_ref()
-                        || failure.provider.as_deref().is_some_and(|provider| {
-                            same_provider(Some(&crew.assignment.provider), Some(provider))
-                        })
+                    same_provider(Some(&crew.assignment.provider), failure.provider.as_deref())
                 })
                 .filter(|crew| crew.account() == failure.account.as_deref())
                 .map(|crew| crew.name.clone())
@@ -266,7 +263,7 @@ impl Host {
         let provider_crews = |accounts_only: bool| -> Vec<String> {
             registry
                 .values()
-                .filter(|crew| Some(&crew.assignment.provider) == provider.as_ref())
+                .filter(|crew| same_provider(Some(&crew.assignment.provider), provider.as_deref()))
                 .filter(|crew| !accounts_only || on_account(crew))
                 .map(|crew| crew.name.clone())
                 .collect()
@@ -288,7 +285,8 @@ impl Host {
             }),
             ProviderFailureClass::Capacity | ProviderFailureClass::Unavailable => {
                 if provider.is_some()
-                    && (run_provider != provider || run_account != account.as_deref())
+                    && (!same_provider(run_provider.as_deref(), provider.as_deref())
+                        || run_account != account.as_deref())
                 {
                     provider_crews(true)
                 } else {
