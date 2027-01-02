@@ -146,6 +146,13 @@ impl ToolRegistry {
         self.tools.get(name).map(|entry| entry.tool.audited_kind())
     }
 
+    /// Whether `name`'s own input schema refuses `input` ([`Tool::refuses_input`]).
+    pub fn refuses_input(&self, name: &str, input: &Value) -> bool {
+        self.tools
+            .get(name)
+            .is_some_and(|entry| entry.tool.refuses_input(input))
+    }
+
     /// What registered the tool `name`, or `None` when nothing did.
     pub fn registration(&self, name: &str) -> Option<ToolRegistration> {
         self.tools.get(name).map(|entry| entry.registration)

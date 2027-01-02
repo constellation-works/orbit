@@ -1539,7 +1539,8 @@ fn plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row() {
     }
     let fixture = Fixture::new();
     fixture.plugin("demo", ECHO_BACKEND, None);
-    let serving = serve(&fixture, fixture.run(&["demo.hello"]));
+    fixture.mutating_plugin("writer", ECHO_BACKEND);
+    let serving = serve(&fixture, fixture.run(&["demo.hello", "writer.hello"]));
 
     let caller_value = "caller-ordinary-value-7c31";
     let undeclared_key = "undeclared_key_9f3a";
@@ -1556,6 +1557,7 @@ fn plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row() {
         "run_id": caller_run,
         "activity_id": caller_activity,
         "step_index": caller_step,
+        "id": "caller-target-canary-55",
     });
     let assert_clean_row = |label: &str, row: &AuditEvent| {
         assert_eq!(
@@ -1606,7 +1608,7 @@ fn plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row() {
     let error = execute_tool_command_dispatch(
         &cli_runtime,
         "demo.hello",
-        refused_input,
+        refused_input.clone(),
         None,
         None,
         ToolEntryPoint::Cli,
@@ -1662,4 +1664,75 @@ fn plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row() {
         other_args.contains("non-plugin-ordinary-value"),
         "{other_args}"
     );
+
+    // 5. A mutating plugin reserves its record before it runs. A refused call
+    // settles into a clean row, and when that row cannot be written, what
+    // stays is a reservation without the caller's data.
+    let call_writer = |input: Value, brokered: bool| {
+        if brokered {
+            let reply = serving.call(request("writer.hello", input, &fixture.worktree));
+            assert_eq!(reply["ok"], false, "{reply}");
+        } else {
+            execute_tool_command_dispatch(
+                &cli_runtime,
+                "writer.hello",
+                input,
+                None,
+                None,
+                ToolEntryPoint::Cli,
+            )
+            .expect_err("refused plugin call");
+        }
+    };
+    let database = rusqlite::Connection::open(fixture.global_root.join("orbit.db"))
+        .expect("open the audit database");
+    let take_reservations = || {
+        let held = cli_runtime
+            .stored()
+            .held_audit_reservations()
+            .expect("held reservations")
+            .iter()
+            .map(|held| format!("{:?}", held.reservation))
+            .collect::<Vec<_>>();
+        database
+            .execute("DELETE FROM audit_reservations", [])
+            .expect("clear reservations");
+        held
+    };
+    for brokered in [true, false] {
+        call_writer(refused_input.clone(), brokered);
+    }
+    let rows = serving.rows("writer.hello");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert_clean_row("mutating refusal", row);
+    }
+    assert!(take_reservations().is_empty(), "each call settled");
+
+    database
+        .execute_batch(
+            "CREATE TRIGGER fail_row BEFORE INSERT ON audit_events
+             BEGIN SELECT RAISE(ABORT, 'no row'); END;",
+        )
+        .expect("fail every final row");
+    for brokered in [true, false] {
+        call_writer(refused_input.clone(), brokered);
+        let held = take_reservations();
+        assert_eq!(held.len(), 1, "brokered={brokered}: {held:?}");
+        assert!(held[0].contains("writer.hello"), "{held:?}");
+        for forbidden in [
+            caller_value,
+            undeclared_key,
+            caller_model,
+            caller_task,
+            caller_run,
+            caller_activity,
+            "caller-target-canary-55",
+        ] {
+            assert!(
+                !held[0].contains(forbidden),
+                "brokered={brokered}: the reservation holds '{forbidden}': {held:?}"
+            );
+        }
+    }
 }

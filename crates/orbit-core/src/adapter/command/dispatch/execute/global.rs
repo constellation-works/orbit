@@ -384,6 +384,7 @@ where
             execution_kind: effect.execution_kind(),
             plugin: None,
             record_only: effect == GlobalCallEffect::Refusal,
+            input_refused: false,
         },
         ToolDispatchAuditContext {
             agent_override: None,
@@ -500,6 +501,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
     let execution_kind = registry
         .audited_kind(name)
         .unwrap_or(ToolExecutionKind::Mutating);
+    let input_refused = registry.refuses_input(name, &input);
     let global_root = global_root.to_path_buf();
     let trusted_env = entry_point != ToolEntryPoint::Mcp || managed_run_context(env);
     let activity_tool_policy = if trusted_env {
@@ -546,6 +548,7 @@ pub(in crate::adapter::command) fn execute_global_plugin_dispatch(
             // A host's answer, or its absence, is recorded as is; this
             // process does not execute a call it forwarded.
             record_only: forward_refusal.is_some(),
+            input_refused,
         },
         ToolDispatchAuditContext {
             agent_override: None,

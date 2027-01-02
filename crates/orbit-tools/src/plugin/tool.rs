@@ -261,6 +261,12 @@ impl Tool for PluginTool {
         self.input_schema.clone()
     }
 
+    fn refuses_input(&self, input: &Value) -> bool {
+        self.compiled_input_schema
+            .as_ref()
+            .is_some_and(|schema| schema.input_violations(input).is_some())
+    }
+
     fn execution_kind(&self) -> ToolExecutionKind {
         match self.execution_kind {
             PluginExecutionKind::ReadOnly => ToolExecutionKind::ReadOnly,
