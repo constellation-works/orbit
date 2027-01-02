@@ -76,12 +76,14 @@ pub(super) fn record_failed_repilots(
                 if context.source_superseded.contains_key(task_id) {
                     continue;
                 }
-                with_task_locks(
+                let mut entered = false;
+                let recorded = with_task_locks(
                     runtime.stored(),
                     task_id,
                     &[task_id.to_string()],
                     0,
                     &mut || {
+                        entered = true;
                         let current = task::get_task(runtime.stored(), task_id)?;
                         if !matches!(
                             current.status,
@@ -152,7 +154,20 @@ pub(super) fn record_failed_repilots(
                         )?;
                         Ok(())
                     },
-                )?;
+                );
+                if let Err(error) = recorded {
+                    // A protecting execution claim refuses the write lock
+                    // before the closure runs, whatever the task's status. Its
+                    // holder owns the task, so no hold is recorded. Re-read
+                    // durable ownership instead of matching error prose.
+                    let claimed = !entered
+                        && task::inspect_task_execution_claims(runtime.stored(), task_id)?
+                            .iter()
+                            .any(|inspection| inspection.claim.phase.protects_footprint());
+                    if !claimed {
+                        return Err(error);
+                    }
+                }
             }
         }
         Ok(())

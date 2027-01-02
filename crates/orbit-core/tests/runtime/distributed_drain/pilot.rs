@@ -157,6 +157,140 @@ fn follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes() {
     );
 }
 
+/// A persisted owner pilot run for an apply to record failed repilots under.
+/// It carries no prepare checkpoint, so it holds nothing out of the pull.
+fn pilot_run(pair: &Pair) -> String {
+    orbit_core::runtime::JobRuns::shared(
+        pair.wire.owner.stored().sqlite_store().unwrap(),
+        pair.wire.owner.base().workspace_id().unwrap(),
+    )
+    .insert_job_run("task_pilot_pipeline", 1, Utc::now(), None, None)
+    .unwrap()
+    .run_id
+}
+
+fn assert_no_unresolved_hold(pair: &Pair, task_id: &str) {
+    assert!(
+        task::get_task_history(pair.wire.owner.stored(), task_id)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.event != "task_pilot_unresolved"),
+        "{task_id} is held by a claim, so apply records no hold"
+    );
+}
+
+fn a_claimed_ci_sweep_task_fails_apply_without_aborting_the_report() {
+    let pair = Pair::new(1);
+    let task_id = &pair.tasks[0];
+    task::update_task_as_human(
+        &pair.wire.owner,
+        task_id,
+        task::TaskUpdateParams {
+            tags: Some(vec![
+                "ci-failure-sweep".into(),
+                "ci-failure:fixture-key".into(),
+            ]),
+            ..Default::default()
+        },
+        "human:fixture".into(),
+    )
+    .unwrap();
+    let mut input = assessment_input(&pair, "The repair is observable.", json!({}));
+    input["ci_sweep_filing"] = json!({
+        "task_id": task_id, "failure_key": "fixture-key", "tested_commit": "0123abcd",
+        "workflow": "ci", "job": "test", "step": "cargo test",
+        "run_urls": ["https://github.com/example/repo/actions/runs/1"],
+    });
+    input["promotion_authorized"] = json!(true);
+    let drain = pair.start_drain();
+    let leaf = pair.queued_leaf(&drain, 1);
+    assert_eq!(&pair.claimed_task(&leaf), task_id);
+    input["run_id"] = json!(pilot_run(&pair));
+    let before = pair.owner_task(task_id);
+
+    let output = action(&pair, "apply_task_pilot_results", input);
+
+    assert_eq!(output["status"], "failed", "{output}");
+    assert_eq!(
+        output["task_outcomes"][0]["outcome"], "apply_failed",
+        "{output}"
+    );
+    assert!(
+        output["task_outcomes"][0]["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("active execution claim")),
+        "{output}"
+    );
+    assert_eq!(output["applied_count"], 0, "{output}");
+    assert_eq!(output["unresolved_count"], 1, "{output}");
+    assert_no_unresolved_hold(&pair, task_id);
+    assert_eq!(pair.owner_task(task_id), before);
+}
+
+fn a_claimed_task_in_a_failed_partition_keeps_the_applied_siblings_report() {
+    let pair = Pair::new(2);
+    let prepared = action(
+        &pair,
+        "prepare_task_pilot",
+        json!({
+            "workspace_path": pair.owner_repo, "task_ids": pair.tasks, "base_branch": "main",
+            "force_no_diff": true, "max_partition_size": 1,
+        }),
+    );
+    let drain = pair.start_drain();
+    let leaf = pair.queued_leaf(&drain, 1);
+    let claimed = pair.claimed_task(&leaf);
+    assert_eq!(claimed, pair.tasks[0]);
+    let sibling = &pair.tasks[1];
+    let results = prepared["partitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|partition| {
+            if partition["task_ids"] == json!([claimed]) {
+                return Value::Null;
+            }
+            json!({
+                "partition_index": partition["partition_index"], "task_ids": [sibling],
+                "tasks": [{
+                    "task_id": sibling, "context_files_before": ["file:src/f1.rs"],
+                    "context_files_after": ["file:src/f1.rs"], "disposition": "selectors",
+                    "recommended_crew": "fixture", "recommended_complexity": "low",
+                    "confidence": "high",
+                    "assessment_rationale": "The declared file contains the repair.",
+                    "validation_approach": "Exercise the owner apply boundary.",
+                    "evidence_gaps": [], "reassessment_triggers": [], "blocked_by": [],
+                    "adr_conflicts": [], "utility_warnings": [], "surface_warnings": [],
+                    "duplicate_of": null, "already_landed": null,
+                }],
+            })
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), 2, "{prepared}");
+    let before = pair.owner_task(&claimed);
+
+    let output = action(
+        &pair,
+        "apply_task_pilot_results",
+        json!({
+            "workspace_path": pair.owner_repo, "prepared": prepared,
+            "run_id": pilot_run(&pair), "results": results,
+        }),
+    );
+
+    assert_eq!(output["status"], "failed", "{output}");
+    assert_eq!(output["applied_count"], 1, "{output}");
+    assert_eq!(output["unresolved_count"], 1, "{output}");
+    assert_eq!(output["failed_partitions"][0]["task_ids"], json!([claimed]));
+    assert_eq!(
+        output["failed_partitions"][0]["task_outcomes"][0]["outcome"], "invalid",
+        "{output}"
+    );
+    assert_no_unresolved_hold(&pair, &claimed);
+    assert_no_unresolved_hold(&pair, sibling);
+    assert_eq!(pair.owner_task(&claimed), before);
+}
+
 fn apply_validation_assessment(pair: &Pair, criterion: &str) {
     apply_assessment(pair, criterion, json!({}));
 }
@@ -671,6 +805,8 @@ crate::scenario_table!(
     pilot_can_record_a_claimed_prerequisite_without_mutating_it,
     owner_pull_defers_an_active_pilot_and_admits_it_after_the_hold_ends,
     follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes,
+    a_claimed_ci_sweep_task_fails_apply_without_aborting_the_report,
+    a_claimed_task_in_a_failed_partition_keeps_the_applied_siblings_report,
     owner_pull_holds_host_operational_until_a_decision_or_newer_assessment,
     owner_pull_admits_selectors_and_verified_no_diff_dispositions,
     owner_pull_holds_edited_requirements_until_an_explicit_new_assessment,
