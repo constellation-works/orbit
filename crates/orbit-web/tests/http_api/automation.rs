@@ -1409,14 +1409,15 @@ fn event_routine_breaker_trial_held_stays_open_until_bypass_or_reset() {
     isolated(
         "automation::event_routine_breaker_trial_held_stays_open_until_bypass_or_reset",
         || {
+            use orbit_core::app::routine::DiscoveredWorkspaces;
+
             struct TestWorkspace<'a>(&'a Fixture);
 
             impl orbit_core::app::routine::RoutineWorkspaceProvider for TestWorkspace<'_> {
                 fn discover_workspaces(
                     &self,
                     _: &std::path::Path,
-                ) -> Result<orbit_core::app::routine::DiscoveredWorkspaces, orbit_common::OrbitError>
-                {
+                ) -> Result<DiscoveredWorkspaces, orbit_common::OrbitError> {
                     let registry = orbit_registry::workspace_registry::load_registry_from(
                         &orbit_registry::workspace_registry::registry_path_for(&self.0.global),
                     )?;
