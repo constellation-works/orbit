@@ -209,7 +209,8 @@ pub(super) async fn answer_decision(
         caller,
         "decision_answer",
         None,
-        json!({ "decision_id": id }),
+        // The app adds the decision and the answer it could match.
+        json!({}),
     );
     meta.role = Some(author.clone());
     let core = ws.core;

@@ -130,6 +130,9 @@ mod runs;
 mod schedule_edit_guards;
 #[path = "http_api/scripts.rs"]
 mod scripts;
+#[cfg(unix)]
+#[path = "http_api/sent_name.rs"]
+mod sent_name;
 #[path = "http_api/support.rs"]
 mod support;
 #[path = "http_api/task_auto_fix.rs"]

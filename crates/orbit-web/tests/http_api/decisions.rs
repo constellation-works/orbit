@@ -173,12 +173,7 @@ fn decision_answer_refusals_keep_structured_client_errors() {
                 404,
                 "request_not_found",
             );
-            assert_decision_answer_audit(
-                runtime,
-                "missing-request",
-                None,
-                AuditEventStatus::Failure,
-            );
+            assert_decision_answer_audit(runtime, "unknown", None, AuditEventStatus::Failure);
             error_code(
                 server.send(
                     "POST",
@@ -837,12 +832,7 @@ fn governed_decision_answers_require_operator_and_missing_is_not_found() {
                 404,
                 "request_not_found",
             );
-            assert_decision_answer_audit(
-                runtime,
-                "missing-request",
-                None,
-                AuditEventStatus::Failure,
-            );
+            assert_decision_answer_audit(runtime, "unknown", None, AuditEventStatus::Failure);
             for gate in [DecisionGate::ScriptGrant, DecisionGate::ResidentAuthority] {
                 let task = task::add_task(
                     runtime,

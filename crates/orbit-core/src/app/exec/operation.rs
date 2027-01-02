@@ -29,6 +29,16 @@ pub struct DashboardOrigin {
     pub session: Option<String>,
 }
 
+/// A name the page sent that a dashboard row records, and whether it is one
+/// Orbit knows.
+#[derive(Clone)]
+pub(super) struct SentName {
+    /// The row argument that holds it; `None` for the row's target.
+    pub(super) argument: Option<&'static str>,
+    pub(super) text: String,
+    pub(super) matched: bool,
+}
+
 /// The `dashboard.operations` row a governed dashboard write declares.
 #[derive(Clone)]
 pub(super) struct DashboardRowSpec {
@@ -37,6 +47,8 @@ pub(super) struct DashboardRowSpec {
     pub(super) arguments: Value,
     pub(super) origin: DashboardOrigin,
     pub(super) recorded_as: Option<&'static str>,
+    /// The names in the row that count only once Orbit has matched them.
+    pub(super) sent: Vec<SentName>,
 }
 
 /// How an operation's command-line invocation audit `role` is resolved.
@@ -183,7 +195,28 @@ impl Operation {
             arguments,
             origin,
             recorded_as: None,
+            sent: Vec::new(),
         });
+        self
+    }
+
+    /// Say that the declared row's `argument`, or its target for `None`, is
+    /// the name `text` that the page sent. The row keeps it only when it is
+    /// `matched` already or [`note_sent_name`](super::note_sent_name) says so
+    /// while the command runs; otherwise it records `unknown`.
+    pub(crate) fn sent_name(
+        mut self,
+        argument: Option<&'static str>,
+        text: &str,
+        matched: bool,
+    ) -> Self {
+        if let Some(row) = self.dashboard_row.as_mut() {
+            row.sent.push(SentName {
+                argument,
+                text: text.to_string(),
+                matched,
+            });
+        }
         self
     }
 

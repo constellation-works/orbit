@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::{DashboardAction, DashboardWrite, Outcome};
-use crate::app::exec::SessionAudit;
+use crate::app::exec::{SessionAudit, UNKNOWN_NAME, withhold_quoted};
 use crate::app::task;
 use crate::app::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
 
@@ -22,6 +22,8 @@ thread_local! {
 #[derive(Default)]
 struct Located {
     target_id: Option<String>,
+    /// The request the sent decision ID names.
+    decision_id: Option<String>,
     /// The sent answer is a choice of the request it names.
     registered_answer: bool,
     /// The sent tool is the one the pressed next step calls.
@@ -56,7 +58,7 @@ impl Drop for TargetScope {
     }
 }
 
-/// Record the request found for the active press: its task, so a failed or
+/// Record the request found for the active press: its ID and its task, so a failed or
 /// denied write still names it on the request line and its `task.mutation`
 /// row, and whether `answer` is one of its choices, so the row may keep the
 /// text.
@@ -68,6 +70,7 @@ pub(super) fn note_decision(request: &DecisionRequest, answer: &str) {
         if let Some(slot) = active.borrow().as_ref() {
             let mut located = slot.borrow_mut();
             located.target_id = Some(request.task_id.clone());
+            located.decision_id = Some(request.id.clone());
             located.registered_answer |= request.allows(answer);
         }
     });
@@ -87,10 +90,9 @@ pub(super) fn note_next_step_tool() {
 /// Orbit's, and `tool` only when the caller has matched it to that step. Any
 /// other text is the sender's own words, recorded as `unknown`.
 pub(super) fn next_step_detail(step: &str, tool: Option<&str>) -> Value {
-    const UNKNOWN: &str = "unknown";
     json!({
-        "step": task::next_step_name(step).unwrap_or(UNKNOWN),
-        "tool": tool.unwrap_or(UNKNOWN),
+        "step": task::next_step_name(step).unwrap_or(UNKNOWN_NAME),
+        "tool": tool.unwrap_or(UNKNOWN_NAME),
     })
 }
 
@@ -108,6 +110,11 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
         DashboardAction::AnswerDecision { answer, .. } => Some(answer.clone()),
         _ => None,
     };
+    let sent_request = match &write.action {
+        DashboardAction::AnswerDecision { id, .. } => Some(id.clone()),
+        DashboardAction::AnswerListed { entry, .. } => Some(entry.request.clone()),
+        _ => None,
+    };
     let next_step = match &write.action {
         DashboardAction::RunNextStep { step, tool, .. } => Some((step.clone(), tool.clone())),
         _ => None,
@@ -117,6 +124,7 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
     Box::new(move |core, result| {
         let Located {
             target_id: located_target,
+            decision_id,
             registered_answer,
             matched_tool,
         } = target_scope.finish();
@@ -125,6 +133,12 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
         if registered_answer && let (Some(answer), Some(detail)) = (&answer, detail.as_object_mut())
         {
             detail.insert("answer".to_string(), Value::String(answer.clone()));
+        }
+        if sent_request.is_some()
+            && let Some(detail) = detail.as_object_mut()
+        {
+            let found = decision_id.as_deref().unwrap_or(UNKNOWN_NAME);
+            detail.insert("decision_id".to_string(), json!(found));
         }
         if let Some((step, tool)) = &next_step {
             detail = next_step_detail(step, matched_tool.then_some(tool));
@@ -149,11 +163,13 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             Err(error) => (
                 named_target.or(located_target),
                 audit_status_for_task_mutation_error(error),
-                Some(match &answer {
-                    Some(answer) if !registered_answer => error
-                        .to_string()
-                        .replace(&format!("`{answer}`"), "the sent text"),
-                    _ => error.to_string(),
+                Some({
+                    let unmatched_answer = answer.as_ref().filter(|_| !registered_answer);
+                    let unmatched_request = sent_request.as_ref().filter(|_| decision_id.is_none());
+                    [unmatched_answer, unmatched_request]
+                        .into_iter()
+                        .flatten()
+                        .fold(error.to_string(), |text, sent| withhold_quoted(&text, sent))
                 }),
             ),
         };

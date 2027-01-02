@@ -32,7 +32,7 @@ const NEXT_STEP_MARKERS: [&str; 5] = [
 ];
 
 /// The `n`th ID a page might send.
-fn page_id(n: usize) -> String {
+pub(super) fn page_id(n: usize) -> String {
     format!("tr_{n:024x}")
 }
 
@@ -47,12 +47,17 @@ fn is_trace_id(id: &str) -> bool {
 
 /// A dashboard that logs as the program does, on a machine named `host`. It is
 /// the operator's own launch, so it names no agent.
-fn logged_server(fixture: &Fixture, host: &str, bin: Option<&Path>) -> Server {
+pub(super) fn logged_server(fixture: &Fixture, host: &str, bin: Option<&Path>) -> Server {
     logged_session(fixture, host, bin, true)
 }
 
 /// [`logged_server`], with or without the operator session.
-fn logged_session(fixture: &Fixture, host: &str, bin: Option<&Path>, operator: bool) -> Server {
+pub(super) fn logged_session(
+    fixture: &Fixture,
+    host: &str,
+    bin: Option<&Path>,
+    operator: bool,
+) -> Server {
     let home = fixture.path(".orbit");
     fs::create_dir_all(&home).unwrap();
     fs::write(
@@ -92,7 +97,7 @@ fn lines_of(fixture: &Fixture, id: &str) -> Vec<Value> {
 
 /// The request line of `id`. The feed is written by a worker thread, so this
 /// waits for it.
-fn request_line(fixture: &Fixture, id: &str) -> Value {
+pub(super) fn request_line(fixture: &Fixture, id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let found = lines_of(fixture, id)
@@ -106,7 +111,7 @@ fn request_line(fixture: &Fixture, id: &str) -> Value {
     }
 }
 
-fn press(server: &Server, method: &str, path: &str, id: &str, body: &Value) -> Response {
+pub(super) fn press(server: &Server, method: &str, path: &str, id: &str, body: &Value) -> Response {
     server
         .request(method, path)
         .header("origin", &server.origin)
@@ -120,7 +125,7 @@ fn header_id(response: &Response) -> String {
     response.headers()[HEADER].to_str().unwrap().to_string()
 }
 
-fn add_task(fixture: &Fixture, title: &str, crew: Option<&str>) -> String {
+pub(super) fn add_task(fixture: &Fixture, title: &str, crew: Option<&str>) -> String {
     task::add_task(
         &fixture.runtime,
         TaskAddParams {
@@ -135,7 +140,7 @@ fn add_task(fixture: &Fixture, title: &str, crew: Option<&str>) -> String {
     .to_string()
 }
 
-fn audit_rows(fixture: &Fixture, id: &str) -> Vec<AuditEvent> {
+pub(super) fn audit_rows(fixture: &Fixture, id: &str) -> Vec<AuditEvent> {
     orbit_core::app::audit::list_audit_events(fixture.runtime.stored(), None, None, None, None, 200)
         .unwrap()
         .into_iter()
@@ -169,7 +174,7 @@ fn traces_on_disk(fixture: &Fixture, server: &Server) -> Vec<(String, Vec<u8>)> 
     found
 }
 
-fn assert_absent(fixture: &Fixture, server: &Server, words: &[&str]) {
+pub(super) fn assert_absent(fixture: &Fixture, server: &Server, words: &[&str]) {
     for (place, bytes) in traces_on_disk(fixture, server) {
         for word in words {
             assert!(

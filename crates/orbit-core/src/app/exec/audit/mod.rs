@@ -25,8 +25,8 @@ use super::{App, Caller, Operation};
 use crate::runtime::stored::ReportDelivery;
 use crate::{Core, Error};
 
-pub(crate) use dashboard::DashboardRow;
 pub(super) use dashboard::GlobalDashboardAudit;
+pub(crate) use dashboard::{DashboardRow, UNKNOWN_NAME, note_sent_name, withhold_quoted};
 pub(in crate::app) use invocation::StreamAudit;
 pub(super) use invocation::{AuditGuard, DeferredAudit, enter_deferral, take_deferred};
 pub(crate) use role::audit_role_label;

@@ -20,6 +20,7 @@ use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
 use super::{DoctorProbe, RemediationCall, WorkspaceDoctorResult, doctor_report_probes};
+use crate::app::exec::note_sent_name;
 use crate::app::task::{call_card, checked_write_call, operator_session};
 use crate::app::tool_call::ToolInvocationPort;
 use crate::runtime::Host;
@@ -78,6 +79,9 @@ pub(super) fn run_remediation(
         )));
     }
     let call = current_call(rt, check, rows)?;
+    if call.tool == tool {
+        note_sent_name("tool");
+    }
     if call.tool != tool || call.input != *input {
         return Err(OrbitError::InvalidInput(format!(
             "the `{check}` check's remediation changed since its card was read: it is now `{}` with {}. Nothing ran; read the card again",

@@ -39,6 +39,7 @@ mod wait_grant;
 use orbit_common::governance::attention::AttentionVerb;
 use orbit_common::governance::attention::short::{self, AttentionView};
 use orbit_common::governance::authorization::DASHBOARD_ATTENTION_NEXT_RUN;
+use orbit_types::tool::AttentionKind;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -159,7 +160,13 @@ impl App for AttentionApp {
                     item_id.clone(),
                     serde_json::json!({ "kind": kind, "tool": tool }),
                     origin.clone(),
-                ),
+                )
+                .sent_name(
+                    Some("kind"),
+                    kind,
+                    AttentionKind::NAMES.contains(&kind.as_str()),
+                )
+                .sent_name(Some("tool"), tool, false),
         }
     }
 

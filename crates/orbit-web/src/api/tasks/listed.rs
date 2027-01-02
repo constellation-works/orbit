@@ -85,7 +85,7 @@ pub(in crate::api) async fn answer_task_list(
                     WebWriteCaller(caller.0.clone()),
                     "decision_answer",
                     None,
-                    json!({ "decision_id": entry.request, "answer": body.answer.answer_id() }),
+                    json!({ "answer": body.answer.answer_id() }),
                 );
                 meta.role = Some(author.clone());
                 meta.origin = origin.clone();
