@@ -1,12 +1,12 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
-use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
+use orbit_types::workflow::{JobRun, JobRunState, PipelineState, WORKSPACE_AUTO_PIPELINE_JOB};
 use std::collections::BTreeSet;
 
 use crate::app::run::drain_deadline;
 use crate::runtime::Stored;
-use crate::unit::workspace_auto::drains::{ActiveDrain, DRAIN_JOB_NAME, LEAF_JOB_NAME};
+use crate::unit::workspace_auto::drains::{ActiveDrain, LEAF_JOB_NAME};
 
 /// The status drain's progress: the most recent finished drain when no local
 /// drain is live, the status drain's pipeline state, its window deadline and
@@ -30,7 +30,7 @@ pub(super) fn drain_progress(
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
-                job_id: Some(DRAIN_JOB_NAME.to_string()),
+                job_id: Some(WORKSPACE_AUTO_PIPELINE_JOB.to_string()),
                 terminal_only: true,
                 limit: Some(1),
                 include_steps: false,

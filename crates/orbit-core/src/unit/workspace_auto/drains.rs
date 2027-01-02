@@ -3,6 +3,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{DrainLeafOccupancy, JobRunQuery};
 use orbit_types::workflow::{
     AutoConcurrencyMode, DrainAdmissionsStop, DrainWorkerLimit, JobRun, PipelineState,
+    WORKSPACE_AUTO_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
 
@@ -24,10 +25,6 @@ use crate::unit::admission::PassError;
 /// own run input is the only record of the claim in between, and without it
 /// the next iteration would hand the same task to a second child.
 pub(super) const LEAF_JOB_NAME: &str = "task_auto_pipeline";
-
-/// The drain job itself. Readiness reads its live run to report the ceiling a
-/// running drain is actually admitting under [ORB-11253].
-pub(super) const DRAIN_JOB_NAME: &str = "workspace_auto_pipeline";
 
 /// Default ceiling on concurrently live leaf runs. Matches the `max_workers`
 /// the fan-out used while the drain waited on its leaves, so steady-state
@@ -183,7 +180,7 @@ pub(super) fn workspace_drains(
         .stored()
         .stores()
         .jobs()
-        .list_pending_or_running_job_runs(DRAIN_JOB_NAME)?;
+        .list_pending_or_running_job_runs(WORKSPACE_AUTO_PIPELINE_JOB)?;
     // The rows worker admission counts: pending and running, not retrying.
     let scheduler_rows = runs.clone();
     runs.extend(
@@ -192,7 +189,7 @@ pub(super) fn workspace_drains(
             .stores()
             .jobs()
             .list_job_runs_filtered(&JobRunQuery {
-                job_id: Some(DRAIN_JOB_NAME.to_string()),
+                job_id: Some(WORKSPACE_AUTO_PIPELINE_JOB.to_string()),
                 state: Some(orbit_types::workflow::JobRunState::Retrying),
                 include_steps: false,
                 ..JobRunQuery::default()

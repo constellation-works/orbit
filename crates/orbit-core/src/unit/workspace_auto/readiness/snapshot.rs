@@ -1,6 +1,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
+use orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,8 +25,8 @@ use crate::unit::workspace_auto::classify::{
     DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
 };
 use crate::unit::workspace_auto::drains::{
-    DRAIN_JOB_NAME, drain_ceiling, json_u32, live_pull_drain, read_live_leaf_runs,
-    shared_leaf_occupancy, workspace_drains,
+    drain_ceiling, json_u32, live_pull_drain, read_live_leaf_runs, shared_leaf_occupancy,
+    workspace_drains,
 };
 use crate::unit::workspace_auto::live_agents;
 use crate::unit::workspace_auto::mode::auto_concurrency_view;
@@ -482,7 +483,7 @@ pub(super) fn readiness_snapshot_with_detail(
             "build_budget_error": build_budget_error,
             "max_active_leaf_runs": max_active_leaf_runs,
             "default_max_active_leaf_runs": job_default_input(
-                runtime.host(), DRAIN_JOB_NAME,
+                runtime.host(), WORKSPACE_AUTO_PIPELINE_JOB,
             )?.as_ref()
                 .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
             "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))

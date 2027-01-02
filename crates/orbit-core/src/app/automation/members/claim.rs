@@ -7,14 +7,12 @@ use orbit_types::workflow::automation::members::*;
 use orbit_types::workflow::{JobRun, TASK_PILOT_PIPELINE_JOB};
 use serde_json::Value;
 
+use crate::app::task::pilot::{drain_dispatched_pilot, live_approving_drain};
 use crate::runtime::Stored;
 use crate::runtime::engine::crew::BundleCrews;
 
 /// The ship dispatcher turns selected task ids into singleton gate runs.
 const AUTO_DISPATCH_JOB: &str = "task_auto_pipeline";
-
-/// The drain that may dispatch a pilot for repartitioning [ORB-21839].
-const DRAIN_JOB: &str = "workspace_auto_pipeline";
 
 /// Recheck the server-issued claim at the deterministic prepare/apply boundary.
 ///
@@ -151,30 +149,9 @@ fn verified_drain_pilot(runtime: &Stored, run: &JobRun, input: &Value) -> bool {
     else {
         return false;
     };
-    let Ok(Some(drain)) = runtime.stores().jobs().get_job_run(drain_id) else {
-        return false;
-    };
-    if drain.job_id != DRAIN_JOB || drain.state.is_terminal() {
-        return false;
-    }
-    if drain
-        .input
-        .as_ref()
-        .and_then(|input| input.get("approve_proposed"))
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
-        return false;
-    }
-    runtime
-        .stores()
-        .jobs()
-        .read_run_state(drain_id)
-        .ok()
-        .flatten()
-        .is_some_and(|state| {
-            state.child_dispatches.iter().any(|child| {
-                child.child_run_id == run.run_id && child.job_name == TASK_PILOT_PIPELINE_JOB
-            })
-        })
+    matches!(live_approving_drain(runtime, drain_id), Ok(Ok(_)))
+        && matches!(
+            drain_dispatched_pilot(runtime, drain_id, &run.run_id),
+            Ok(true)
+        )
 }

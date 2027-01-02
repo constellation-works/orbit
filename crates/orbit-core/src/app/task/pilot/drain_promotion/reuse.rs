@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::approve::{
-    DRAIN_JOB, ExplicitAssessmentReuse, PromotionClassification, PromotionPolicy, approve_as_drain,
-    classify_promotion, live_execution_claim_tasks,
+    ExplicitAssessmentReuse, PromotionClassification, PromotionPolicy, approve_as_drain,
+    classify_promotion, live_approving_drain, live_execution_claim_tasks,
 };
 use crate::app::port::TaskAutomation;
 use crate::app::port::TaskJob;
@@ -84,18 +84,7 @@ pub(crate) fn promote_reusable_assessment(
         &mut || {
             // The selection input is not promotion authority. Verify the live
             // host-owned drain record again at the write boundary.
-            let Some(drain) = runtime.stored().stores().jobs().get_job_run(drain_run_id)? else {
-                return Ok(());
-            };
-            if drain.job_id != DRAIN_JOB
-                || drain.state.is_terminal()
-                || drain
-                    .input
-                    .as_ref()
-                    .and_then(|input| input.get("approve_proposed"))
-                    .and_then(Value::as_bool)
-                    != Some(true)
-            {
+            if live_approving_drain(runtime.stored(), drain_run_id)?.is_err() {
                 return Ok(());
             }
             let task = task::get_task(runtime.stored(), task_id)?;
