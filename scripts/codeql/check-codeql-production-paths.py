@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Fail closed when CodeQL exclusions hide a production Rust source.
+"""Fail closed when Linux CodeQL would miss a production Rust source.
 
-This is a naming guard, not a Rust compiler. A path that a paths-ignore
+This is a lexical guard, not a Rust compiler. It reports a production file that
+a paths-ignore pattern hides, and a production module under crates/ or desktop/
+that Linux does not compile, which makes the local extraction incomplete. Module
+reachability and cfg evaluation come from the portability scanner; unknown cfgs
+such as features count as possibly enabled. A path that a paths-ignore
 pattern hides passes only when it is a Cargo test, example or bench target (a
 `tests`, `examples` or `benches` directory directly under a directory holding a
 Cargo.toml), or when a `mod` declaration proves it test-only: a direct
@@ -14,6 +18,7 @@ A directory named
 non-excluded filename instead.
 """
 
+import importlib.util
 from pathlib import Path
 import re
 import subprocess
@@ -22,6 +27,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 DARWIN_MODULE = Path("crates/orbit-common/src/process/identity/darwin.rs")
+SOURCE_DIRECTORIES = ("crates", "desktop")
+spec = importlib.util.spec_from_file_location(
+    "check_windows_portability",
+    Path(__file__).resolve().parents[1] / "portability" / "check-windows-portability.py")
+scanner = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = scanner
+spec.loader.exec_module(scanner)
 
 
 def ignore_patterns(root):
@@ -203,12 +215,21 @@ def test_only(root, path, visited=frozenset()):
     return bool(gates) and all(gates)
 
 
+def uncompiled_on_linux(root):
+    """Files that no Linux-enabled module chain from a crate root compiles."""
+    root = root.resolve()
+    sources, reachable = scanner.scan(root, "linux", SOURCE_DIRECTORIES)
+    compiled = {context.path for context in reachable if sources[context].compiled}
+    return {context.path.relative_to(root) for context in sources if context.path not in compiled}
+
+
 def check(root):
     patterns = ignore_patterns(root)
     listing = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.rs"],
         cwd=root, check=True, capture_output=True,
     )
+    uncompiled = uncompiled_on_linux(root)
     errors = []
     for name in sorted(set(listing.stdout.decode().split("\0")) - {""}):
         path = Path(name)
@@ -221,8 +242,11 @@ def check(root):
             macos = ["cfg", "(", "target_os", "=", '"macos"', ")"]
             if gates and all(macos in attributes for attributes in gates):
                 continue
-        if excluded and not test_only(root, path):
+        if (excluded or path in uncompiled) and not test_only(root, path):
             errors.extend(f"{path}: production Rust source matches CodeQL paths-ignore pattern {pattern}" for pattern in excluded)
+            # An excluded file is not extracted, so only its exclusion matters.
+            if not excluded:
+                errors.append(f"{path}: production Rust module is not compiled on Linux; gate its items, not the module")
     return errors
 
 
@@ -232,7 +256,7 @@ def main():
         if errors:
             print("\n".join(errors), file=sys.stderr)
             return 1
-        print("CodeQL production paths: only the named macOS module may be excluded")
+        print("CodeQL production paths: Linux compiles and analyzes every production module but the named macOS one")
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"CodeQL production paths: {error}", file=sys.stderr)

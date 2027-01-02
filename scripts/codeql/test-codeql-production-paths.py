@@ -27,9 +27,11 @@ class ProductionPathsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="codeql-path-fixture-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.write("scripts/codeql/check-codeql-production-paths.py", "")
-        shutil.copy2(ROOT / "scripts/codeql/check-codeql-production-paths.py",
-                     self.root / "scripts/codeql/check-codeql-production-paths.py")
+        # The guard and the portability scanner it imports.
+        for name in ("scripts/codeql/check-codeql-production-paths.py",
+                     "scripts/portability/check-windows-portability.py"):
+            self.write(name, "")
+            shutil.copy2(ROOT / name, self.root / name)
         self.config('**/*_test.rs', '**/*_tests.rs', '**/test_support.rs',
                     '**/tests/**', 'crates/**/examples/**', '**/benches/**')
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, env=clean_env())
@@ -59,6 +61,49 @@ class ProductionPathsTests(unittest.TestCase):
         self.assertTrue(
             any(path in line and pattern in line for line in result.stderr.splitlines()),
             f"no single line names both {path!r} and {pattern!r}: {result.stderr}")
+
+    def assert_uncompiled(self, path):
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"{path}: production Rust module is not compiled on Linux", result.stderr)
+
+    def test_item_gates_and_test_only_modules_compile_on_linux_or_need_not(self):
+        self.write("crates/demo/Cargo.toml", "[package]\nname = \"demo\"\n")
+        self.write("crates/demo/src/spawn.rs",
+                   "#[cfg(unix)]\npub fn spawn() {}\n#[cfg(not(unix))]\npub fn spawn() {}\n")
+        self.write("crates/demo/src/mac_checks.rs", "fn fixture() {}\n")
+        self.write("crates/demo/src/optional.rs", "fn fixture() {}\n")
+        self.write("crates/demo/src/lib.rs",
+                   'mod spawn;\n#[cfg(all(test, target_os = "macos"))]\nmod mac_checks;\n'
+                   '#[cfg(feature = "optional")]\nmod optional;\n')
+        self.assert_passes()
+
+    def test_production_module_linux_does_not_compile_fails_with_path(self):
+        for crate in ("crates/demo", "desktop"):
+            self.write(f"{crate}/Cargo.toml", "[package]\nname = \"demo\"\n")
+        for gate in ("#[cfg(not(unix))]", "#[cfg(windows)]", '#[cfg(target_os = "macos")]'):
+            for crate in ("crates/demo", "desktop"):
+                with self.subTest(gate=gate, crate=crate):
+                    path = f"{crate}/src/x.rs"
+                    self.write(path, "pub fn child() {}\n")
+                    self.write(f"{crate}/src/lib.rs", f"{gate}\nmod x;\n")
+                    self.assert_uncompiled(path)
+                    self.write(f"{crate}/src/lib.rs", "mod x;\n")
+                    self.assert_passes()
+        # The gate also counts on the file itself, on a parent module, on an
+        # inline module and beside a `#[path]`.
+        for files, path in (
+            ({"lib.rs": "mod x;", "x.rs": "#![cfg(windows)]"}, "x.rs"),
+            ({"lib.rs": "#[cfg(windows)]\nmod os;", "os/mod.rs": "mod x;", "os/x.rs": ""}, "os/x.rs"),
+            ({"lib.rs": "#[cfg(windows)]\nmod os {\n    mod x;\n}", "os/x.rs": ""}, "os/x.rs"),
+            ({"lib.rs": '#[cfg(windows)]\n#[path = "x_windows.rs"]\nmod x;', "x_windows.rs": ""},
+             "x_windows.rs"),
+        ):
+            with self.subTest(files=files):
+                shutil.rmtree(self.root / "crates/demo/src")
+                for name, source in files.items():
+                    self.write(f"crates/demo/src/{name}", source + "\n")
+                self.assert_uncompiled(f"crates/demo/src/{path}")
 
     def test_tracked_and_new_production_helpers_fail_with_path_and_pattern(self):
         for filename, pattern in (("child_test.rs", "**/*_test.rs"),
@@ -192,7 +237,8 @@ class ProductionPathsTests(unittest.TestCase):
     def test_ci_fast_routes_the_real_guard_and_propagates_failure(self):
         shell = (ROOT / "scripts/ci/ci-guardrails.sh").read_text()
         for name in re.findall(r'\$repo_root/scripts/([\w./-]+)', shell):
-            if name in {"codeql/check-codeql-production-paths.py", "build-budget.py"}:
+            if name in {"codeql/check-codeql-production-paths.py", "build-budget.py",
+                        "portability/check-windows-portability.py"}:
                 continue
             stub = self.write(f"scripts/{name}", "#!/bin/sh\nexit 0\n")
             stub.chmod(0o755)

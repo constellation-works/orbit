@@ -502,7 +502,9 @@ The shared scanner tracks these loading contexts separately, inline descendants 
 
 ## CodeQL production paths
 
-[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) runs in `make ci-fast`. It rejects production Rust sources matched by the `paths-ignore` of `.github/codeql/codeql-config.yml` unless they meet one of the exceptions below, and reports the file and pattern. It checks tracked and non-ignored untracked sources.
+[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) runs in `make ci-guards` and `make ci-fast`. It rejects production Rust sources matched by the `paths-ignore` of `.github/codeql/codeql-config.yml` unless they meet one of the exceptions below, and reports the file and pattern. It checks tracked and non-ignored untracked sources.
+
+It also rejects a production module under `crates/` or `desktop/` that Linux does not compile, and reports the file. Such a file makes the [local CodeQL extraction](../runbooks/RB-04-codeql-local.md#keep-production-modules-compiled-on-linux) incomplete. It reuses the Windows guard's [cfg evaluation and module edges](#which-code-it-treats-as-reachable) for a Linux target. Test-only modules and the named exception below pass.
 
 The behavioral fixtures run in [test-codeql-production-paths.py](../../scripts/codeql/test-codeql-production-paths.py).
 
