@@ -109,12 +109,22 @@ impl Candidate {
     }
 }
 
+/// A task hold standing alongside a completion hold.
+#[derive(Debug, Clone)]
+struct StandingTaskHold {
+    reason: String,
+    until: String,
+    set_by: String,
+    release_command: String,
+}
+
 /// A standing unapproved completion hold blocking retry under automatic
 /// workspace authorization.
 #[derive(Debug, Clone)]
 struct StandingCompletionHold {
     summary: String,
     approve_and_merge: bool,
+    task_hold: Option<StandingTaskHold>,
 }
 
 /// A `handed_off` claim whose owner landing stopped or whose completion
@@ -180,6 +190,19 @@ impl RevokedHandoff {
                          are refused. Review the changes, then choose Approve and merge in \
                          Delivery or For you in the dashboard for this exact version (required \
                          checks, review, open decisions and any other hold still apply)"
+                    );
+                }
+                if let Some(task_hold) = &hold.task_hold {
+                    return format!(
+                        "its owner landing stopped: {reason}; {hold_clause}, so landing retries \
+                         are refused. The task is also held: {} (until: {}; set by {}). Release \
+                         that hold with `{}` when its conditions are met; once it is released, \
+                         review the completion hold and use Approve and merge in Delivery or For \
+                         you if offered",
+                        task_hold.reason,
+                        task_hold.until,
+                        task_hold.set_by,
+                        task_hold.release_command,
                     );
                 }
                 return format!(
@@ -936,11 +959,18 @@ fn standing_completion_hold(
     let Some(hold) = current_completion_hold(task.status, &history) else {
         return Ok(None);
     };
+    let task_hold = task.hold.as_ref().map(|hold| StandingTaskHold {
+        reason: hold.reason.clone(),
+        until: hold.until.clone(),
+        set_by: hold.set_by.clone(),
+        release_command: format!("orbit task update {} --release-hold", task.id),
+    });
     let coordination = rt.stores().task_coordination();
     let Ok(auth) = coordination.observe_current_landing_authorization(accepted) else {
         return Ok(Some(StandingCompletionHold {
             summary: hold.summary(),
             approve_and_merge: false,
+            task_hold,
         }));
     };
     if matches!(auth.source, HandoffAuthorizationSource::Operator) {
@@ -974,6 +1004,7 @@ fn standing_completion_hold(
     Ok(Some(StandingCompletionHold {
         summary: hold.summary(),
         approve_and_merge,
+        task_hold,
     }))
 }
 
