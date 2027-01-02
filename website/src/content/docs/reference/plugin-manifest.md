@@ -357,6 +357,10 @@ tests:
 - Strings in `input` and `expect.output` accept `{{workspace}}` and `{{plugin_root}}`.
 - For a backend error, use `expect: { error: { code: not_ready, retryable: true } }`;
   `retryable` and `detail` are optional.
+- An `input` that the tool's `input_schema` refuses fails before the backend starts, as a call
+  does. Its code is `invalid_input`, not retryable, with no detail: expect it with
+  `expect: { error: { code: invalid_input } }`. Any other code, or a `retryable: true` or
+  `detail` expectation, fails and prints the refusal.
 - `secrets: { api_token: fixture-token }` supplies a declared secret, with version
   `fixture`. Tests never read the host's secret store.
 

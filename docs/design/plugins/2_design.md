@@ -1673,6 +1673,10 @@ projection; backend calls receive their admitted environment values unchanged.
 - A case can use `expect.error.code` and optionally `expect.error.retryable` and
   `expect.error.detail`. Omitted optional fields are not compared; detail, when specified, is
   compared as exact JSON and accepts `{{workspace}}` and `{{plugin_root}}` templates in strings.
+  An input the declared `input_schema` refuses is refused before the backend starts, with
+  `invalid_input`, retryable false and no detail; only an `expect.error` of that code, with no
+  `retryable: true` and no `detail`, matches it. Any other Orbit error fails an `expect.error`
+  case.
 - A passing run records "Certified for: 0.x" on the installed plugin (`orbit plugin show`) only
   when that namespace is installed at the **same manifest digest**; a different install drops
   the claim.
