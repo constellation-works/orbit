@@ -189,10 +189,13 @@ Both mutation families require an operator capability and write an audit event w
 selected workspace, concrete host, target, typed arguments, and authorization
 provenance. Aggregate workspace views are read-only; stale expected state returns a
 conflict so delayed or duplicate submissions cannot overwrite newer state. Routine
-definition edits (toggles and trigger edits) and the writing modes of `workspace sync`'s
-routine reconcile hold one per-workspace advisory file lock (`.routines.lock` beside
-`.orbit/routines/`) from before the read until after the write, so overlapping edits
-serialize instead of overwriting each other's fields. Check mode takes no lock.
+definition edits (toggles and trigger edits), the writing modes of `workspace sync`'s
+routine reconcile, `doctor --fix-stale-artifacts` when a routines managed manifest is
+present, and plugin seeding when a plugin ships routines hold one per-workspace
+advisory file lock (`.routines.lock` beside `.orbit/routines/`) from before the first
+read until after the last write, so overlapping edits, retirements, syncs and seeds
+serialize instead of overwriting or deleting each other's changes. Check mode, doctor
+with no routines managed manifest, and plugins with no routines take no lock.
 
 ---
 

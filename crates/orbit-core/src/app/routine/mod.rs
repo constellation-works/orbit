@@ -40,7 +40,6 @@ pub use crate::unit::store_opener::StoreOpener;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
 };
-pub(crate) use guarded_edit::routines_lock_target;
 pub use launch_env::{
     ClockEnvDiagnostics, ClockLaunchReadiness, ClockLaunchReadinessState,
     ServiceLaunchEnvDiagnostics, clock_launch_readiness,
@@ -60,15 +59,15 @@ pub use orbit_clock::{
 pub(crate) use resident_port::ResidentRoutineStatus;
 pub(crate) use seed::{DEFAULT_ROUTINE_FILES, RETIRED_ROUTINE_FILES};
 pub use seed::{RoutineNameCollision, RoutineSeedIdentity, default_routine_name_collisions};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use status::set_routine_enabled;
 pub use status::{
     FireField, RoutineBreakerAction, RoutineBreakerOutcome, RoutineField, RoutineStatus,
     RoutineStatusReport, control_listed_routine_breaker, merge_recent_fires, pause_routine,
     project_fire, recent_fires, resume_routine, routine_breaker_events,
     routine_statuses_with_providers,
 };
-pub(crate) use status::{
-    checkout_edit_report, checkout_routine_statuses, set_routine_enabled, toggle_checkout_routine,
-};
+pub(crate) use status::{checkout_edit_report, checkout_routine_statuses, toggle_checkout_routine};
 pub use store::{RoutineMachineIdentity, RoutineStore};
 pub(crate) use store::{host_routine_breakers, rename_host_routine_source};
 pub use sweep::{
@@ -89,6 +88,9 @@ pub use orbit_automation::routines::sweep::record_fire_intent;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use orbit_clock::{ClockSettings, load_clock_settings, save_clock_settings};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use status::set_routine_enabled;
 
 /// Reads the host's routine status report.
 pub type Statuses = Box<dyn FnOnce() -> Result<RoutineStatusReport, OrbitError> + Send>;

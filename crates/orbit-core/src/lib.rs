@@ -282,7 +282,9 @@ pub mod test_support {
         with_claim_settle_checkpoint, with_pull_admission_checkpoint,
     };
     pub use crate::unit::landing::with_landing_retry_reservation_hook;
-    pub use crate::unit::managed_asset::with_auto_task_manifest_read_hook;
+    pub use crate::unit::managed_asset::{
+        with_auto_task_manifest_read_hook, with_routine_retire_read_hook,
+    };
     pub use crate::unit::pull_drain::{
         deliver_recorded_pull_settlements, pending_pull_settlements, report_live_claimed_leaves,
         settle_orphaned_pulls,

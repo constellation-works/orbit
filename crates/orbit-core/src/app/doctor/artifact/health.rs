@@ -75,13 +75,14 @@ use crate::app::skill::{
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
-#[cfg(feature = "test-support")]
-use crate::unit::managed_asset::after_auto_task_manifest_read;
 use crate::unit::managed_asset::write_managed_asset_manifest;
 use crate::unit::managed_asset::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, ManagedAssetLayout,
     load_managed_asset_manifest, preserve_modified_retired_asset, resolve_confined_asset_path,
+    routines_lock_target,
 };
+#[cfg(feature = "test-support")]
+use crate::unit::managed_asset::{after_auto_task_manifest_read, after_routine_retire_read};
 use crate::unit::seeding_policy::SeedingPolicyExclusions;
 use crate::unit::seeding_policy::runtime_seeding_policies;
 
@@ -446,6 +447,23 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
                     Ok::<_, OrbitError>(count)
                 })?;
             }
+        } else if catalog.kind == ArtifactKind::Routine {
+            // Hold the workspace's advisory routines lock across the manifest
+            // read, definition retirement and manifest persistence so
+            // overlapping routine edits and `workspace sync` runs cannot lose
+            // edits or provenance.
+            //
+            // When the routines catalog has no managed manifest, retirement is
+            // a no-op, so do not require or create the lock file (matches the
+            // auto-task branch). Whenever a manifest is present, or fails to
+            // load, `retire_catalog` re-reads it under the lock so that locked
+            // read stays authoritative.
+            if managed_manifest_present(&catalog, &catalog.dir) {
+                let lock_target = routines_lock_target(&rt.shared_root());
+                removed += with_exclusive_file_lock(&lock_target, "routines", || {
+                    retire_catalog(&catalog)
+                })?;
+            }
         } else {
             removed += retire_catalog(&catalog)?;
         }
@@ -706,6 +724,10 @@ fn retire_catalog(catalog: &ManagedCatalog) -> Result<usize, OrbitError> {
                 path.display()
             ))
         })?;
+        #[cfg(feature = "test-support")]
+        if kind == ArtifactKind::Routine {
+            after_routine_retire_read();
+        }
         // Deletion outright requires an exact digest match, the same
         // `byte_exact` test `reconcile_default_routines` applies: a routine
         // recognized as Orbit-written by shape rather than by digest (an

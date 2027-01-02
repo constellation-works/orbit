@@ -16,12 +16,13 @@ use std::time::Duration;
 
 use crate::app::routine::RoutineSeedIdentity;
 use crate::app::routine::edit_contract::RoutineEditOutcome;
-use crate::app::routine::guarded_edit::{EditHookGuard, EditHookPoint, routines_lock_target};
+use crate::app::routine::guarded_edit::{EditHookGuard, EditHookPoint};
 use crate::app::routine::status::set_routine_enabled;
 use crate::app::routine::trigger_edit::set_routine_trigger;
 use crate::app::workspace::{
     reconcile_workspace_managed_artifacts, seed_absent_workspace_managed_artifacts,
 };
+use crate::unit::managed_asset::routines_lock_target;
 
 fn write_sample_routine(root: &Path) -> (PathBuf, LoadedRoutine) {
     let orbit_dir = root.join(".orbit");

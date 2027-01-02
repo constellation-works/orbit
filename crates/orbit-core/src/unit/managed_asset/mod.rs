@@ -8,9 +8,10 @@ mod retired;
 #[cfg(feature = "test-support")]
 mod test_support;
 
+use orbit_automation::routines::loader::ROUTINES_DIR;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) use manifest::{
     ConfinedAssetPath, record_managed_manifest_write, resolve_confined_asset_path,
@@ -28,9 +29,9 @@ pub(crate) use retired::{
 };
 
 #[cfg(feature = "test-support")]
-pub(crate) use test_support::after_auto_task_manifest_read;
+pub(crate) use test_support::{after_auto_task_manifest_read, after_routine_retire_read};
 #[cfg(feature = "test-support")]
-pub use test_support::with_auto_task_manifest_read_hook;
+pub use test_support::{with_auto_task_manifest_read_hook, with_routine_retire_read_hook};
 
 pub(crate) const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 
@@ -169,4 +170,16 @@ pub(crate) struct RoutineMaterializationBinding {
     /// The branch a state trigger observes; `None` for a template without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+}
+
+/// Target path for the per-workspace advisory file lock covering every
+/// routine definition edit, writing reconcile, doctor retirement, and plugin
+/// routine seed under `orbit_dir`.
+///
+/// `orbit_common::fs::io::with_exclusive_file_lock` locks the sibling
+/// `<orbit_dir>/.routines.lock`, outside `.orbit/routines/`, so the lock file
+/// is never scanned as a routine definition and locking never follows a
+/// symlinked routines directory.
+pub(crate) fn routines_lock_target(orbit_dir: &Path) -> PathBuf {
+    orbit_dir.join(ROUTINES_DIR)
 }

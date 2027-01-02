@@ -1677,3 +1677,237 @@ fn remove_stale_definition_artifacts_keeps_ordinary_and_absent_auto_task_catalog
         "absent local catalog must stay absent"
     );
 }
+
+#[test]
+fn remove_stale_definition_artifacts_takes_no_routines_lock_without_manifest() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_takes_no_routines_lock_without_manifest",
+    ) {
+        return;
+    }
+
+    // Without a routines managed manifest, retirement is a no-op and must not
+    // create `.routines.lock`.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let (runtime, shared_root, _) = workspace_runtime(root.path());
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("retirement without routines manifest succeeds"),
+        0
+    );
+    assert!(
+        !shared_root.join(".routines.lock").exists(),
+        "absent routines manifest must not create the routines lock file"
+    );
+
+    // Even when the routines lock path is unavailable, missing manifest skips
+    // acquisition completely.
+    std::fs::create_dir_all(shared_root.join(".routines.lock"))
+        .expect("block routines lock path with a directory");
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("retirement without routines manifest must not require the routines lock"),
+        0
+    );
+}
+
+#[test]
+fn remove_stale_definition_artifacts_serializes_routine_retirement_with_toggle() {
+    use orbit_automation::routines::loader::{LoadedRoutine, ROUTINES_DIR, RoutineOrigin};
+    use orbit_common::fs::io::{
+        FileLockOptions, hold_exclusive_file_lock_options, with_exclusive_file_lock_options,
+    };
+    use orbit_common::protocol::yaml::parse_routine_yaml;
+    use orbit_core::app::routine::set_routine_enabled;
+    use orbit_core::test_support::with_routine_retire_read_hook;
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::time::Duration;
+
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_serializes_routine_retirement_with_toggle",
+    ) {
+        return;
+    }
+
+    let sample_routine = |name: &str| {
+        format!(
+            "schemaVersion: 1\nname: {name}\ndescription: deprecated fixture\nenabled: false\n\
+             trigger:\n  cron: \"0 1 * * *\"\n  missed_run: skip\ntarget: job:sample_job\n\
+             policy:\n  timeout_minutes: 10\n  overlap: forbid\n"
+        )
+    };
+    let write_retired_routine = |shared_root: &Path, name: &str| -> (LoadedRoutine, PathBuf) {
+        let routines_dir = shared_root.join(ROUTINES_DIR);
+        std::fs::create_dir_all(&routines_dir).expect("create routines dir");
+        let body = sample_routine(name);
+        let path = routines_dir.join(format!("{name}.yaml"));
+        std::fs::write(&path, &body).expect("write deprecated routine");
+        let manifest_path = routines_dir.join(MANAGED_ASSET_MANIFEST_FILE);
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schemaVersion": 1,
+                "assetKind": "routine",
+                "assets": BTreeMap::from([(name, sha256_hex(body.as_bytes()))]),
+            }))
+            .expect("encode routine manifest"),
+        )
+        .expect("write routine manifest");
+        let loaded = LoadedRoutine {
+            definition: parse_routine_yaml(&body).expect("parse deprecated routine"),
+            origin: RoutineOrigin::Workspace,
+            source_workspace: "ws".to_string(),
+            source_orbit_dir: shared_root.to_path_buf(),
+            path,
+        };
+        (loaded, manifest_path)
+    };
+
+    // Case 1: doctor holds the routines lock first and pauses right after
+    // reading the deprecated routine file. The overlapping toggle must wait
+    // until doctor removes the file and releases the lock, then fail cleanly
+    // instead of reporting `changed: true` before deletion.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let (runtime, shared_root, _) = workspace_runtime(root.path());
+    let (loaded, manifest_path) = write_retired_routine(&shared_root, "retired-doctor-first");
+    let lock_target = shared_root.join(ROUTINES_DIR);
+
+    let (read_tx, read_rx) = sync_channel(1);
+    let (resume_tx, resume_rx) = sync_channel(1);
+    let (toggle_done_tx, toggle_done_rx) = sync_channel(1);
+
+    std::thread::scope(|scope| {
+        let retire = scope.spawn(|| {
+            with_routine_retire_read_hook(
+                move || {
+                    read_tx.send(()).expect("signal after routine read");
+                    resume_rx
+                        .recv_timeout(Duration::from_secs(30))
+                        .expect("release paused retirement");
+                },
+                || remove_stale_definition_artifacts(runtime.base()),
+            )
+        });
+        read_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("doctor paused after reading deprecated routine");
+        let lock_probe = with_exclusive_file_lock_options(
+            &lock_target,
+            "routines",
+            FileLockOptions {
+                timeout: Duration::ZERO,
+                ..Default::default()
+            },
+            || Ok::<_, std::io::Error>(()),
+        );
+        assert!(
+            matches!(lock_probe, Err(ref error) if error.kind() == std::io::ErrorKind::TimedOut),
+            "doctor routine retirement must hold the routines lock across read and delete: {lock_probe:?}"
+        );
+
+        let toggle_routine = loaded.clone();
+        let toggle = scope.spawn(move || {
+            let outcome = set_routine_enabled(&toggle_routine, false, true);
+            toggle_done_tx.send(outcome).expect("toggle result");
+        });
+        assert!(
+            matches!(
+                toggle_done_rx.recv_timeout(Duration::from_millis(250)),
+                Err(RecvTimeoutError::Timeout)
+            ),
+            "routine toggle must wait for doctor retirement to release the routines lock"
+        );
+
+        resume_tx.send(()).expect("resume doctor retirement");
+        let removed = retire
+            .join()
+            .expect("doctor thread")
+            .expect("doctor retirement succeeds");
+        let toggle_result = toggle_done_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("toggle completes after retirement releases lock");
+        toggle.join().expect("toggle thread");
+
+        assert_eq!(removed, 1, "doctor must retire the unmodified routine");
+        assert!(
+            toggle_result.is_err(),
+            "toggle must not succeed on a routine deleted by doctor: {toggle_result:?}"
+        );
+    });
+    assert!(!loaded.path.exists());
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    assert!(
+        manifest["assets"].as_object().expect("assets").is_empty(),
+        "retired routine entry must be removed from manifest: {manifest}"
+    );
+
+    // Case 2: toggle holds the lock first (re-entrant on the holding thread).
+    // Overlapping doctor retirement must wait, then observe the edited bytes
+    // and preserve them under `.retired-managed/routines/` instead of deleting
+    // them.
+    let (loaded, manifest_path) = write_retired_routine(&shared_root, "retired-toggle-first");
+    let (retire_done_tx, retire_done_rx) = sync_channel(1);
+    std::thread::scope(|scope| {
+        let lock =
+            hold_exclusive_file_lock_options(&lock_target, "routines", FileLockOptions::default())
+                .expect("hold routines lock");
+        let retire = scope.spawn(|| {
+            let outcome = remove_stale_definition_artifacts(runtime.base());
+            retire_done_tx.send(outcome).expect("doctor result");
+        });
+        assert!(
+            matches!(
+                retire_done_rx.recv_timeout(Duration::from_millis(250)),
+                Err(RecvTimeoutError::Timeout)
+            ),
+            "doctor retirement must wait while a routine toggle holds the routines lock"
+        );
+
+        let toggle_result = set_routine_enabled(&loaded, false, true);
+        assert!(
+            matches!(toggle_result, Ok(Ok(outcome)) if outcome.changed),
+            "toggle must re-enter the held routines lock on the same thread: {toggle_result:?}"
+        );
+        drop(lock);
+
+        let removed = retire_done_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("doctor retirement completes after lock release")
+            .expect("doctor retirement succeeds");
+        retire.join().expect("doctor thread");
+        assert_eq!(removed, 1, "modified routine leaves the active catalog");
+    });
+
+    assert!(!loaded.path.exists());
+    let preserved = shared_root.join(".retired-managed/routines/retired-toggle-first.yaml");
+    let preserved_raw =
+        std::fs::read_to_string(&preserved).expect("toggled routine must be preserved");
+    assert!(
+        parse_routine_yaml(&preserved_raw)
+            .expect("parse preserved routine")
+            .enabled,
+        "preserved routine must retain the toggle's enabled=true"
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read manifest"))
+            .expect("parse manifest");
+    assert!(
+        manifest["assets"].as_object().expect("assets").is_empty(),
+        "retired routine entry must be removed from manifest: {manifest}"
+    );
+    assert!(
+        shared_root.join(".routines.lock").is_file(),
+        "routines lock file sits beside the routines directory"
+    );
+    assert!(
+        !shared_root
+            .join(ROUTINES_DIR)
+            .join(".routines.lock")
+            .exists(),
+        "routines lock file must stay outside the routines directory"
+    );
+}
