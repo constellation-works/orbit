@@ -18,6 +18,8 @@ pub mod path;
 pub mod path_filter;
 pub mod path_glob;
 pub mod physical;
+/// Link-safe, bounded files for recovery decisions.
+pub mod recovery_slot;
 pub mod reverse_lines;
 pub mod selector;
 pub mod unlocked_path;

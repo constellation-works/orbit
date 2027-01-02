@@ -17,6 +17,7 @@
 //! carry it.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::recovery_slot::{self, SlotError};
 use orbit_common::security::token;
 use orbit_engine::{
     STEP_RECOVERY_DECISION_SCHEMA_VERSION, StepRecoveryDecisionRead, StepRecoveryDecisionRequest,
@@ -24,7 +25,7 @@ use orbit_engine::{
 };
 use serde::Deserialize;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// Directories from the worktree root to the slot directory.
@@ -32,9 +33,6 @@ const SLOT_COMPONENTS: [&str; 3] = [".orbit", "tmp", "step-recovery"];
 
 /// A decision is a handful of short fields; anything larger is not one.
 const MAX_DECISION_BYTES: u64 = 16 * 1024;
-
-/// Longest step-id or run-id fragment kept in the file name.
-const MAX_NAME_FRAGMENT: usize = 48;
 
 /// The file a recovery invocation writes. Unknown fields are refused so a
 /// near-miss shape fails closed instead of being half-read.
@@ -90,17 +88,28 @@ pub fn allocate(
             workspace_root.display()
         )));
     }
-    let mut dir = workspace_root.clone();
-    for component in SLOT_COMPONENTS {
-        dir.push(component);
-        ensure_real_dir(&dir)?;
-    }
+    let dir =
+        recovery_slot::create_dir(&workspace_root, &SLOT_COMPONENTS).map_err(
+            |error| match error {
+                orbit_common::fs::io::PrivateDirError::Io { .. } => {
+                    OrbitError::Io(error.to_string())
+                }
+                orbit_common::fs::io::PrivateDirError::Symlink { ref path }
+                | orbit_common::fs::io::PrivateDirError::NotDirectory { ref path } => {
+                    OrbitError::InvalidInput(format!(
+                        "step-recovery slot directory '{}' is a link or not a directory",
+                        path.display()
+                    ))
+                }
+                _ => OrbitError::InvalidInput(error.to_string()),
+            },
+        )?;
     let nonce = fresh_nonce()?;
-    let path = dir.join(format!(
-        "{}-{}-a{}-{nonce}.json",
-        name_fragment(&request.run_id),
-        name_fragment(&request.failed_step_id),
-        request.attempt,
+    let path = dir.join(recovery_slot::file_name(
+        &request.run_id,
+        &request.failed_step_id,
+        request.attempt.into(),
+        &nonce,
     ));
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -143,74 +152,19 @@ pub fn read(slot: &StepRecoveryDecisionSlot) -> Result<StepRecoveryDecisionRead,
             expected_dir.display()
         ));
     }
-    let mut dir = slot.workspace_root.clone();
-    for component in SLOT_COMPONENTS {
-        dir.push(component);
-        match fs::symlink_metadata(&dir) {
-            Ok(metadata) if metadata.file_type().is_dir() => {}
-            Ok(_) => {
-                return invalid(format!(
-                    "'{}' was replaced by a link or non-directory",
-                    dir.display()
-                ));
-            }
-            Err(error) => {
-                return Err(OrbitError::Io(format!(
-                    "inspect step-recovery slot directory '{}': {error}",
-                    dir.display()
-                )));
-            }
+    let bytes = match recovery_slot::read(
+        &slot.workspace_root,
+        &SLOT_COMPONENTS,
+        &slot.path,
+        MAX_DECISION_BYTES,
+    ) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(StepRecoveryDecisionRead::Absent),
+        Err(SlotError::Refused(reason)) => {
+            return invalid(reason.replace("the slot", "the decision"));
         }
-    }
-    let before = match fs::symlink_metadata(&slot.path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok(StepRecoveryDecisionRead::Absent);
-        }
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "inspect step-recovery decision '{}': {error}",
-                slot.path.display()
-            )));
-        }
-        Ok(metadata) => metadata,
+        Err(SlotError::Io(reason)) => return Err(OrbitError::Io(reason)),
     };
-    if !before.file_type().is_file() {
-        return invalid("the decision is a link or not a regular file".to_string());
-    }
-    let mut file = match orbit_common::fs::open_read_only_no_follow(&slot.path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
-            return invalid(format!("the decision path is unsafe: {error}"));
-        }
-        Err(error) => {
-            return Err(OrbitError::Io(format!(
-                "open step-recovery decision '{}': {error}",
-                slot.path.display()
-            )));
-        }
-    };
-    let opened = file.metadata().map_err(|error| {
-        OrbitError::Io(format!(
-            "inspect opened step-recovery decision '{}': {error}",
-            slot.path.display()
-        ))
-    })?;
-    if !opened.is_file() || !same_file(&before, &opened) {
-        return invalid("the decision was replaced while it was being opened".to_string());
-    }
-    let mut bytes = Vec::new();
-    (&mut file)
-        .take(MAX_DECISION_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            OrbitError::Io(format!(
-                "read step-recovery decision '{}': {error}",
-                slot.path.display()
-            ))
-        })?;
-    if bytes.len() as u64 > MAX_DECISION_BYTES {
-        return invalid(format!("the decision exceeds {MAX_DECISION_BYTES} bytes"));
-    }
     if bytes.ends_with(b"\\n") {
         return invalid("the decision ends with a literal backslash-n suffix".to_string());
     }
@@ -274,75 +228,8 @@ pub fn read(slot: &StepRecoveryDecisionSlot) -> Result<StepRecoveryDecisionRead,
     })
 }
 
-/// Create `dir` if absent; refuse it if it exists as anything but a real
-/// directory.
-fn ensure_real_dir(dir: &Path) -> Result<(), OrbitError> {
-    let refuse = || {
-        Err(OrbitError::InvalidInput(format!(
-            "step-recovery slot directory '{}' is a link or not a directory",
-            dir.display()
-        )))
-    };
-    match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
-        Ok(_) => refuse(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            match orbit_common::fs::io::create_private_dir(dir) {
-                Ok(()) => Ok(()),
-                // A concurrent creator wins the race; recheck what it made.
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    match fs::symlink_metadata(dir) {
-                        Ok(metadata) if metadata.file_type().is_dir() => Ok(()),
-                        _ => refuse(),
-                    }
-                }
-                Err(error) => Err(OrbitError::Io(format!(
-                    "create step-recovery slot directory '{}': {error}",
-                    dir.display()
-                ))),
-            }
-        }
-        Err(error) => Err(OrbitError::Io(format!(
-            "inspect step-recovery slot directory '{}': {error}",
-            dir.display()
-        ))),
-    }
-}
-
 fn fresh_nonce() -> Result<String, OrbitError> {
     token::random_hex(16)
-}
-
-/// A readable, filesystem-safe fragment of an identifier for the file name.
-/// The binding check uses the full identifiers, never this fragment.
-fn name_fragment(value: &str) -> String {
-    let fragment: String = value
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .take(MAX_NAME_FRAGMENT)
-        .collect();
-    if fragment.is_empty() {
-        "_".to_string()
-    } else {
-        fragment
-    }
-}
-
-#[cfg(unix)]
-fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    left.dev() == right.dev() && left.ino() == right.ino()
-}
-
-#[cfg(not(unix))]
-fn same_file(_left: &fs::Metadata, _right: &fs::Metadata) -> bool {
-    true
 }
 
 /// The slot directory beneath a worktree root.
