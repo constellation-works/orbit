@@ -16,12 +16,20 @@ and authorized documentation checks for its files.
 "generated-config-keys.json" = "orbit config keys --json > generated-config-keys.json"
 ```
 
-Generated paths apply only to conflict recovery for a stopped rebase, not
-ordinary edits or conflict-free merges. Relative globs use `*` within a
-component and `**` across components; absolute paths and `..` are refused.
-The agent resolves other files; the host takes upstream's generated file (the
-replayed side if upstream deleted it), runs each distinct command once with
-the validation environment and stages its output.
+The keys of `workflow.generated_paths` also match paths that take no context
+lock when the task has at least one other path that remains locked. The same
+admission rule applies to `workflow.unlocked_context_paths`, including its `!`
+exclusions: owner pull admission and claim checks compare the resulting lock
+surface. A claim whose entire footprint matches an unlocked path stays locked
+as a whole.
+
+Generated paths have a separate recovery use: during conflict
+recovery for a stopped rebase, the host takes each conflicting generated file
+from upstream (the replayed side if upstream deleted it), runs each distinct
+command once with the validation environment and stages its output. Ordinary
+edits and conflict-free merges do not regenerate files. Relative globs use
+`*` within a component and `**` across components; absolute paths and `..` are
+refused. The agent resolves other files.
 
 Each command has ten minutes; nonzero exit, timeout, remaining conflict
 markers, or a change to HEAD, branch or index refuses the repair. Commands
@@ -36,14 +44,18 @@ unlocked_path_validation_commands = ["orbit config keys", "orbit config show"]
 ```
 
 Unlocked paths control context locks, not edit permission. An all-matching
-task still locks its entries; owner pull admission still checks a remote
-claim's full footprint. The globs are read when the process opens the
+task still locks its entries. The globs are read when the process opens the
 workspace. Keep code, build and CI definitions outside them.
 
 For prose repairs, including conflict, step and final recovery, narrowing
 compares the whole candidate tree with this run's last full pass of
-`workflow.required_validation_commands`. Every changed path must be unlocked;
-a code change brought in by rebase requires the full list. The first
+`workflow.required_validation_commands`.
+`workflow.unlocked_path_validation_commands` may narrow the pass only when
+every changed path matches `workflow.unlocked_context_paths`, including its
+`!` exclusions. Keys in `workflow.generated_paths` alone do not qualify a
+path for narrowed validation.
+
+A code change brought in by rebase requires the full list. The first
 validation, a changed required list, another process resuming the run and a
 claimed leaf all require a full pass. Empty narrowed commands keep the full
 list.
