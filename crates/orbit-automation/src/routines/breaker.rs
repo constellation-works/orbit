@@ -45,6 +45,10 @@ pub const BREAKER_TRIAL_IN_FLIGHT_REASON: &str = "breaker_trial_in_flight";
 /// Trial reason of an operator bypass.
 const BYPASS_TRIAL_REASON: &str = "bypass";
 
+/// Trial reason persisted once a dispatched trial or bypass settles `skipped`
+/// or `held`, so it stays spent even if its run rolls out of history.
+const CONSUMED_TRIAL_REASON: &str = "consumed";
+
 /// Actor recorded for transitions the sweep makes.
 const SWEEP_ACTOR: &str = "sweep";
 
@@ -189,9 +193,9 @@ fn maybe_trip(
         .transpose()?;
     // The newest few fires settle nearly every pass. The full page is read
     // only when skipped fires leave the streak undecided.
-    let mut fires = observed_fires(store, routine, dispatch, BREAKER_TRIP_THRESHOLD)?;
+    let mut fires = observed_fires(store, routine, dispatch, BREAKER_TRIP_THRESHOLD, None)?;
     if !streak_is_decided(&fires, floor) {
-        fires = observed_fires(store, routine, dispatch, OBSERVED_FIRE_LIMIT)?;
+        fires = observed_fires(store, routine, dispatch, OBSERVED_FIRE_LIMIT, None)?;
     }
     let failures: Vec<&ObservedFire> = fires
         .iter()
@@ -281,9 +285,30 @@ fn open_gate(
     dry_run: bool,
     now_utc: DateTime<Utc>,
 ) -> Result<GateAttempt, OrbitError> {
+    if breaker.trial_reason.as_deref() == Some(CONSUMED_TRIAL_REASON) {
+        if breaker.bypass_requested_at.is_some() {
+            return arm_trial(
+                store,
+                breaker,
+                routine,
+                BYPASS_TRIAL_REASON,
+                dry_run,
+                now_utc,
+            );
+        }
+        return Ok(GateAttempt::Done(BreakerGate::Skip(
+            BREAKER_OPEN_REASON.into(),
+        )));
+    }
     if let Some(trial_started_at) = breaker.trial_started_at.as_deref() {
         let trial_started_at = parse_stored_timestamp(trial_started_at)?;
-        let fires = observed_fires(store, routine, dispatch, OBSERVED_FIRE_LIMIT)?;
+        let fires = observed_fires(
+            store,
+            routine,
+            dispatch,
+            OBSERVED_FIRE_LIMIT,
+            Some(trial_started_at),
+        )?;
         let Some(trial) = select_trial_fire(&fires, trial_started_at) else {
             // Nothing has fired yet: the trial stays admitted, and a bypass
             // trial keeps asking for its immediate fire.
@@ -375,8 +400,30 @@ fn open_gate(
                 // here (`select_trial_fire` skips no-dispatch rows). It neither
                 // closes nor re-opens the breaker, uses up this trial/bypass,
                 // and holds the routine open unless a new bypass is requested.
+                // Persist that consumed state so it survives run history
+                // rolling forward past the sweep's lookup window.
                 if breaker.bypass_requested_at.is_some() {
                     return arm_trial(store, breaker, routine, BYPASS_TRIAL_REASON, false, now_utc);
+                }
+                let consumed = RoutineBreakerRecord {
+                    trial_reason: Some(CONSUMED_TRIAL_REASON.into()),
+                    updated_at: now_utc.to_rfc3339(),
+                    source_workspace: routine.source_workspace.clone(),
+                    ..breaker.clone()
+                };
+                if !replace_breaker_if_current(
+                    store,
+                    Some(breaker),
+                    &consumed,
+                    &sweep_event(
+                        routine,
+                        "trial_consumed",
+                        breaker.trial_reason.clone(),
+                        trial.run_id.clone(),
+                        now_utc,
+                    ),
+                )? {
+                    return Ok(GateAttempt::Conflict);
                 }
                 Ok(GateAttempt::Done(BreakerGate::Skip(
                     BREAKER_OPEN_REASON.into(),
@@ -549,6 +596,14 @@ pub fn breaker_trial_status(
         return (BreakerTrialPhase::None, None);
     };
     let event_driven = is_event_driven(routine);
+    if breaker.trial_reason.as_deref() == Some(CONSUMED_TRIAL_REASON) {
+        return if breaker.bypass_requested_at.is_some() {
+            let expected_at = (!event_driven).then(|| now_utc.to_rfc3339());
+            (BreakerTrialPhase::Armed, expected_at)
+        } else {
+            (BreakerTrialPhase::None, None)
+        };
+    }
     if let Some(trial_started_at) = breaker
         .trial_started_at
         .as_deref()
@@ -607,13 +662,17 @@ fn observed_fires(
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
     limit: usize,
+    trial_since: Option<DateTime<Utc>>,
 ) -> Result<Vec<ObservedFire>, OrbitError> {
     let cron_fires = store
         .read()?
         .routine()
         .recent_fires(&routine.definition.name, limit)?;
     let automation_runs = if is_event_driven(routine) {
-        dispatch.routine_runs(routine, limit)?
+        match trial_since {
+            Some(since) => dispatch.routine_runs_since(routine, since, limit)?,
+            None => dispatch.routine_runs(routine, limit)?,
+        }
     } else {
         Vec::new()
     };
