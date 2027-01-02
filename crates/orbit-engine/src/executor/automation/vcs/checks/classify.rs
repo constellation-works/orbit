@@ -1,5 +1,6 @@
 //! Classify failed-job logs against the candidate's base and its current tip.
 
+use orbit_types::workflow::PrAutoFixFailedCheck;
 use std::path::Path;
 
 use super::base_update::contains;
@@ -58,6 +59,8 @@ pub(in crate::executor::automation::vcs) struct UnmovedRedBase {
     pub(in crate::executor::automation::vcs) reason: String,
     /// The newest base commit read failing the same way.
     pub(in crate::executor::automation::vcs) red_base: Option<String>,
+    /// The head's failures the base fails the same way.
+    pub(in crate::executor::automation::vcs) failures: Vec<PrAutoFixFailedCheck>,
 }
 
 /// Classify a failed job against the same rules for landing and auto-fix.
@@ -177,6 +180,7 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
     } = comparison;
     let head_jobs = commit_jobs(host, workspace, head).map_err(|error| error.to_string())?;
     let mut reasons = Vec::new();
+    let mut failures = Vec::new();
     let mut red_base: Option<String> = None;
     let mut inconclusive = None;
     let mut candidate_owned = false;
@@ -196,11 +200,17 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
             class,
             why,
             red_base: found_red,
+            signature,
             ..
         } = classify_logged_job(&mut comparison, job, &log).map_err(CheckReadGap::Deferred)?;
         match class {
             CheckFailureClass::Inherited => {
                 reasons.push(why);
+                failures.push(PrAutoFixFailedCheck {
+                    check: label,
+                    step: failed_step(job).to_string(),
+                    signature,
+                });
                 // Only the base and its moved tip are read, and the tip is
                 // the newer of the two.
                 if red_base.is_none() || found_red.as_deref() == moved_tip {
@@ -259,6 +269,7 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
                     reasons.join("; ")
                 ),
                 red_base,
+                failures,
             }),
         );
     }
@@ -269,6 +280,7 @@ pub(in crate::executor::automation::vcs) fn unmoved_red_base<H: HostEnvironment 
             reasons.join("; ")
         ),
         red_base,
+        failures,
     }))
 }
 

@@ -51,7 +51,7 @@ A replacement needs a known check policy and an explicit required success on
 the merged head, even when none is required. No required check may
 be failed, pending, unreported, skipped, neutral or missing.
 
-Outside those routes, a merged head with any other commit
+Outside those routes, a head with any other commit
 does not count unless it is such a replacement.
 An owed post-deploy measurement needs the operator's met record.
 
@@ -60,7 +60,7 @@ For a preserved backlog refusal, start with the reason printed by
 `merge_settlement_refused` appears in task history only when the owner sweep
 records it.
 
-Retry when complete evidence becomes readable. Genuinely absent pre-merge
+Retry when complete evidence becomes readable. Absent pre-merge
 proof cannot be supplied after merge: verify the exact head meets requirements,
 then take over with `orbit task update <task-id> --status in-progress` and land
 a follow-up fix if needed. Leave it open for recovery or review if its binding,
@@ -86,12 +86,12 @@ Once linked, the same pass and command settle the task from a merge of exactly
 that head into the linked base. The settlement needs no passing required checks
 and no Orbit review certificate. An open operator decision keeps the task open.
 Outstanding criteria move to a follow-up task; one owed to required checks is
-recorded met instead when they passed on the merged head. A link is not a
+recorded met when they passed on the merged head. A link is not a
 review and gives no authority to merge.
 
 A stale link (changed task contract, later run, shelved task) or another
 merged head refuses and asks for a new link. Orbit never merges or refreshes a
-linked PR, but it can close one.
+linked PR, but can close one.
 
 A PR closes only when its head branch is `orbit/<TASK-ID>-…`, its body names the
 task, and its author is a delivery login or an accepted follower handoff's PR.
@@ -102,25 +102,28 @@ When a replacement or interrupted completion is refused for check proof, rerun
 the checks on that exact merged head, then retry
 `orbit task settle-merged <task-id>` once the evidence
 reads complete. Compare both commits against the run's publication and review
-records first. A comment cannot supply that evidence. If the identity or the
-checks cannot be established, keep the task open for operator review.
+records first. A comment cannot supply it. If either
+cannot be established, keep the task open for operator review.
 
-Except for a linked PR, an unmet-criteria report holds settlement. Requeued
+Except on a verified-head route — a linked PR, a stopped publication, its
+accepted-review replacement or clean base refresh, or a preserved backlog
+delivery — an unmet-criteria report holds settlement. Requeued
 deliveries, interrupted completions and replacements need fresh check evidence
-on the merged head. Ordinary external settlement observes `merged` only unless
-evidence was recorded; `base_ci` is never observed.
+on the merged head.
 
 Required-check proof counts only when bound to the exact PR, head and merge
-commit. A retry can reuse durable proof from Orbit's own merge; a failed
+commit. A retry can reuse proof from Orbit's own merge; a failed
 persistence write leaves the criterion held. A `handed_off` claim has none.
 
-Settlement credits `merged`-owed partials once per merge, but refuses while any
-other criterion is unmet, unproved or unreadable.
+On the ordinary recorded-delivery route and a revoked handoff's
+settlement, settlement credits `merged`-owed partials once per merge but
+refuses while any other criterion is unmet, unproved or unreadable. The
+verified-head routes above settle instead, recording criteria the evidence
+proves and moving still-owed criteria to a follow-up task.
 
-An unclaimed `review` task's operator merge releases its report hold only when
-its report has no `unmet_criteria_held` entry and its newest run never
-carried completion authority; unreadable history and post-deploy criteria
-hold.
+An unclaimed `review` task's operator merge releases the hold only when
+its report has no `unmet_criteria_held` entry and its newest run lacked
+completion authority; unreadable history and post-deploy criteria hold.
 
 Owner auto-landing and `orbit.workflow` action `land` (operator authority, or
 a resident cycle holding `merge`; MCP and `orbit tool run` only) include a
@@ -132,17 +135,15 @@ ready to merge.
 Before requesting the merge, Orbit verifies every owed Bubblewrap test through
 hosted Linux evidence and all required checks on the current head. Missing or
 stale hosted evidence, or evidence that omits any named test, prevents the
-merge: direct landing refuses and auto-landing skips the candidate. After
-merge, settlement uses only the evidence actually observed.
+merge: direct landing refuses and auto-landing skips the candidate.
 
 Owner-policy claimed PR completion (`workflow.distributed_completion = "done"`)
 records a `bubblewrap_tests`-owed partial met when the named evidence is
 observed: hosted Linux evidence proves the named tests on the exact merged head
 with all required checks explicitly passed. An explicitly approved handoff
-records no pipeline-met criterion entry, even when that
-evidence exists.
+records no pipeline-met entry, even then.
 
-A task with any other criterion, unobserved evidence (`base_ci` is never
+A task with any other criterion, unobserved evidence (`base_ci` never
 observed) or an unreadable report is skipped without recording a new
 `landing_follow_up`.
 

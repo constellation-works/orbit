@@ -67,6 +67,9 @@ activities, final validation and push do the repair.
 
 - **Checks fail.** The watcher waits until all reported required checks conclude, then
   admits a repair. See [How the watcher reads checks](28-crew-recovery-details.md#how-the-watcher-reads-checks).
+- **Another pull request already repairs the same failure.** The watcher waits for that
+  repair instead of starting its own. See
+  [Failures several pull requests share](#failures-several-pull-requests-share).
 - **The branch conflicts.** PR conflict recovery rebases it onto the current base. Without
   `--complete`, the recovery runs only under the conflict repair the run recorded in the
   ledger for that head, and the run still never merges.
@@ -85,6 +88,44 @@ activities, final validation and push do the repair.
   re-review round before it can merge.
 
 What stops the watcher, and the rarer cases, are under [Auto-fix details](28-crew-recovery-details.md#auto-fix-details).
+
+### Failures several pull requests share
+
+A new dependency advisory or a yanked package breaks the same required check on every open
+pull request at once. One repair is enough, so the first pull request admitted for it
+leads and the others wait.
+
+A pull request waits when all of these hold:
+
+- another open pull request on the same base branch has an admitted repair whose run is
+  still live;
+- that repair was handed every required check this pull request fails, each with the same
+  normalized diagnostic;
+- neither pull request changed a file the diagnostic cites.
+
+The wait records a `pr_auto_fix_shared_repair` entry in task history that names the
+leading pull request, its task and its run. It starts no agent and spends none of the
+three repairs. The required check stays red and the pull request stays unmergeable: the
+hold never stands in for a passing check.
+
+The wait ends in one of these ways:
+
+- **The leading repair lands.** The base now holds the fix, so completion refreshes the
+  waiting pull request onto it, as for any
+  [base refresh](28-crew-recovery-details.md#refresh-a-pull-request-onto-its-base). Its
+  required checks then run on the new head. If the head already contains the base, or the
+  pull request's base update is spent, it is repaired instead.
+- **The leading run ends without landing**, and the check still fails. One waiting pull
+  request is admitted its own repair and leads; the rest wait for that one. A leading run
+  without `--complete` ends this way once its pull request is mergeable, because nothing
+  merged yet.
+- **The completion deadline passes.** The run ends held as `delivery_base_checks_pending`.
+  A later drain pass skips the task as `shared_repair` while the leading run is live, then
+  hands it back.
+
+These failures are never shared, and are handled as if no other pull request existed: one
+that cites a file the pull request changed, one whose log names only the failed step, one
+that only reports a job it waited on, and one read from check annotations instead of a log.
 
 ### A leaf that died after opening its pull request
 
@@ -152,7 +193,8 @@ whose leaf lacked `--complete`.
 
 - Each hand-back is recorded in task history as `pr_auto_fix_out_of_run`.
 - The same head and blocker can be handed back again while budget remains if each
-  previous hand-back admitted an attempt. One that admitted none prevents a repeat.
+  previous hand-back admitted an attempt. One that admitted none prevents a repeat,
+  unless it only waited for [a shared repair](#failures-several-pull-requests-share).
   The repair budget also caps the number of blocker hand-backs per pull request.
 - `orbit run readiness` lists live repairs, and the latest drain pass's skipped
   candidates, under `out_of_run_auto_fix`. A skipped one has `state: "skipped"`, with the

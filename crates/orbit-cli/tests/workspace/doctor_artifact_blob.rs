@@ -1169,6 +1169,76 @@ fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
+#[cfg(unix)]
+#[test]
+fn repair_refuses_uncontained_or_nonregular_manifests_without_mutation() {
+    use std::os::unix::fs::symlink;
+
+    for kind in ["symlink", "directory", "fifo", "artifact_dir", "pending"] {
+        let fixture = Fixture::new();
+        let task_id = fixture.add_task_with_artifacts("Manifest refusal", &[("a.log", b"payload")]);
+        let bundle = fixture.bundle_dir(&task_id);
+        let artifacts = bundle.join("artifacts");
+        let manifest = artifacts.join("manifest.yaml");
+        let original = fs::read(&manifest).expect("read manifest");
+        let version = fixture.read_manifest(&task_id).schema_version;
+        let outside = fixture.temp.path().join("outside.yaml");
+        fs::write(&outside, &original).expect("write outside manifest");
+
+        if kind == "pending" {
+            fs::write(
+                artifacts.join(".repair-pending.yaml"),
+                format!(
+                    "schema_version: {version}\noperation_id: pending-test\n\
+                     at: 2026-01-01T00:00:00Z\nby: test\nnote: pending\n"
+                ),
+            )
+            .expect("write pending journal");
+        }
+        if kind == "artifact_dir" {
+            let moved = fixture.temp.path().join("moved-artifacts");
+            fs::rename(&artifacts, &moved).expect("move artifact directory");
+            symlink(&moved, &artifacts).expect("link artifact directory");
+        } else {
+            fs::remove_file(&manifest).expect("remove manifest");
+            match kind {
+                "symlink" | "pending" => symlink(&outside, &manifest).expect("link manifest"),
+                "directory" => fs::create_dir(&manifest).expect("create directory manifest"),
+                "fifo" => {
+                    let status = std::process::Command::new("mkfifo")
+                        .arg(&manifest)
+                        .status()
+                        .expect("run mkfifo");
+                    assert!(status.success());
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        let before = snapshot_tree(&bundle);
+        for confirm in [false, true] {
+            let mut command = fixture.orbit_operator();
+            command.args(["doctor", "artifact-blobs", "--task", &task_id, "--json"]);
+            if confirm {
+                command.args([
+                    "--acknowledge-loss",
+                    "--reason",
+                    "refusal test",
+                    "--confirm",
+                ]);
+            }
+            let output = command.output().expect("run repair");
+            assert!(
+                !output.status.success(),
+                "{kind}, confirm={confirm}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(snapshot_tree(&bundle), before, "{kind}, confirm={confirm}");
+            assert_eq!(fs::read(&outside).expect("read outside"), original);
+        }
+    }
+}
+
 #[test]
 fn dry_run_inspection_preserves_whole_state_and_pending_layout_migration() {
     let fixture = Fixture::new();

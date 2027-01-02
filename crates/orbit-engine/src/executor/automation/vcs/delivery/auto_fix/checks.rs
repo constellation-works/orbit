@@ -1,11 +1,12 @@
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::{
-    DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure,
+    DeliveryRefusal, PrAutoFixHeadFailure, PrAutoFixSharedRepair, PrAutoFixSharedRepairHold,
     pr_auto_fix_no_edit_reruns,
 };
 use serde_json::Value;
 use std::path::Path;
 
+use super::red_base::RequiredCheckGap;
 use super::{admission, ledger, verdict};
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
@@ -14,9 +15,9 @@ use crate::executor::automation::vcs::candidate::{PrBase, PrBaseError, resolve_p
 use crate::executor::automation::vcs::checks;
 use crate::executor::automation::vcs::checks::rerun_diagnostic::CiRerunDiagnostic;
 use crate::executor::automation::vcs::checks::{
-    BaseComparison, BaseTipOutcome, BaseTipQuery, CheckReadGap, CiRerunPlanInputs, CiRerunStep,
-    DeferredLogRead, HeadCheckEvidence, HeadCheckRead, RerunLanding, UnmovedRedBase,
-    dependency_base, head_check_evidence, request_no_edit_repair_rerun, unmoved_red_base,
+    CheckReadGap, CiRerunPlanInputs, CiRerunStep, DeferredLogRead, HeadCheckEvidence,
+    HeadCheckRead, RerunLanding, dependency_base, head_check_evidence,
+    request_no_edit_repair_rerun,
 };
 use crate::executor::automation::vcs::operations::process::carry_read_hold;
 use crate::executor::automation::vcs::pr::answer::{
@@ -72,6 +73,12 @@ pub(in crate::executor::automation::vcs::delivery) enum CheckRepair {
     /// The provider throttled a failed job's log read. Nothing was admitted
     /// and no budget was spent.
     ReadDeferred(DeferredLogRead),
+    /// Another pull request is repairing this failure. The hold is recorded;
+    /// nothing was admitted and no budget was spent.
+    Shared(PrAutoFixSharedRepairHold),
+    /// The repair this head waited for landed, so the head needs that base
+    /// and no repair of its own.
+    SharedLanded(PrAutoFixSharedRepairHold),
 }
 
 /// The required failures on a head, with the head-bound read naming them.
@@ -130,163 +137,13 @@ impl RequiredFailuresStop {
 
     /// The stop as base evidence: an unread policy ends the poll, anything
     /// else is evidence this comparison could not gather.
-    fn into_gap(self, pr_number: &str) -> RequiredCheckGap {
+    pub(super) fn into_gap(self, pr_number: &str) -> RequiredCheckGap {
         if self.is_unread_policy() {
             RequiredCheckGap::Stop(self.into_error(pr_number))
         } else {
             RequiredCheckGap::Read(CheckReadGap::Unavailable(self.reason))
         }
     }
-}
-
-/// Why the red-base wait gave no answer on this poll.
-pub(in crate::executor::automation::vcs::delivery) enum RedBaseWaitError {
-    Stop(OrbitError),
-    Deferred(Box<DeferredLogRead>),
-}
-
-/// A policy stop or a gap in the later base evidence.
-pub(in crate::executor::automation::vcs::delivery) enum RequiredCheckGap {
-    Stop(OrbitError),
-    Read(CheckReadGap),
-}
-
-impl From<String> for RequiredCheckGap {
-    fn from(reason: String) -> Self {
-        Self::Read(CheckReadGap::Unavailable(reason))
-    }
-}
-
-/// A required failure the base's own job already fails the same way, while
-/// the base branch has not moved past that commit, or has moved to a commit
-/// that cannot prove yet whether the base fixed it: its same job has not
-/// concluded, did not run to a result, or cannot be read. A running job on the
-/// tip does not hold once an older commit proves the repair (see
-/// [`checks::base_tip_check_evidence`]).
-///
-/// `Some` names the reason and the record of the hold. It waits for the base
-/// and spends no repair attempt; the next poll evaluates it again. `None`
-/// keeps the ordinary repair path, including a candidate-caused failure and a
-/// moved tip whose same jobs ran to success or failure. Only required failures
-/// take part in the hold.
-///
-/// Git state or evidence this classification could not read (a base that
-/// cannot be resolved, a head object that is not local, an unreadable job or
-/// log) is not itself a red base. It holds only when an earlier poll already
-/// recorded this head's failure as inherited (`pr_auto_fix_base_red`): a
-/// read gap must not turn that recorded inheritance into a repair.
-pub(in crate::executor::automation::vcs::delivery) fn red_base_wait<
-    H: RunLifecycle + HostEnvironment + ?Sized,
->(
-    host: &H,
-    pull: AutoFixPull<'_>,
-    failed: &[(Option<String>, String)],
-    deadline_ms: Option<u64>,
-) -> Result<Option<(String, PrAutoFixBaseRed)>, RedBaseWaitError> {
-    let AutoFixPull {
-        auto_fix,
-        input,
-        workspace_path,
-        pr_number,
-        status,
-    } = pull;
-    let Some(head) = status.head_sha.as_deref() else {
-        return Ok(None);
-    };
-    // Check the current base before consulting fork-point evidence. A red
-    // tip with the same signature remains a hold even after the base moved;
-    // a recorded hold ends when that tip proves the failed checks green.
-    match base_tip_checks(host, pull, failed, deadline_ms) {
-        Ok(Some(evidence)) => {
-            if let Some(record) = evidence.red_record() {
-                return Ok(Some((evidence.base_red_reason(), record)));
-            }
-            if recorded_base_red(host, auto_fix, head) {
-                return Ok(None);
-            }
-        }
-        Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
-            return Err(RedBaseWaitError::Deferred(deferred));
-        }
-        Err(RequiredCheckGap::Stop(error)) => return Err(RedBaseWaitError::Stop(error)),
-        _ => {}
-    }
-    let held = |reason: String, red_base: Option<String>| {
-        let mut record = PrAutoFixBaseRed::for_failed_head(head.to_string(), reason.clone());
-        record.red_base = red_base;
-        (reason, record)
-    };
-    match evaluate_red_base(
-        host,
-        input,
-        workspace_path,
-        pr_number,
-        head,
-        failed,
-        deadline_ms,
-    ) {
-        Ok(hold) => Ok(hold.map(|UnmovedRedBase { reason, red_base }| held(reason, red_base))),
-        Err(RequiredCheckGap::Read(CheckReadGap::Deferred(deferred))) => {
-            Err(RedBaseWaitError::Deferred(deferred))
-        }
-        Err(RequiredCheckGap::Stop(error)) => Err(RedBaseWaitError::Stop(error)),
-        Err(RequiredCheckGap::Read(CheckReadGap::Unavailable(gap))) => Ok(recorded_base_red(
-            host, auto_fix, head,
-        )
-        .then(|| {
-            tracing::warn!(pr_number, head, %gap, "auto-fix kept the recorded base_red hold");
-            held(
-                format!(
-                    "base_red: head {head} was recorded failing as its base does, and this poll \
-                 could not read the base evidence again, so no repair agent runs on this poll"
-                ),
-                recorded_red_commits(host, auto_fix, head).and_then(|mut red| red.pop()),
-            )
-        })),
-    }
-}
-
-/// [`red_base_wait`]'s reading: `Ok(Some)` holds, `Ok(None)` does not, and
-/// `Err` names what could not be read.
-// Same immutable observation context as red_base_wait; no new budget is inferred.
-fn evaluate_red_base<H: HostEnvironment + ?Sized>(
-    host: &H,
-    input: &Value,
-    workspace_path: &str,
-    pr_number: &str,
-    head: &str,
-    failed: &[(Option<String>, String)],
-    deadline_ms: Option<u64>,
-) -> Result<Option<UnmovedRedBase>, RequiredCheckGap> {
-    // [ORB-16416] An optional failure that no job answers would otherwise
-    // switch the hold off for a required inherited failure beside it.
-    let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
-        .map_err(|stop| stop.into_gap(pr_number))?;
-    let base_name =
-        input_string_field(input, "base").ok_or_else(|| "the input names no base".to_string())?;
-    let workspace = Path::new(workspace_path);
-    let PrBase {
-        fork_point: base,
-        branch,
-        tip,
-    } = resolve_base(host, workspace, input, &base_name, Some(head))
-        .map_err(|error| error.to_string())?;
-    let base = base.as_deref().unwrap_or_default();
-    unmoved_red_base(
-        BaseComparison {
-            host,
-            workspace,
-            head,
-            base,
-            base_branch: &branch,
-            moved_tip: (tip != base).then_some(tip.as_str()),
-            deadline_ms,
-            base_jobs: None,
-            tip_jobs: None,
-        },
-        &failed,
-    )
-    .map_err(RequiredCheckGap::Read)
 }
 
 /// Recover CI through the same durable retry planner as claimed landing.
@@ -523,58 +380,26 @@ fn no_edit_repair_recorded<H: RunLifecycle + ?Sized>(
     Ok(false)
 }
 
-/// Whether an earlier poll recorded `head`'s failure as inherited from the
-/// base on a task this run watches. An unreadable history is no record.
-fn recorded_base_red<H: RunLifecycle + ?Sized>(
-    host: &H,
-    auto_fix: &admission::AutoFix,
-    head: &str,
-) -> bool {
-    auto_fix.task_ids.iter().any(|task| {
-        host.get_task_history(task).is_ok_and(|history| {
-            history
-                .iter()
-                .filter_map(PrAutoFixBaseRed::from_entry)
-                .any(|record| record.failed_head == head)
-        })
-    })
-}
-
-/// The base commits earlier polls recorded red for `head` on the tasks this
-/// run watches, in record order; `None` when a history cannot be read.
-pub(super) fn recorded_red_commits<H: RunLifecycle + ?Sized>(
-    host: &H,
-    auto_fix: &admission::AutoFix,
-    head: &str,
-) -> Option<Vec<String>> {
-    let mut commits = Vec::new();
-    for task in &auto_fix.task_ids {
-        for record in host
-            .get_task_history(task)
-            .ok()?
-            .iter()
-            .filter_map(PrAutoFixBaseRed::from_entry)
-            .filter(|record| record.failed_head == head)
-        {
-            commits.extend(record.red_commits().into_iter().map(str::to_string));
-        }
-    }
-    Some(commits)
-}
-
 /// Read the failed checks on the pinned head and admit their repair.
 /// `deadline_ms` bounds the log reads by the completion's absolute deadline.
+/// `landed_repair_applied` says refreshing the head onto a landed shared
+/// repair is no longer an answer, so the head is repaired like any other.
 pub(in crate::executor::automation::vcs::delivery) fn repair_failed_checks<
     H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
 >(
     host: &H,
-    auto_fix: &admission::AutoFix,
-    workspace_path: &str,
-    pr_number: &str,
-    status: &PullRequestStatus,
+    pull: AutoFixPull<'_>,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
+    landed_repair_applied: bool,
 ) -> CheckRepair {
+    let AutoFixPull {
+        auto_fix,
+        workspace_path,
+        pr_number,
+        status,
+        ..
+    } = pull;
     let Some(head_sha) = status.head_sha.as_deref() else {
         return CheckRepair::Ended(verdict::stopped(
             pr_number,
@@ -593,7 +418,7 @@ pub(in crate::executor::automation::vcs::delivery) fn repair_failed_checks<
         status.base_branch.as_deref(),
     );
     let dependency_context = status.head_branch.as_deref().zip(accepted_base.as_deref());
-    let (evidence, annotations, failures) = match head_check_evidence(
+    let (evidence, annotations, failures, outside_candidate) = match head_check_evidence(
         host,
         HeadCheckRead {
             workspace: Path::new(workspace_path),
@@ -612,7 +437,8 @@ pub(in crate::executor::automation::vcs::delivery) fn repair_failed_checks<
             evidence,
             annotations,
             failures,
-        } => (evidence, annotations, failures),
+            outside_candidate,
+        } => (evidence, annotations, failures, outside_candidate),
         HeadCheckEvidence::Stop(reason) => {
             return CheckRepair::Ended(verdict::stopped(pr_number, &reason));
         }
@@ -645,39 +471,51 @@ pub(in crate::executor::automation::vcs::delivery) fn repair_failed_checks<
             &format!("the check annotations a repair would rely on were not retained: {error}"),
         ));
     }
-    CheckRepair::Ended(
-        match admission::admit(
-            host,
-            auto_fix,
+    let failure = (!failures.is_empty()).then(|| PrAutoFixHeadFailure {
+        pr_number: pr_number.to_string(),
+        failed_head: head_sha.to_string(),
+        base_branch: status.base_branch.clone(),
+        run_id: auto_fix.run_id.clone(),
+        checks: failures,
+        outside_candidate,
+    });
+    let attempt = match admission::admit_checks(
+        host,
+        auto_fix,
+        pr_number,
+        head_sha,
+        failure.as_ref(),
+        landed_repair_applied,
+    ) {
+        Ok(admission::CheckAdmission::Repair(attempt)) => attempt,
+        Ok(admission::CheckAdmission::Shared(PrAutoFixSharedRepair::Landed(hold))) => {
+            return CheckRepair::SharedLanded(hold);
+        }
+        Ok(admission::CheckAdmission::Shared(PrAutoFixSharedRepair::Wait(hold))) => {
+            // An unrecorded hold would leave the head unexplained once the
+            // leader lands, so the wait needs its record.
+            return match ledger::record_shared_repair(host, auto_fix, &hold) {
+                Ok(()) => CheckRepair::Shared(hold),
+                Err(error) => CheckRepair::Ended(error),
+            };
+        }
+        Err(stop) => return CheckRepair::Ended(stop),
+    };
+    // [ORB-25510] Keep the failure this repair was handed on every watched
+    // task: a repair that does not fix the head holds the run in run state
+    // only, while the task keeps its locks in review.
+    if let Some(record) = &failure
+        && let Err(error) = ledger::record_head_failure(host, auto_fix, record)
+    {
+        tracing::warn!(
             pr_number,
             head_sha,
-            PrAutoFixBlocker::FailedChecks,
-        ) {
-            Ok(attempt) => {
-                // [ORB-25510] Keep the failure this repair was handed on the
-                // task: a repair that does not fix the head holds the run in
-                // run state only, while the task keeps its locks in review.
-                if !failures.is_empty() {
-                    let record = PrAutoFixHeadFailure {
-                        pr_number: pr_number.to_string(),
-                        failed_head: head_sha.to_string(),
-                        base_branch: status.base_branch.clone(),
-                        run_id: auto_fix.run_id.clone(),
-                        checks: failures,
-                    };
-                    if let Err(error) = ledger::record_head_failure(host, auto_fix, &record) {
-                        tracing::warn!(
-                            pr_number,
-                            head_sha,
-                            "auto_fix: the repaired head's failure was not recorded: {error}"
-                        );
-                    }
-                }
-                verdict::check_repair_handoff(pr_number, head_sha, &attempt, &evidence)
-            }
-            Err(stop) => stop,
-        },
-    )
+            "auto_fix: the repaired head's failure was not recorded: {error}"
+        );
+    }
+    CheckRepair::Ended(verdict::check_repair_handoff(
+        pr_number, head_sha, &attempt, &evidence,
+    ))
 }
 
 /// Resolve the current base for a hold or base-check observation.
@@ -697,49 +535,6 @@ pub(in crate::executor::automation::vcs::delivery) fn resolve_base<
         base,
         head,
     )
-}
-
-/// Compare required failures with the current base tip before repair admission.
-pub(in crate::executor::automation::vcs::delivery) fn base_tip_checks<
-    H: RunLifecycle + HostEnvironment + ?Sized,
->(
-    host: &H,
-    pull: AutoFixPull<'_>,
-    failed: &[(Option<String>, String)],
-    deadline_ms: Option<u64>,
-) -> Result<Option<BaseTipOutcome>, RequiredCheckGap> {
-    let AutoFixPull {
-        auto_fix,
-        input,
-        workspace_path,
-        pr_number,
-        status,
-    } = pull;
-    let workspace = Path::new(workspace_path);
-    let Some(head) = status.head_sha.as_deref() else {
-        return Ok(None);
-    };
-    let (failed, _) = required_failures(host, workspace_path, pr_number, head, failed)
-        .map_err(|stop| stop.into_gap(pr_number))?;
-    let Some(base) = input_string_field(input, "base") else {
-        return Ok(None);
-    };
-    let Ok(PrBase { branch, tip, .. }) = resolve_base(host, workspace, input, &base, None) else {
-        return Ok(None);
-    };
-    checks::base_tip_check_evidence(
-        host,
-        BaseTipQuery {
-            workspace,
-            head,
-            base_branch: &branch,
-            tip: &tip,
-            failed: &failed,
-            recorded_red: recorded_red_commits(host, auto_fix, head).as_deref(),
-            deadline_ms,
-        },
-    )
-    .map_err(RequiredCheckGap::Read)
 }
 
 /// The failed checks branch protection requires on `head_sha`. The rollup

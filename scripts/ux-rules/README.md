@@ -216,4 +216,4 @@ The patch is `{"name": "ux-review-ui", "workspace": "ws_orbit", "template_patch"
 - deletes the three 2026-10-29 regression sections ("Viewport containment regression check", "Panel body padding regression check", "Backlog-forecast unavailable reasons and qualified baseline") and their three acceptance criteria, now covered by `ui.no-horizontal-overflow`, `ui.panel-body-padding` and `ui.forecast-unavailable-reason`;
 - re-scopes the visual-design acceptance criterion to judgement findings read against `ux-rules.json`, and prepends a criterion requiring the runner-first pass.
 
-To regenerate it after the definition drifts: read the current template with `orbit.auto_task` action `list`, apply the same four edits, and keep everything else byte-identical.
+To regenerate it after the definition drifts: read the current template with `orbit.auto_task` action `list` and `"name": "ux-review-ui"`, apply the same four edits, and keep everything else byte-identical.

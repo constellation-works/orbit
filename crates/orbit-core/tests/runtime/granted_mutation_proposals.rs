@@ -70,16 +70,13 @@ fn describe(description: &str) -> Value {
 }
 
 fn definition_description(runtime: &Run) -> String {
-    let listed =
-        orbit_core::adapter::tool_execution::run_tool(runtime, "orbit.auto_task.list", json!({}))
-            .unwrap()
-            .to_string();
-    for description in ["before", "revised", "rewritten"] {
-        if listed.contains(&format!("\"description\":\"{description}\"")) {
-            return description.to_string();
-        }
-    }
-    panic!("no known description in {listed}");
+    let definition = orbit_core::adapter::tool_execution::run_tool(
+        runtime,
+        "orbit.auto_task.list",
+        json!({"name": DEFINITION}),
+    )
+    .unwrap();
+    definition["description"].as_str().unwrap().to_string()
 }
 
 fn artifact<T: serde::de::DeserializeOwned>(fixture: &Fixture, path: &str) -> Option<T> {

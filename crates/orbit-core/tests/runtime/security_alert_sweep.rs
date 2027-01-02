@@ -774,6 +774,14 @@ fn rejected_source_uses_supersedes_before_legacy_consolidation_comments() {
             },
         )
         .unwrap();
+        if typed && !terminal {
+            put_disposition_artifact(&runtime, &owner.id, b"owner artifact fixture".to_vec());
+            remove_disposition_blob(&runtime, &owner.id);
+            assert!(
+                task::get_task(runtime.stored(), &owner.id).is_err(),
+                "the live confirmed-duplicate owner must have an unreadable payload"
+            );
+        }
         if terminal {
             reject_with(&runtime, &owner.id, "No longer covers the alert", None);
         }
@@ -1932,7 +1940,8 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
             land(rt, id, his);
         });
     }
-    // The task store rejects a corrupt bundle before the sweep can use its records.
+    // An unreadable disposition cannot establish a completed repair, so the
+    // alert remains eligible after the metadata-only coverage scan.
     let missing_blob = replay_after_completion(
         |_repo, rt, id, his| {
             put_disposition_artifact(rt, id, encoded_fixed);
@@ -1941,13 +1950,11 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
         },
         |his| pre_fix_alert_507(&his.pre_fix_sha),
     )
-    .unwrap_err();
-    let msg_sub = "artifact manifest references missing file";
-    assert!(matches!(
-        missing_blob,
-        DispatchError::DeterministicActionFailed { action, message }
-            if action == "file_dependabot_alert_tasks" && message.contains(msg_sub)
-    ));
+    .expect("missing disposition payload must not abort the covering scan");
+    assert_eq!(missing_blob["outcome"], "open_alerts", "{missing_blob}");
+    assert_eq!(missing_blob["filed_count"], 1, "{missing_blob}");
+    assert_eq!(missing_blob["filed"][0]["alert_numbers"], json!([507]));
+    assert_eq!(missing_blob["awaiting_post_fix_scan"], json!([]));
     for use_div in [true, false] {
         assert_pre_fix_replay_eligible(&format!("already-covered div={use_div}"), |rt, id, his| {
             let rev = if use_div {

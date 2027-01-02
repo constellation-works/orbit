@@ -45,9 +45,9 @@ use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactManifestV2, ArtifactPayloadLoss, TASK_ARTIFACT_FILES_DIR_NAME,
     TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME,
 };
-use std::fs::{self};
 use std::path::Path;
 
+use crate::driver::file::task_bundle::artifact_blob::journal::read_contained_bundle_artifact_file;
 use crate::driver::file::task_bundle::artifact_blob::{
     BlobReadError, read_contained_artifact_blob,
 };
@@ -139,8 +139,9 @@ pub(super) fn read_artifact_manifest(
     }
 
     let manifest_path = artifact_dir.join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
-    match fs::read_to_string(&manifest_path) {
-        Ok(raw) => {
+    match read_contained_bundle_artifact_file(bundle_dir, TASK_ARTIFACT_MANIFEST_FILE_NAME)? {
+        Some(bytes) => {
+            let raw = String::from_utf8(bytes).map_err(|err| OrbitError::Io(err.to_string()))?;
             let manifest: ArtifactManifestV2 = parse_yaml_with(&raw, &manifest_path, |_, err| {
                 OrbitError::Store(format!(
                     "invalid artifact manifest {}: {err}",
@@ -162,8 +163,7 @@ pub(super) fn read_artifact_manifest(
             }
             Ok(Some(manifest))
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(OrbitError::Io(err.to_string()).into()),
+        None => Ok(None),
     }
 }
 

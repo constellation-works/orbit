@@ -1255,7 +1255,7 @@ in `task_pr_pipeline`:
   invocation's sole failure (clean exit, complete frame, no provider
   authentication, refusal, limit or print-budget failure) and the activity
   declares `incomplete_continuation`. The step entry
-  (`cli_runner/orchestrator/continuation.rs`) then starts a fresh invocation of
+  (`cli_runner/orchestrator/continuation/run.rs`) then starts a fresh invocation of
   the same step in the same worktree, through the ordinary per-invocation
   dispatch (same crew, tool grant, sandbox, worktree boundary and task
   authority), with `input.implementation_continuation` carrying the round,

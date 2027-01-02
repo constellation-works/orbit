@@ -62,7 +62,7 @@ host `resident.seats` is `{}`, `resident.default_rights` is `[]`, `resident.keep
 **The record does not say who decided.** 33 of the 92 answers are recorded as `operator` through
 the CLI. Some were agent sessions using the operator override on the operator's word. The
 resolution holds `answered_by` and `provenance` as free text (`DecisionResolution`,
-`crates/orbit-types/src/task/decision/request/model.rs`), and neither marks the override. The
+`crates/orbit-types/src/task/decision/request/model/resolution.rs`), and neither marks the override. The
 override's audit row names the operation and the process and carries no task or request id
 (`crates/orbit-runtime/src/stored/authorization.rs`).
 
@@ -110,7 +110,7 @@ can.
 
 | Source | Rule |
 |---|---|
-| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model.rs`); Stage 2 sets `archive` to `irreversible`, except a resident's archive under `archive_superseded` with recorded evidence (below) |
+| The option's action | As today for `block_triage`: `reject` and `land` are `irreversible`, `dismiss` is `routine`, a requeue, a rewrite or `archive` is `reversible` (`DecisionRequest::new`, `request/model/request.rs`); Stage 2 sets `archive` to `irreversible`, except a resident's archive under `archive_superseded` with recorded evidence (below) |
 | The gate | As today: `review_approval` is `irreversible`; `proposed_approval`, `pilot_admission`, `resident_authority`, `script_grant`, `plugin_request` and retired `consensus_call` are `authority` |
 | The task's tags | New. A request on a task tagged `design`, `breaking-change` or `security` is `direction` as a whole, whatever its answers say |
 | The asker | For `agent_request`: one kind per option, as `risk_tier` is declared today. Omitted stays `unknown` |

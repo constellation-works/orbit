@@ -327,6 +327,9 @@ pub enum TaskDecision {
     /// The failed checks, with signatures, an admitted check repair was
     /// handed on one head, recorded on `pr_auto_fix_head_failure`.
     PrAutoFixHeadFailure(crate::workflow::PrAutoFixHeadFailure),
+    /// A failed head held for another pull request's repair of the same
+    /// diagnostic, recorded on `pr_auto_fix_shared_repair`.
+    PrAutoFixSharedRepair(crate::workflow::PrAutoFixSharedRepairHold),
     /// Code scanning alert evidence a per-alert sweep task was filed from,
     /// recorded on its `created` event.
     CodeScanningAlert(CodeScanningAlertEvidence),

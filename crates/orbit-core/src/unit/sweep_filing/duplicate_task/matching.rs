@@ -96,7 +96,7 @@ where
     selected.sort_by(|left, right| left.id.cmp(&right.id));
 
     for meta in selected {
-        let task = lookup.get_task(&meta.id)?;
+        let task = lookup.get_listed_task(&meta.id)?;
         let fingerprints = if !task.status.is_terminal() {
             &candidate.fingerprints
         } else if recently_completed(&task, now) {
@@ -151,7 +151,7 @@ where
         {
             continue;
         }
-        match lookup.get_task(owner_id) {
+        match lookup.get_listed_task(owner_id) {
             Ok(owner) if !owner.status.is_terminal() => {
                 return Ok(Some(DuplicateTaskMatch {
                     task_id: owner.id.clone(),
