@@ -150,7 +150,7 @@ pub(super) fn status_label(status: WorkspaceDoctorStatus) -> &'static str {
     }
 }
 
-pub(super) fn human_detail(row: &WorkspaceDoctorResult) -> String {
+fn human_detail(row: &WorkspaceDoctorResult) -> String {
     let mut detail = row.remediation.as_ref().map_or_else(
         || row.message.clone(),
         |remediation| format!("{}\nAction: {remediation}", row.message),

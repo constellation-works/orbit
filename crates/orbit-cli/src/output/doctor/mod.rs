@@ -9,11 +9,17 @@ mod report;
 mod short;
 
 pub use finding::findings_block;
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "unused in the integration harness, which omits the command dispatchers"
+)]
 pub(crate) use payload::{
     admission_receipts_payload, artifact_blobs_payload, fs_access_payload, providers_payload,
 };
-#[allow(unused_imports)]
+#[allow(
+    unused_imports,
+    reason = "unused in the integration harness, which omits the command dispatchers"
+)]
 pub(crate) use repair::push_repaired;
 pub(crate) use report::report_output;
 pub(crate) use short::short_report;
