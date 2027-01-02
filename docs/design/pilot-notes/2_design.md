@@ -207,7 +207,7 @@ as follows:
 2. Submission persists the run and calls `spawn_pipeline_worker` in the same process
    (`crates/orbit-core/src/app/run/pipeline/admission.rs:427-431`).
 3. `spawn_process` registers the child with the authority store
-   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor.rs:315-317`).
+   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`).
    `Stored::register_worker_process` binds the child's PID to the nested process's worker
    invocation (`crates/orbit-runtime/src/run/worker_coordination.rs:72-78`). The nested `orbit`
    is a worker because its binding resolves through a live ancestor
@@ -219,9 +219,13 @@ as follows:
    a `modify` deny on that root after the convenience grants (`resolve.rs:262-268`, `:705-719`;
    `crates/orbit-runtime/src/stored/recovery_authority/root.rs:185-195`). The store is protected
    by location, not by a secret (`crates/orbit-runtime/src/stored/recovery_authority/mod.rs:15-17`).
-5. The refused registration returns an error. `spawn_process` kills and reaps the child
-   (`supervisor.rs:315-316`, `:924-930`). The run is finalized as a startup failure, and the
-   submit call returns that error (`admission.rs:442-458`). No `prepare` step runs in the leaf.
+5. If registration returns an error, `spawn_process` calls `stop_unobserved_worker` before
+   returning `WorkerLaunchError::Uncertain` with that error. The helper attempts to kill the
+   child, waits only if the kill succeeds, and logs a failure from either cleanup step
+   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`,
+   `crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:121-129`). The run is
+   finalized as a startup failure, and the submit call returns that error
+   (`admission.rs:442-458`). No `prepare` step runs in the leaf.
 
 A landing-review diagnosis recorded for run `jrun-20261128-0907-c7` reached the same block: the
 sandbox blocks registration of the nested worker. That is run evidence, not a test.
