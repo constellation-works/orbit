@@ -31,7 +31,9 @@ use orbit_types::workflow::RequiredGate;
 use serde_json::Value;
 use std::path::Path;
 
-use super::parse::{apply_configured_gates, has_state, pull_request_blockers_from_json};
+use super::parse::{
+    apply_configured_gates, has_state, pull_request_blockers_from_json, pull_request_document,
+};
 use super::{
     MergedChecksProofGap, MergedPullRequest, PullRequestBlockers, rollup, task_forge_gh_request,
 };
@@ -62,7 +64,8 @@ pub(super) fn read_merged_pull_request_checks(
     merge: &MergedPullRequest,
 ) -> Result<Option<PullRequestBlockers>, OrbitError> {
     let number = merge.pull.number;
-    let pull = merged_pull_request_document(env, repo_root, number)?;
+    let request = orbit_tools::github_cli::merged_pull_request_checks_request(number);
+    let pull = pull_request_document(env, repo_root, number, request)?;
     if !matches_merged_identity(&pull, merge) {
         return Ok(None);
     }
@@ -176,30 +179,6 @@ pub(super) fn read_merged_pull_request_checks(
     Ok(Some(blockers))
 }
 
-fn merged_pull_request_document(
-    env: &orbit_common::Env,
-    repo_root: &Path,
-    number: u64,
-) -> Result<Value, OrbitError> {
-    let stdout = task_forge_gh_request(
-        env,
-        orbit_tools::github_cli::merged_pull_request_checks_request(number),
-        repo_root,
-        "gh api graphql",
-    )?;
-    let answer = orbit_tools::github_cli::parse_gh_json(&stdout, "gh api graphql")?;
-    let Some(pull) = answer
-        .pointer("/data/repository/pullRequest")
-        .filter(|pull| !pull.is_null())
-        .cloned()
-    else {
-        return Err(OrbitError::Execution(format!(
-            "gh api graphql found no pull request #{number}"
-        )));
-    };
-    Ok(pull)
-}
-
 fn matches_merged_identity(pull: &Value, merge: &MergedPullRequest) -> bool {
     if !has_state(pull, "merged") {
         return false;
@@ -247,7 +226,7 @@ fn read_required_policy(
         Ok(rules) => rules,
         Err(error) => return PolicyRead::RulesReadFailed(error.to_string()),
     };
-    let Some(ruleset_gates) = parse_ruleset_gates(&rules) else {
+    let Ok(ruleset_gates) = orbit_tools::github_cli::ruleset_required_checks(&rules) else {
         return PolicyRead::Unreadable;
     };
     for gate in ruleset_gates {
@@ -277,32 +256,6 @@ fn parse_classic_gates(pull: &Value) -> Option<Vec<RequiredGate>> {
         let gate = RequiredGate { context, app_id };
         if !gates.contains(&gate) {
             gates.push(gate);
-        }
-    }
-    Some(gates)
-}
-
-fn parse_ruleset_gates(rules: &Value) -> Option<Vec<RequiredGate>> {
-    let rules = rules.as_array().filter(|rules| rules.len() < 100)?;
-    let mut gates = Vec::new();
-    for rule in rules {
-        if rule.get("type")?.as_str()? != "required_status_checks" {
-            continue;
-        }
-        let checks = rule
-            .pointer("/parameters/required_status_checks")?
-            .as_array()?;
-        for check in checks {
-            let context = trimmed_str(check.get("context"))?.to_string();
-            let app_id = match check.get("integration_id") {
-                None => None,
-                Some(value) if value.is_null() || value.as_i64() == Some(-1) => None,
-                Some(value) => Some(value.as_u64().filter(|id| *id > 0)?),
-            };
-            let gate = RequiredGate { context, app_id };
-            if !gates.contains(&gate) {
-                gates.push(gate);
-            }
         }
     }
     Some(gates)
