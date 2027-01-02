@@ -20,8 +20,10 @@
 //! `pr_open`'s pull request lookup ends `held` with a [`PrOpenGraphqlQuotaHold`]
 //! in its state. The clock leaves it held until `reset_at`, then resumes it
 //! once without an operator while its delivery tasks remain in progress and
-//! coupled to it. Claimed runs, explicit operator source-repair runs and other
-//! delivery holds are never resumed by this path.
+//! coupled to it, and only once its worker is confirmed stopped: unknown
+//! liveness leaves the run held for a later tick or a manual resume. Claimed
+//! runs, explicit operator source-repair runs and other delivery holds are
+//! never resumed by this path.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use orbit_common::OrbitError;
@@ -38,6 +40,7 @@ use super::submit::submit_first_resume;
 use crate::app::run::held_refusal;
 use crate::app::run::is_claimed_execution;
 use crate::app::run::read_run_state;
+use crate::app::run::run_finished_and_owner_stopped;
 use crate::app::run::submit_resume_run;
 use crate::app::run::task_ids_from_input;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
@@ -180,6 +183,10 @@ pub(crate) fn auto_resume_forge_held_runs(
             continue;
         };
         if now < reset_at {
+            continue;
+        }
+        // Stricter than the shared check below, which admits unknown liveness.
+        if !run_finished_and_owner_stopped(&run) {
             continue;
         }
         if !run_ready_for_clock_resume(rt, &run, &defer) {
