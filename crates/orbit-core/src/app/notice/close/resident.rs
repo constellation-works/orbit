@@ -86,7 +86,17 @@ pub(super) fn reconcile(rt: &Run, store: &Store, rows: &[NoticeRow]) -> Result<(
         {
             continue;
         }
-        let notice = parse_notice_row(row)?;
+        let notice = match parse_notice_row(row) {
+            Ok(notice) => notice,
+            Err(error) => {
+                tracing::warn!(
+                    notice = %row.id,
+                    %error,
+                    "skipping unreadable notice during resident warning reconciliation"
+                );
+                continue;
+            }
+        };
         let mut decisions = notice
             .evidence
             .iter()
