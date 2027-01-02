@@ -11,7 +11,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::auto_fix::{PrAutoFixFailedCheck, PrAutoFixHeadFailure};
+use super::auto_fix::{
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixFailedCheck,
+    PrAutoFixHeadFailure,
+};
 use super::base_update::PR_BASE_UPDATE_RESERVED_EVENT;
 use crate::task::{TaskDecision, TaskHistoryEntry, TaskStatus};
 use crate::workflow::JobRunState;
@@ -19,6 +22,10 @@ use crate::workflow::JobRunState;
 /// History event recording a failed head held for another pull request's
 /// repair of the same diagnostic.
 pub const PR_AUTO_FIX_SHARED_REPAIR_EVENT: &str = "pr_auto_fix_shared_repair";
+
+/// History event recorded when completion refreshes a pull request onto its
+/// base branch after a shared repair or base failure clears.
+const PR_AUTO_FIX_BASE_REFRESH_EVENT: &str = "pr_auto_fix_base_refresh";
 
 /// The admitted repair other pull requests wait for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,16 +80,41 @@ impl PrAutoFixSharedRepairHold {
             .find(|hold| hold.pr_number == pr_number && hold.failed_head == failed_head)
     }
 
-    /// Whether the newest auto-fix entry in `history` is a hold: the pull
-    /// request waits now, and has neither repaired nor refreshed since.
+    /// The newest hold of `failed_head` on `pr_number` that still stands,
+    /// with no later repair admission, push, or base update/refresh entry in
+    /// `history`.
+    #[must_use]
+    pub fn latest_standing(
+        history: &[TaskHistoryEntry],
+        pr_number: &str,
+        failed_head: &str,
+    ) -> Option<Self> {
+        for entry in history.iter().rev() {
+            if ends_shared_repair_hold(&entry.event) {
+                return None;
+            }
+            if let Some(hold) = Self::from_entry(entry)
+                && hold.pr_number == pr_number
+                && hold.failed_head == failed_head
+            {
+                return Some(hold);
+            }
+        }
+        None
+    }
+
+    /// Whether the newest shared-repair hold, repair admission, push, or
+    /// base-update/refresh entry in `history` is a hold: the pull request
+    /// waits now, and has neither repaired nor refreshed since. Non-repair
+    /// observation and wait events leave a standing hold in place.
     #[must_use]
     pub fn stands(history: &[TaskHistoryEntry]) -> bool {
         history
             .iter()
             .rev()
             .find(|entry| {
-                entry.event.starts_with("pr_auto_fix_")
-                    || entry.event == PR_BASE_UPDATE_RESERVED_EVENT
+                entry.event == PR_AUTO_FIX_SHARED_REPAIR_EVENT
+                    || ends_shared_repair_hold(&entry.event)
             })
             .is_some_and(|entry| Self::from_entry(entry).is_some())
     }
@@ -257,4 +289,18 @@ pub fn decide_shared_repair(
         leader: leader.repair.clone(),
         checks: failure.checks.clone(),
     }))
+}
+
+/// Whether `event` represents an actual repair, push, or base update/refresh
+/// that ends a standing shared-repair hold. Non-repair observation and wait
+/// events (such as read deferrals, out-of-run hand-back starts, and base-red
+/// holds) do not end a hold.
+fn ends_shared_repair_hold(event: &str) -> bool {
+    matches!(
+        event,
+        PR_AUTO_FIX_ADMITTED_EVENT
+            | PR_AUTO_FIX_PUSHED_EVENT
+            | PR_AUTO_FIX_BASE_REFRESH_EVENT
+            | PR_BASE_UPDATE_RESERVED_EVENT
+    )
 }

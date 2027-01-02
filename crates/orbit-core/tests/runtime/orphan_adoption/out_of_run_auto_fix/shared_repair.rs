@@ -198,3 +198,35 @@ fn a_pass_leaves_a_waiting_head_alone_until_its_leader_ends() {
     let started = fx.retries(&waiting.run).len() + fx.retries(&resumed).len();
     assert_eq!(started, 2, "{pass}");
 }
+
+#[test]
+fn a_pass_does_not_skip_a_head_whose_shared_repair_hold_was_superseded() {
+    let fx = fixture();
+    let leader = fx.stopped_leaf(213, "review", Shelf::Review);
+    let leading = watching(&fx, &leader);
+    assert_admitted(&ask(&fx, &request(&leader, &leading, true)));
+    let waiting = fx.stopped_leaf(214, "review", Shelf::Review);
+    fx.blocked(&waiting, PUBLISHED, BOT, false, &[CHECK]);
+    let answer = EngineHost::new(&fx.runtime)
+        .admit_pr_auto_fix(&request(&waiting, &waiting.run, true))
+        .unwrap();
+    let hold = waits_for(answer, &leader, &leading);
+    record_hold(&fx, &waiting, hold);
+    let drain = fx.drain();
+
+    // While the hold stands and the leader is live, the pass skips the head.
+    let pass = fx.pass(&drain, "review", true);
+    assert_skip_with(
+        &pass,
+        &waiting.task,
+        "shared_repair",
+        &["pull request #213"],
+    );
+    fx.assert_not_resumed(&waiting);
+
+    // An admission recorded after the hold supersedes it even while the
+    // leader's run is still live.
+    fx.record_attempts(&waiting, PUBLISHED, &waiting.run, 1);
+    let pass = fx.pass(&drain, "review", true);
+    assert_started(&pass, &waiting.task);
+}
