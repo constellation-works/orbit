@@ -22,8 +22,16 @@ use super::envelope::{
 };
 use super::lifecycle::broker_backend;
 use super::mcp::McpBackend;
-use super::schema::CompiledSchema;
+use super::schema::{CompiledSchema, InputViolations};
 use crate::{Tool, ToolContext, ToolExecutionKind};
+
+const MAX_INPUT_ERROR_BYTES: usize = 2048;
+
+const MAX_DECLARED_ARG_NAMES: usize = 16;
+
+thread_local! {
+    static INPUT_SCHEMA_REFUSED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// What the registry knows about a plugin-backed entry beyond its schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,40 +91,18 @@ impl PluginTool {
         let Some(schema) = &self.compiled_input_schema else {
             return Ok(());
         };
-        let Some(details) = schema.input_violations(input) else {
+        let Some(violations) = schema.input_violations(input) else {
             return Ok(());
         };
+        INPUT_SCHEMA_REFUSED.with(|cell| cell.set(true));
         let properties = schema.schema().get("properties").and_then(Value::as_object);
-        let guidance = match properties {
-            Some(properties) if properties.is_empty() => {
-                " No named arguments are declared.".to_string()
-            }
-            Some(properties) => {
-                let names = properties
-                    .keys()
-                    .take(16)
-                    .map(|name| bounded(name, 80))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let unlisted = properties.len().saturating_sub(16);
-                let more = if unlisted > 0 {
-                    format!(", and {unlisted} more")
-                } else {
-                    String::new()
-                };
-                format!(" Declared arguments: {names}{more}.")
-            }
-            None if schema.schema().get("additionalProperties") == Some(&Value::Bool(false)) => {
-                " No named arguments are declared.".to_string()
-            }
-            None => String::new(),
-        };
-        Err(OrbitError::InvalidInput(bounded(
-            &format!(
-                "plugin tool '{}' input violates its input_schema: {details}.{guidance}",
-                bounded(&self.name, 160)
-            ),
-            2048,
+        let forbids_additional =
+            schema.schema().get("additionalProperties") == Some(&Value::Bool(false));
+        Err(OrbitError::InvalidInput(format_input_refusal(
+            &self.name,
+            &violations,
+            properties,
+            forbids_additional,
         )))
     }
 
@@ -308,6 +294,14 @@ impl Tool for PluginTool {
     }
 }
 
+/// Take whether the last plugin call on this thread was refused by its
+/// declared `input_schema`, clearing the flag. The audited dispatch boundary
+/// clears it before a call and reads it after, so the refused request's values
+/// and keys stay out of the audit row.
+pub fn take_plugin_input_refusal() -> bool {
+    INPUT_SCHEMA_REFUSED.with(|cell| cell.replace(false))
+}
+
 // Bound bytes without splitting UTF-8. This also bounds schema-provided names.
 pub(super) fn bounded(text: &str, limit: usize) -> String {
     if text.len() <= limit {
@@ -318,4 +312,148 @@ pub(super) fn bounded(text: &str, limit: usize) -> String {
         end -= 1;
     }
     format!("{}...", &text[..end])
+}
+
+fn more_errors(count: usize) -> String {
+    let noun = if count == 1 { "error" } else { "errors" };
+    format!("and {count} more {noun}")
+}
+
+/// Format a plugin input-schema refusal within [`MAX_INPUT_ERROR_BYTES`],
+/// reserving room so both the omitted-error count and the declared-argument
+/// omission count survive when details are long.
+fn format_input_refusal(
+    tool_name: &str,
+    violations: &InputViolations,
+    properties: Option<&serde_json::Map<String, Value>>,
+    forbids_additional: bool,
+) -> String {
+    let prefix = format!(
+        "plugin tool '{}' input violates its input_schema: ",
+        bounded(tool_name, 160)
+    );
+    let body_budget = MAX_INPUT_ERROR_BYTES
+        .saturating_sub(prefix.len())
+        .saturating_sub(1);
+    let full_guidance = format_guidance(properties, forbids_additional, usize::MAX);
+    let full_details = format_details(&violations.details, violations.omitted, usize::MAX);
+    if full_details.len() + full_guidance.len() <= body_budget {
+        return format!("{prefix}{full_details}.{full_guidance}");
+    }
+    let guidance_budget = full_guidance.len().min(body_budget / 2);
+    let guidance = format_guidance(properties, forbids_additional, guidance_budget);
+    let details_budget = body_budget.saturating_sub(guidance.len());
+    let details = format_details(&violations.details, violations.omitted, details_budget);
+    format!("{prefix}{details}.{guidance}")
+}
+
+fn format_details(details: &[String], extra_omitted: usize, budget: usize) -> String {
+    let total = details.len() + extra_omitted;
+    let whole = if extra_omitted > 0 {
+        format!("{}; {}", details.join("; "), more_errors(extra_omitted))
+    } else {
+        details.join("; ")
+    };
+    if whole.len() <= budget {
+        return whole;
+    }
+    // Size the marker for `total`, which has at least as many digits as any
+    // actual omitted count, so the marker always fits the reservation.
+    let marker_room = 2 + more_errors(total).len();
+    let items_budget = budget.saturating_sub(marker_room);
+    let mut kept = Vec::new();
+    let mut used = 0;
+    for detail in details {
+        let sep = if kept.is_empty() { 0 } else { 2 };
+        if used + sep + detail.len() <= items_budget {
+            used += sep + detail.len();
+            kept.push(detail.as_str());
+        } else {
+            break;
+        }
+    }
+    if kept.is_empty() {
+        if total == 1 {
+            return bounded(&details[0], budget);
+        }
+        let omitted = total - 1;
+        let suffix = format!("; {}", more_errors(omitted));
+        if suffix.len() + 4 <= budget {
+            return format!("{}{suffix}", bounded(&details[0], budget - suffix.len()));
+        }
+        return bounded(&more_errors(total), budget);
+    }
+    let omitted = total - kept.len();
+    format!("{}; {}", kept.join("; "), more_errors(omitted))
+}
+
+fn format_guidance(
+    properties: Option<&serde_json::Map<String, Value>>,
+    forbids_additional: bool,
+    budget: usize,
+) -> String {
+    match properties {
+        Some(properties) if properties.is_empty() => {
+            let msg = " No named arguments are declared.";
+            if msg.len() <= budget {
+                msg.to_string()
+            } else {
+                String::new()
+            }
+        }
+        Some(properties) => {
+            let total = properties.len();
+            let listed = total.min(MAX_DECLARED_ARG_NAMES);
+            let names = properties
+                .keys()
+                .take(listed)
+                .map(|name| bounded(name, 80))
+                .collect::<Vec<_>>();
+            let unlisted = total.saturating_sub(listed);
+            let whole = if unlisted > 0 {
+                format!(
+                    " Declared arguments: {}, and {unlisted} more.",
+                    names.join(", ")
+                )
+            } else {
+                format!(" Declared arguments: {}.", names.join(", "))
+            };
+            if whole.len() <= budget {
+                return whole;
+            }
+            let header = " Declared arguments: ";
+            let marker_room = format!(", and {total} more.").len();
+            let names_budget = budget.saturating_sub(header.len() + marker_room);
+            let mut kept = Vec::new();
+            let mut used = 0;
+            for name in &names {
+                let sep = if kept.is_empty() { 0 } else { 2 };
+                if used + sep + name.len() <= names_budget {
+                    used += sep + name.len();
+                    kept.push(name.as_str());
+                } else {
+                    break;
+                }
+            }
+            if kept.is_empty() {
+                let compact = format!(" Declared arguments: {total} more.");
+                return if compact.len() <= budget {
+                    compact
+                } else {
+                    String::new()
+                };
+            }
+            let omitted = total - kept.len();
+            format!("{header}{}, and {omitted} more.", kept.join(", "))
+        }
+        None if forbids_additional => {
+            let msg = " No named arguments are declared.";
+            if msg.len() <= budget {
+                msg.to_string()
+            } else {
+                String::new()
+            }
+        }
+        None => String::new(),
+    }
 }

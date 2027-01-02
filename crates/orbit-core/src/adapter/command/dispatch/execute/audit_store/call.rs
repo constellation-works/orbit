@@ -7,7 +7,9 @@ use orbit_store::contract::{
     AuditCallKey, AuditEventInsertParams, AuditInvocationFields, AuditReservationParams,
 };
 use orbit_tools::ToolExecutionKind;
-use orbit_tools::plugin::{take_delivered_plugin_secret_names, take_plugin_secret_updates};
+use orbit_tools::plugin::{
+    take_delivered_plugin_secret_names, take_plugin_input_refusal, take_plugin_secret_updates,
+};
 use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
@@ -159,6 +161,7 @@ where
     let destination_workspace_id = brokered
         .as_ref()
         .and_then(|brokered| brokered.destination_workspace_id.clone());
+    let is_brokered = brokered.is_some();
     let (role_label, working_directory, audit_context, brokered_peer_pid, call_key) = match brokered
     {
         Some(brokered) => (
@@ -195,6 +198,7 @@ where
     let _ = take_delivered_plugin_secret_names();
     let _ = take_plugin_secret_updates();
     let _ = take_plugin_call_binding();
+    let _ = take_plugin_input_refusal();
     // Minted before the tool runs so a callback it binds can record this
     // row's id as `entry_execution_id`. The frame pops when this dispatch
     // ends, including when the tool fails.
@@ -258,6 +262,22 @@ where
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
     let plugin_binding = take_plugin_call_binding();
+    let plugin_input_refused =
+        take_plugin_input_refusal() && matches!(result, Err(OrbitError::InvalidInput(_)));
+    let (role_label, audit_context) = if plugin_input_refused && !is_brokered {
+        (
+            audit_role_label_for_entry_point_with_env(
+                env,
+                &Value::Null,
+                agent_override.as_deref(),
+                model_override.as_deref(),
+                entry_point,
+            ),
+            resolve_audit_context(env, &Value::Null, entry_point, session_context.as_ref()),
+        )
+    } else {
+        (role_label, audit_context)
+    };
     let callback = take_callback_plugin_provenance();
     let decision = match &callback {
         Some(callback) => callback.decision.clone(),
@@ -285,6 +305,7 @@ where
     };
 
     let arguments_json = match &result {
+        _ if plugin_input_refused => None,
         Err(
             OrbitError::InvalidInput(_)
             | OrbitError::InvalidInputDiagnostic { .. }

@@ -1529,3 +1529,137 @@ fn brokered_resident_failed_and_refused_replies_carry_their_action_key() {
         "{raised}"
     );
 }
+
+#[test]
+fn plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row() {
+    if crate::runtime::run_isolated_test(std::any::type_name_of_val(
+        &plugin_input_refusal_keeps_caller_data_out_of_the_persisted_audit_row,
+    )) {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.plugin("demo", ECHO_BACKEND, None);
+    let serving = serve(&fixture, fixture.run(&["demo.hello"]));
+
+    let caller_value = "caller-ordinary-value-7c31";
+    let undeclared_key = "undeclared_key_9f3a";
+    let caller_model = "caller-model-canary-4e11";
+    let caller_task = "ORB-CALLER-CANARY-99";
+    let caller_run = "jrun-caller-canary-88";
+    let caller_activity = "caller-activity-canary-77";
+    let caller_step = 987654321;
+    let refused_input = json!({
+        "subject": 42,
+        undeclared_key: caller_value,
+        "model": caller_model,
+        "task_id": caller_task,
+        "run_id": caller_run,
+        "activity_id": caller_activity,
+        "step_index": caller_step,
+    });
+    let assert_clean_row = |label: &str, row: &AuditEvent| {
+        assert_eq!(
+            row.arguments_json, None,
+            "{label}: refused plugin input must not populate arguments_json"
+        );
+        let serialized = serde_json::to_string(row).expect("serialize audit event");
+        for forbidden in [
+            caller_value,
+            undeclared_key,
+            caller_model,
+            caller_task,
+            caller_run,
+            caller_activity,
+            "987654321",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "{label}: audit row leaked '{forbidden}': {serialized}"
+            );
+        }
+        assert!(
+            row.error_message.as_deref().is_some_and(
+                |message| message.contains("argument 'subject' must be of type string")
+            ),
+            "{label}: expected schema-derived error message: {:?}",
+            row.error_message
+        );
+    };
+
+    // 1. Brokered plugin input refusal through the dispatcher.
+    let brokered = serving.call(request(
+        "demo.hello",
+        refused_input.clone(),
+        &fixture.worktree,
+    ));
+    assert_eq!(brokered["ok"], false, "{brokered}");
+    let rows = serving.rows("demo.hello");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let brokered_row_id = rows[0].id;
+    assert_clean_row("brokered refusal", &rows[0]);
+
+    // 2. Non-brokered CLI plugin input refusal through the dispatcher.
+    // SAFETY: the fixture's scoped environment holds the process-wide env lock
+    // until it drops, and restores `ORBIT_OPERATOR` when it does.
+    unsafe { std::env::set_var("ORBIT_OPERATOR", "1") };
+    let cli_runtime = fixture.runtime();
+    let error = execute_tool_command_dispatch(
+        &cli_runtime,
+        "demo.hello",
+        refused_input,
+        None,
+        None,
+        ToolEntryPoint::Cli,
+    )
+    .expect_err("invalid plugin input refused");
+    assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
+    let rows = serving.rows("demo.hello");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let cli_row = rows
+        .iter()
+        .find(|row| row.id != brokered_row_id)
+        .expect("non-brokered audit row");
+    assert_clean_row("cli refusal", cli_row);
+    assert_eq!(cli_row.task_id.as_deref(), Some(DECOY_TASK));
+    assert_eq!(cli_row.job_run_id.as_deref(), Some(DECOY_RUN));
+
+    // 3. Accepted plugin call is unchanged.
+    let ok = serving.call(request(
+        "demo.hello",
+        json!({"subject": "world"}),
+        &fixture.worktree,
+    ));
+    assert_eq!(ok["ok"], true, "{ok}");
+    let rows = serving.rows("demo.hello");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let ok_row = rows
+        .iter()
+        .find(|row| row.status == AuditEventStatus::Success)
+        .expect("accepted audit row");
+    assert_eq!(ok_row.arguments_json, None);
+
+    // 4. Non-plugin InvalidInput refusal keeps its redacted arguments_json.
+    let other_error = execute_tool_command_dispatch(
+        &cli_runtime,
+        "orbit.task.show",
+        json!({"note_canary": "non-plugin-ordinary-value"}),
+        None,
+        None,
+        ToolEntryPoint::Cli,
+    )
+    .expect_err("non-plugin invalid input refused");
+    assert!(
+        matches!(other_error, OrbitError::InvalidInput(_)),
+        "{other_error}"
+    );
+    let other_rows = serving.rows("orbit.task.show");
+    assert_eq!(other_rows.len(), 1, "{other_rows:?}");
+    let other_args = other_rows[0]
+        .arguments_json
+        .as_deref()
+        .expect("non-plugin InvalidInput retains redacted arguments_json");
+    assert!(
+        other_args.contains("non-plugin-ordinary-value"),
+        "{other_args}"
+    );
+}

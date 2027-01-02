@@ -18,6 +18,15 @@ use super::tool::bounded;
 /// reference this walk may read.
 const SCHEMA_DATA_KEYWORDS: &[&str] = &["const", "enum", "default", "examples"];
 
+const MAX_INPUT_VIOLATIONS: usize = 8;
+
+/// Bounded input-schema violations plus how many additional errors were left
+/// out after the per-call detail cap.
+pub(crate) struct InputViolations {
+    pub(crate) details: Vec<String>,
+    pub(crate) omitted: usize,
+}
+
 /// A tool schema and the validator compiled from it, once, at load.
 ///
 /// Compiling here is what makes a nested unresolvable `$ref` or an invalid
@@ -69,14 +78,17 @@ impl CompiledSchema {
     /// A top-level argument is named only when the schema declares it, and its
     /// type, allowed values and limits are quoted from the schema, never from
     /// the instance. Required property names come from the schema as well.
-    pub(crate) fn input_violations(&self, instance: &Value) -> Option<String> {
-        let details = self
-            .validator
-            .iter_errors(instance)
-            .take(8)
-            .map(|error| self.describe_input_violation(error.kind(), error.instance_path()))
-            .collect::<Vec<_>>();
-        (!details.is_empty()).then(|| details.join("; "))
+    pub(crate) fn input_violations(&self, instance: &Value) -> Option<InputViolations> {
+        let mut details = Vec::new();
+        let mut omitted = 0usize;
+        for error in self.validator.iter_errors(instance) {
+            if details.len() < MAX_INPUT_VIOLATIONS {
+                details.push(self.describe_input_violation(error.kind(), error.instance_path()));
+            } else {
+                omitted = omitted.saturating_add(1);
+            }
+        }
+        (!details.is_empty()).then_some(InputViolations { details, omitted })
     }
 
     fn describe_input_violation(&self, error: &ValidationErrorKind, path: &Location) -> String {
