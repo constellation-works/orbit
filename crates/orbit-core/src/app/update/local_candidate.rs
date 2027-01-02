@@ -34,16 +34,16 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::admission::{
-    acquire_candidate_admissions, acquire_current_admissions, current_of, handover_of,
-    pin_candidate,
-};
+use super::admission::{acquire_candidate_admissions, handover_of};
 use super::channel::InstallChannel;
 use super::converge::{probe_version, require_admission_contract};
 use super::environment::UpdateEnvironment;
-use super::flow::{assert_downgrade_is_compatible, backup_path, locked_installed_version};
+use super::flow::{
+    assert_downgrade_is_compatible, backup_path, locked_installed_version, pin_and_finish,
+    resume_installed,
+};
 use super::lock::UpdateLock;
-use super::report::{UpdateOutcome, UpdateReport, finish};
+use super::report::UpdateReport;
 use super::source::{MAX_METADATA_BYTES, read_bounded};
 use super::stage::{reject_installed_candidate, restore_backup, stage_executable};
 use super::version::ReleaseVersion;
@@ -482,33 +482,10 @@ pub fn run_local_candidate_update(
 
     if installed_before == candidate.sha256 {
         // The accepted bytes are already installed: the resume of a run whose
-        // convergence did not finish, or a replay. Converge, never re-swap;
-        // nothing is renamed, so nothing live hands over to a new image; a
-        // live process already running these bytes is asked to hand over to
-        // them in place, which proves the generation free before the re-pin.
+        // convergence did not finish, or a replay. Converge, never re-swap.
         drop(staged);
-        let contract = require_admission_contract(target, environment.probe_timeout)?;
-        let admissions = acquire_current_admissions(
-            &environment.env,
-            &environment.admission_roots,
-            &candidate.sha256,
-            contract.identity.as_ref(),
-        )?;
-        report.same_generation = current_of(&admissions).iter().map(Into::into).collect();
-        let generations = pin_candidate(
-            &environment.admission_roots,
-            admissions,
-            &candidate.sha256,
-            contract.identity.as_ref(),
-        )?;
         set_installed_after(&mut report, installed_before);
-        return Ok(finish(
-            environment,
-            target,
-            report,
-            UpdateOutcome::AlreadyCurrent,
-            generations,
-        ));
+        return resume_installed(environment, target, report, &candidate.sha256);
     }
 
     let contract = require_admission_contract(staged.path(), environment.probe_timeout)?;
@@ -592,33 +569,24 @@ pub fn run_local_candidate_update(
         }
     }
 
-    let generations = match pin_candidate(
-        &environment.admission_roots,
-        admissions,
-        &candidate.sha256,
-        contract.identity.as_ref(),
-    ) {
-        Ok(guards) => guards,
-        Err(error) => {
-            let retry = report
-                .local_candidate
-                .as_ref()
-                .map(|local| local.retry_command.clone())
-                .unwrap_or_default();
-            report.outcome = UpdateOutcome::NeedsRecovery;
-            report.recovery = Some(format!(
-                "The local candidate was installed but candidate admission failed: {error}. No \
-                 convergence was attempted. Re-run `{retry}` once the authority is free."
-            ));
-            return Ok(report);
-        }
-    };
-    Ok(finish(
+    let retry = report
+        .local_candidate
+        .as_ref()
+        .map(|local| local.retry_command.clone())
+        .unwrap_or_default();
+    Ok(pin_and_finish(
         environment,
         target,
         report,
-        UpdateOutcome::Updated,
-        generations,
+        admissions,
+        &candidate.sha256,
+        contract.identity.as_ref(),
+        |error| {
+            format!(
+                "The local candidate was installed but candidate admission failed: {error}. No \
+                 convergence was attempted. Re-run `{retry}` once the authority is free."
+            )
+        },
     ))
 }
 
@@ -637,26 +605,6 @@ fn local_report(
     installed_before: String,
 ) -> UpdateReport {
     UpdateReport {
-        install_channel: environment.install_channel.as_str(),
-        updatable: true,
-        remediation: None,
-        executable: environment.executable.clone(),
-        release_source: format!("local candidate ({OPERATOR_ATTESTED}, not a signed release)"),
-        target: environment.target_triple.clone(),
-        asset: request.candidate.display().to_string(),
-        current_version: current.to_string(),
-        target_version: current.to_string(),
-        outcome: UpdateOutcome::AlreadyCurrent,
-        replaced: false,
-        archive_sha256: None,
-        signing_key_id: None,
-        backup_path: None,
-        steps: Vec::new(),
-        workspace_root: environment
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.root.clone()),
-        admission_roots: environment.admission_roots.clone(),
         local_candidate: Some(LocalCandidateEvidence {
             trust: OPERATOR_ATTESTED,
             signed_release: false,
@@ -678,10 +626,14 @@ fn local_report(
             installed_sha256_after: None,
             retry_command: retry_command(environment, request, expected_commit),
         }),
-        handover: Vec::new(),
-        same_generation: Vec::new(),
-        migration_fenced: Vec::new(),
-        recovery: None,
+        ..UpdateReport::initial(
+            environment,
+            None,
+            format!("local candidate ({OPERATOR_ATTESTED}, not a signed release)"),
+            request.candidate.display().to_string(),
+            current,
+            current,
+        )
     }
 }
 

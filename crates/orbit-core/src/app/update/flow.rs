@@ -2,6 +2,7 @@
 //! verify, pin.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::generation::{CandidateAdmission, CompatibilityIdentity};
 use std::path::{Path, PathBuf};
 
 use super::admission::{
@@ -50,33 +51,14 @@ pub(super) fn run_update_with_restore(
     let remediation = environment
         .install_channel
         .unsupported_reason(&environment.executable, &target.to_string());
-    let mut report = UpdateReport {
-        install_channel: environment.install_channel.as_str(),
-        updatable: remediation.is_none(),
+    let mut report = UpdateReport::initial(
+        environment,
         remediation,
-        executable: environment.executable.clone(),
-        release_source: environment.source.describe(),
-        target: environment.target_triple.clone(),
-        asset: asset.clone(),
-        current_version: snapshot.to_string(),
-        target_version: target.to_string(),
-        outcome: UpdateOutcome::AlreadyCurrent,
-        replaced: false,
-        archive_sha256: None,
-        signing_key_id: None,
-        backup_path: None,
-        steps: Vec::new(),
-        workspace_root: environment
-            .workspace
-            .as_ref()
-            .map(|workspace| workspace.root.clone()),
-        admission_roots: environment.admission_roots.clone(),
-        local_candidate: None,
-        handover: Vec::new(),
-        same_generation: Vec::new(),
-        migration_fenced: Vec::new(),
-        recovery: None,
-    };
+        environment.source.describe(),
+        asset.clone(),
+        &snapshot,
+        &target,
+    );
 
     if request.check {
         // Read-only: report whether a newer release exists, including for a channel
@@ -133,34 +115,9 @@ pub(super) fn run_update_with_restore(
 
     if target == current {
         // Not a no-op: re-running `orbit update` at the installed version is
-        // the documented way to finish a run whose convergence failed. It
-        // renames nothing, so nothing live hands over to a new image; a live
-        // process already running the installed generation is asked to hand
-        // over to it in place, which proves the generation free before the
-        // re-pin.
-        let contract =
-            converge::require_admission_contract(&executable, environment.probe_timeout)?;
+        // the documented way to finish a run whose convergence failed.
         let digest = orbit_common::fs::generation::executable_generation(&executable)?;
-        let admissions = acquire_current_admissions(
-            &environment.env,
-            &environment.admission_roots,
-            &digest,
-            contract.identity.as_ref(),
-        )?;
-        report.same_generation = current_of(&admissions).iter().map(Into::into).collect();
-        let generations = pin_candidate(
-            &environment.admission_roots,
-            admissions,
-            &digest,
-            contract.identity.as_ref(),
-        )?;
-        return Ok(finish(
-            environment,
-            &executable,
-            report,
-            UpdateOutcome::AlreadyCurrent,
-            generations,
-        ));
+        return resume_installed(environment, &executable, report, &digest);
     }
 
     let staged = stage_release(
@@ -233,28 +190,79 @@ pub(super) fn run_update_with_restore(
         }
     }
 
-    let generations = match pin_candidate(
-        &environment.admission_roots,
-        admissions,
-        &digest,
-        contract.identity.as_ref(),
-    ) {
-        Ok(guards) => guards,
-        Err(error) => {
-            report.outcome = UpdateOutcome::NeedsRecovery;
-            report.recovery = Some(format!(
-                "The executable was replaced but candidate admission failed: {error}. No convergence was attempted."
-            ));
-            return Ok(report);
-        }
-    };
-    Ok(finish(
+    Ok(pin_and_finish(
         environment,
         &executable,
         report,
-        UpdateOutcome::Updated,
+        admissions,
+        &digest,
+        contract.identity.as_ref(),
+        |error| {
+            format!(
+                "The executable was replaced but candidate admission failed: {error}. No convergence was attempted."
+            )
+        },
+    ))
+}
+
+/// Finish a run whose installed executable, `digest`, is already the target.
+/// Nothing is renamed, so nothing live hands over to a new image; a live
+/// process already running that generation is asked to hand over to it in
+/// place, which proves the generation free before the re-pin.
+pub(super) fn resume_installed(
+    environment: &UpdateEnvironment,
+    executable: &Path,
+    mut report: UpdateReport,
+    digest: &str,
+) -> Result<UpdateReport, OrbitError> {
+    let contract = converge::require_admission_contract(executable, environment.probe_timeout)?;
+    let admissions = acquire_current_admissions(
+        &environment.env,
+        &environment.admission_roots,
+        digest,
+        contract.identity.as_ref(),
+    )?;
+    report.same_generation = current_of(&admissions).iter().map(Into::into).collect();
+    let generations = pin_candidate(
+        &environment.admission_roots,
+        admissions,
+        digest,
+        contract.identity.as_ref(),
+    )?;
+    Ok(finish(
+        environment,
+        executable,
+        report,
+        UpdateOutcome::AlreadyCurrent,
         generations,
     ))
+}
+
+/// Pin the swapped-in executable, then converge. A refused pin leaves the swap
+/// in place and reports `recovery` instead of converging.
+pub(super) fn pin_and_finish(
+    environment: &UpdateEnvironment,
+    executable: &Path,
+    mut report: UpdateReport,
+    admissions: Vec<CandidateAdmission>,
+    digest: &str,
+    identity: Option<&CompatibilityIdentity>,
+    recovery: impl FnOnce(OrbitError) -> String,
+) -> UpdateReport {
+    match pin_candidate(&environment.admission_roots, admissions, digest, identity) {
+        Ok(generations) => finish(
+            environment,
+            executable,
+            report,
+            UpdateOutcome::Updated,
+            generations,
+        ),
+        Err(error) => {
+            report.outcome = UpdateOutcome::NeedsRecovery;
+            report.recovery = Some(recovery(error));
+            report
+        }
+    }
 }
 
 /// Probe the on-disk executable after the install lock is held.

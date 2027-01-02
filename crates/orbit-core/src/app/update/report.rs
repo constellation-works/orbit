@@ -111,6 +111,45 @@ pub struct UpdateReport {
 }
 
 impl UpdateReport {
+    /// The report a run starts from: nothing replaced, admitted or converged.
+    /// A `remediation` marks an executable this run may not replace.
+    pub(super) fn initial(
+        environment: &UpdateEnvironment,
+        remediation: Option<String>,
+        release_source: String,
+        asset: String,
+        current: &ReleaseVersion,
+        target: &ReleaseVersion,
+    ) -> Self {
+        Self {
+            install_channel: environment.install_channel.as_str(),
+            updatable: remediation.is_none(),
+            remediation,
+            executable: environment.executable.clone(),
+            release_source,
+            target: environment.target_triple.clone(),
+            asset,
+            current_version: current.to_string(),
+            target_version: target.to_string(),
+            outcome: UpdateOutcome::AlreadyCurrent,
+            replaced: false,
+            archive_sha256: None,
+            signing_key_id: None,
+            backup_path: None,
+            steps: Vec::new(),
+            workspace_root: environment
+                .workspace
+                .as_ref()
+                .map(|workspace| workspace.root.clone()),
+            admission_roots: environment.admission_roots.clone(),
+            local_candidate: None,
+            handover: Vec::new(),
+            same_generation: Vec::new(),
+            migration_fenced: Vec::new(),
+            recovery: None,
+        }
+    }
+
     /// Process exit code for this outcome.
     pub fn exit_code(&self) -> i32 {
         match self.outcome {
