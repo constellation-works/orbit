@@ -128,7 +128,6 @@ impl PassNotices {
     /// older overlapping pass overwrite or revive what a newer one changed
     /// or removed).
     pub(super) fn admit(&mut self, kind: &str, task_id: &str, reason: &str) -> bool {
-        self.seen.insert(task_id.to_string(), reason.to_string());
         let key = open_key(self.pass, kind, task_id);
         self.kept.insert(key.clone());
         let initial_known = self.initial_known;
@@ -166,6 +165,11 @@ impl PassNotices {
                 }
             }
         });
+        // A removed refusal is not waiting, so the hourly summary omits it.
+        // `seen` is per task, so leave another kind's entry for it standing.
+        if !removed {
+            self.seen.insert(task_id.to_string(), reason.to_string());
+        }
         match outcome {
             Ok(Ok(true)) => {
                 if self.initial_known {
@@ -174,10 +178,7 @@ impl PassNotices {
                 true
             }
             Ok(Ok(false)) => {
-                if removed {
-                    // It is not waiting, so the hourly summary omits it too.
-                    self.seen.remove(task_id);
-                } else {
+                if !removed {
                     self.suppressed += 1;
                 }
                 false

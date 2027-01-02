@@ -49,7 +49,8 @@ crate::scenario_table!(
     repeated_settlement_refusals_log_once_per_reason_across_fresh_passes,
     overlapping_settlement_passes_preserve_keys_suppress_duplicates_and_keep_summary_monotonic,
     overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp,
-    overlapping_older_pass_does_not_revive_a_removed_refusal
+    overlapping_older_pass_does_not_revive_a_removed_refusal,
+    hourly_summary_keeps_the_record_refusal_when_the_settle_refusal_was_removed
 );
 
 struct PassGate {
@@ -2048,4 +2049,94 @@ fn overlapping_older_pass_does_not_revive_a_removed_refusal() {
         "a fresh pass logs a returning refusal: {returned:?}"
     );
     assert!(refusal_state(&fx).open.contains_key(&key));
+}
+
+fn hourly_summary_keeps_the_record_refusal_when_the_settle_refusal_was_removed() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Unrecordable refusal", TaskStatus::Review, &[914]);
+    fx.merge(914, &task, BOT, "wrong-target");
+    let record_key = format!("settle/record/{task}");
+    let settle_key = format!("settle/settle/{task}");
+    // Every history write for the task fails, so each pass admits the record
+    // failure and then the refusal itself for the same task.
+    rusqlite::Connection::open(fx.runtime.base().global_root().join("orbit.db"))
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TRIGGER fail_history_write BEFORE INSERT ON task_bundle_generations
+             WHEN NEW.task_id = '{task}'
+             BEGIN SELECT RAISE(ABORT, 'injected history write failure'); END;"
+        ))
+        .unwrap();
+    assert!(fx.settle_all().is_empty());
+    let open = refusal_state(&fx).open;
+    let record_reason = open[&record_key].clone();
+    let settle_reason = open[&settle_key].clone();
+    assert!(
+        record_reason.contains("injected history write failure"),
+        "{open:?}"
+    );
+
+    // The first pass finds the record failure already open and suppresses it;
+    // the second admits it anew.
+    for (record_is_open, suppressed) in [(true, "1"), (false, "0")] {
+        orbit_store::AutoTaskStore::cursor_store(&cursor_path(&fx))
+            .write(|tx| {
+                let mut session = tx.auto_task()?;
+                let open = &mut session.state.settlement_refusals.open;
+                open.insert(settle_key.clone(), settle_reason.clone());
+                if !record_is_open {
+                    open.remove(&record_key);
+                }
+                session.put()?;
+                Ok(())
+            })
+            .expect("reseed refusal cursor");
+        rewind_pass_summary(&fx, "settle");
+
+        let gate = PassGate::new();
+        let rt = orbit_core::runtime::with_task_pr_forge(
+            fx.runtime.clone(),
+            std::sync::Arc::new(GatedMergedForge {
+                inner: crate::external_merge_fixture::FakeForge(std::sync::Arc::clone(&fx.forge.0)),
+                gate: Some(std::sync::Arc::clone(&gate)),
+                touch: None,
+            }),
+        );
+        let pass = std::thread::spawn(move || {
+            super::capture_external_merge_warnings(|| {
+                task::settle_externally_merged_tasks(&rt).expect("pass completes")
+            })
+        });
+        gate.wait_until_paused();
+        // An overlapping pass ends the settle refusal only.
+        orbit_store::AutoTaskStore::cursor_store(&cursor_path(&fx))
+            .write(|tx| {
+                let mut session = tx.auto_task()?;
+                session.state.settlement_refusals.open.remove(&settle_key);
+                session.put()?;
+                Ok(())
+            })
+            .expect("remove the settle refusal");
+        gate.release();
+        let (settled, lines) = pass.join().expect("join pass");
+        assert!(settled.is_empty());
+
+        let after = refusal_state(&fx).open;
+        assert_eq!(after.get(&record_key), Some(&record_reason), "{after:?}");
+        assert!(!after.contains_key(&settle_key), "{after:?}");
+        let summaries = warn_lines(&lines, "settlement pass refusals still waiting");
+        assert_eq!(summaries.len(), 1, "{lines:?}");
+        let field = |name: &str| summaries[0].fields.get(name).map(String::as_str);
+        assert_eq!(field("waiting_tasks"), Some("1"), "{summaries:?}");
+        assert_eq!(
+            field("suppressed_repeats"),
+            Some(suppressed),
+            "{summaries:?}"
+        );
+        assert_eq!(
+            field("reasons"),
+            Some(format!("1× {record_reason}").as_str()),
+            "{summaries:?}"
+        );
+    }
 }
