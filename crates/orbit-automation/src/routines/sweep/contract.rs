@@ -114,6 +114,21 @@ pub trait RoutineDispatch {
         Ok(Vec::new())
     }
 
+    /// Newest runs a state-, delivery- or condition-triggered routine's
+    /// automation admitted at or after `since`, newest first. Unlike
+    /// [`Self::routine_runs`], this is not capped by a job-wide run window,
+    /// so an open breaker's trial stays visible even when other routines or
+    /// manual runs fill the job's newest rows. Defaults to
+    /// [`Self::routine_runs`].
+    fn routine_runs_since(
+        &self,
+        routine: &LoadedRoutine,
+        _since: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<ObservedFire>, OrbitError> {
+        self.routine_runs(routine, limit)
+    }
+
     /// Error class of a failed run: its failed step's recorded failure code,
     /// else its terminal state. `None` when the run cannot be read.
     fn run_failure_class(&self, _source_orbit_dir: &Path, _run_id: &str) -> Option<String> {

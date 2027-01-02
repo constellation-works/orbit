@@ -1110,14 +1110,15 @@ A routine that keeps failing the same way stops firing until it is fixed. The
 sweep keeps one breaker per routine in `routine_breakers` (state, error class,
 last run id, trip count, next trial time, the Orbit build it tripped under) and
 logs every transition to `routine_breaker_events` (`tripped`, `trial`,
-`reopened`, `closed`, `reset`, `bypass`, with the actor).
+`trial_consumed`, `reopened`, `closed`, `reset`, `bypass`, with the actor).
 
 - **Error class.** A fire's class is its failed step's typed failure code, else
   its run state (`failed`, `timeout`, `interrupted`); a cron fire that never
   produced a run counts as `dispatch_failed`, `timed_out` or `fire_error`. The
   message never counts. Cron fires come from `routine_fires`; state, delivery
-  and condition routines from the job runs they triggered, among the 200 newest runs of
-  their job.
+  and condition routines from the job runs they triggered — among the 200 newest
+  runs of their job for ordinary trip checks, and bounded by the trial's
+  admission timestamp (without the job-wide cap) while judging an active trial.
 - **Trip.** When the newest three fires since the last reset all failed with the
   same class, the sweep opens the breaker and skips the routine with reason
   `breaker_open`. One `routine_tripped` attention item per open breaker points
@@ -1131,8 +1132,9 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   `breaker_open`. A slot consumed without dispatch (`run_id` absent) decides
   nothing and leaves the trial admitted; a dispatched trial or bypass run that
   ends `skipped` or `held` (`run_id` set) neither closes nor re-opens the
-  breaker, uses up that trial or bypass, and holds the routine `breaker_open`
-  until a new bypass request or reset. If a replacement fire was already
+  breaker, uses up that trial or bypass (persisting `trial_reason = "consumed"`
+  and a `trial_consumed` event), and holds the routine `breaker_open` even if
+  its run rolls out of history until a new bypass request or reset. If a replacement fire was already
   dispatched before an upgrade under the same trial marker after a skipped first
   dispatch, that non-ignored fire is still selected and honored.
 - **Operator controls.** `orbit routine breaker reset <name>` closes the breaker
