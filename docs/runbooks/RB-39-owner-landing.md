@@ -157,7 +157,7 @@ When a pull request's hosted check fails, landing classifies each failed job fro
 | Class | When it applies | What landing does |
 |---|---|---|
 | **inherited** | Same signature fails on the base, or passes on a newer landing-branch tip | Stops without updating an approved held handoff; otherwise updates the PR branch (no agent runs) or waits for the base |
-| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to `max_attempts` with backoff |
+| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to 3 times per PR head, with backoff |
 | **base-suspect** | Log cites repo files all outside the candidate's changed paths, with no matching base failure | Runs one unchanged-head rerun if a base push passed, or holds to recheck |
 | **candidate** | Any other failure, or an aggregate check citing only candidate-changed files | Returns the task to `backlog` with its candidate for repair |
 
