@@ -21,12 +21,15 @@ use orbit_core::app::task;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
-use orbit_types::task::TaskStatus;
-use orbit_types::task::{ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME};
+use orbit_types::task::{
+    ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME, TaskDecision, TaskHistoryEntry,
+    TaskStatus,
+};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{
-    EvidenceHostOs, JobRunState, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
-    ReviewEvidenceHold, ReviewEvidenceKind, ReviewExternalEvidence, ValidationOutcome,
+    EvidenceHostOs, HeldReviewEvidenceDecision, HeldReviewEvidenceOutcome, JobRunState,
+    REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, ReviewEvidenceHold, ReviewEvidenceKind,
+    ReviewExternalEvidence, ValidationOutcome,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -294,14 +297,34 @@ fn audit_rows(fixture: &Fixture) -> Vec<(AuditEventStatus, Value)> {
 /// The event of the task's latest delivery decision: a status change, or a
 /// review decision that keeps the status.
 pub(super) fn latest_decision(fixture: &Fixture) -> String {
+    latest_decision_entry(fixture).event
+}
+
+fn latest_decision_entry(fixture: &Fixture) -> TaskHistoryEntry {
     task::get_task_history(fixture.runtime.stored(), &fixture.task_id)
         .unwrap()
-        .iter()
+        .into_iter()
         .rev()
         .find(|entry| entry.to_status.is_some() || entry.event.starts_with("review_"))
         .unwrap()
-        .event
-        .clone()
+}
+
+/// The latest decision released `hold`'s run with `outcome`, typed.
+#[track_caller]
+fn assert_releases_held_run(
+    fixture: &Fixture,
+    hold: &ReviewEvidenceHold,
+    outcome: HeldReviewEvidenceOutcome,
+) {
+    assert_eq!(
+        latest_decision_entry(fixture).decision,
+        Some(TaskDecision::HeldReviewEvidence(
+            HeldReviewEvidenceDecision {
+                outcome,
+                held_run_id: hold.run_id.clone(),
+            }
+        ))
+    );
 }
 
 fn assert_still_held(fixture: &Fixture, why: &str) {

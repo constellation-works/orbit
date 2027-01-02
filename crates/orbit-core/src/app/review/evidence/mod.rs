@@ -11,18 +11,19 @@ use orbit_automation::review::{
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{
-    ArtifactWriter, DecisionBinding, DecisionGate, DecisionRequestState, Task, TaskStatus,
-    canonical_artifact_path, validate_relative_artifact_path,
+    ArtifactWriter, DecisionBinding, DecisionGate, DecisionRequestState, Task, TaskDecision,
+    TaskStatus, canonical_artifact_path, validate_relative_artifact_path,
 };
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    BUBBLEWRAP_DEFERRAL_PREFIX, EvidenceHostOs, FindingDisposition, HostSandboxCommand,
-    LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, REVIEW_EVIDENCE_FINDINGS_EVENT,
-    REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, REVIEW_GATE_ARTIFACT,
-    ReviewCertificate, ReviewEvidenceCarried, ReviewEvidenceHold, ReviewEvidenceKind,
-    ReviewEvidenceRequirement, ReviewEvidenceRerequestReason, ReviewExternalEvidence,
-    ReviewGateHistoryEvent, ReviewGateHistoryNote, ReviewValidation, ReviewVerdict,
-    SEATBELT_DEFERRAL_PREFIX, ValidationOutcome, ValidationRole, is_reserved_review_artifact,
+    BUBBLEWRAP_DEFERRAL_PREFIX, EvidenceHostOs, FindingDisposition, HeldReviewEvidenceDecision,
+    HeldReviewEvidenceOutcome, HostSandboxCommand, LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX,
+    PS_DENIED_DEFERRAL_PREFIX, REVIEW_EVIDENCE_FINDINGS_EVENT, REVIEW_EVIDENCE_HOLD_ARTIFACT,
+    REVIEW_EVIDENCE_RECEIVED_EVENT, REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewEvidenceCarried,
+    ReviewEvidenceHold, ReviewEvidenceKind, ReviewEvidenceRequirement,
+    ReviewEvidenceRerequestReason, ReviewExternalEvidence, ReviewGateHistoryEvent,
+    ReviewGateHistoryNote, ReviewValidation, ReviewVerdict, SEATBELT_DEFERRAL_PREFIX,
+    ValidationOutcome, ValidationRole, is_reserved_review_artifact,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

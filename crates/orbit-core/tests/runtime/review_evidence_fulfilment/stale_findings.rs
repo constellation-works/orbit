@@ -13,8 +13,8 @@ use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
-    REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_HOLD_ARTIFACT, ReviewEvidenceFinding,
-    ReviewEvidenceHold,
+    HeldReviewEvidenceOutcome, REVIEW_EVIDENCE_FINDINGS_ARTIFACT, REVIEW_EVIDENCE_HOLD_ARTIFACT,
+    ReviewEvidenceFinding, ReviewEvidenceHold,
 };
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -22,7 +22,10 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::{CODEQL, Fixture, Stub, artifact, held, latest_decision, seed_runtime_hold};
+use super::{
+    CODEQL, Fixture, Stub, artifact, assert_releases_held_run, held, latest_decision,
+    seed_runtime_hold,
+};
 
 #[test]
 fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
@@ -109,6 +112,9 @@ fn a_findings_transition_rechecks_the_hold_under_the_task_lock() {
             },
             "{change}"
         );
+        if requeued {
+            assert_releases_held_run(&fixture, &hold, HeldReviewEvidenceOutcome::Findings);
+        }
         let findings = artifact(&fixture, REVIEW_EVIDENCE_FINDINGS_ARTIFACT).unwrap();
         assert_eq!(findings["attempt_id"], hold.attempt_id);
         assert_eq!(

@@ -12,8 +12,8 @@ use orbit_types::task::{
     TaskStatus, decision_option_answers,
 };
 use orbit_types::workflow::{
-    EvidenceHostOs, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT, ReviewCertificate,
-    ReviewEvidenceHold, ReviewEvidenceKind, ReviewVerdict,
+    EvidenceHostOs, HeldReviewEvidenceOutcome, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_GATE_ARTIFACT,
+    ReviewCertificate, ReviewEvidenceHold, ReviewEvidenceKind, ReviewVerdict,
 };
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
@@ -22,6 +22,7 @@ use super::{
     HOST_EVIDENCE, HOST_TEST, LANE_DEFERRAL, PASSING_PROBE, artifact, configure_job, execute,
     fulfil_once, git, install_substitute_worker,
 };
+use crate::review_continuation::attach_as_operator;
 use crate::review_gate_audit::Fixture;
 
 const OWNER_QUESTION: &str = "Host runs are needed at this tree before a verdict.\n\
@@ -281,6 +282,22 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
             TaskStatus::Blocked,
             "an answer without the host evidence leaves the task blocked"
         );
+        // An operator's own host run stands in for the one this lane cannot
+        // make, so the receipt is still checked here.
+        let log = "evidence/operator-host-log.json";
+        attach_as_operator(&fixture, log, &json!({"output": "passed"}));
+        attach_as_operator(
+            &fixture,
+            HOST_EVIDENCE,
+            &json!({
+                "schema_version": 1, "attempt_id": hold.attempt_id, "candidate": hold.candidate,
+                "kind": "host_sandbox_test", "name": "Sandbox probe", "command": HOST_TEST,
+                "os": "linux", "outcome": "passed", "log_artifact": log,
+            }),
+        );
+        assert_eq!(status(&fixture), TaskStatus::Backlog);
+        assert_eq!(super::latest_decision(&fixture), "review_evidence_received");
+        super::assert_releases_held_run(&fixture, &hold, HeldReviewEvidenceOutcome::Received);
         return;
     }
 
@@ -296,6 +313,7 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
     answer_requeue(&fixture, &request);
     assert_eq!(status(&fixture), TaskStatus::Backlog);
     assert_eq!(super::latest_decision(&fixture), "review_evidence_received");
+    super::assert_releases_held_run(&fixture, &hold, HeldReviewEvidenceOutcome::Received);
 }
 
 /// Answering the owner question before the host evidence arrives leaves the
@@ -350,4 +368,5 @@ fn an_answered_question_stays_blocked_until_the_host_evidence_is_recorded() {
     assert_eq!(output["requeued"], true, "{output}");
     assert_eq!(status(&fixture), TaskStatus::Backlog);
     assert_eq!(super::latest_decision(&fixture), "review_evidence_received");
+    super::assert_releases_held_run(&fixture, &hold, HeldReviewEvidenceOutcome::Received);
 }

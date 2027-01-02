@@ -1,9 +1,10 @@
 use super::{
-    CargoOwners, DecisionBinding, DecisionGate, DecisionRequestState, OrbitError, OrbitEvent,
-    OwnerQuestionEvidence, REVIEW_EVIDENCE_FINDINGS_EVENT, REVIEW_EVIDENCE_RECEIVED_EVENT,
-    REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewEvidenceHold, ReviewGateHistoryNote, Run,
-    Stored, TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskStatus, evidence_hold,
-    evidence_only, evidence_ready, hold_is_current, task,
+    CargoOwners, DecisionBinding, DecisionGate, DecisionRequestState, HeldReviewEvidenceDecision,
+    HeldReviewEvidenceOutcome, OrbitError, OrbitEvent, OwnerQuestionEvidence,
+    REVIEW_EVIDENCE_FINDINGS_EVENT, REVIEW_EVIDENCE_RECEIVED_EVENT, REVIEW_GATE_ARTIFACT,
+    ReviewCertificate, ReviewEvidenceHold, ReviewGateHistoryNote, Run, Stored, TaskDecision,
+    TaskRecordUpdateParams, TaskRecords, TaskReviewPort, TaskStatus, evidence_hold, evidence_only,
+    evidence_ready, hold_is_current, task,
 };
 use crate::app::review::TaskPort;
 #[cfg(feature = "test-support")]
@@ -80,6 +81,12 @@ pub(crate) fn resume_evidence_hold(runtime: &Run, task_id: &str) -> Result<(), O
                         "queued for fresh review now that the owner decision is answered and the \
                          host evidence is recorded",
                     )),
+                    status_decision: Some(TaskDecision::HeldReviewEvidence(
+                        HeldReviewEvidenceDecision {
+                            outcome: HeldReviewEvidenceOutcome::Received,
+                            held_run_id: hold.run_id.clone(),
+                        },
+                    )),
                     expected_status: Some(vec![TaskStatus::Blocked]),
                     ..Default::default()
                 },
@@ -141,6 +148,12 @@ pub(crate) fn resume_evidence_hold(runtime: &Run, task_id: &str) -> Result<(), O
                     &hold.run_id,
                     next,
                 )),
+                status_decision: Some(TaskDecision::HeldReviewEvidence(
+                    HeldReviewEvidenceDecision {
+                        outcome: HeldReviewEvidenceOutcome::Received,
+                        held_run_id: hold.run_id.clone(),
+                    },
+                )),
                 expected_status: Some(vec![TaskStatus::InProgress]),
                 ..Default::default()
             },
@@ -190,6 +203,12 @@ pub(crate) fn route_evidence_findings(
                             &hold.run_id,
                             &hold.candidate.commit,
                             results,
+                        )),
+                        status_decision: Some(TaskDecision::HeldReviewEvidence(
+                            HeldReviewEvidenceDecision {
+                                outcome: HeldReviewEvidenceOutcome::Findings,
+                                held_run_id: hold.run_id.clone(),
+                            },
                         )),
                         expected_status: Some(vec![TaskStatus::InProgress]),
                         ..Default::default()

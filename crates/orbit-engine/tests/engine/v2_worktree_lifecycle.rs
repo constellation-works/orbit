@@ -55,7 +55,7 @@ use orbit_engine::{
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use orbit_store::contract::{ClaimCandidateRef, KeptClaimCandidate};
 use orbit_types::task::{
-    CANDIDATE_DISCARDED_EVENT, ContextWideningStep, ExternalRef, Task, TaskArtifact,
+    CANDIDATE_DISCARDED_EVENT, ContextWideningStep, ExternalRef, Task, TaskArtifact, TaskDecision,
     TaskHistoryEntry, TaskPriority, TaskStatus, TaskType,
 };
 use orbit_types::workflow::activity_job::{ActivityV2, ActivityV2Spec, AgentLoopSpec, Provider};
@@ -1731,6 +1731,151 @@ fn an_evidence_receipt_resumes_the_held_candidate_without_the_implementer() {
         "the held candidate is applied as uncommitted work"
     );
     assert_resume_recorded(&preserved, "resumed_held");
+}
+
+/// The held candidate is resumed from the typed evidence decision, whatever
+/// the note beside it says, on both the local hold and the kept claim
+/// candidate. A decision for another run, one its event contradicts, and one
+/// a later status decision superseded do not release it.
+fn an_evidence_decision_resumes_only_the_held_run_it_names() {
+    const RECEIVED: &str = "review_evidence_received";
+    const FINDINGS: &str = "review_evidence_findings";
+    let decided = |outcome: &str, run_id: &str| -> Option<TaskDecision> {
+        let decision =
+            json!({"kind": "held_review_evidence", "outcome": outcome, "held_run_id": run_id});
+        Some(serde_json::from_value(decision).unwrap())
+    };
+    let other_kind = Some(TaskDecision::DrainApprovalHeld {
+        classification: "other".into(),
+    });
+    let this_run = format!("run={FAILED_RUN}; released");
+    let this_run = this_run.as_str();
+    let other_run = "run=jrun-other; released";
+    let preserved = PreservedCandidate::feature();
+    *preserved.host.machine.lock().unwrap() = Some("hm_local".to_string());
+
+    for (index, (case, event, note, decision, superseded, released)) in [
+        (
+            "legacy findings",
+            FINDINGS,
+            this_run,
+            None,
+            false,
+            Some("findings"),
+        ),
+        (
+            "typed receipt",
+            RECEIVED,
+            other_run,
+            decided("received", FAILED_RUN),
+            false,
+            Some("received"),
+        ),
+        (
+            "typed findings",
+            FINDINGS,
+            other_run,
+            decided("findings", FAILED_RUN),
+            false,
+            Some("findings"),
+        ),
+        (
+            "wrong run",
+            RECEIVED,
+            this_run,
+            decided("received", "jrun-other"),
+            false,
+            None,
+        ),
+        (
+            "wrong outcome",
+            RECEIVED,
+            this_run,
+            decided("findings", FAILED_RUN),
+            false,
+            None,
+        ),
+        ("wrong kind", RECEIVED, this_run, other_kind, false, None),
+        (
+            "superseded",
+            RECEIVED,
+            this_run,
+            decided("received", FAILED_RUN),
+            true,
+            None,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        preserved.hold(&preserved.candidate);
+        preserved.host.clear_history(RESUME_TASK);
+        let transition = |event: &str, from, to| TaskHistoryEntry {
+            from_status: Some(from),
+            to_status: Some(to),
+            ..history_entry(Utc::now(), "system", event)
+        };
+        let mut history = vec![TaskHistoryEntry {
+            note: Some(note.to_string()),
+            decision,
+            ..transition(event, TaskStatus::InProgress, TaskStatus::Backlog)
+        }];
+        if superseded {
+            history.push(transition(
+                "status_changed",
+                TaskStatus::Backlog,
+                TaskStatus::Blocked,
+            ));
+        }
+        let record = || {
+            preserved.host.clear_history(RESUME_TASK);
+            for entry in &history {
+                preserved.host.record_history(RESUME_TASK, entry.clone());
+            }
+        };
+
+        record();
+        *preserved.host.kept_claim.lock().unwrap() = None;
+        let (_, local) = preserved.requeue(&format!("jrun-local-{index}"));
+        let local = local.expect("candidate_resume");
+
+        // The same row decides for a claim's kept candidate, which has no
+        // local hold artifact.
+        record();
+        preserved.host.artifacts.lock().unwrap().remove(RESUME_TASK);
+        *preserved.host.kept_claim.lock().unwrap() = Some(KeptClaimCandidate {
+            claim_id: "claim-1".to_string(),
+            machine_id: "hm_local".to_string(),
+            candidate: serde_json::from_value(json!({
+                "branch": preserved.branch, "head_sha": preserved.candidate,
+                "source_run_id": FAILED_RUN, "failed_step_id": "sync_base",
+            }))
+            .unwrap(),
+            fresh: None,
+        });
+        let (_, kept) = preserved.requeue(&format!("jrun-kept-{index}"));
+        let kept = kept.expect("candidate_resume");
+
+        match released {
+            Some("received") => {
+                assert_resumed(case, &local, "resumed_held", false);
+                assert_resumed(case, &kept, "resumed_held", false);
+            }
+            Some(_) => {
+                for resumed in [&local, &kept] {
+                    assert_resumed(case, resumed, "resumed_repaired", true);
+                    assert_eq!(resumed["repair"]["trigger"], "review", "{case}: {resumed}");
+                }
+            }
+            None => {
+                assert_resumed(case, &local, "fresh", true);
+                assert_eq!(local["reason_code"], "no_candidate", "{case}: {local}");
+                // A kept candidate no evidence released is only continued.
+                assert_resumed(case, &kept, "resumed_repaired", true);
+                assert_eq!(kept["repair"]["trigger"], "continuation", "{case}: {kept}");
+            }
+        }
+    }
 }
 
 fn a_held_candidate_that_is_gone_or_retired_implements_fresh_with_a_typed_reason() {
@@ -3698,6 +3843,7 @@ worktree_families! {
     worktree_contracts_5: [
         a_selector_only_edit_keeps_the_preserved_candidate,
         an_evidence_receipt_resumes_the_held_candidate_without_the_implementer,
+        an_evidence_decision_resumes_only_the_held_run_it_names,
         a_held_candidate_that_is_gone_or_retired_implements_fresh_with_a_typed_reason,
         a_claimed_leaf_continues_the_candidate_its_owner_kept,
         a_local_claim_leaf_falls_back_to_the_candidate_its_claim_kept,
