@@ -2,7 +2,7 @@
 title: "Human decision channel — Design"
 owner: claude
 created_date: 2026-10-24
-updated_date: 2026-12-29
+updated_date: 2027-01-02
 last_validated: 2026-12-20
 status: Accepted
 feature: human-decision-channel
@@ -528,15 +528,23 @@ so "unknown" never reads as "no open decisions":
   them). A task listing that projects `open_decisions` retains the damaged
   task's row with `open_decisions: null` (unknown) plus the warning (`[]` still
   means no open decisions; task-list CLI warnings go to stderr, preserving its
-  JSON record array). I/O, authorization and every other failure still fail the
-  scan.
+  JSON record array). A workspace scan omits, with no warning and no failure, a
+  registered task whose bundle directory is absent or is an unpublished stub
+  (empty, or holding only a zero-byte `.task.yaml.lock`). A directory that holds
+  data but has no `task.yaml` is a corrupt bundle, and `orbit.decision` action
+  `list` and `orbit.search` warn for it. The digest and `orbit task list` still
+  fail on it with `NotFound`, as does a `decision_requested` evaluation that
+  observes it on an open task. I/O, authorization and every other failure still
+  fail the scan.
 - **The `decision_requested` recheck of retained members** (pending, assessed,
   withheld, failed and in flight) isolates the same damage. A member whose indexed
   owner cannot be read logs a warning naming the task and cause and keeps its
   state. A member with no indexed owner (none recorded, more than one, a stale
-  entry, or task records held by a remote owner) is looked up in a workspace scan
+  entry including one for an absent bundle or unpublished stub, or task records
+  held by a remote owner) is looked up in a workspace scan
   of requests in every state, which logs its warnings: a listed request is judged
-  from that record, and an unlisted one retires only if the scan skipped no task.
+  from that record, and an unlisted one retires only if the scan warned about no
+  task; a task omitted for an absent bundle or unpublished stub does not hold it.
   A due member of an unreadable task is withheld as `task_unreadable` while its
   siblings dispatch. A notification run that completed for it is recorded as sent;
   one that did not retries under the routine's budget, held the same way. I/O,

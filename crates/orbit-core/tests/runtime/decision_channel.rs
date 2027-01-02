@@ -1216,6 +1216,54 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
 }
 
 #[test]
+fn a_workspace_decision_listing_warns_for_a_bundle_that_lost_its_envelope() {
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::a_workspace_decision_listing_warns_for_a_bundle_that_lost_its_envelope",
+    ) {
+        return;
+    }
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let damaged = fx.proposed("Proposal that loses its envelope");
+    let requests = fx.p_digest().requests;
+    let healthy_request = request_for(&requests, &healthy);
+    let bundle = TaskRegistryStore::open(&task_registry_path(&fx.runtime.base().global_root()))
+        .unwrap()
+        .canonical_task_bundle_path(&fx.ws_id(), &damaged)
+        .unwrap();
+    std::fs::remove_file(bundle.join("task.yaml")).unwrap();
+
+    let listing = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(listing["count"], 1, "{listing}");
+    assert_eq!(listing["requests"][0]["id"], healthy_request.id);
+    let warnings = listing["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 1, "{listing}");
+    assert!(
+        warnings[0].as_str().unwrap().contains(&damaged),
+        "{listing}"
+    );
+
+    let scoped_error = run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({"task_id": damaged}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(scoped_error, OrbitError::NotFound { .. }),
+        "{scoped_error}"
+    );
+    let search = run_tool(
+        &fx.runtime,
+        "orbit.search",
+        json!({"kind": "decision", "query": "proposal"}),
+    )
+    .unwrap();
+    assert!(search["notes"].to_string().contains(&damaged), "{search}");
+}
+
+#[test]
 fn workspace_decision_scans_skip_missing_and_unpublished_bundles() {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     if !crate::dispatch_admission::isolated(

@@ -7,7 +7,8 @@ use orbit_common::fs::io::{
 };
 use orbit_types::task::{
     ArtifactManifestFileV2, ArtifactManifestV2, TASK_ARTIFACTS_DIR_NAME, TASK_COMMENTS_FILE_NAME,
-    TASK_EVENTS_FILE_NAME, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2,
+    TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskCommentRowV2, TaskEnvelopeV2,
+    TaskEventRowV2,
 };
 use std::path::{Path, PathBuf};
 
@@ -329,6 +330,17 @@ impl TaskBundleStoreV2 {
             return Ok(None);
         }
         Ok(Some(bundle_dir))
+    }
+
+    /// The bundle directory when it holds data but has no `task.yaml`, which
+    /// is damage by the rule [`Self::list_bundles`] applies; `None` for an
+    /// absent directory, an unpublished stub or a present envelope.
+    pub(crate) fn damaged_bundle_dir(&self, task_id: &str) -> Result<Option<PathBuf>, OrbitError> {
+        let bundle_dir = self.bundle_path(task_id)?;
+        let damaged = bundle_dir.try_exists()?
+            && !bundle_dir.join(TASK_ENVELOPE_FILE_NAME).is_file()
+            && !is_unpublished_stub(&bundle_dir);
+        Ok(damaged.then_some(bundle_dir))
     }
 
     /// Read one registered bundle's envelope, skipping it when a concurrent

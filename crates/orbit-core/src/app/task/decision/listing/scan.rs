@@ -97,6 +97,7 @@ pub(crate) fn recheck_task_decision_requests(
         false,
         PilotEvidencePolicy::IsolateUnreadable,
     );
+    let read = classify_damaged_bundle(rt.stored(), task_id, read);
     let Some(TaskDecisionRead { projected, .. }) = task_bundle_scan_result(read, &mut warnings)?
     else {
         return Ok(TaskDecisionRecheck::Unreadable(warnings.concat()));
@@ -308,6 +309,7 @@ pub(super) fn scan_decision_projections(
                     observed_at,
                     stamp,
                 } = if tolerate_unreadable {
+                    let read = classify_damaged_bundle(rt.stored(), &id, read);
                     let Some(read) = decision_bundle_scan_result(read, &id, &mut listing.warnings)?
                     else {
                         continue;
@@ -358,9 +360,41 @@ pub(super) fn scan_decision_projections(
     Ok(listing)
 }
 
-/// A workspace scan may snapshot a registered task just as its unpublished
-/// bundle disappears. Match the store's aggregate listing behavior by omitting
-/// that task; an explicitly scoped lookup remains strict.
+/// A bundle directory that lost its `task.yaml` but still holds data reads as
+/// `NotFound`. Reclassify that as corruption, so a scan reports the task
+/// instead of treating it as gone.
+fn classify_damaged_bundle<T>(
+    rt: &Stored,
+    task_id: &str,
+    result: Result<T, OrbitError>,
+) -> Result<T, OrbitError> {
+    let missing = matches!(
+        &result,
+        Err(OrbitError::NotFound {
+            kind: orbit_common::NotFoundKind::Task,
+            id,
+            ..
+        }) if id == task_id
+    );
+    // A remote owner's bundles are not on this host.
+    if missing
+        && !rt.task().held_by_owner()
+        && let Some(path) = rt.stores().tasks().damaged_task_bundle_dir(task_id)?
+    {
+        return Err(OrbitError::TaskBundleCorrupt {
+            task_id: task_id.to_string(),
+            path: path.to_string_lossy().into_owned(),
+            reason: "the bundle directory holds data but has no task.yaml".to_string(),
+            payload_fault: None,
+        });
+    }
+    result
+}
+
+/// A registered task's bundle may be absent or an unpublished stub. Match the
+/// store's aggregate listing behavior by omitting that task; a damaged bundle
+/// is classified first by [`classify_damaged_bundle`], and an explicitly
+/// scoped lookup remains strict.
 fn decision_bundle_scan_result<T>(
     result: Result<T, OrbitError>,
     task_id: &str,
