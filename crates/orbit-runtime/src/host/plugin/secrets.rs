@@ -9,6 +9,9 @@
 //! same semantics on every host, and compare-and-swap needs a single lock
 //! around read-modify-write that a keychain API does not offer.
 //!
+//! Where a file cannot be restricted to its owner, storing a value is refused
+//! before anything is created. Reading, listing and deleting still work.
+//!
 //! Every write replaces the file with a rename, so a reader never sees half a
 //! write, and holds the plugin's lock file for the read-modify-write, so two
 //! writers cannot both win a compare-and-swap. Each write stamps a fresh
@@ -134,6 +137,9 @@ impl StoredSecret {
 pub struct PluginSecretStore {
     dir: PathBuf,
     global_root: PathBuf,
+    /// Whether this platform restricts the store's files to their owner. A
+    /// field so that a test can take the refusal path on any platform.
+    pub(super) owner_only_files: bool,
 }
 
 impl PluginSecretStore {
@@ -142,6 +148,7 @@ impl PluginSecretStore {
         Self {
             dir: plugin_secret_store_dir(global_root),
             global_root: global_root.to_path_buf(),
+            owner_only_files: cfg!(unix),
         }
     }
 
@@ -251,6 +258,14 @@ impl PluginSecretStore {
             return Err(OrbitError::InvalidInput(format!(
                 "'{name}' is not a valid secret name"
             )));
+        }
+        // Before the lock, which creates the store's directories.
+        if !self.owner_only_files {
+            return Err(OrbitError::PolicyDenied(
+                "plugin secrets cannot be stored on Windows yet because Orbit cannot restrict \
+                 the file to its owner there"
+                    .to_string(),
+            ));
         }
         let lock = self.lock(plugin)?;
         let mut file = self.read(plugin)?;

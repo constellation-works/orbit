@@ -205,7 +205,8 @@ orbit plugin secret rm <ns> refresh_token
   installed manifest declares can be set.
 - On Unix, values live in `~/.orbit/state/plugin-secrets/<ns>.json` (mode `0600`), unreadable
   by every plugin backend, its own file included; Orbit reads and hands them over. A value
-  never appears in CLI output, `plugin show`, the dashboard, logs or audit rows.
+  never appears in CLI output, `plugin show`, the dashboard, logs or audit rows. On Windows
+  `secret set` is refused, because Orbit cannot yet restrict the file to its owner there.
 - Each call carries the plugin's own set declared secrets in the request: `exec` reads
   `context.secrets` on stdin, `mcp` `params._meta.orbit.secrets` on tools/call. Each entry
   is `{"value": …, "version": …}`; `version` is opaque and changes on every write. An unset
