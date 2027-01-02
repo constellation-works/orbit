@@ -1,14 +1,16 @@
 //! The operator and resident requeue entry points, their admission and the requeue write.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
+use orbit_store::contract::KeptClaimCandidate;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, Task,
     TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus,
 };
 use orbit_types::workflow::{
-    UPGRADE_READMISSION_EXHAUSTED_EVENT, UPGRADE_READMISSION_RESET_EVENT, UpgradeReadmissionEpisode,
+    HeldCandidate, SourceRepairBinding, UPGRADE_READMISSION_EXHAUSTED_EVENT,
+    UPGRADE_READMISSION_RESET_EVENT, UpgradeReadmissionEpisode,
 };
 use serde_json::{Value, json};
 
@@ -18,8 +20,8 @@ use super::candidate::{
     refused_pr_candidate_requeue, stopped_run_kept_this_candidate, task_has_discardable_candidate,
 };
 use super::{
-    CandidateRequeue, DISCARDED_SUFFIX, OPERATOR_REQUEUE_LABEL, OPERATOR_REQUEUED_EVENT,
-    RESIDENT_REQUEUE_LABEL,
+    CandidateRequeue, DISCARDED_SUFFIX, HandoffReceipt, OPERATOR_REQUEUE_LABEL,
+    OPERATOR_REQUEUED_EVENT, RESIDENT_REQUEUE_LABEL, RefusedPrCandidate,
 };
 use crate::app::port::TaskJob;
 use crate::app::task;
@@ -50,6 +52,326 @@ impl OperatorRequeueDisposition {
             Self::DiscardCandidate
         } else {
             Self::Resume
+        }
+    }
+}
+
+/// What a requeue resumes with, as [`ResumeSource::read`] chose it.
+enum ResumeSource {
+    /// The operator discards any candidate, so none is read.
+    Discard,
+    /// A published pull request that authenticated.
+    Published {
+        /// The preservation record to append, unless it is already on file.
+        preserved: Option<Box<TaskHistoryEntry>>,
+        binding: Box<SourceRepairBinding>,
+        /// Whether a failure handoff's receipt named the pull request, rather
+        /// than the run's own pipeline.
+        failure_handoff: bool,
+    },
+    /// A pushed branch whose `[BLOCKED]` pull request creation was refused.
+    RefusedPr(RefusedPrCandidate),
+    /// A candidate the stopped run held.
+    Held {
+        held: HeldCandidate,
+        owner_local: bool,
+    },
+    /// The latest candidate a claim of the task kept.
+    Claim {
+        kept: Box<KeptClaimCandidate>,
+        owner_local: bool,
+    },
+    /// No candidate is recorded.
+    Fresh,
+}
+
+impl ResumeSource {
+    /// Read what `task` resumes: the published pull request, the refused pull
+    /// request's branch, the held candidate, then the kept claim. Each is read
+    /// only when the earlier ones found nothing.
+    fn read(
+        rt: &Run,
+        task: &Task,
+        discard: bool,
+        receipt: Option<&HandoffReceipt>,
+    ) -> Result<Self, OrbitError> {
+        if discard {
+            return Ok(Self::Discard);
+        }
+        if let Some((preserved, binding)) = authenticate_operator_requeue(rt, task, receipt)? {
+            return Ok(Self::Published {
+                preserved: preserved.map(Box::new),
+                binding: Box::new(binding),
+                failure_handoff: receipt.is_some(),
+            });
+        }
+        if let Some(candidate) = refused_pr_candidate_requeue(rt, task)? {
+            return Ok(Self::RefusedPr(candidate));
+        }
+        let local = rt.stored().automation_machine_identity();
+        if let Some(held) = held_candidate_requeue(rt.stored(), task)? {
+            // Admission offers a held candidate on any host when it reached a
+            // durable ref, and on its holding host otherwise.
+            let owner_local = held.durable_ref.is_some() || held.machine_id.as_deref() == local;
+            return Ok(Self::Held { held, owner_local });
+        }
+        if let Some(kept) = kept_claim_requeue(rt.stored(), task)? {
+            // Owner-local setup follows the task's last binding. A foreign
+            // binding reads the latest kept claim; a local binding can fall
+            // back only to the candidate kept from that same local leaf. Claim
+            // admission can still offer an older candidate after a
+            // candidate-less local attempt.
+            let owner_local = task.job_run_id.is_some()
+                && (kept.candidate.durable() || local == Some(kept.machine_id.as_str()))
+                && (task
+                    .job_run_machine
+                    .as_ref()
+                    .is_some_and(|origin| Some(origin.machine_id.as_str()) != local)
+                    || (local == Some(kept.machine_id.as_str())
+                        && task.job_run_id == kept.candidate.source_run_id));
+            return Ok(Self::Claim {
+                kept: Box::new(kept),
+                owner_local,
+            });
+        }
+        Ok(Self::Fresh)
+    }
+
+    /// Whether the next owner-local run implements fresh without a discard, so
+    /// the stopped run's uncommitted work has to be guarded.
+    fn fresh_local(&self) -> bool {
+        match self {
+            Self::Fresh => true,
+            Self::Held { owner_local, .. } | Self::Claim { owner_local, .. } => !owner_local,
+            Self::Discard | Self::Published { .. } | Self::RefusedPr(_) => false,
+        }
+    }
+
+    /// The run that pushed a refused pull request's branch, which no receipt
+    /// names.
+    fn refused_run_id(&self) -> Option<String> {
+        match self {
+            Self::RefusedPr(candidate) => Some(candidate.run_id.clone()),
+            Self::Discard
+            | Self::Published { .. }
+            | Self::Held { .. }
+            | Self::Claim { .. }
+            | Self::Fresh => None,
+        }
+    }
+
+    /// The status note, preservation record and further history the requeue of
+    /// `task` writes.
+    fn records(
+        &self,
+        task: &Task,
+        actor: &str,
+        now: DateTime<Utc>,
+        reason: &str,
+    ) -> (String, Option<TaskHistoryEntry>, Vec<TaskHistoryEntry>) {
+        let mut preserved_entry = None;
+        let mut history = Vec::new();
+        let note = match self {
+            Self::Discard => {
+                let discarded = match task.job_run_id.as_deref() {
+                    Some(run_id) => format!(
+                        "discarded the candidate run `{run_id}` published; the next run implements fresh"
+                    ),
+                    None => "discarded any preserved candidate; the next run implements fresh"
+                        .to_string(),
+                };
+                history.push(
+                    TaskHistoryEntry::new(now, actor, CANDIDATE_DISCARDED_EVENT)
+                        .with_note(Some(discarded)),
+                );
+                format!("requeued to implement fresh: {reason}")
+            }
+            Self::Published {
+                preserved, binding, ..
+            } => {
+                preserved_entry = preserved.as_deref().cloned();
+                format!(
+                    "requeued onto the published candidate (pull request #{}, head {}): {reason}",
+                    binding.pull_request, binding.head_sha
+                )
+            }
+            Self::RefusedPr(candidate) => format!(
+                "requeued onto the preserved candidate (head {} on {}): {reason}",
+                candidate.head_sha, candidate.branch
+            ),
+            Self::Held { held, .. } => format!(
+                "requeued onto the candidate its stopped run held (head {} on {}): {reason}",
+                held.head_sha, held.branch
+            ),
+            Self::Claim { kept, owner_local } => {
+                // Run ids are unique only per machine, so the note names the
+                // stopped run as the keeper only when both agree. A later
+                // candidate-less claim, or a colliding id on another machine,
+                // is not that run.
+                let whose = if stopped_run_kept_this_candidate(task, kept) {
+                    "its claim kept"
+                } else {
+                    "an earlier claim kept"
+                };
+                let route = if *owner_local {
+                    "requeued onto"
+                } else {
+                    "requeued for claimed continuation of"
+                };
+                format!(
+                    "{route} the candidate {whose} (head {} on {}): {reason}",
+                    kept.candidate.head_sha, kept.candidate.branch
+                )
+            }
+            Self::Fresh => format!("requeued: {reason}"),
+        };
+        (note, preserved_entry, history)
+    }
+
+    /// The candidate the requeue reports as resumed.
+    fn resumes(&self) -> Option<Value> {
+        match self {
+            Self::Discard | Self::Fresh => None,
+            Self::Published {
+                binding,
+                failure_handoff,
+                ..
+            } => {
+                let mut entry = json!({
+                    // The receipt is the `[BLOCKED]` PR; without one the run's
+                    // own pipeline published the PR its failure handoff kept.
+                    "source": if *failure_handoff { "failure_handoff" } else { "pipeline" },
+                    "pull_request": binding.pull_request,
+                    "branch": binding.branch,
+                    "head_sha": binding.head_sha,
+                });
+                if let Some(candidate_head_sha) = &binding.candidate_head_sha {
+                    entry["candidate_head_sha"] = json!(candidate_head_sha);
+                }
+                if let Some(candidate_ref) = &binding.candidate_ref {
+                    entry["candidate_ref"] = json!(candidate_ref);
+                }
+                Some(entry)
+            }
+            Self::RefusedPr(candidate) => Some(json!({
+                "source": "failure_handoff",
+                "pull_request": null,
+                "branch": candidate.branch,
+                "head_sha": candidate.head_sha,
+            })),
+            Self::Held { held, owner_local } => Some(json!({
+                "source": "held",
+                "pull_request": null,
+                "branch": held.branch,
+                "head_sha": held.head_sha,
+                "durable_ref": held.durable_ref,
+                "machine_id": held.machine_id,
+                "source_run_id": held.run_id,
+                "owner_local": owner_local,
+                "host_local": held.durable_ref.is_none(),
+            })),
+            Self::Claim { kept, owner_local } => Some(json!({
+                "source": "claim",
+                "pull_request": kept.candidate.pull_request,
+                "branch": kept.candidate.branch,
+                "head_sha": kept.candidate.head_sha,
+                "durable_ref": kept.candidate.durable_ref,
+                "machine_id": kept.machine_id,
+                "source_run_id": kept.candidate.source_run_id,
+                "owner_local": owner_local,
+                "host_local": !kept.candidate.durable(),
+            })),
+        }
+    }
+
+    /// What the next run does, in a sentence for the caller.
+    fn next_step(&self) -> String {
+        match self {
+            Self::Discard => "The next run implements fresh.".to_string(),
+            Self::Published { .. } => {
+                "The next run adopts this candidate and pull request without \
+                                       re-implementing, then validates it and lands it through the \
+                                       normal gates. Any fresh independent review follows the next \
+                                       run's selected review policy, which may be off."
+                    .to_string()
+            }
+            Self::RefusedPr(candidate) => format!(
+                "The next run continues the preserved candidate on branch `{}` at {} \
+                 (blocked pull request creation was refused) without re-implementing, then \
+                 validates it and lands it through the normal gates. Any fresh independent \
+                 review follows the next run's selected review policy, which may be off.",
+                candidate.branch, candidate.head_sha,
+            ),
+            Self::Held { held, owner_local } => {
+                if held.durable_ref.is_some() {
+                    "The next run, claimed or local, continues the candidate its stopped \
+                     run held instead of implementing fresh, then validates it and lands it \
+                     through the normal gates. Any fresh independent review follows the next \
+                     run's selected review policy, which may be off."
+                        .to_string()
+                } else if *owner_local {
+                    "The next run on this host continues the candidate its stopped run \
+                     held instead of implementing fresh, then validates it and lands it \
+                     through the normal gates. Any fresh independent review follows the next \
+                     run's selected review policy, which may be off."
+                        .to_string()
+                } else {
+                    format!(
+                        "The candidate is only on {}: a run there continues the candidate \
+                         its stopped run held instead of implementing fresh, and a run on \
+                         another host implements fresh.",
+                        held.machine_id
+                            .as_deref()
+                            .unwrap_or("the host that held it")
+                    )
+                }
+            }
+            Self::Claim {
+                kept,
+                owner_local: false,
+            } => {
+                let claimed = if kept.candidate.durable() {
+                    "A claimed run continues".to_string()
+                } else {
+                    format!("A claimed run on {} continues", kept.machine_id)
+                };
+                format!(
+                    "The next owner-local run implements fresh. {claimed} the candidate at {} \
+                     kept from run '{}' on machine '{}', \
+                     then validates it and lands it through the normal gates. Any fresh \
+                     independent review follows the next run's selected review policy, which \
+                     may be off.{}",
+                    kept.candidate.head_sha,
+                    kept.candidate.source_run_id.as_deref().unwrap_or("unknown"),
+                    kept.machine_id,
+                    if kept.candidate.durable() {
+                        ""
+                    } else {
+                        " A claimed run on another host implements fresh."
+                    }
+                )
+            }
+            Self::Claim {
+                kept,
+                owner_local: true,
+            } => {
+                if kept.candidate.durable() {
+                    "The next run, claimed or local, continues this candidate \
+                     instead of implementing fresh, then validates it and lands it \
+                     through the normal gates. Any fresh independent review follows \
+                     the next run's selected review policy, which may be off."
+                        .to_string()
+                } else {
+                    format!(
+                        "The candidate is only on {}: a run there continues it instead of \
+                         implementing fresh, and a run on another host implements fresh.",
+                        kept.machine_id
+                    )
+                }
+            }
+            Self::Fresh => "The next run starts from the backlog; no published or kept candidate \
+                            was recorded."
+                .to_string(),
         }
     }
 }
@@ -233,59 +555,11 @@ fn requeue_task_by(
     let task = task::get_task(rt.stored(), id)?;
     ensure_requeueable(rt, &task, disposition)?;
     let receipt = handoff_receipt(rt, &task)?;
-    let resume = if discard {
-        None
-    } else {
-        authenticate_operator_requeue(rt, &task, receipt.as_ref())?
-    };
-    let refused_pr = if discard || resume.is_some() {
-        None
-    } else {
-        refused_pr_candidate_requeue(rt, &task)?
-    };
-    let held = if discard || resume.is_some() || refused_pr.is_some() {
-        None
-    } else {
-        held_candidate_requeue(rt.stored(), &task)?
-    };
-    let kept = if discard || resume.is_some() || refused_pr.is_some() || held.is_some() {
-        None
-    } else {
-        kept_claim_requeue(rt.stored(), &task)?
-    };
-    // Owner-local setup follows the task's last binding. A foreign binding
-    // reads the latest kept claim; a local binding can fall back only to
-    // the candidate kept from that same local leaf. Claim admission can
-    // still offer an older candidate after a candidate-less local attempt.
-    let owner_local = kept.as_ref().is_some_and(|kept| {
-        let local = rt.stored().automation_machine_identity();
-        task.job_run_id.is_some()
-            && (kept.candidate.durable() || local == Some(kept.machine_id.as_str()))
-            && (task
-                .job_run_machine
-                .as_ref()
-                .is_some_and(|origin| Some(origin.machine_id.as_str()) != local)
-                || (local == Some(kept.machine_id.as_str())
-                    && task.job_run_id == kept.candidate.source_run_id))
-    });
-    // A candidate its stopped run held is offered by admission on any
-    // host when it reached a durable ref, and on its holding host
-    // otherwise.
-    let held_owner_local = held.as_ref().is_some_and(|held| {
-        held.durable_ref.is_some()
-            || held.machine_id.as_deref() == rt.stored().automation_machine_identity()
-    });
-    let fresh_local =
-        !discard && resume.is_none() && refused_pr.is_none() && !held_owner_local && !owner_local;
+    let source = ResumeSource::read(rt, &task, discard, receipt.as_ref())?;
+    let fresh_local = source.fresh_local();
     if fresh_local {
         guard_uncommitted_requeue(rt, &task)?;
     }
-    let held_status_note = held.as_ref().map(|held| {
-        format!(
-            "requeued onto the candidate its stopped run held (head {} on {}): {reason}",
-            held.head_sha, held.branch
-        )
-    });
     let previous_status = task.status;
     let task = task::with_task_write_locked(rt.stored(), id, || {
         let current = task::get_task(rt.stored(), id)?;
@@ -318,78 +592,7 @@ fn requeue_task_by(
             &actor,
             &reason,
         )?;
-        let (status_note, preserved, mut history) = if discard {
-            let note = match current.job_run_id.as_deref() {
-                Some(run_id) => format!(
-                    "discarded the candidate run `{run_id}` published; the next run implements fresh"
-                ),
-                None => {
-                    "discarded any preserved candidate; the next run implements fresh".to_string()
-                }
-            };
-            let discarded = TaskHistoryEntry::new(now, actor.clone(), CANDIDATE_DISCARDED_EVENT)
-                .with_note(Some(note));
-            (
-                format!("requeued to implement fresh: {reason}"),
-                None,
-                vec![discarded],
-            )
-        } else {
-            match (&resume, &kept) {
-                (Some((_, binding)), _) => (
-                    format!(
-                        "requeued onto the published candidate (pull request #{}, head {}): \
-                         {reason}",
-                        binding.pull_request, binding.head_sha
-                    ),
-                    resume.as_ref().and_then(|(entry, _)| entry.clone()),
-                    Vec::new(),
-                ),
-                (None, Some(kept)) => {
-                    // Run ids are unique only per machine, so the note
-                    // names the stopped run as the keeper only when both
-                    // agree. A later candidate-less claim, or a colliding
-                    // id on another machine, is not that run.
-                    let whose = if stopped_run_kept_this_candidate(&current, kept) {
-                        "its claim kept"
-                    } else {
-                        "an earlier claim kept"
-                    };
-                    let route = if owner_local {
-                        "requeued onto"
-                    } else {
-                        "requeued for claimed continuation of"
-                    };
-                    (
-                        format!(
-                            "{route} the candidate {whose} (head {} on {}): {reason}",
-                            kept.candidate.head_sha, kept.candidate.branch
-                        ),
-                        None,
-                        Vec::new(),
-                    )
-                }
-                (None, None) if refused_pr.is_some() => {
-                    let candidate = refused_pr.as_ref();
-                    let note = candidate.map_or_else(
-                        || format!("requeued: {reason}"),
-                        |candidate| {
-                            format!(
-                                "requeued onto the preserved candidate (head {} on {}): {reason}",
-                                candidate.head_sha, candidate.branch
-                            )
-                        },
-                    );
-                    (note, None, Vec::new())
-                }
-                (None, None) if held_status_note.is_some() => (
-                    held_status_note.clone().unwrap_or_default(),
-                    None,
-                    Vec::new(),
-                ),
-                (None, None) => (format!("requeued: {reason}"), None, Vec::new()),
-            }
-        };
+        let (status_note, preserved, mut history) = source.records(&current, &actor, now, &reason);
         history.extend(reset);
         let updated = write_candidate_requeue(
             rt.stored(),
@@ -425,153 +628,20 @@ fn requeue_task_by(
             "incomplete"
         }
     });
-    let resumes = match (&resume, &kept) {
-        (Some((_, binding)), _) => {
-            let mut entry = json!({
-                // The receipt is the `[BLOCKED]` PR; without one the run's
-                // own pipeline published the PR its failure handoff kept.
-                "source": if receipt.is_some() { "failure_handoff" } else { "pipeline" },
-                "pull_request": binding.pull_request,
-                "branch": binding.branch,
-                "head_sha": binding.head_sha,
-            });
-            if let Some(candidate_head_sha) = &binding.candidate_head_sha {
-                entry["candidate_head_sha"] = json!(candidate_head_sha);
-            }
-            if let Some(candidate_ref) = &binding.candidate_ref {
-                entry["candidate_ref"] = json!(candidate_ref);
-            }
-            Some(entry)
-        }
-        (None, Some(kept)) => Some(json!({
-            "source": "claim",
-            "pull_request": kept.candidate.pull_request,
-            "branch": kept.candidate.branch,
-            "head_sha": kept.candidate.head_sha,
-            "durable_ref": kept.candidate.durable_ref,
-            "machine_id": kept.machine_id,
-            "source_run_id": kept.candidate.source_run_id,
-            "owner_local": owner_local,
-            "host_local": !kept.candidate.durable(),
-        })),
-        (None, None) if refused_pr.is_some() => refused_pr.as_ref().map(|candidate| {
-            json!({
-                "source": "failure_handoff",
-                "pull_request": null,
-                "branch": candidate.branch,
-                "head_sha": candidate.head_sha,
-            })
-        }),
-        (None, None) if held.is_some() => held.as_ref().map(|held| {
-            json!({
-                "source": "held",
-                "pull_request": null,
-                "branch": held.branch,
-                "head_sha": held.head_sha,
-                "durable_ref": held.durable_ref,
-                "machine_id": held.machine_id,
-                "source_run_id": held.run_id,
-                "owner_local": held_owner_local,
-                "host_local": held.durable_ref.is_none(),
-            })
-        }),
-        (None, None) => None,
-    };
-    let next_step = match (&resume, &kept) {
-        _ if discard => "The next run implements fresh.".to_string(),
-        (Some(_), _) => "The next run adopts this candidate and pull request without \
-                         re-implementing, then validates it and lands it through the normal \
-                         gates. Any fresh independent review follows the next run's selected \
-                         review policy, which may be off."
-            .to_string(),
-        (None, Some(kept)) if !owner_local => {
-            let claimed = if kept.candidate.durable() {
-                "A claimed run continues".to_string()
-            } else {
-                format!("A claimed run on {} continues", kept.machine_id)
-            };
-            format!(
-                "The next owner-local run implements fresh. {claimed} the candidate at {} \
-                 kept from run '{}' on machine '{}', \
-                 then validates it and lands it through the normal gates. Any fresh \
-                 independent review follows the next run's selected review policy, which \
-                 may be off.{}",
-                kept.candidate.head_sha,
-                kept.candidate.source_run_id.as_deref().unwrap_or("unknown"),
-                kept.machine_id,
-                if kept.candidate.durable() {
-                    ""
-                } else {
-                    " A claimed run on another host implements fresh."
-                }
-            )
-        }
-        (None, Some(kept)) if !kept.candidate.durable() => format!(
-            "The candidate is only on {}: a run there continues it instead of implementing \
-             fresh, and a run on another host implements fresh.",
-            kept.machine_id
-        ),
-        (None, Some(_)) => "The next run, claimed or local, continues this candidate \
-                            instead of implementing fresh, then validates it and lands it \
-                            through the normal gates. Any fresh independent review follows \
-                            the next run's selected review policy, which may be off."
-            .to_string(),
-        (None, None) if refused_pr.is_some() => {
-            let candidate = refused_pr.as_ref();
-            format!(
-                "The next run continues the preserved candidate on branch `{}` at {} \
-                 (blocked pull request creation was refused) without re-implementing, then \
-                 validates it and lands it through the normal gates. Any fresh independent \
-                 review follows the next run's selected review policy, which may be off.",
-                candidate.map_or("", |c| c.branch.as_str()),
-                candidate.map_or("", |c| c.head_sha.as_str()),
-            )
-        }
-        (None, None) if held.is_some() => {
-            let held = held.as_ref();
-            if held.is_some_and(|held| held.durable_ref.is_some()) {
-                "The next run, claimed or local, continues the candidate its stopped \
-                 run held instead of implementing fresh, then validates it and lands it \
-                 through the normal gates. Any fresh independent review follows the next \
-                 run's selected review policy, which may be off."
-                    .to_string()
-            } else if held_owner_local {
-                "The next run on this host continues the candidate its stopped run \
-                 held instead of implementing fresh, then validates it and lands it \
-                 through the normal gates. Any fresh independent review follows the next \
-                 run's selected review policy, which may be off."
-                    .to_string()
-            } else {
-                format!(
-                    "The candidate is only on {}: a run there continues the candidate \
-                     its stopped run held instead of implementing fresh, and a run on \
-                     another host implements fresh.",
-                    held.and_then(|held| held.machine_id.as_deref())
-                        .unwrap_or("the host that held it")
-                )
-            }
-        }
-        (None, None) => "The next run starts from the backlog; no published or kept candidate was \
-             recorded."
-            .to_string(),
-    };
     Ok(json!({
         "id": task.id,
         "status": task.status,
         "source_run_id": receipt
-            .as_ref()
-            .map(|r| r.run_id.clone())
-            .or_else(|| refused_pr.as_ref().map(|r| r.run_id.clone()))
+            .map(|receipt| receipt.run_id)
+            .or_else(|| source.refused_run_id())
             .or(task.job_run_id.clone()),
-        "resumes": resumes,
+        "resumes": source.resumes(),
         "candidate_discarded": discard,
         "discard_closure": discard_closure,
-        "next_step": next_step,
+        "next_step": source.next_step(),
     }))
 }
 
-/// Refuse a requeue unless its status is eligible, its run has conclusively
-/// stopped, and (for non-blocked discard) a discardable candidate exists.
 /// [ORB-32026] The audited reset a requeue of a task the upgrade readmission
 /// breaker blocked writes beside its status change, starting a new episode.
 /// Only an operator resets it, and only once no Orbit upgrade is pending: a
@@ -622,6 +692,8 @@ fn upgrade_readmission_reset(
     ))
 }
 
+/// Refuse a requeue unless its status is eligible, its run has conclusively
+/// stopped, and (for non-blocked discard) a discardable candidate exists.
 fn ensure_requeueable(
     rt: &Run,
     task: &Task,
