@@ -5,6 +5,7 @@
 
 mod denial;
 mod event;
+mod figure;
 mod summary;
 
 use chrono::{DateTime, Utc};
@@ -29,17 +30,15 @@ pub use event::{
     AuditListingColumns, AuditListingExactIds, AuditListingHttpWindow, AuditListingPage,
     AuditListingPredicates, AuditListingProfile, AuditPolicyDenialStats,
 };
-pub use summary::{AuditSummary, AuditToolDuration};
+pub use figure::AuditFigure;
+pub use summary::AuditSummary;
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use orbit_runtime::audit::reservation::{
     AuditReservationState, AuditStepOutcome, HeldAuditCall, HeldAuditReservation,
 };
 pub use orbit_runtime::context::ActorIdentity;
 pub use orbit_store::contract::{AuditStep, CallerReport, PluginLoadRefusal, V2AuditEventFilter};
-pub use orbit_store::{
-    AuditToolAggregate, AuditToolModelAggregate, InvocationInsertParams, InvocationQuery,
-    InvocationRecord,
-};
+pub use orbit_store::{InvocationInsertParams, InvocationQuery, InvocationRecord};
 
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
