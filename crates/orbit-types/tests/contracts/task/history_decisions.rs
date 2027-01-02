@@ -30,18 +30,18 @@ use orbit_types::workflow::{
     ConsensusReaderRoute, ELECTION_KEPT_PROVENANCE, FLAKY_VALIDATION_EVENT, FlakyValidation,
     HeldCandidate, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, MERGE_QUOTA_RECOVERY_EVENT,
     MergeQuotaRecoveryRecord, OwedCriterion, POST_DEPLOY_OWED_EVENT, POST_DEPLOY_RECORDED_EVENT,
-    PR_BASE_UPDATE_RESERVED_EVENT, PR_INFRASTRUCTURE_RESERVED_EVENT,
-    PUBLISHED_OWNER_REQUEUED_EVENT, PostDeployOutcome, PostDeployOwed, PostDeployResult,
-    PrBaseUpdateAdmission, PrBaseUpdateRefusal, PrBaseUpdateReservation, PrFailedWorkflowRun,
-    PrInfrastructureAdmission, PrInfrastructureEvidence, PrInfrastructureFailure,
-    PrInfrastructureReservation, PreservedPublication, RequiredGate, ReviewAdmission, ReviewBudget,
-    ReviewTiming, SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED,
-    SourceRepairAdmission, SourceRepairBinding, SourceRepairLink, SourceRepairReconciliation,
-    TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER, TRANSIENT_INFRA_BLOCKED_EVENT,
-    TRANSIENT_INFRA_REQUEUED_EVENT, TransientInfraBlock, TransientInfraRequeue,
-    TransientInfrastructure, decide_pr_base_update, decide_pr_infrastructure,
-    pr_base_update_reservations, pr_infrastructure_reservations, source_repair_authorizations,
-    source_repair_reservations,
+    PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_BASE_UPDATE_RESERVED_EVENT,
+    PR_INFRASTRUCTURE_RESERVED_EVENT, PUBLISHED_OWNER_REQUEUED_EVENT, PostDeployOutcome,
+    PostDeployOwed, PostDeployResult, PrAutoFixNoEditRerun, PrBaseUpdateAdmission,
+    PrBaseUpdateRefusal, PrBaseUpdateReservation, PrFailedWorkflowRun, PrInfrastructureAdmission,
+    PrInfrastructureEvidence, PrInfrastructureFailure, PrInfrastructureReservation, PrLedgerError,
+    PreservedPublication, RequiredGate, ReviewAdmission, ReviewBudget, ReviewTiming,
+    SOURCE_REPAIR_LINKED, SOURCE_REPAIR_RECONCILED, SOURCE_REPAIR_RESERVED, SourceRepairAdmission,
+    SourceRepairBinding, SourceRepairLink, SourceRepairReconciliation, TASK_BLOCKED_BY_AGENT_EVENT,
+    TASK_BLOCKED_BY_AGENT_MARKER, TRANSIENT_INFRA_BLOCKED_EVENT, TRANSIENT_INFRA_REQUEUED_EVENT,
+    TransientInfraBlock, TransientInfraRequeue, TransientInfrastructure, decide_pr_base_update,
+    decide_pr_infrastructure, pr_auto_fix_no_edit_reruns, pr_base_update_reservations,
+    pr_infrastructure_reservations, source_repair_authorizations, source_repair_reservations,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -2002,6 +2002,7 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::MergeQuotaRecovery(_)
         | TaskDecision::PrAutoFixOutOfRunStart(_)
         | TaskDecision::PrAutoFixAdmitted(_)
+        | TaskDecision::PrAutoFixNoEditRerun(_)
         | TaskDecision::PrChecksRetrigger(_)
         | TaskDecision::PullRequestDelivered(_)
         | TaskDecision::ReviewVerdict(_)
@@ -2991,6 +2992,83 @@ fn pr_recovery_reservations_prefer_typed_decisions_and_replay_legacy_notes() {
                 &infra_cases[0].evidence
             ),
             PrInfrastructureAdmission::Refused(_)
+        ));
+    }
+}
+
+/// No-edit auto-fix rerun entries persist `TaskDecision::PrAutoFixNoEditRerun`
+/// beside the unchanged JSON note, prefer the typed decision over a differing
+/// note, replay legacy decisionless notes, refuse foreign decisions and
+/// unreadable legacy notes with `PrLedgerError`, and survive unknown-kind
+/// round-tripping.
+#[test]
+fn pr_auto_fix_no_edit_rerun_prefers_typed_decision_and_replays_legacy_note() {
+    let record = PrAutoFixNoEditRerun {
+        pr_number: "42".into(),
+        head_sha: "a".repeat(40),
+        run_id: "jrun-no-edit".into(),
+        attempt: 1,
+    };
+    let note = serde_json::to_string(&record).unwrap();
+    let raw = system_row(
+        "2026-12-20T00:00:00Z",
+        PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+        &note,
+    );
+    let stored = read_both(
+        &raw,
+        TaskDecision::PrAutoFixNoEditRerun(record.clone()),
+        &vec![record.clone()],
+        |row| pr_auto_fix_no_edit_reruns(std::slice::from_ref(row), "42").unwrap(),
+        "pr_auto_fix_no_edit_rerun",
+    );
+    let mut expected_decision: Value = serde_json::from_str(&note).unwrap();
+    expected_decision["kind"] = json!("pr_auto_fix_no_edit_rerun");
+    assert_eq!(stored, expected_decision);
+
+    let disagreeing = serde_json::to_string(&PrAutoFixNoEditRerun {
+        head_sha: "b".repeat(40),
+        ..record.clone()
+    })
+    .unwrap();
+    for beside in [
+        Some(note.as_str()),
+        Some(disagreeing.as_str()),
+        Some("not-json"),
+        None,
+    ] {
+        let row = entry(
+            PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+            beside.map(str::to_string),
+            Some(TaskDecision::PrAutoFixNoEditRerun(record.clone())),
+        );
+        assert_eq!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42").unwrap(),
+            vec![record.clone()],
+            "typed decision wins over note {beside:?}"
+        );
+    }
+
+    let foreign = other_kind();
+    let unknown: TaskDecision = serde_json::from_value(json!({"kind": "from_the_future"})).unwrap();
+    for decision in [foreign, unknown] {
+        let row = entry(
+            PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
+            note.clone(),
+            Some(decision),
+        );
+        assert!(matches!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42"),
+            Err(PrLedgerError::MismatchedDecision { ref event, at })
+                if event == PR_AUTO_FIX_NO_EDIT_RERUN_EVENT && at == row.at
+        ));
+    }
+
+    for bad_note in [None, Some("{".to_string()), Some("{}".to_string())] {
+        let row = entry(PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, bad_note, None);
+        assert!(matches!(
+            pr_auto_fix_no_edit_reruns(std::slice::from_ref(&row), "42"),
+            Err(PrLedgerError::MissingNote { .. } | PrLedgerError::MalformedNote { .. })
         ));
     }
 }
