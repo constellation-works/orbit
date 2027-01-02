@@ -1,11 +1,12 @@
 //! Descriptor-relative recovery source traversal.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::io::dir_at;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::{self, File};
 use std::io::Read;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -20,19 +21,6 @@ pub(super) struct DirScanTargets<'a> {
     pub(super) expected_blob_names: &'a BTreeMap<String, BTreeSet<(u64, String)>>,
 }
 
-struct DirStream(*mut libc::DIR);
-
-impl Drop for DirStream {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was returned by `fdopendir` and not yet closed.
-            unsafe {
-                let _ = libc::closedir(self.0);
-            }
-        }
-    }
-}
-
 fn is_eloop(err: &std::io::Error) -> bool {
     err.raw_os_error() == Some(libc::ELOOP)
 }
@@ -43,45 +31,16 @@ fn is_enotdir(err: &std::io::Error) -> bool {
 
 fn open_root_slash() -> Result<OwnedFd, OrbitError> {
     let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
-    // SAFETY: literal NUL-terminated path "/".
-    let fd = unsafe { libc::open(c"/".as_ptr(), flags) };
-    if fd < 0 {
-        return Err(OrbitError::Io(format!(
-            "open root directory '/': {}",
-            std::io::Error::last_os_error()
-        )));
-    }
-    // SAFETY: `fd` is a newly opened directory descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    dir_at::open_at(libc::AT_FDCWD, c"/", flags)
+        .map_err(|err| OrbitError::Io(format!("open root directory '/': {err}")))
 }
 
 fn open_dir_at_no_follow(dir: &OwnedFd, name: &CStr) -> std::io::Result<OwnedFd> {
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: `dir` is open and `name` is a valid CStr.
-    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: `fd` is a newly opened descriptor owned by this function.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    dir_at::open_dir_no_follow(dir.as_raw_fd(), name)
 }
 
 fn fstat_at_no_follow(dir: &OwnedFd, name: &CStr) -> std::io::Result<libc::stat> {
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: `dir` is open, `name` is valid, `stat` is writable.
-    let rc = unsafe {
-        libc::fstatat(
-            dir.as_raw_fd(),
-            name.as_ptr(),
-            stat.as_mut_ptr(),
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: `fstatat` succeeded and initialized `stat`.
-    Ok(unsafe { stat.assume_init() })
+    dir_at::fstat_at_no_follow(dir.as_raw_fd(), name)
 }
 
 fn is_macos_system_root_symlink(path: &Path) -> bool {
@@ -227,23 +186,21 @@ pub(super) fn open_source_no_follow(raw: &Path) -> Result<OpenedSource, OrbitErr
         fault_hook::run_before_source_file_open(raw);
 
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
-        // SAFETY: `dir_fd` is open and `leaf_c` is NUL-terminated.
-        let fd = unsafe { libc::openat(dir_fd.as_raw_fd(), leaf_c.as_ptr(), flags) };
-        if fd < 0 {
-            let err = std::io::Error::last_os_error();
-            if is_eloop(&err) {
+        let file = match dir_at::open_at(dir_fd.as_raw_fd(), &leaf_c, flags) {
+            Ok(fd) => File::from(fd),
+            Err(err) if is_eloop(&err) => {
                 return Err(OrbitError::InvalidInput(format!(
                     "source path '{}' must not be a symbolic link",
                     raw.display()
                 )));
             }
-            return Err(OrbitError::Io(format!(
-                "open source file '{}': {err}",
-                raw.display()
-            )));
-        }
-        // SAFETY: `fd` is a newly opened regular file descriptor.
-        let file = unsafe { File::from_raw_fd(fd) };
+            Err(err) => {
+                return Err(OrbitError::Io(format!(
+                    "open source file '{}': {err}",
+                    raw.display()
+                )));
+            }
+        };
         let meta = file.metadata().map_err(|err| {
             OrbitError::Io(format!("stat source file '{}': {err}", raw.display()))
         })?;
@@ -308,9 +265,10 @@ fn reject_raw_symlink_before_parent_dir(raw: &Path, full: &Path) -> Result<(), O
     Ok(())
 }
 
-/// Recursively scan a kernel-pinned source directory descriptor using
-/// `fdopendir` + `fstatat(..., AT_SYMLINK_NOFOLLOW)` + `openat(..., O_NOFOLLOW)`,
-/// never reopening any file or subdirectory by pathname.
+/// Recursively scan a kernel-pinned source directory descriptor.
+///
+/// Each entry is inspected without following a symlink and opened from that
+/// pinned descriptor, never by reopening a pathname.
 pub(super) fn scan_source_dir_fd(
     display_dir: &Path,
     dir_fd: &OwnedFd,
@@ -368,24 +326,22 @@ pub(super) fn scan_source_dir_fd(
             fault_hook::run_before_source_file_open(&child_display);
 
             let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
-            // SAFETY: `dir_fd` is open and `name` is a valid NUL-terminated CString.
-            let fd = unsafe { libc::openat(dir_fd.as_raw_fd(), name.as_ptr(), flags) };
-            if fd < 0 {
-                let err = std::io::Error::last_os_error();
-                if is_eloop(&err) {
+            let mut file = match dir_at::open_at(dir_fd.as_raw_fd(), &name, flags) {
+                Ok(fd) => File::from(fd),
+                Err(err) if is_eloop(&err) => {
                     return Err(OrbitError::InvalidInput(format!(
                         "source directory '{}' contains symbolic link '{}'",
                         display_root.display(),
                         child_display.display()
                     )));
                 }
-                return Err(OrbitError::Io(format!(
-                    "open source file '{}': {err}",
-                    child_display.display()
-                )));
-            }
-            // SAFETY: `fd` is a newly opened descriptor; verify regular file before reading.
-            let mut file = unsafe { File::from_raw_fd(fd) };
+                Err(err) => {
+                    return Err(OrbitError::Io(format!(
+                        "open source file '{}': {err}",
+                        child_display.display()
+                    )));
+                }
+            };
             let meta = file.metadata().map_err(|err| {
                 OrbitError::Io(format!(
                     "stat source file '{}': {err}",
@@ -419,91 +375,35 @@ pub(super) fn scan_source_dir_fd(
 }
 
 fn read_dir_entry_names(dir_fd: &OwnedFd, display_dir: &Path) -> Result<Vec<CString>, OrbitError> {
-    // Duplicate the pinned directory descriptor so `fdopendir`/`closedir`
-    // consumes only the dup and leaves `dir_fd` valid for `openat` calls.
-    // SAFETY: `dir_fd` is open.
-    let dup_fd = unsafe { libc::fcntl(dir_fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
-    if dup_fd < 0 {
-        return Err(OrbitError::Io(format!(
-            "dup source directory '{}': {}",
-            display_dir.display(),
-            std::io::Error::last_os_error()
-        )));
-    }
-    // SAFETY: `dup_fd` is a fresh directory descriptor; rewind ensures reading from start.
-    unsafe {
-        libc::lseek(dup_fd, 0, libc::SEEK_SET);
-    }
-    // SAFETY: `dup_fd` is owned exclusively by `fdopendir`.
-    let raw_dir = unsafe { libc::fdopendir(dup_fd) };
-    if raw_dir.is_null() {
-        let err = std::io::Error::last_os_error();
-        // SAFETY: `fdopendir` failed, so we still own `dup_fd` and must close it.
-        unsafe {
-            libc::close(dup_fd);
+    // Duplicate the pinned directory descriptor so the entry read consumes
+    // only the duplicate and leaves `dir_fd` valid for later opens.
+    let mut names = match dir_at::read_dir_entry_names_before(dir_fd, inject_readdir_errno) {
+        Ok(names) => names,
+        Err(dir_at::DirEntryReadError::Duplicate(err)) => {
+            return Err(OrbitError::Io(format!(
+                "dup source directory '{}': {err}",
+                display_dir.display()
+            )));
         }
-        return Err(OrbitError::Io(format!(
-            "read source directory '{}': {err}",
-            display_dir.display()
-        )));
-    }
-    let stream = DirStream(raw_dir);
-    let mut names = Vec::new();
-    loop {
-        // SAFETY: errno is thread-local and `stream.0` is an open `DIR*`.
-        // Clear errno before every `readdir` call so an I/O or enumeration
-        // error is never mistaken for normal end-of-directory.
-        let entry = unsafe {
-            *errno_ptr() = 0;
-            #[cfg(test)]
-            let injected = fault_hook::take_readdir_errno(names.len());
-            #[cfg(not(test))]
-            let injected: Option<libc::c_int> = None;
-            if let Some(code) = injected {
-                *errno_ptr() = code;
-                std::ptr::null_mut()
-            } else {
-                libc::readdir(stream.0)
-            }
-        };
-        if entry.is_null() {
-            // SAFETY: `errno_ptr()` points to this thread's errno slot.
-            let err_code = unsafe { *errno_ptr() };
-            if err_code != 0 {
-                let err = std::io::Error::from_raw_os_error(err_code);
-                return Err(OrbitError::Io(format!(
-                    "read source directory '{}': {err}",
-                    display_dir.display()
-                )));
-            }
-            break;
+        Err(dir_at::DirEntryReadError::Read(err)) => {
+            return Err(OrbitError::Io(format!(
+                "read source directory '{}': {err}",
+                display_dir.display()
+            )));
         }
-        // SAFETY: `entry` is non-null and `d_name` is NUL-terminated.
-        let c_name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
-        if c_name.to_bytes() == b"." || c_name.to_bytes() == b".." {
-            continue;
-        }
-        names.push(c_name.to_owned());
-    }
+    };
     names.sort();
     Ok(names)
 }
 
-fn errno_ptr() -> *mut libc::c_int {
-    #[cfg(target_os = "linux")]
-    // SAFETY: libc returns this thread's errno storage.
-    unsafe {
-        libc::__errno_location()
+fn inject_readdir_errno(entries_seen: usize) -> Option<libc::c_int> {
+    #[cfg(test)]
+    {
+        fault_hook::take_readdir_errno(entries_seen)
     }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd"
-    ))]
-    // SAFETY: libc returns this thread's errno storage.
-    unsafe {
-        libc::__error()
+    #[cfg(not(test))]
+    {
+        let _ = entries_seen;
+        None
     }
 }

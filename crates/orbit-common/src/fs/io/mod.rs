@@ -1,4 +1,9 @@
-//! Atomic filesystem primitives.
+//! Filesystem primitives shared across the workspace.
+//!
+//! Atomic writes, private directories, and locks live here. On Unix,
+//! `dir_at` is the one descriptor-relative directory module: `openat`,
+//! `fstatat` with `AT_SYMLINK_NOFOLLOW`, `fstat`, `unlinkat`, and directory
+//! entry reads.
 //!
 //! Consolidates the variants that historically existed across the workspace:
 //! - `orbit-core::fs_utils::atomic_write_text` (volatile)
@@ -10,13 +15,17 @@
 //! sync: [`SyncDir`] states what each platform guarantees. Volatile is offered
 //! for hot paths where the caller accepts post-crash inconsistency.
 //!
-//! All functions return `io::Result`; callers map to their domain error type
+//! Writes return `io::Result`. The Unix directory-entry read that duplicates
+//! a descriptor returns its own error so a failed duplicate stays distinct
+//! from a failed read. Callers map either to their domain error type
 //! (`OrbitError`, `KnowledgeError`, etc.) at the boundary. Keeping this
 //! module domain-free preserves the `types::` / `utility::` split inside
 //! `orbit-common`.
 
 mod atomic;
 mod beneath;
+#[cfg(unix)]
+pub mod dir_at;
 mod dir_sync;
 mod lock;
 mod private;
@@ -41,6 +50,11 @@ pub use atomic::{
 };
 #[cfg(unix)]
 pub use beneath::{open_read_only_beneath, open_read_only_beneath_handle};
+#[cfg(unix)]
+pub use dir_at::{
+    DirEntryReadError, DirectoryStream, fstat_at_no_follow, fstat_fd, open_at, open_dir_no_follow,
+    read_dir_entry_names, read_dir_entry_names_before, read_dir_names_at, unlink_at,
+};
 pub use dir_sync::{SyncDir, is_published_not_synced, open_dir_for_sync, sync_dir};
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
