@@ -124,7 +124,7 @@ last shaped the lines (`git blame`), which is not always the first to state the 
 | Dispositions | 51 | #5901, ORB-30104, ORB-26836, ORB-21841 | Kept, 12 lines. The corpus-mapping paragraph (17 lines, ORB-30104) becomes a conditional section; apply owns the `no-diff-expected` tag (`no_diff.rs:136-157`) |
 | Acceptance-criteria checks | 330 | 19 commits | One table, see [The criteria table](#the-criteria-table) |
 | Assessment | 49 | #5901, ORB-20164, ORB-22153, ORB-24090, ORB-23134 | Kept, 16 lines. The unverified-batch rule is stated once, in the batch section |
-| Findings | 82 | #5901, ORB-23255, ORB-19635, ORB-22616, ORB-32057 and five more | Kept, 30 lines: what each field means and the hold rule. Shapes stay in the schema only. Undecided consequential decisions stay (18 lines to 6); apply also marks them (`consequential.rs:127-146`) |
+| Findings | 82 | #5901, ORB-23255, ORB-19635, ORB-22616, ORB-32057 and five more | Kept, 30 lines: what each field means and the hold rule. Shapes stay in the schema only. Undecided consequential decisions stay (18 lines to 6); apply also marks them (`attach_undecided_consequential_decisions` in `consequential/mod.rs`) |
 | CI-failure sweeps | 19 | #5901 | Conditional section |
 | Re-check mode | 38 | ORB-22085, ORB-22888 | Conditional section |
 | Repair attempt | 11 | ORB-20386 | Conditional section |

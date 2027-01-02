@@ -28,6 +28,11 @@ pub enum HeldStepCause {
     /// exists. Never stored.
     #[serde(skip)]
     CompletionQuotaObservation,
+    /// A merge waits because its delivery, or a task it carries, could not be
+    /// read. It shares [`DeliveryRefusal::TaskHeld`] with a real hold, and
+    /// this tells the two apart. Never stored.
+    #[serde(skip)]
+    DeliveryUnread,
 }
 
 /// A deliberate delivery refusal that parks a run. Only the raising boundary

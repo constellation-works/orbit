@@ -2,13 +2,12 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{DeliveryRefusal, HeldStepCause};
 use serde_json::Value;
 
 use crate::context::RunLifecycle;
 
-/// Ends the lead of a refusal for a delivery that could not be read, which a
-/// held task's refusal never carries.
+/// What every refusal for an unread delivery or task says of itself.
 const UNREAD_LEAD: &str = "could not be read directly before the merge, so a hold cannot be \
                            ruled out and nothing was merged";
 
@@ -74,7 +73,7 @@ fn recorded_task_id(value: &Value) -> Option<&str> {
 pub fn unread_delivery_refusal(run_id: &str, detail: &str) -> OrbitError {
     tracing::warn!(%run_id, %detail, "a merge waits: its delivery could not be read");
     OrbitError::DeliveryRefused {
-        cause: None,
+        cause: Some(HeldStepCause::DeliveryUnread),
         refusal: DeliveryRefusal::TaskHeld,
         message: format!("the tasks of delivery run {run_id} {UNREAD_LEAD}: {detail}"),
     }
@@ -111,27 +110,21 @@ pub fn clear_merge<H: RunLifecycle + ?Sized>(
 pub fn unread_task_refusal(id: &str, error: &OrbitError) -> OrbitError {
     tracing::warn!(task_id = %id, %error, "a merge waits: its task could not be read");
     OrbitError::DeliveryRefused {
-        cause: None,
+        cause: Some(HeldStepCause::DeliveryUnread),
         refusal: DeliveryRefusal::TaskHeld,
         message: format!("task {id} {UNREAD_LEAD}: {error}"),
     }
 }
 
 /// What `error` says could not be read, or `None` when it is not the refusal of
-/// an unread task or delivery. A held task's refusal is not one, whatever its
-/// hold's text says: only the words before the first `: ` are read.
+/// an unread task or delivery. Its typed cause decides, never its text.
 pub fn unread_merge_refusal(error: &OrbitError) -> Option<&str> {
     match error {
         OrbitError::DeliveryRefused {
-            refusal: DeliveryRefusal::TaskHeld,
+            cause: Some(HeldStepCause::DeliveryUnread),
             message,
             ..
-        } if message
-            .split_once(": ")
-            .is_some_and(|(lead, _)| lead.ends_with(UNREAD_LEAD)) =>
-        {
-            Some(message)
-        }
+        } => Some(message),
         _ => None,
     }
 }
