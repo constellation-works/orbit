@@ -801,9 +801,19 @@ fn task_coupled_to_run(
                 | JobRunState::Cancelled
                 | JobRunState::Interrupted
         ) && task.status == TaskStatus::InProgress
-            && task.job_run_id.as_deref().is_some_and(|owner| {
-                is_source_repair_linked_coupling(&history, owner, &run.run_id)
-            });
+            && match (
+                task.job_run_id.as_deref(),
+                run.retry_source_run_id.as_deref(),
+            ) {
+                (Some(owner), Some(source_run_id)) => is_source_repair_linked_coupling(
+                    rt,
+                    &history,
+                    owner,
+                    source_run_id,
+                    &run.run_id,
+                )?,
+                _ => false,
+            };
         if !source_repair_coupled {
             return Ok(None);
         }

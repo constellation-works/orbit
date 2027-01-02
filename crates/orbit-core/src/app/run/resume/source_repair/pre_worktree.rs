@@ -488,40 +488,101 @@ pub(in crate::app::run::resume::source_repair) fn latest_pre_worktree_failed_rep
     Ok(None)
 }
 
-/// Whether `candidate_run_id` is coupled to an `in-progress` task via a
-/// `source_repair_readmitted` transition + `source_repair_linked` entry whose
-/// reservation targets `owner_run_id`, even though `worktree_setup` failed
-/// before updating `task.job_run_id`.
-pub(crate) fn is_source_repair_linked_coupling(
+/// The effective [`SourceRepairAdmission`] authenticating
+/// `candidate_run_id` for `retry_source_run_id` after the task's latest
+/// `source_repair_readmitted` transition, if any.
+fn linked_source_repair_authorization(
     history: &[TaskHistoryEntry],
-    owner_run_id: &str,
+    retry_source_run_id: &str,
     candidate_run_id: &str,
-) -> bool {
-    let Some(readmit_entry) = history.iter().rev().find(|entry| entry.to_status.is_some()) else {
-        return false;
-    };
+) -> Option<SourceRepairAdmission> {
+    let (readmit_index, readmit_entry) = history
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, entry)| entry.to_status.is_some())?;
     if readmit_entry.event != SOURCE_REPAIR_READMITTED
         || readmit_entry.to_status != Some(TaskStatus::InProgress)
     {
-        return false;
+        return None;
     }
-    let Some(link) = history
+    let link = history[readmit_index + 1..]
         .iter()
         .rev()
         .find(|entry| entry.event == SOURCE_REPAIR_LINKED && entry.by == "system")
-        .and_then(|entry| SourceRepairLink::from_history_entry(entry).ok())
-    else {
-        return false;
-    };
+        .and_then(|entry| SourceRepairLink::from_history_entry(entry).ok())?;
     if link.run_id != candidate_run_id {
-        return false;
+        return None;
     }
-    let Ok(authorizations) = source_repair_authorizations(history) else {
-        return false;
-    };
-    authorizations.iter().any(|record| {
-        record.request_key == link.request_key && record.binding.source_run_id == owner_run_id
+    let authorizations = source_repair_authorizations(history).ok()?;
+    authorizations.into_iter().rev().find(|record| {
+        record.request_key == link.request_key
+            && record.binding.source_run_id == retry_source_run_id
     })
+}
+
+/// Whether `candidate_run_id` is coupled to an `in-progress` task via the
+/// latest `source_repair_readmitted` transition and a subsequent
+/// `source_repair_linked` entry whose authorization targets
+/// `retry_source_run_id` and accepts `task_owner_run_id` (`task.job_run_id`),
+/// even though `worktree_setup` stopped before updating `task.job_run_id`.
+///
+/// Accepts the direct publisher binding (`task_owner_run_id ==
+/// retry_source_run_id`), a superseded or kept-inline stopped successor
+/// (`binding.superseded.run_id`), a resumed source's checkpoint owner
+/// (`binding.checkpoint_owner.run_id`), or a `retry_source_run_id` ancestor of
+/// `retry_source_run_id` (covering held completion-retry successors and
+/// resumed sources).
+pub(crate) fn is_source_repair_linked_coupling(
+    rt: &crate::runtime::Stored,
+    history: &[TaskHistoryEntry],
+    task_owner_run_id: &str,
+    retry_source_run_id: &str,
+    candidate_run_id: &str,
+) -> Result<bool, OrbitError> {
+    let Some(admission) =
+        linked_source_repair_authorization(history, retry_source_run_id, candidate_run_id)
+    else {
+        return Ok(false);
+    };
+    if task_owner_run_id == admission.binding.source_run_id
+        || admission
+            .binding
+            .superseded
+            .as_ref()
+            .is_some_and(|successor| successor.run_id == task_owner_run_id)
+        || admission
+            .binding
+            .checkpoint_owner
+            .as_ref()
+            .is_some_and(|owner| owner.run_id == task_owner_run_id)
+    {
+        return Ok(true);
+    }
+    let mut cursor = Some(admission.binding.source_run_id);
+    let mut seen = BTreeSet::new();
+    for _ in 0..super::observation::MAX_HELD_RETRY_HOPS {
+        let Some(current_id) = cursor else {
+            return Ok(false);
+        };
+        if !seen.insert(current_id.clone()) {
+            return Ok(false);
+        }
+        let Some(current) = get_job_run_backend(rt, &current_id)? else {
+            return Ok(false);
+        };
+        if current.job_id != TASK_PR_PIPELINE_JOB {
+            return Ok(false);
+        }
+        let Some(parent_id) = current.retry_source_run_id else {
+            return Ok(false);
+        };
+        if parent_id == task_owner_run_id {
+            return Ok(true);
+        }
+        cursor = Some(parent_id);
+    }
+    Ok(false)
 }
 
 /// If `run` is a `source_repair` run that stopped before `worktree_setup`

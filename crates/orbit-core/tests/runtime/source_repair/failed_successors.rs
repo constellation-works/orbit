@@ -59,7 +59,7 @@ fn audit_started(f: &Fixture, run: &JobRun, step_id: &str) {
 
 /// A dispatched run that set up its worktree, failed at candidate adoption
 /// and stopped, with its final recovery settled when `settle` is set.
-fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
+pub(super) fn failed_pre_adoption(f: &Fixture, settle: bool) -> (JobRun, PathBuf) {
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,

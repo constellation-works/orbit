@@ -1234,7 +1234,7 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
 
 /// The owner `f.source` held as `delivery_completion_budget_expired`, then the
 /// drain's out-of-run auto-fix hand-back held as `delivery_repair_dispatched`.
-fn owner_held_with_handback_held() -> (Fixture, JobRun) {
+pub(super) fn owner_held_with_handback_held() -> (Fixture, JobRun) {
     let f = held_completion_fixture_with(DeliveryRefusal::CompletionBudgetExpired);
     let handback = insert_held_retry(
         &f,
@@ -1264,7 +1264,7 @@ fn owner_held_with_handback_held() -> (Fixture, JobRun) {
     (f, handback)
 }
 
-fn handback_request(f: &Fixture, run_id: &str, action: &str) -> Value {
+pub(super) fn handback_request(f: &Fixture, run_id: &str, action: &str) -> Value {
     json!({"id": run_id, "source_repair": {"action": action, "task_id": f.task}})
 }
 
