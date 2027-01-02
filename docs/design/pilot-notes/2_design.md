@@ -161,98 +161,99 @@ price that a re-check that says nothing leaves a held task with no notes.
 **Task-pilot runs on the owner.** A claimed task's pilot, prompt and notes come from the owner.
 No leaf captures note instructions, and the claim receipt carries none. The operator chose this
 on 2026-11-28 ([decision](./4_decisions.md#task-pilot-stays-on-the-owner-so-claimed-tasks-get-no-note-capture)).
-The trace below is from code at base `1d5d716ea`. It was not run on a live host.
+The trace below was checked against the code at base `fc8bb9060c`. It was not run on a live host.
 
 **Who starts a pilot.** Owner-side paths submit `task_pilot_pipeline`:
 
 - The member scheduler submits the owner's member attempt, with `state_automation` and the
-  attempt's `source_revision` (`crates/orbit-core/src/app/automation/members/member_host/host.rs:184-192`).
-- The owner drain (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml:196`) and the
-  CI-failure sweep (`crates/orbit-core/assets/jobs/ci_failure_sweep_pipeline.yaml:157`) submit
-  the same job.
+  attempt's `source_revision` (`admit` in `crates/orbit-core/src/app/automation/members/member_host/host.rs`).
+- The owner drain (the `approve_proposed` step of `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`)
+  and the CI-failure sweep (the `pilots` step of `crates/orbit-core/assets/jobs/ci_failure_sweep_pipeline.yaml`)
+  submit the same job.
 - An operator submits explicitly with `orbit run task-pilot`
-  (`crates/orbit-cli/src/command/run/task_pilot.rs:37-48`), from the dashboard
-  (`crates/orbit-core/src/app/run/dashboard.rs:269`), or from a task write
-  (`crates/orbit-core/src/app/task/write.rs:335-342`). The dashboard and task-write paths call
-  `submit_explicit_task_pilot`, which refuses a replica checkout
-  (`crates/orbit-core/src/application/job/pilot_submit.rs:227-240`). The CLI path does not (§9).
-- A replica schedules only its own worktree and store GC (`crates/orbit-core/src/app/routine/loader.rs:36-39`).
+  (`TaskPilotCommand::execute` in `crates/orbit-cli/src/command/run/task_pilot.rs`), from the dashboard
+  (`submit_task_pilot` in `crates/orbit-core/src/app/run/catalog_command.rs`, called by
+  `crates/orbit-web/src/api/tasks/pilot.rs`), or from a task write
+  (`crates/orbit-core/src/app/task/write/add_update.rs`, through the task port's
+  `request_explicit_task_pilot` in `crates/orbit-core/src/app/run/task_port/dispatch.rs`). The dashboard and
+  task-write paths call `submit_explicit_task_pilot` or its `_in_mode` form, which refuses a replica checkout
+  (`crates/orbit-core/src/app/run/submit/pilot_submit.rs`). The CLI path does not (§9).
+- A replica schedules only its own worktree and store GC (`REPLICA_LOCAL_ROUTINE_JOBS` in
+  `crates/orbit-core/src/app/routine/loader.rs`).
 
 **Where the owner prepares the prompt.**
 
-1. `prepare` (`crates/orbit-core/assets/jobs/task_pilot_pipeline.yaml:168-169`) selects tasks.
-   The explicit branch (`select_explicit` in `crates/orbit-core/src/app/task/pilot/prepare/select.rs`)
-   records a non-assessable status as `status_not_eligible` and reads no execution
-   claim. The automatic branch (`discover_automatic`, same file) reads the live-claim set and
-   uses it in the stale-repilot check.
-2. `pilots` runs `task_pilot` (`task_pilot_pipeline.yaml:193-214`). `prepare_provider_envelope`
-   builds its prompt (`crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/preparation.rs:35`)
-   and appends the `Pilot notes` section (`preparation.rs:164-177`).
-3. That section comes from `pilot_notes_for_activity`
-   (`crates/orbit-core/src/unit/tag_instruction.rs:70-85`). It reads the owner's
-   `[workflow.pilot_notes]` table and each committed file at the pilot input's
+1. The `prepare` step of `task_pilot_pipeline` (`crates/orbit-core/assets/jobs/task_pilot_pipeline.yaml`)
+   selects tasks. The explicit branch (`select_explicit` in `crates/orbit-core/src/app/task/pilot/prepare/select.rs`)
+   records a non-assessable status as `status_not_eligible` and excludes a task with a live
+   execution claim, reason `execution_claim`. The automatic branch (`discover_automatic`, same file)
+   reads the live-claim set and uses it in the stale-repilot check.
+2. The `pilots` step runs `task_pilot` (same YAML file). `prepare_provider_envelope`
+   (`crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/preparation.rs`)
+   builds its prompt and appends the `Pilot notes` section.
+3. That section comes from `pilot_notes_for_activity` (`crates/orbit-core/src/unit/tag_instruction.rs`).
+   It reads the owner's `[workflow.pilot_notes]` table and each committed file at the pilot input's
    `source_revision`. A leaf's config and files never reach it.
-4. `apply` (`task_pilot_pipeline.yaml:220-221`) writes the assessment (§4).
+4. The `apply` step (same YAML file) writes the assessment (§4).
 
 **A claimed worker's explicit submission.** A claimed leaf's agent is not denied the `orbit`
 binary. Its tool deny list names Orbit tools such as `orbit.pipeline.invoke`, but not the
-`orbit run` command, and its program deny list names no `orbit` binary
-(`crates/orbit-core/assets/activities/agent_implement.yaml:690-712`). A worker-bound CLI call
-stays local (`crates/orbit-cli/src/command/host_route/preflight.rs:89-99`). The submission then runs
-as follows:
+`orbit run` command, and its program deny list names no `orbit` binary (`tool_disallow_list` and
+`proc_disallowed_programs` in `crates/orbit-core/assets/activities/agent_implement.yaml`). A worker-bound
+CLI call stays local (the claimed-worker branch of `preflight` in `crates/orbit-cli/src/command/host_route/preflight.rs`).
+The submission then runs as follows:
 
-1. `PilotRequest::submit` refuses any explicit task that is not `proposed` or `backlog`
-   (`crates/orbit-core/src/app/run/submit/job.rs:61-89`). `dispatch_pilot` then submits the run
-   (`job.rs:300-320`).
+1. `PilotRequest::submit` refuses any explicit task that is not `proposed`, `backlog` or `review`
+   (`crates/orbit-core/src/app/run/submit/job.rs`). `dispatch_pilot` then submits the run (same file).
 2. Submission persists the run and calls `spawn_pipeline_worker` in the same process
-   (`crates/orbit-core/src/app/run/pipeline/admission.rs:455-461`,
-   `crates/orbit-core/src/app/run/pipeline/admission.rs:574-580`).
+   (`submit_persisted_pipeline_run_with_admission` in `crates/orbit-core/src/app/run/pipeline/admission.rs`).
 3. `spawn_process` registers the child with the authority store
-   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`).
-   `Stored::register_worker_process` binds the child's PID to the nested process's worker
-   invocation (`crates/orbit-runtime/src/run/worker_coordination.rs:72-78`). The nested `orbit`
-   is a worker because its binding resolves through a live ancestor
-   (`crates/orbit-runtime/src/stored/recovery_authority/worker.rs:86-93`).
-4. That bind writes `state/recovery-authority/authority.db`
-   (`crates/orbit-runtime/src/stored/recovery_authority/root.rs:11-16`). The directory is created
-   with mode 0700 (`root.rs:21-24`). Both OS profile builders call `append_terminal_denies`
-   (`crates/orbit-core/src/adapter/engine_host/actions/sandbox/resolve.rs:168`, `:233`), which adds
-   a `modify` deny on that root after the convenience grants (`resolve.rs:262-268`, `:705-719`;
-   `crates/orbit-runtime/src/stored/recovery_authority/root.rs:185-195`). The store is protected
-   by location, not by a secret (`crates/orbit-runtime/src/stored/recovery_authority/mod.rs:15-17`).
-5. If registration returns an error, `spawn_process` calls `stop_unobserved_worker` before
+   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs`).
+   `Stored::register_worker_process` (`crates/orbit-runtime/src/run/worker_coordination.rs`) binds the
+   child's PID to the nested process's worker invocation. The nested `orbit` is a worker because its
+   binding resolves through a live ancestor (`current_worker_binding` in
+   `crates/orbit-runtime/src/stored/recovery_authority/worker.rs`).
+4. That bind writes `state/recovery-authority/authority.db` (the `AUTHORITY_DIR` and `AUTHORITY_DB`
+   constants in `crates/orbit-runtime/src/stored/recovery_authority/root.rs`). `restrict_permissions`
+   sets the directory to `AUTHORITY_DIR_MODE` (0700). Both OS profile builders call `append_terminal_denies`
+   (in `resolve_executor_sandbox_on_with_env`, `crates/orbit-core/src/adapter/engine_host/actions/sandbox/resolve.rs`),
+   which adds a `modify` deny on that root after the convenience grants (through
+   `append_recovery_authority_denies` in `root.rs`). The store is protected by location, not by a secret
+   (the `recovery_authority` module doc in `crates/orbit-runtime/src/stored/recovery_authority/mod.rs`).
+5. If registration returns an error, `spawn_process` calls `stop_unobserved_worker` (same `launch.rs`) before
    returning `WorkerLaunchError::Uncertain` with that error. The helper attempts to kill the
-   child, waits only if the kill succeeds, and logs a failure from either cleanup step
-   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:93-97`,
-   `crates/orbit-core/src/app/run/pipeline/worker/supervisor/launch.rs:121-129`). After a
+   child, waits only if the kill succeeds, and logs a failure from either cleanup step. After a
    spawn error, admission makes a best-effort attempt to finalize the run as a startup failure,
-   then returns the original spawn error (`crates/orbit-core/src/app/run/pipeline/admission.rs:574-603`).
-   The finalizer proceeds only while the run is still pending with no recorded PID, and its
-   diagnostic or terminal write can fail (`crates/orbit-core/src/app/run/pipeline/worker/supervisor/finalize.rs:140-165`).
-   The submit adapter returns the original launch error (`crates/orbit-core/src/app/run/pipeline/worker/start.rs:177-185`).
+   then returns the original spawn error (the spawn-error path of `submit_persisted_pipeline_run_with_admission`
+   in `admission.rs`). The finalizer proceeds only while the run is still pending with no recorded PID, and its
+   diagnostic or terminal write can fail (`finalize_startup_failure` in
+   `crates/orbit-core/src/app/run/pipeline/worker/supervisor/finalize.rs`).
+   The submit adapter returns the original launch error (`spawn_pipeline_worker` in
+   `crates/orbit-core/src/app/run/pipeline/worker/start.rs`).
    No `prepare` step runs in the leaf.
 
 A landing-review diagnosis recorded for run `jrun-20261128-0907-c7` reached the same block: the
 sandbox blocks registration of the nested worker. That is run evidence, not a test.
 
-**The live-claim fence on pilot writes.** Apply checks each task under its lock before it writes
-(`crates/orbit-core/src/app/task/pilot/persist/apply_task.rs:203-208`; also
-`apply/task.rs:88` and `apply/unresolved.rs:77`). `superseded_with_current` settles the write as
+**The live-claim fence on pilot writes.** Apply checks each task under its lock before it writes.
+`superseded_with_current` (`crates/orbit-core/src/app/task/pilot/persist/reports.rs`) is called from
+`persist/apply_task.rs`, `apply/task.rs` and `apply/unresolved.rs`. It settles the write as
 `superseded`, reason `execution_claim`, when the task is `in-progress` or `review` and a
-footprint-protecting execution claim holds it (`crates/orbit-core/src/app/task/pilot/persist/reports.rs:95-105`).
-The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/distributed_drain/pilot.rs:135-161`
-(registered at `:682`) asserts that outcome and that the pipeline still succeeds.
+footprint-protecting execution claim holds it.
+The clause needs a live claim. The test `follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes`
+(`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) asserts that outcome and that the pipeline still succeeds.
 
 **CLI submission, execution and application are separate steps.**
 
-- *Submission.* The CLI reports a run as `submitted` or `queued` (`job.rs:309-320`). A submit that
-  fails at worker startup returns the original spawn error, not a run
-  (`crates/orbit-core/src/app/run/pipeline/admission.rs:574-603`,
-  `crates/orbit-core/src/app/run/pipeline/worker/start.rs:177-185`).
-- *Execution.* A submitted run can fail at worker registration, as above, or later in `prepare`,
-  `pilots` or `apply` (`task_pilot_pipeline.yaml:168-277`).
+- *Submission.* The CLI reports a run as `submitted` or `queued` (`dispatch_pilot` in
+  `crates/orbit-core/src/app/run/submit/job.rs`). A submit that fails at worker startup returns the
+  original spawn error, not a run (the spawn-error path of `submit_persisted_pipeline_run_with_admission`
+  in `crates/orbit-core/src/app/run/pipeline/admission.rs`; `spawn_pipeline_worker` in `start.rs`).
+- *Execution.* A submitted run can fail at worker registration, as above, or later in the `prepare`,
+  `pilots` or `apply` step of `task_pilot_pipeline.yaml`.
 - *Application.* A run can succeed without writing an assessment: a `superseded` outcome still
-  succeeds the pipeline (`pilot.rs:152-159`). Whether an assessment was applied is read from the
+  succeeds the pipeline (the same test, `follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes`).
+  Whether an assessment was applied is read from the
   task's `pilot/assessment-*` artifact (§4), not from the run's state.
 
 ## 7. Phasing
@@ -313,18 +314,19 @@ The clause needs a live claim. The test at `crates/orbit-core/tests/runtime/dist
   for ordinary mutating plugin tools happens at the capability chokepoint; a plugin tool explicitly
   marked `agent_callable: true` with operator `agent_tools` consent would be reachable unless added
   to `tool_disallow_list`.
-- **The claimed-worker path is traced in code, not run.** §6 rests on the code at `1d5d716ea`.
+- **The claimed-worker path is traced in code, not run.** §6 rests on the code at `fc8bb9060c`.
   In the traced path, the sandbox's authority-root deny is the only barrier. A leaf launch that
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
-- **A claimed task in backlog has no fence on the explicit branch.** Prepare's explicit branch
-  reads no execution claim (`select_explicit` in `crates/orbit-core/src/app/task/pilot/prepare/select.rs`),
-  and the apply fence covers only in-progress and review tasks
-  (`crates/orbit-core/src/app/task/pilot/persist/reports.rs:95-105`). Whether a claimed
-  task can be in backlog was not traced. This matters only if the registration block is absent.
+- **A claim taken on a backlog task after prepare is not fenced at apply.** Prepare's explicit
+  branch excludes a task with a live execution claim (`select_explicit` in
+  `crates/orbit-core/src/app/task/pilot/prepare/select.rs`), but the apply fence
+  (`superseded_with_current` in `crates/orbit-core/src/app/task/pilot/persist/reports.rs`) covers
+  only in-progress and review tasks. Whether a claimed task can be in backlog was not traced. This
+  matters only if the registration block is absent.
 - **The CLI explicit path has no replica refusal.** `PilotRequest::submit` and `dispatch_pilot`
-  do not call the replica guard in `submit_explicit_task_pilot`
-  (`crates/orbit-core/src/application/job/pilot_submit.rs:234-240`, `:289-295`). Nothing else on
+  do not call the replica guard in `submit_explicit_task_pilot_in_mode` and `check_task_pilot_request`
+  (`crates/orbit-core/src/app/run/submit/pilot_submit.rs`). Nothing else on
   the traced path refuses a replica checkout. Whether it should is for the owner of the
   explicit-submit guard to decide. Not run.
 - **Four notes and 1 KiB are guesses.** One use is known. The bounds are set to keep the
