@@ -42,6 +42,9 @@ pub(in crate::executor::automation) use fetch::{
 };
 pub(in crate::executor::automation::vcs) use integration::Integration;
 pub(in crate::executor::automation::vcs) use local::{rewrite, write_index};
+pub(crate) use orbit_common::fs::git::{
+    StatusRecord, parse_status_porcelain_z, status_is_unmerged,
+};
 pub(in crate::executor::automation::vcs) use orbit_exec::git::{IndexChange, Rewrite};
 #[cfg(test)]
 pub(in crate::executor::automation) use orbit_tools::github_auth::gh_environment;
@@ -54,9 +57,7 @@ pub(crate) use scratch::{git_path, with_scratch_index, working_tree_snapshot};
 pub(in crate::executor::automation::vcs) use scratch::{
     git_rev_parse_path, merge_in_progress, rebase_in_progress,
 };
-pub(crate) use status::{
-    StatusRecord, git_status_porcelain_z, parse_status_porcelain_z, status_is_unmerged,
-};
+pub(crate) use status::git_status_porcelain_z;
 pub use timeout::command_timeout;
 pub(crate) use timeout::{
     GitDeadlineGuard, GitTimeoutBudget, GitTimeoutBudgetGuard, git_timeout_error,

@@ -2119,6 +2119,14 @@ pub(super) fn perform_ci_repair(
         fs::remove_file(host.repo.join("x")).unwrap();
         return Ok(json!({"summary":"delete one-character tracked file without a scope record"}));
     }
+    if mode == "one_char_moved_to_scratch" {
+        // Git reports ` R .orbit/x` with `x` as its source: only the worktree
+        // column marks the rename.
+        fs::create_dir_all(host.repo.join(".orbit")).unwrap();
+        fs::rename(host.repo.join("x"), host.repo.join(".orbit/x")).unwrap();
+        git(&host.repo, &["add", "-f", "-N", ".orbit/x"]);
+        return Ok(json!({"summary":"move one-character tracked file without a scope record"}));
+    }
     let report = error
         .split("before writing retry, write ")
         .nth(1)
@@ -2356,14 +2364,14 @@ fn docs_only_auto_fix_repairs_shared_source_and_watches_published_green_head() {
     );
 }
 
-/// A check repair that modifies or deletes the tracked one-character file
-/// `x` and writes no scope record is refused as an unexplained edit: no
-/// no-edit history, no rerun and no commit.
+/// A check repair that modifies, deletes or moves into `.orbit/` the tracked
+/// one-character file `x` and writes no scope record is refused as an
+/// unexplained edit: no no-edit history, no rerun and no commit.
 #[test]
 fn missing_scope_one_char_check_repair_is_refused_as_unexplained_edit() {
     auto_fix_table(
         "auto_fix::missing_scope_one_char_check_repair_is_refused_as_unexplained_edit",
-        "one_char_modified one_char_deleted",
+        "one_char_modified one_char_deleted one_char_moved_to_scratch",
         |mode, row| {
             let (fx, host) = one_char_pr(row);
             host.script("test_ci_repair", json!({"mode":mode}));

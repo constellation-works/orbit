@@ -4,6 +4,7 @@ mod checkout;
 mod command;
 mod fetch_lock;
 mod reference;
+mod status;
 mod worktree;
 
 pub use checkout::CheckoutGit;
@@ -20,6 +21,7 @@ pub use fetch_lock::{
 pub use reference::{
     CurrentBranchStatus, GitAncestry, current_branch, default_branch, git_ancestry, git_common_dir,
 };
+pub use status::{StatusRecord, parse_status_porcelain_z, status_is_unmerged};
 pub use worktree::{
     GitWorktreePorcelainRecord, decode_legacy_worktree_porcelain, decode_worktree_porcelain,
     list_worktrees, list_worktrees_with, unsupported_worktree_z,

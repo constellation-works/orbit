@@ -4,7 +4,7 @@
 //! only ever reads it.
 
 use orbit_common::Env;
-use orbit_common::fs::git::sanitized_git_command;
+use orbit_common::fs::git::{parse_status_porcelain_z, sanitized_git_command};
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 use orbit_common::process::run_bounded_capped;
 use orbit_common::process::supervisor::{
@@ -323,22 +323,19 @@ pub(crate) fn retained_patch(rt: &Base, run: &JobRun) -> Result<Option<RetainedP
     }
     let status = String::from_utf8(status)
         .map_err(|_| "the retained checkout's status names a non-UTF-8 path".to_string())?;
-    let mut records = status.split('\0').filter(|record| !record.is_empty());
     let mut changed = Vec::new();
-    while let Some(record) = records.next() {
-        let (Some(code), Some(path)) = (record.get(..2), record.get(3..)) else {
+    for record in parse_status_porcelain_z(status.as_bytes()) {
+        if record.path.is_empty() {
             return Err("the retained checkout's status is unreadable".into());
-        };
-        if code == "??" {
+        }
+        let path = String::from_utf8_lossy(record.path);
+        if (record.index, record.worktree) == (b'?', b'?') {
             return Err(format!("the retained checkout has untracked path {path}"));
         }
-        if code.contains('U') || code == "AA" || code == "DD" {
+        if record.is_unmerged() {
             return Err(format!("the retained checkout has unmerged path {path}"));
         }
-        if code.contains(['R', 'C']) {
-            records.next();
-        }
-        changed.push(path.to_string());
+        changed.push(path.into_owned());
     }
     if changed.is_empty() {
         return Ok(None);
@@ -468,29 +465,25 @@ fn changed_paths(env: &Env, worktree: &Path) -> Result<CandidatePathListing, Str
         &["status", "--porcelain=v1", "-z"],
         candidate_status_limit(),
     )?;
-    let retained = stdout.as_slice();
-    // A cut that lands inside a record leaves a prefix that is not a path.
-    let partial_tail = truncated && !retained.is_empty() && !retained.ends_with(b"\0");
-    let stdout = String::from_utf8_lossy(retained);
-    let mut segments: Vec<&str> = stdout
-        .split('\0')
-        .filter(|record| !record.is_empty())
-        .collect();
-    if partial_tail {
-        segments.pop();
-    }
-    let mut records = segments.into_iter();
+    // A cut that lands inside a field leaves a prefix that is not a path.
+    let listed = if truncated {
+        let end = stdout.iter().rposition(|byte| *byte == 0);
+        &stdout[..end.map_or(0, |end| end + 1)]
+    } else {
+        stdout.as_slice()
+    };
     let mut paths = Vec::new();
-    while let Some(record) = records.next() {
-        let (Some(status), Some(path)) = (record.get(..2), record.get(3..)) else {
+    for record in parse_status_porcelain_z(listed) {
+        if record.path.is_empty() {
             continue;
-        };
-        // A rename or copy is followed by the path it came from. A truncated
-        // listing that lost that path cannot name the rename.
-        if status.contains(['R', 'C']) && records.next().is_none() && truncated {
+        }
+        // A truncated listing that lost a rename's or copy's source cannot
+        // name it.
+        let renamed = matches!(record.index, b'R' | b'C') || matches!(record.worktree, b'R' | b'C');
+        if truncated && renamed && record.source.is_none() {
             break;
         }
-        paths.push(path.to_string());
+        paths.push(String::from_utf8_lossy(record.path).into_owned());
     }
     Ok(CandidatePathListing { paths, truncated })
 }
