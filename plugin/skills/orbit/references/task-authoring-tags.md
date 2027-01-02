@@ -127,15 +127,25 @@ CI sweep, resident or act council approves a proposal carrying any of them,
 however clean its assessment.
 
 The hold has its own addition and removal rules. Adding and removing are
-checked separately, and each route names its own refusal.
+checked separately, and each route names its own refusal. Being listed in
+`workflow.approval_hold_tags` grants no permission to add a tag: the list
+only says that a proposed task carrying one is held for a person. Every
+independent tag restriction still applies to a write that adds one.
 
 Adding. Any writer may add an approval-hold tag to a task, because it only
-holds the proposal further. The exception is a light-delivery tag
-(`skip-review`, `skip-validation`) or a tag mapped to a review-skip. An agent
-cannot add one of those to an existing task, even when the workspace also
-lists it in `workflow.approval_hold_tags`. The task-update route refuses it
-with `capability_denied`: "only an operator can add `<tag>` to an existing
-task; filing the task can set it too".
+holds the proposal further, subject to those independent restrictions. The
+exception is a light-delivery tag (`skip-review`, `skip-validation`) or a
+tag mapped to a review-skip: an agent cannot add one of those to an existing
+task, even when the workspace also lists it in
+`workflow.approval_hold_tags`.
+
+The task-update route refuses it with `capability_denied`: "only an operator
+can add `<tag>` to an existing task; filing
+the task can set it too".
+
+Two further restrictions apply however a tag is classified. A non-operator
+cannot add `no-pilot` to a task a pilot has assessed or is preparing, and
+adding the `readiness-waived` waiver to an existing task is an operator act.
 
 Removing. A non-operator cannot remove an approval-hold tag from a `proposed`
 task. The rule applies only while the task is `proposed`. It covers every write
