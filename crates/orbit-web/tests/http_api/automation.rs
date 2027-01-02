@@ -614,7 +614,7 @@ fn record_fire(
         at,
     )
     .unwrap();
-    if state != RoutineFireState::Error {
+    if !matches!(state, RoutineFireState::Error | RoutineFireState::Skipped) {
         store
             .write(|tx| {
                 tx.routine().update_fire(

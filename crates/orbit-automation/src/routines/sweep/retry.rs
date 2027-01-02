@@ -16,9 +16,12 @@ use crate::routines::loader::LoadedRoutine;
 /// outcome sync, where a worker may have partially started — and stays
 /// terminal so a make-up fire never races an orphaned run.
 ///
-/// Skipped rows are not failures: a newer skip must not hide this row, and
-/// must not be written while it still exists. A skipped row on this slot
-/// occupies an attempt number but does not spend `retries.max`.
+/// Skipped rows without a `run_id` (slots consumed without dispatch) are not
+/// failures: a newer one must not hide this row, and must not be written while
+/// it still exists; it occupies an attempt number without spending
+/// `retries.max`. A dispatched run that ended `skipped` or `held` keeps its
+/// `run_id`, so it is returned by `latest_non_skip_fire` (stopping retries for
+/// that slot) and counted in `non_skipped`.
 pub(super) fn retryable_failure(
     store: &orbit_store::Store,
     routine: &LoadedRoutine,

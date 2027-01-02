@@ -297,7 +297,14 @@ fn open_gate(
                     BreakerGate::Skip(BREAKER_TRIAL_IN_FLIGHT_REASON.into())
                 }
                 ObservedOutcome::Failed(_) => BreakerGate::Skip(BREAKER_OPEN_REASON.into()),
-                ObservedOutcome::Succeeded | ObservedOutcome::Ignored => BreakerGate::Proceed,
+                ObservedOutcome::Ignored => {
+                    if breaker.bypass_requested_at.is_some() {
+                        admitted_gate(Some(BYPASS_TRIAL_REASON))
+                    } else {
+                        BreakerGate::Skip(BREAKER_OPEN_REASON.into())
+                    }
+                }
+                ObservedOutcome::Succeeded => BreakerGate::Proceed,
             }));
         }
         return match &trial.outcome {
@@ -363,7 +370,18 @@ fn open_gate(
                     BREAKER_OPEN_REASON.into(),
                 )))
             }
-            ObservedOutcome::Ignored => Ok(GateAttempt::Done(BreakerGate::Proceed)),
+            ObservedOutcome::Ignored => {
+                // Only a dispatched run that ended `skipped` or `held` reaches
+                // here (`select_trial_fire` skips no-dispatch rows). It neither
+                // closes nor re-opens the breaker, uses up this trial/bypass,
+                // and holds the routine open unless a new bypass is requested.
+                if breaker.bypass_requested_at.is_some() {
+                    return arm_trial(store, breaker, routine, BYPASS_TRIAL_REASON, false, now_utc);
+                }
+                Ok(GateAttempt::Done(BreakerGate::Skip(
+                    BREAKER_OPEN_REASON.into(),
+                )))
+            }
         };
     }
 
@@ -372,6 +390,17 @@ fn open_gate(
             BREAKER_OPEN_REASON.into(),
         )));
     };
+    arm_trial(store, breaker, routine, reason, dry_run, now_utc)
+}
+
+fn arm_trial(
+    store: &orbit_store::Store,
+    breaker: &RoutineBreakerRecord,
+    routine: &LoadedRoutine,
+    reason: &'static str,
+    dry_run: bool,
+    now_utc: DateTime<Utc>,
+) -> Result<GateAttempt, OrbitError> {
     if dry_run {
         return Ok(GateAttempt::Done(admitted_gate(Some(reason))));
     }
@@ -474,8 +503,11 @@ fn is_event_driven(routine: &LoadedRoutine) -> bool {
     trigger.deliveries_landed.is_some() || trigger.state.is_some() || trigger.condition.is_some()
 }
 
-/// The first non-ignored fire created at or after the trial was admitted; the
-/// pass that admits a trial stamps its fire with the same instant.
+/// The first fire that counts for an admitted trial, created at or after the
+/// trial was admitted; the pass that admits a trial stamps its fire with the
+/// same instant. A dispatched run that settled `skipped` or `held` (`run_id`
+/// set) counts and uses up the trial or bypass; a slot consumed without
+/// dispatch (`run_id` absent) is ignored so the trial stays admitted.
 /// `fires` must be ordered newest first.
 fn select_trial_fire(
     fires: &[ObservedFire],
@@ -485,7 +517,11 @@ fn select_trial_fire(
         .iter()
         .rev()
         .filter(|fire| fire.created_at >= trial_started_at)
-        .find(|fire| fire.outcome != ObservedOutcome::Ignored)
+        .find(|fire| is_trial_fire(fire))
+}
+
+fn is_trial_fire(fire: &ObservedFire) -> bool {
+    fire.outcome != ObservedOutcome::Ignored || fire.run_id.is_some()
 }
 
 /// Compute the server-side trial phase and expected fire instant (for an armed
@@ -519,6 +555,13 @@ pub fn breaker_trial_status(
         return match select_trial_fire(&fires, trial_started_at) {
             Some(fire) if fire.outcome == ObservedOutcome::InFlight => {
                 (BreakerTrialPhase::InFlight, None)
+            }
+            Some(fire)
+                if fire.outcome == ObservedOutcome::Ignored
+                    && breaker.bypass_requested_at.is_some() =>
+            {
+                let expected_at = (!event_driven).then(|| now_utc.to_rfc3339());
+                (BreakerTrialPhase::Armed, expected_at)
             }
             Some(_) => (BreakerTrialPhase::None, None),
             None => {

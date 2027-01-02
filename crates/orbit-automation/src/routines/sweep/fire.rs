@@ -249,9 +249,11 @@ pub(super) fn sync_unresolved_fires(
                     Some(JobRunState::Success) => Some((RoutineFireState::Succeeded, None)),
                     Some(JobRunState::Failed) => Some((RoutineFireState::Failed, None)),
                     Some(JobRunState::Timeout) => Some((RoutineFireState::TimedOut, None)),
-                    // Neither a success nor a failure, so a skipped fire: it
-                    // releases the slot and the breaker ignores it. A held run
-                    // is terminal and must not trigger failure recovery.
+                    // Neither a success nor a failure, so a skipped fire with
+                    // its `run_id` kept: it releases the slot and does not
+                    // count toward a breaker trip, while still spending its
+                    // retry attempt and using up an admitted breaker trial or
+                    // bypass.
                     Some(JobRunState::Skipped) => {
                         Some((RoutineFireState::Skipped, Some("run skipped")))
                     }
