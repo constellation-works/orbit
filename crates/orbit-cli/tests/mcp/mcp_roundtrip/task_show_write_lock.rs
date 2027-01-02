@@ -1,9 +1,9 @@
 //! `orbit.task.show` through a fresh MCP server must not take the registry
-//! write lock when `tasks.id_start` is already satisfied.
+//! write lock, even when the config still sets the removed `tasks.id_start`.
 //!
-//! A second connection holds `BEGIN IMMEDIATE` for the whole show. Before the
-//! read-before-write floor check, that reserved lock made the show wait out
-//! the busy timeout and return `store error: database is locked`.
+//! A second connection holds `BEGIN IMMEDIATE` for the whole show. An open that
+//! wrote that floor to the allocator would wait out the busy timeout and return
+//! `store error: database is locked`.
 
 use super::*;
 
@@ -25,7 +25,7 @@ fn task_show_returns_the_task_while_the_registry_write_lock_is_held() {
     let config_path = workspace.home.join(".orbit/config.toml");
     let raw = std::fs::read_to_string(&config_path).expect("read the fixture config");
     let mut document: toml_edit::DocumentMut = raw.parse().expect("parse the fixture config");
-    document["tasks"]["id_start"] = toml_edit::value(1_i64);
+    document["tasks"]["id_start"] = toml_edit::value(10_000_i64);
     std::fs::write(&config_path, document.to_string()).expect("set tasks.id_start");
 
     let registry = workspace.home.join(".orbit/tasks/index.sqlite");
@@ -38,8 +38,8 @@ fn task_show_returns_the_task_while_the_registry_write_lock_is_held() {
         )
         .expect("read the allocator counter");
     assert!(
-        next >= 1,
-        "the authored task must leave the allocator at or past id_start, got {next}"
+        next < 10_000,
+        "the configured floor must be ahead of the allocator, got {next}"
     );
     holder
         .execute_batch("BEGIN IMMEDIATE")

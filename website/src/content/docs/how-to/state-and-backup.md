@@ -120,7 +120,7 @@ orbit workspace init --force --task-id-start <N>
 ```
 
 The counter only moves forward. This explicit seed is what lifts the refusal; a
-configured `[tasks] id_start` floor does not.
+floor saved from a retired `[tasks] id_start` key does not.
 
 ## Restore tasks, or move them
 

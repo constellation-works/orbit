@@ -95,6 +95,8 @@ a task history event.
 - `--task-prefix <PREFIX>`: Immutable task-id namespace for this machine (2-5 uppercase ASCII letters). Required
   when no identity exists yet and always with --wipe-all; an existing identity otherwise keeps its prefix. Reserved
   artifact namespaces cannot be chosen.
+- `--task-id-start <N>`: Seed the local task-id allocator so the next task id is N. The counter only moves forward; a
+  value below the current position is refused.
 - `--human-name <NAME>`: Name of your human crew, for operator work no drain or pilot picks up. Used only when no
   human crew exists yet; otherwise the OS user is the default (offered at an interactive prompt, taken as-is without a
   terminal or with --non-interactive).

@@ -7,6 +7,13 @@ use super::*;
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
 pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[
+    // compat-until: 2027-02-01 (ORB-44889)
+    (
+        "tasks.id_start",
+        "the task registry keeps the task-id floor. If config.toml sets this key, run `orbit \
+         doctor --fix-retired-config-keys` on this machine: until it saves that floor, new tasks \
+         may take lower numbers. Set a new floor with `orbit init --task-id-start <N>`",
+    ),
     // compat-until: 2027-02-01 (ORB-44895)
     (
         "machine.github_quota.agent_reserve_percent",

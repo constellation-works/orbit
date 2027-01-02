@@ -409,9 +409,9 @@ fn an_escalation_says_one_line_and_stores_its_diagnosis_whole() {
     let id = fixture.task();
     let run = fixture.running_run(&id);
     let diagnosis = format!(
-        "step `ci` failed:\n{}",
-        "raw log line of the failed check\n".repeat(130)
-    ) + "end of log";
+        "  step `ci` failed:\n{}",
+        "    raw log line of the failed check\n".repeat(130)
+    ) + "    end of log\n";
     assert!(diagnosis.len() > 4_000);
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
@@ -459,8 +459,23 @@ fn an_escalation_says_one_line_and_stores_its_diagnosis_whole() {
         panic!("expected one typed escalation");
     };
     assert_eq!(escalation.as_ref().unwrap().diagnosis, diagnosis);
+    let shown = show(&fixture, &id);
+    let api_decision = shown["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["decision"]["kind"] == "final_recovery")
+        .expect("task API shows the typed final-recovery decision");
+    assert_eq!(
+        api_decision["decision"]["outcome"]["escalation"]["diagnosis"], diagnosis,
+        "task API preserves diagnosis bytes in typed history"
+    );
     let requests = task::get_task_decision_requests(&fixture.runtime, &id).unwrap();
-    assert_eq!(requests[0].operator_detail.as_deref(), Some(&*diagnosis));
+    assert_eq!(
+        requests[0].operator_detail.as_deref(),
+        Some(diagnosis.trim()),
+        "decision request keeps its existing trimmed operator detail"
+    );
 
     let block = show(&fixture, &id)["block"].clone();
     assert_eq!(block["reason"], line.as_str(), "{block}");
@@ -475,7 +490,7 @@ fn an_infrastructure_escalation_keeps_its_next_step_without_a_request() {
     let id = fixture.task();
     let run = fixture.running_run(&id);
     assert_eq!(fixture.admit(&run, &id), FinalRecoveryAdmission::Admitted);
-    let diagnosis = "step `implement` failed on transient infrastructure:\nraw error";
+    let diagnosis = "  step `implement` failed on transient infrastructure:\n    raw error\n";
     Recovery::apply_final_recovery(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &run,
@@ -507,15 +522,26 @@ fn an_infrastructure_escalation_keeps_its_next_step_without_a_request() {
     );
     let comments = task::get_task_comments(fixture.runtime.stored(), &id).unwrap();
     assert_eq!(
-        comments.last().unwrap().message.lines().nth(1).unwrap(),
-        format!(
-            "blocked on transient infrastructure ({}). Next step: wait for the condition to clear",
-            TransientInfrastructure::LockBusy.as_str()
-        )
+        comments.last().unwrap().message.lines().collect::<Vec<_>>(),
+        [
+            format!("final_recovery run_id={run} decision=escalate outcome=escalated").as_str(),
+            "blocked on transient infrastructure (lock_busy). Next step: wait for the condition to clear",
+        ]
     );
     let block = show(&fixture, &id)["block"].clone();
     assert_eq!(block["reason"], line.as_str(), "{block}");
     assert_eq!(block["next_action"], "wait for the condition to clear");
+    let shown = show(&fixture, &id);
+    let api_decision = shown["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["decision"]["kind"] == "final_recovery")
+        .expect("task API shows the typed final-recovery decision");
+    assert_eq!(
+        api_decision["decision"]["outcome"]["escalation"]["diagnosis"], diagnosis,
+        "task API preserves diagnosis bytes in typed history"
+    );
     let item = blocked_attention(&fixture, &id);
     assert_eq!(item["reason"], line.as_str(), "{item}");
 }

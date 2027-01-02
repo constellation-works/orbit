@@ -19,7 +19,6 @@ use crate::bootstrap::global_defaults::global_defaults_are_current;
 use crate::bootstrap::init;
 use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
 use crate::bootstrap::policy::seed_default_policies;
-use crate::bootstrap::task_migration::apply_configured_id_start;
 use crate::bootstrap::workspace_authority::{
     AUTHORITY_RECORD, admit_workspace_layout_authority,
     verify_workspace_layout_authority as verify_bootstrap_workspace_layout_authority,
@@ -297,13 +296,7 @@ pub(super) fn prepare(
         worker,
         None,
     )?;
-    Ok(Opening::new(
-        base,
-        access,
-        layout_report,
-        task_prefix,
-        runtime_config.tasks_id_start,
-    ))
+    Ok(Opening::new(base, access, layout_report, task_prefix))
 }
 
 pub(super) fn runtime_config_loader(
@@ -432,28 +425,6 @@ fn observe_or_upgrade_layout(
         }
         Err(error) => Err(error),
     }
-}
-
-pub(super) fn apply_id_start(
-    global_root: &Path,
-    has_identity: bool,
-    start: Option<u32>,
-) -> Result<(), OrbitError> {
-    if let Some(start) = start
-        && let Err(error) = apply_configured_id_start(global_root, has_identity, start)
-    {
-        if error.is_readonly_or_access_failure() {
-            tracing::warn!(
-                target: "orbit.core.bootstrap",
-                root = %global_root.display(),
-                error = %error,
-                "skipped incidental task allocator bootstrap persistence"
-            );
-        } else {
-            return Err(error);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn prepare_resolved_config(
