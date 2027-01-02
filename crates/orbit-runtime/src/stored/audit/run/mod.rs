@@ -17,7 +17,7 @@ pub use outcome::AuditStepOutcome;
 pub use scripts::RunScriptExecution;
 pub use step_child::OpenStepProcess;
 pub use trail::{
-    MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunAuditEvent, RunAuditStep, RunAuditView,
-    RunCliInvocationRecord, RunExecutionProgress, RunProviderProcess, RunRecoveryAttempt,
-    RunRecoveryAttempts, RunRecoveryAttemptsPage, RunRecoveryDecision, RunStoppedDescendant,
+    RunAuditEvent, RunAuditStep, RunAuditView, RunCliInvocationRecord, RunExecutionProgress,
+    RunProviderProcess, RunRecoveryAttempt, RunRecoveryAttempts, RunRecoveryDecision,
+    RunStoppedDescendant,
 };

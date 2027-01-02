@@ -194,9 +194,9 @@ fn selected_shared_root_isolates_records_reservations_and_claims() {
             .stored()
             .collect_run_recovery_attempts_for_runs(&[own.into(), foreign.into()])
             .unwrap();
-        assert_eq!(recovery.by_run_id[own].state, "recorded");
-        assert_eq!(recovery.by_run_id[own].attempts[0].event_id, event_id);
-        assert_eq!(recovery.by_run_id[foreign].state, "unavailable");
+        assert_eq!(recovery[own].state, "recorded");
+        assert_eq!(recovery[own].attempts[0].event_id, event_id);
+        assert_eq!(recovery[foreign].state, "unavailable");
     }
 
     let alpha_lock = reserve(&alpha, 60);
