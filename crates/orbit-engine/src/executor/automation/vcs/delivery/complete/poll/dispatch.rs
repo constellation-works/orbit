@@ -27,8 +27,12 @@ use crate::executor::automation::vcs::delivery::complete::merge_quota::merge_req
 use crate::executor::automation::vcs::delivery::complete::mutation::{
     request_merge, resolved_capabilities,
 };
-use crate::executor::automation::vcs::delivery::complete::reviewed::merge_condition_sha;
-use crate::executor::automation::vcs::delivery::gate::{MergeBaseRefusal, confirm_merge_base};
+use crate::executor::automation::vcs::delivery::complete::reviewed::{
+    landing_owed_hosted_checks, merge_condition_sha,
+};
+use crate::executor::automation::vcs::delivery::gate::{
+    FinalOwedCheckRefusal, MergeBaseRefusal, confirm_merge_base, verify_final_owed_checks,
+};
 use crate::executor::automation::vcs::delivery::merge::PermittedMerge;
 use crate::executor::automation::vcs::operations::{
     BASE_MODIFIED_MERGE_ATTEMPTS, BASE_TIP_ADVANCE_REREAD_ATTEMPTS,
@@ -551,25 +555,84 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         // change in the seconds between this read and the merge request
         // below is not detected; GitHub offers no base condition to close
         // that window, so it is accepted.
-        if let Err(refusal) = confirm_merge_base(
+        let current = match confirm_merge_base(
             &scope.observation.pull_requests,
             scope.workspace(),
             pr_number,
             self.checks.unreported.merge_base(),
             self.budget.observation_budget(),
         ) {
-            return match refusal {
-                MergeBaseRefusal::TipAdvanced {
-                    detail,
-                    base,
-                    from,
-                    to,
-                } => self.note_base_tip_advanced(&detail, &base, &from, &to),
-                other => Err(match other.into_lost_read() {
-                    Ok(lost) => self.context().base_read_error(lost),
-                    Err(stale) => stale,
-                }),
+            Ok(current) => current,
+            Err(refusal) => {
+                return match refusal {
+                    MergeBaseRefusal::TipAdvanced {
+                        detail,
+                        base,
+                        from,
+                        to,
+                    } => self.note_base_tip_advanced(&detail, &base, &from, &to),
+                    other => Err(match other.into_lost_read() {
+                        Ok(lost) => self.context().base_read_error(lost),
+                        Err(stale) => stale,
+                    }),
+                };
+            }
+        };
+        let owed = landing_owed_hosted_checks(scope.input);
+        if !owed.is_empty() {
+            let Some(head) = candidate.as_deref() else {
+                return Err(OrbitError::DeliveryRefused {
+                    cause: None,
+                    refusal: DeliveryRefusal::EvidenceStale,
+                    message: format!(
+                        "delivery_evidence_stale: pull request #{pr_number} has no candidate head \
+                         to verify review-owed checks; no merge was sent, so the task stays in review"
+                    ),
+                });
             };
+            let earlier = self
+                .checks
+                .unreported
+                .fresh_required_checks(Some(head))
+                .map(|checks| checks.contexts.as_slice())
+                .unwrap_or_else(|| status.status_checks.as_deref().unwrap_or_default());
+            match verify_final_owed_checks(head, &current, earlier, &owed) {
+                Ok(()) => {}
+                Err(FinalOwedCheckRefusal::HeadMismatch) => {
+                    return Err(OrbitError::DeliveryRefused {
+                        cause: None,
+                        refusal: DeliveryRefusal::EvidenceStale,
+                        message: format!(
+                            "delivery_evidence_stale: pull request #{pr_number} final check read \
+                             did not report head {head}; no merge was sent, so the task stays in review"
+                        ),
+                    });
+                }
+                Err(FinalOwedCheckRefusal::Failed(reason)) => {
+                    return Err(OrbitError::DeliveryRefused {
+                        cause: None,
+                        refusal: DeliveryRefusal::RequirementsUnsatisfied,
+                        message: format!(
+                            "pr_complete: pull request #{pr_number} cannot be merged ({reason}); \
+                             no merge was sent, so the task stays in review"
+                        ),
+                    });
+                }
+                Err(FinalOwedCheckRefusal::Disagreed(names)) => {
+                    self.checks.unreported.note_inconsistent_evidence(names);
+                    self.checks.unreported.invalidate_base_evidence();
+                    self.budget.catch_up()?;
+                    self.wait_for_next_poll(None)?;
+                    return Ok(DispatchFlow::ContinuePoll);
+                }
+                Err(FinalOwedCheckRefusal::Waiting(names)) => {
+                    self.checks.unreported.note_owed_hosted(names);
+                    self.checks.unreported.invalidate_base_evidence();
+                    self.budget.catch_up()?;
+                    self.wait_for_next_poll(None)?;
+                    return Ok(DispatchFlow::ContinuePoll);
+                }
+            }
         }
         let merge_failure_context = format!(
             "pr_complete: could not request {} merge on pull request #{pr_number}",

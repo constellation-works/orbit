@@ -43,7 +43,9 @@ use crate::executor::automation::vcs::pr::{
     DeliveryPin, PendingCheckTarget, PendingChecksVerdict, PrMergeState, classify_pr_state,
     diagnostics, read_commit_check_runs,
 };
-use crate::executor::automation::vcs::review::{OwedHostedChecks, Requirements};
+use crate::executor::automation::vcs::review::{
+    OwedHostedChecks, OwedHostedChecksComparison, Requirements,
+};
 use crate::executor::automation::vcs::worktree::Checkout;
 use crate::executor::automation::vcs::worktree::{has_origin, refresh_from_origin};
 
@@ -364,6 +366,10 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         Ok(())
     }
 
+    pub(super) fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
+        self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
+    }
+
     /// Sleeps one configured poll interval and clears pending-check backoff.
     /// Merge retries, gate waits and transport retries stay on this interval.
     pub(super) fn wait_one_poll(&mut self) -> Result<(), OrbitError> {
@@ -478,8 +484,51 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
         self.recheck_completion_hold()
     }
 
-    fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
-        self.observed_owed = Some((head_sha.map(str::to_owned), owed.clone()));
+    /// Judge review-owed hosted checks across the status read and the fresh
+    /// head-bound required-checks read of the same head. A failure on the
+    /// newer read stops or holds the landing; any other disagreement holds as
+    /// pending so the loop re-reads instead of merging.
+    fn verify_owed_hosted_checks(
+        &mut self,
+        status: &PullRequestStatus,
+        state: PrMergeState,
+    ) -> (OwedHostedChecks, PrMergeState) {
+        let comparison = match self
+            .unreported
+            .fresh_required_checks(status.head_sha.as_deref())
+        {
+            Some(newer) => Requirements(&self.context.owed_hosted_checks).verify_pair(
+                status.status_checks.as_deref().unwrap_or_default(),
+                &newer.contexts,
+            ),
+            None => OwedHostedChecksComparison::Agreed(
+                Requirements(&self.context.owed_hosted_checks).verify(status),
+            ),
+        };
+        match comparison {
+            OwedHostedChecksComparison::Agreed(owed) => {
+                self.record_observed_owed(status.head_sha.as_deref(), &owed);
+                (owed, state)
+            }
+            OwedHostedChecksComparison::Disagreed(names) => {
+                let owed = OwedHostedChecks::Waiting(names.clone());
+                self.record_observed_owed(status.head_sha.as_deref(), &owed);
+                let next_state = match state {
+                    PrMergeState::Mergeable => {
+                        self.unreported.note_inconsistent_evidence(names);
+                        self.waiting_for_checks = false;
+                        PrMergeState::Pending
+                    }
+                    PrMergeState::Pending => {
+                        self.unreported.note_inconsistent_evidence(names);
+                        self.waiting_for_checks = false;
+                        state
+                    }
+                    other => other,
+                };
+                (owed, next_state)
+            }
+        }
     }
 
     /// Refresh the cached owed-check verdict from an unambiguous same-head
@@ -673,8 +722,7 @@ pub(in crate::executor::automation::vcs::delivery::landing) fn land_pull_request
         // request's hosted CI instead of running them: nothing merges until
         // each reports an explicit success on the pinned head. A skipped or
         // neutral result keeps waiting. Branch protection is separate.
-        let owed = Requirements(&context.owed_hosted_checks).verify(&status);
-        poll.record_observed_owed(status.head_sha.as_deref(), &owed);
+        let (owed, state) = poll.verify_owed_hosted_checks(&status, state);
         let mut waiting_on_recovery = refresh_wait;
         if let Step::Continue = poll.recover_failed_checks(
             &host.run_settings().execution.delivery,

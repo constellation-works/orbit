@@ -123,6 +123,21 @@ impl UnreportedChecks {
         self.forge_holds_pending
     }
 
+    /// Fresh head-verified required-checks answer read on the current poll
+    /// (never a cached answer reused across polls).
+    pub(in crate::executor::automation::vcs) fn fresh_required_checks(
+        &self,
+        head_sha: Option<&str>,
+    ) -> Option<&RequiredChecks> {
+        if self.required_read_reused {
+            return None;
+        }
+        let head = head_sha?;
+        self.cached_required_checks.as_ref().filter(|checks| {
+            checks.head_sha == head && checks.reported_head_sha.as_deref() == Some(head)
+        })
+    }
+
     /// The base and policy the latest mergeable verdict was judged against.
     pub(in crate::executor::automation::vcs) fn merge_base(
         &self,
@@ -368,6 +383,11 @@ impl UnreportedChecks {
         names: Vec<String>,
     ) {
         self.last = UnreportedWait::InconsistentEvidence(names);
+    }
+
+    /// Record review-owed hosted checks that have not reported an explicit success.
+    pub(in crate::executor::automation::vcs) fn note_owed_hosted(&mut self, names: Vec<String>) {
+        self.last = UnreportedWait::OwedHosted(names);
     }
 
     /// The mergeable-head policy gate refused this observation.

@@ -23,7 +23,8 @@ mod configured_gate;
 mod state;
 
 pub(in crate::executor::automation::vcs) use base_guard::{
-    LostBaseRead, MergeBaseRefusal, confirm_merge_base,
+    FinalOwedCheckRefusal, LostBaseRead, MergeBaseRefusal, confirm_merge_base,
+    verify_final_owed_checks,
 };
 pub(in crate::executor::automation::vcs::delivery) use state::UNSETTLED_BLOCKED_POLLS;
 pub(in crate::executor::automation::vcs) use state::{

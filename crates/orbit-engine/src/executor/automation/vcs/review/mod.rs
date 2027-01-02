@@ -14,7 +14,7 @@ use orbit_common::OrbitError;
 use super::candidate::{Revision, ValidationRecord};
 use super::pr::answer::PullRequestStatus;
 
-pub(super) use hosted::{OwedHostedChecks, Requirements};
+pub(super) use hosted::{OwedHostedChecks, OwedHostedChecksComparison, Requirements};
 
 /// One expected candidate. A hosted head check carries no local base pin.
 pub(super) struct Gate<'a> {

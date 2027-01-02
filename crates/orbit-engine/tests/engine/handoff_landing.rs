@@ -4865,6 +4865,7 @@ scenario_family! {
         a_required_aggregate_failure_is_classified_from_its_source_annotations,
         a_failed_rerun_request_records_error_and_settles_without_blaming_base,
         an_unattributed_classification_failed_rerun_recovers_under_same_reservation,
+        review_owed_checks_are_judged_on_the_newest_read,
 }
 
 #[cfg(unix)]
@@ -6681,5 +6682,139 @@ fn a_failed_rerun_request_records_error_and_settles_without_blaming_base() {
             !reason.contains(secret),
             "{label}: secret leaked in timeout reason: {reason}"
         );
+    }
+}
+
+fn review_owed_checks_are_judged_on_the_newest_read() {
+    let ci_ok = || check_run("ci", "CI", "COMPLETED", "SUCCESS");
+    let owed_chk = |st: &str, conc: &str| check_run("review-check", "CI", st, conc);
+    let pol = |head: &str, owed_st: &str, owed_conc: &str| {
+        policy_with_nodes(
+            head,
+            vec![
+                check_node_wf("ci", "CI", "COMPLETED", "SUCCESS", true),
+                check_node_wf("review-check", "CI", owed_st, owed_conc, false),
+            ],
+        )
+    };
+    let setup = || {
+        let (sb, mut f, head, _) = forge_fixture(false, false);
+        f.context.owed_hosted_checks = vec!["CI / review-check".into()];
+        f.with_state(|s| s.rest_policy = Some(rest_classic_policy(&[("ci", None)])));
+        (sb, f, head)
+    };
+
+    // 1. Happy path: no disagreement -> same read counts (1 status + 1 confirming, 2 GraphQL).
+    {
+        let label = "agreed_pass_same_read_count";
+        let (_sb, f, head) = setup();
+        let ok = obs("CLEAN", json!([ci_ok(), owed_chk("COMPLETED", "SUCCESS")]));
+        let p = pol(&head, "COMPLETED", "SUCCESS");
+        f.with_state(|s| {
+            s.observations = vec![ok].into();
+            s.policies = vec![p.clone(), p].into();
+        });
+        let (res, waits) = land_poll(&f, 30, 5);
+        assert_landed(res, label);
+        assert!(waits.is_empty(), "{label}: no extra wait");
+        f.assert_sent("pr.status", 2, label);
+        assert_eq!(
+            f.state.lock().unwrap().required_graphql_reads,
+            2,
+            "{label}: same GraphQL reads (verdict + base guard)"
+        );
+        f.assert_sent("pr.merge", 1, label);
+    }
+
+    // 2. Read 1 passed, Read 2 failed -> stops immediately, no merge.
+    {
+        let label = "read_two_failure_stops";
+        let (_sb, f, head) = setup();
+        f.with_state(|s| {
+            s.observations = vec![obs(
+                "CLEAN",
+                json!([ci_ok(), owed_chk("COMPLETED", "SUCCESS")]),
+            )]
+            .into();
+            s.policies = vec![pol(&head, "COMPLETED", "FAILURE")].into();
+        });
+        let err = land_poll(&f, 30, 5).0.expect_err(label).to_string();
+        assert!(
+            err.contains("hosted check 'CI / review-check' failed"),
+            "{label}: {err}"
+        );
+        f.assert_none(&["pr.merge"], label);
+    }
+
+    // 3. Reads 1 and 2 passed, final pre-merge Read 3 failed -> stops immediately, no merge.
+    {
+        let label = "final_read_failure_stops";
+        let (_sb, f, head) = setup();
+        f.with_state(|s| {
+            s.observations = vec![obs(
+                "CLEAN",
+                json!([ci_ok(), owed_chk("COMPLETED", "SUCCESS")]),
+            )]
+            .into();
+            s.policies = vec![
+                pol(&head, "COMPLETED", "SUCCESS"),
+                pol(&head, "COMPLETED", "FAILURE"),
+            ]
+            .into();
+        });
+        let err = land_poll(&f, 30, 5).0.expect_err(label).to_string();
+        assert!(
+            err.contains("hosted check 'CI / review-check' failed"),
+            "{label}: {err}"
+        );
+        f.assert_none(&["pr.merge"], label);
+    }
+
+    // 4. Reads 1 and 2 passed, final pre-merge Read 3 disagrees (pending):
+    // waits, re-reads, then merges.
+    {
+        let label = "final_read_disagreement_rereads_then_merges";
+        let (_sb, f, head) = setup();
+        let ok_obs = obs("CLEAN", json!([ci_ok(), owed_chk("COMPLETED", "SUCCESS")]));
+        let ok_pol = pol(&head, "COMPLETED", "SUCCESS");
+        let pend_pol = pol(&head, "IN_PROGRESS", "");
+        f.with_state(|s| {
+            s.observations = vec![ok_obs].into();
+            s.policies = vec![ok_pol.clone(), pend_pol, ok_pol.clone(), ok_pol].into();
+        });
+        let (res, waits) = land_poll(&f, 30, 5);
+        assert_landed(res, label);
+        assert_eq!(waits.len(), 1, "{label}: one re-read wait");
+        f.assert_sent("pr.status", 3, label);
+        assert_eq!(
+            f.state.lock().unwrap().required_graphql_reads,
+            4,
+            "{label}: 2 GraphQL reads per poll"
+        );
+        f.assert_sent("pr.merge", 1, label);
+    }
+
+    // 5. Read 1 failed, Read 2 passed: disagrees, does not merge on first poll;
+    // re-reads then merges.
+    {
+        let label = "read_one_failure_read_two_pass_disagrees_then_merges";
+        let (_sb, f, head) = setup();
+        let fail_obs = obs("CLEAN", json!([ci_ok(), owed_chk("COMPLETED", "FAILURE")]));
+        let ok_obs = obs("CLEAN", json!([ci_ok(), owed_chk("COMPLETED", "SUCCESS")]));
+        let ok_pol = pol(&head, "COMPLETED", "SUCCESS");
+        f.with_state(|s| {
+            s.observations = vec![fail_obs, ok_obs].into();
+            s.policies = vec![ok_pol].into();
+        });
+        let (res, waits) = land_poll(&f, 30, 5);
+        assert_landed(res, label);
+        assert_eq!(waits.len(), 1, "{label}: one re-read wait");
+        f.assert_sent("pr.status", 3, label);
+        assert_eq!(
+            f.state.lock().unwrap().required_graphql_reads,
+            3,
+            "{label}: poll 1 verdict + poll 2 verdict & base guard"
+        );
+        f.assert_sent("pr.merge", 1, label);
     }
 }

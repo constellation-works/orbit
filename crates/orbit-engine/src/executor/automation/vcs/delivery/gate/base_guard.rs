@@ -22,7 +22,10 @@ use std::path::Path;
 
 use crate::executor::automation::vcs::operations;
 use crate::executor::automation::vcs::pr::ReadView;
-use crate::executor::automation::vcs::pr::answer::RequiredChecks;
+use crate::executor::automation::vcs::pr::answer::{RequiredChecks, StatusCheck};
+use crate::executor::automation::vcs::review::{
+    OwedHostedChecks, OwedHostedChecksComparison, Requirements,
+};
 
 /// The base branch, its tip and its required-check policy, as one mergeable
 /// verdict read them.
@@ -137,6 +140,20 @@ impl From<MergeBaseRefusal> for OrbitError {
     }
 }
 
+/// Why the final pre-merge read refused the review-owed hosted checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum FinalOwedCheckRefusal {
+    /// The final read did not report the pinned head commit.
+    HeadMismatch,
+    /// A review-owed check failed or reported an unreadable state on the
+    /// newest read.
+    Failed(String),
+    /// Both reads agree these review-owed checks have not passed yet.
+    Waiting(Vec<String>),
+    /// The earlier and final reads disagreed about these review-owed checks.
+    Disagreed(Vec<String>),
+}
+
 fn budget_expired(detail: &str) -> OrbitError {
     OrbitError::DeliveryRefused {
         cause: None,
@@ -166,15 +183,17 @@ fn policy_of(document: &Value) -> Value {
 }
 
 /// Read the pull request's base, its tip and its policy again, and refuse
-/// unless all three match `evidence`. A missing verdict, an unreported tip
-/// or a failed read refuses: none can show the base is unchanged.
+/// unless all three match `evidence`. Returns the already-fetched required
+/// checks read so callers can re-judge review-owed checks without an extra
+/// request. A missing verdict, an unreported tip or a failed read refuses:
+/// none can show the base is unchanged.
 pub(in crate::executor::automation::vcs) fn confirm_merge_base(
     view: &ReadView<'_>,
     workspace: &Path,
     pr: &str,
     evidence: Option<&MergeBaseEvidence>,
     deadline_ms: Option<u64>,
-) -> Result<(), MergeBaseRefusal> {
+) -> Result<RequiredChecks, MergeBaseRefusal> {
     let refuse =
         |why: String| MergeBaseRefusal::Stale(stale_evidence(&format!("pull request #{pr} {why}")));
     let unread = |what: &str, error: OrbitError| MergeBaseRefusal::Unread {
@@ -239,5 +258,33 @@ pub(in crate::executor::automation::vcs) fn confirm_merge_base(
             to: now.to_string(),
         });
     }
-    Ok(())
+    Ok(current)
+}
+
+/// Judge review-owed hosted checks on the final pre-merge read `current` and
+/// the `earlier` check snapshot it supersedes. Costs no extra forge read.
+pub(in crate::executor::automation::vcs) fn verify_final_owed_checks(
+    head: &str,
+    current: &RequiredChecks,
+    earlier: &[StatusCheck],
+    owed: &[String],
+) -> Result<(), FinalOwedCheckRefusal> {
+    if owed.is_empty() {
+        return Ok(());
+    }
+    if current.head_sha != head || current.reported_head_sha.as_deref() != Some(head) {
+        return Err(FinalOwedCheckRefusal::HeadMismatch);
+    }
+    match Requirements(owed).verify_pair(earlier, &current.contexts) {
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Passed) => Ok(()),
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Failed(reason)) => {
+            Err(FinalOwedCheckRefusal::Failed(reason))
+        }
+        OwedHostedChecksComparison::Agreed(OwedHostedChecks::Waiting(names)) => {
+            Err(FinalOwedCheckRefusal::Waiting(names))
+        }
+        OwedHostedChecksComparison::Disagreed(names) => {
+            Err(FinalOwedCheckRefusal::Disagreed(names))
+        }
+    }
 }
