@@ -35,7 +35,7 @@ thread_local! {
 }
 
 /// Whether this platform restricts the store's files to their owner.
-fn owner_only_files() -> bool {
+pub(super) fn owner_only_files() -> bool {
     #[cfg(feature = "test-support")]
     if WITHOUT_OWNER_ONLY_FILES.get() {
         return false;

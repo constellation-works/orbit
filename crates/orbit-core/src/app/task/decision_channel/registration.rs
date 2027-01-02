@@ -146,16 +146,21 @@ pub fn revoke_decision_channel(
     rt: &Base,
     channel: &str,
 ) -> Result<DecisionChannelInfo, OrbitError> {
-    // Before the lock: a refusal creates nothing. The writer decides again.
-    super::store::refuse_unprotected_rewrite(rt, &super::store::decision_channel_store(rt)?)?;
+    // Before the lock, so that a refusal creates nothing. The writer decides
+    // again.
+    if !super::store::owner_only_files() {
+        let store = super::store::decision_channel_store(rt)?;
+        if !store.channels.contains_key(channel) {
+            return Err(unknown_channel(channel));
+        }
+        super::store::refuse_unprotected_rewrite(rt, &store)?;
+    }
     let _lock = super::store::lock_decision_channel_store(rt)?;
     let mut store = super::store::decision_channel_store(rt)?;
-    let registration = store.channels.get_mut(channel).ok_or_else(|| {
-        OrbitError::decision_refused(
-            DecisionRefusalCode::ChannelNotRegistered,
-            format!("no decision channel `{channel}` on this host"),
-        )
-    })?;
+    let registration = store
+        .channels
+        .get_mut(channel)
+        .ok_or_else(|| unknown_channel(channel))?;
     registration.revoked = true;
     registration.previous_epoch = None;
     registration.previous_key_hex = None;
@@ -176,12 +181,10 @@ pub fn rotate_decision_channel_key(
     let _lock = super::store::lock_decision_channel_store(rt)?;
     let mut store = super::store::decision_channel_store(rt)?;
     let plugin = {
-        let registration = store.channels.get(channel).ok_or_else(|| {
-            OrbitError::decision_refused(
-                DecisionRefusalCode::ChannelNotRegistered,
-                format!("no decision channel `{channel}` on this host"),
-            )
-        })?;
+        let registration = store
+            .channels
+            .get(channel)
+            .ok_or_else(|| unknown_channel(channel))?;
         if registration.revoked {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::ChannelRevoked,
@@ -224,6 +227,13 @@ pub(super) fn active_registration(
         ));
     }
     Ok(registration.clone())
+}
+
+fn unknown_channel(channel: &str) -> OrbitError {
+    OrbitError::decision_refused(
+        DecisionRefusalCode::ChannelNotRegistered,
+        format!("no decision channel `{channel}` on this host"),
+    )
 }
 
 fn mirror_channel_key(rt: &Base, plugin: &str, key_hex: &str) -> Result<(), OrbitError> {

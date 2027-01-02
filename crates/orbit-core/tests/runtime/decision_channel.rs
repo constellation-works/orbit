@@ -931,7 +931,7 @@ fn channel_keys_are_not_saved_without_owner_only_files() {
         "no decision channel",
     );
     assert!(!fx.global.join("state/plugin-secrets").exists());
-    assert!(!fx.store_dir().join("channels.json").exists());
+    assert!(!fx.store_dir().exists(), "a refusal creates nothing");
 
     // With a stored channel, every change would save its key again.
     fx.register();
