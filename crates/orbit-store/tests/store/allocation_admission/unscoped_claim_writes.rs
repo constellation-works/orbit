@@ -34,6 +34,10 @@ fn assert_unscoped_history_refused(owner: &Coordinated, task_id: &str, phase: Ex
     let error = append_unscoped_history(owner, task_id)
         .expect_err("protecting claims reject ordinary task history commits");
     assert!(
+        error.claim_refusal() == Some(orbit_common::ClaimRefusalKind::ActiveClaim),
+        "{phase:?} classifies as ActiveClaim: {error}"
+    );
+    assert!(
         error
             .to_string()
             .contains("active execution claim requires a claim-scoped mutation"),
@@ -251,9 +255,15 @@ fn assert_unscoped_update_names_recovery(
 ) {
     let error =
         update_unscoped_document(owner, task_id).expect_err("protecting claim refuses task update");
-    assert!(
-        matches!(error, OrbitError::InvalidInput(_)),
-        "{phase:?} keeps the invalid-input refusal: {error}"
+    assert_eq!(
+        error.claim_refusal(),
+        Some(orbit_common::ClaimRefusalKind::ActiveClaim),
+        "{phase:?} classifies as ActiveClaim: {error}"
+    );
+    assert_eq!(
+        error.wire_code(),
+        "invalid_input",
+        "{phase:?} keeps the invalid-input wire code: {error}"
     );
     let message = error.to_string();
     assert!(
@@ -419,12 +429,17 @@ fn landing_completion_hold_is_claim_scoped_while_handed_off() {
     // The landing's completion hold reaches the store through
     // `with_task_write_lock` (`apply_task_automation_update`), so probe that
     // entry point rather than the commit boundary.
-    let refused = delivery
+    let refused_err = delivery
         .owner
         .task_store()
         .with_task_write_lock(&delivery.claim.task_id, &mut || Ok(()))
-        .expect_err("a handed-off claim refuses the unscoped landing task write")
-        .to_string();
+        .expect_err("a handed-off claim refuses the unscoped landing task write");
+    assert_eq!(
+        refused_err.claim_refusal(),
+        Some(orbit_common::ClaimRefusalKind::ActiveClaim),
+        "the handed-off landing write classifies as ActiveClaim: {refused_err}"
+    );
+    let refused = refused_err.to_string();
     assert!(
         refused.contains("active execution claim requires a claim-scoped mutation"),
         "the handed-off landing write keeps the claim-scoped mutation fence: {refused}"

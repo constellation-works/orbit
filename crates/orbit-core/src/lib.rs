@@ -254,6 +254,7 @@ pub mod test_support {
         with_decision_answer_checkpoint, with_decision_channel_store_write_hook,
         with_decision_dkim_resolver, with_decision_raise_checkpoint,
         with_handoff_landing_lock_probe, with_handoff_landing_merge_checkpoint,
+        with_unresolved_lock_error_hook,
     };
     /// Fail this thread's next plugin-manifest digest record as a store error.
     pub use crate::migrate::tool_name::plugin_manifest_publish_hook::fail_next_plugin_digest_upsert;

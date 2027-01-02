@@ -1,7 +1,7 @@
 //! Hold stale repilots that finish apply without certifying unchanged meaning.
 
 use chrono::Utc;
-use orbit_common::OrbitError;
+use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_engine::DispatchError;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
@@ -24,6 +24,15 @@ use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::reuse::pilot_requirements_stale;
 use crate::app::task::pilot::unresolved_pilot_run_id;
 use crate::app::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords, TaskRunReadPort};
+
+#[cfg(feature = "test-support")]
+type UnresolvedLockErrorHook = Box<dyn FnOnce(&str, &OrbitError)>;
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static UNRESOLVED_LOCK_ERROR_HOOK: std::cell::RefCell<Option<UnresolvedLockErrorHook>> =
+        const { std::cell::RefCell::new(None) };
+}
 
 /// Record both proposed and backlog failures here: standalone scheduled runs
 /// have no drain to record unresolved children after they finish. A later
@@ -156,15 +165,15 @@ pub(super) fn record_failed_repilots(
                     },
                 );
                 if let Err(error) = recorded {
+                    #[cfg(feature = "test-support")]
+                    run_after_unresolved_lock_error_hook(task_id, &error);
                     // A protecting execution claim refuses the write lock
                     // before the closure runs, whatever the task's status. Its
-                    // holder owns the task, so no hold is recorded. Re-read
-                    // durable ownership instead of matching error prose.
-                    let claimed = !entered
-                        && task::inspect_task_execution_claims(runtime.stored(), task_id)?
-                            .iter()
-                            .any(|inspection| inspection.claim.phase.protects_footprint());
-                    if !claimed {
+                    // holder owns the task, so no hold is recorded. Branch on
+                    // the refusal's typed kind instead of re-reading claims
+                    // after the boundary exits, because a claim can settle in
+                    // between.
+                    if !is_unentered_claim_refusal(entered, &error) {
                         return Err(error);
                     }
                 }
@@ -178,4 +187,36 @@ pub(super) fn record_failed_repilots(
             format!("record unresolved task-pilot results: {error}"),
         )
     })
+}
+
+fn is_unentered_claim_refusal(entered: bool, error: &OrbitError) -> bool {
+    !entered && error.claim_refusal() == Some(ClaimRefusalKind::ActiveClaim)
+}
+
+/// Run an operation with a one-shot hook immediately after
+/// `record_failed_repilots`'s `with_task_locks` returns `Err` and before error
+/// classification runs. The previous hook is restored on return or unwind.
+#[cfg(feature = "test-support")]
+pub fn with_unresolved_lock_error_hook<T>(
+    hook: impl FnOnce(&str, &OrbitError) + 'static,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Restore(Option<UnresolvedLockErrorHook>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNRESOLVED_LOCK_ERROR_HOOK.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+
+    let _restore =
+        Restore(UNRESOLVED_LOCK_ERROR_HOOK.with(|slot| slot.replace(Some(Box::new(hook)))));
+    operation()
+}
+
+#[cfg(feature = "test-support")]
+fn run_after_unresolved_lock_error_hook(task_id: &str, error: &OrbitError) {
+    let hook = UNRESOLVED_LOCK_ERROR_HOOK.with(|slot| slot.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook(task_id, error);
+    }
 }

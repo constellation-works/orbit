@@ -115,8 +115,15 @@ is reported as the task's outcome with the reason named here:
   `material_changed` or `context_creation_changed` when the task was edited, its
   material changed or its creation grant changed. The assessment is not applied.
 
-A status change other than rejection, archive or promotion to backlog fails the
-sweep: admission refuses the stale pilot output (`invalid`) instead of settling
+Unlike non-CI-sweep applies, CI-sweep applies never report `execution_claim`
+supersession. If a protecting execution claim holds the task, the store write
+lock refuses the write before admission runs: the task outcome is `apply_failed`
+in the structured report while the claim stays live, and apply records no
+`task_pilot_unresolved` hold for the refused write.
+
+When the write lock allows it (no protecting claim holds the task), a status
+change other than rejection, archive or promotion to backlog reaches CI-sweep
+admission, which refuses the stale pilot output (`invalid`) instead of settling
 the task as `superseded`.
 
 None of these superseded outcomes needs an operator step: automation writes no
