@@ -1,7 +1,7 @@
 //! Read-only manifest inspection and repair preview reporting.
 
 use orbit_common::{ArtifactPayloadFault, NotFoundKind, OrbitError};
-use orbit_types::task::{ArtifactManifestFileV2, ArtifactManifestV2};
+use orbit_types::task::{ArtifactManifestFileV2, ArtifactManifestV2, ArtifactPayloadLoss};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -24,6 +24,39 @@ pub(super) struct PlannedTaskEntry {
     pub(super) file: ArtifactManifestFileV2,
     pub(super) condition: ArtifactBlobCondition,
     pub(super) detail: Option<String>,
+}
+
+/// Action decided for one inspected entry before mapping to a preview or
+/// applied report action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EntryRepairPlan {
+    Restore,
+    AcknowledgeLoss,
+    AlreadyAcknowledged,
+    Unrecoverable,
+    Refuse,
+}
+
+impl EntryRepairPlan {
+    pub(super) fn into_action(
+        self,
+        dry_run: bool,
+        has_source_mismatches: bool,
+    ) -> ArtifactBlobRepairAction {
+        match self {
+            Self::Restore if dry_run && has_source_mismatches => ArtifactBlobRepairAction::Refused,
+            Self::Restore if dry_run => ArtifactBlobRepairAction::WouldRestore,
+            Self::Restore => ArtifactBlobRepairAction::Restored,
+            Self::AcknowledgeLoss if dry_run && has_source_mismatches => {
+                ArtifactBlobRepairAction::Refused
+            }
+            Self::AcknowledgeLoss if dry_run => ArtifactBlobRepairAction::WouldAcknowledgeLoss,
+            Self::AcknowledgeLoss => ArtifactBlobRepairAction::AcknowledgedLoss,
+            Self::AlreadyAcknowledged => ArtifactBlobRepairAction::AlreadyAcknowledged,
+            Self::Unrecoverable => ArtifactBlobRepairAction::Unrecoverable,
+            Self::Refuse => ArtifactBlobRepairAction::Refused,
+        }
+    }
 }
 
 pub(super) fn read_artifact_manifest_for_inspection(
@@ -109,6 +142,112 @@ pub(super) fn is_corrupt_or_containment(condition: ArtifactBlobCondition) -> boo
     )
 }
 
+pub(super) fn plan_entry_action(
+    condition: ArtifactBlobCondition,
+    local_match: bool,
+    acknowledge_loss: bool,
+) -> EntryRepairPlan {
+    match condition {
+        ArtifactBlobCondition::Missing => {
+            if local_match {
+                EntryRepairPlan::Restore
+            } else if acknowledge_loss {
+                EntryRepairPlan::AcknowledgeLoss
+            } else {
+                EntryRepairPlan::Unrecoverable
+            }
+        }
+        ArtifactBlobCondition::AcknowledgedLoss => {
+            if local_match {
+                EntryRepairPlan::Restore
+            } else {
+                EntryRepairPlan::AlreadyAcknowledged
+            }
+        }
+        ArtifactBlobCondition::SizeMismatch
+        | ArtifactBlobCondition::DigestMismatch
+        | ArtifactBlobCondition::ContainmentViolation => EntryRepairPlan::Refuse,
+    }
+}
+
+pub(super) fn build_repair_entry(
+    task_id: &str,
+    file: &ArtifactManifestFileV2,
+    condition: ArtifactBlobCondition,
+    matched_source: Option<&str>,
+    action: ArtifactBlobRepairAction,
+    payload_loss: Option<ArtifactPayloadLoss>,
+    detail: Option<String>,
+) -> ArtifactBlobRepairEntry {
+    ArtifactBlobRepairEntry {
+        task_id: task_id.to_string(),
+        artifact_path: file.path.clone(),
+        blob: file.blob.clone(),
+        expected_sha256: file.sha256.clone(),
+        expected_size_bytes: file.size_bytes,
+        condition,
+        local_match: matched_source.is_some(),
+        matched_source: matched_source.map(ToOwned::to_owned),
+        action,
+        payload_loss,
+        detail,
+    }
+}
+
+pub(super) fn build_repair_report(
+    dry_run: bool,
+    scanned_tasks: usize,
+    scanned_entries: usize,
+    source_mismatches: Vec<String>,
+    entries: Vec<ArtifactBlobRepairEntry>,
+) -> ArtifactBlobRepairReport {
+    let mut affected_tasks = BTreeSet::new();
+    let mut missing_entries = 0usize;
+    let mut acknowledged_loss_entries = 0usize;
+    let mut verified_local_matches = 0usize;
+    let mut restored_entries = 0usize;
+    let mut newly_acknowledged_entries = 0usize;
+    let mut corrupted_or_refused_entries = 0usize;
+
+    for entry in &entries {
+        affected_tasks.insert(entry.task_id.as_str());
+        match entry.condition {
+            ArtifactBlobCondition::Missing => missing_entries += 1,
+            ArtifactBlobCondition::AcknowledgedLoss => acknowledged_loss_entries += 1,
+            ArtifactBlobCondition::SizeMismatch
+            | ArtifactBlobCondition::DigestMismatch
+            | ArtifactBlobCondition::ContainmentViolation => {}
+        }
+        if entry.local_match {
+            verified_local_matches += 1;
+        }
+        match entry.action {
+            ArtifactBlobRepairAction::Restored => restored_entries += 1,
+            ArtifactBlobRepairAction::AcknowledgedLoss => newly_acknowledged_entries += 1,
+            ArtifactBlobRepairAction::Refused => corrupted_or_refused_entries += 1,
+            ArtifactBlobRepairAction::WouldRestore
+            | ArtifactBlobRepairAction::WouldAcknowledgeLoss
+            | ArtifactBlobRepairAction::Unrecoverable
+            | ArtifactBlobRepairAction::AlreadyAcknowledged => {}
+        }
+    }
+
+    ArtifactBlobRepairReport {
+        dry_run,
+        scanned_tasks,
+        scanned_entries,
+        affected_tasks: affected_tasks.len(),
+        missing_entries,
+        acknowledged_loss_entries,
+        verified_local_matches,
+        restored_entries,
+        newly_acknowledged_entries,
+        corrupted_or_refused_entries,
+        source_mismatches,
+        entries,
+    }
+}
+
 pub(super) fn build_dry_run_report(
     scanned_tasks: usize,
     scanned_entries: usize,
@@ -116,92 +255,35 @@ pub(super) fn build_dry_run_report(
     source_scan: SourceScanResult,
     acknowledge_loss: bool,
 ) -> ArtifactBlobRepairReport {
+    let has_source_mismatches = !source_scan.mismatches.is_empty();
     let mut entries = Vec::new();
-    let mut missing_entries = 0usize;
-    let mut acknowledged_loss_entries = 0usize;
-    let mut verified_local_matches = 0usize;
-    let mut corrupted_or_refused_entries = 0usize;
-    let mut affected_tasks = BTreeSet::new();
 
     for (task_id, planned) in findings_by_task {
         for entry in planned {
-            affected_tasks.insert(task_id.clone());
             let key = (entry.file.size_bytes, entry.file.sha256.clone());
-            let matched = if matches!(
-                entry.condition,
-                ArtifactBlobCondition::Missing | ArtifactBlobCondition::AcknowledgedLoss
-            ) {
-                source_scan.matched.get(&key)
-            } else {
+            let matched = if is_corrupt_or_containment(entry.condition) {
                 None
+            } else {
+                source_scan.matched.get(&key)
             };
-            let local_match = matched.is_some();
-            if local_match {
-                verified_local_matches += 1;
-            }
-            let action = match entry.condition {
-                ArtifactBlobCondition::Missing => {
-                    missing_entries += 1;
-                    if local_match {
-                        ArtifactBlobRepairAction::WouldRestore
-                    } else if acknowledge_loss {
-                        ArtifactBlobRepairAction::WouldAcknowledgeLoss
-                    } else {
-                        ArtifactBlobRepairAction::Unrecoverable
-                    }
-                }
-                ArtifactBlobCondition::AcknowledgedLoss => {
-                    acknowledged_loss_entries += 1;
-                    if local_match {
-                        ArtifactBlobRepairAction::WouldRestore
-                    } else {
-                        ArtifactBlobRepairAction::AlreadyAcknowledged
-                    }
-                }
-                ArtifactBlobCondition::SizeMismatch
-                | ArtifactBlobCondition::DigestMismatch
-                | ArtifactBlobCondition::ContainmentViolation => ArtifactBlobRepairAction::Refused,
-            };
-            let action = match action {
-                ArtifactBlobRepairAction::WouldRestore
-                | ArtifactBlobRepairAction::WouldAcknowledgeLoss
-                    if !source_scan.mismatches.is_empty() =>
-                {
-                    ArtifactBlobRepairAction::Refused
-                }
-                action => action,
-            };
-            if action == ArtifactBlobRepairAction::Refused {
-                corrupted_or_refused_entries += 1;
-            }
-            entries.push(ArtifactBlobRepairEntry {
-                task_id: task_id.clone(),
-                artifact_path: entry.file.path.clone(),
-                blob: entry.file.blob.clone(),
-                expected_sha256: entry.file.sha256.clone(),
-                expected_size_bytes: entry.file.size_bytes,
-                condition: entry.condition,
-                local_match,
-                matched_source: matched.map(|source| source.display_path.clone()),
-                action,
-                payload_loss: entry.file.payload_loss.clone(),
-                detail: entry.detail.clone(),
-            });
+            let plan = plan_entry_action(entry.condition, matched.is_some(), acknowledge_loss);
+            entries.push(build_repair_entry(
+                task_id,
+                &entry.file,
+                entry.condition,
+                matched.map(|source| source.display_path.as_str()),
+                plan.into_action(true, has_source_mismatches),
+                entry.file.payload_loss.clone(),
+                entry.detail.clone(),
+            ));
         }
     }
 
-    ArtifactBlobRepairReport {
-        dry_run: true,
+    build_repair_report(
+        true,
         scanned_tasks,
         scanned_entries,
-        affected_tasks: affected_tasks.len(),
-        missing_entries,
-        acknowledged_loss_entries,
-        verified_local_matches,
-        restored_entries: 0,
-        newly_acknowledged_entries: 0,
-        corrupted_or_refused_entries,
-        source_mismatches: source_scan.mismatches,
+        source_scan.mismatches,
         entries,
-    }
+    )
 }
