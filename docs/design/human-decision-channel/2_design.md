@@ -337,9 +337,12 @@ per request:
   Final recovery's `summary` and `human_action` say in plain words what
   happened and what the reader can press. They name no command, run id or
   internal check. The exact finding and route, with the commands, are in the
-  request's `operator_detail`; the recovery comment repeats the route after its
-  `decision:` line, as `route:`. An escalation the recovery agent wrote keeps
-  its full diagnosis there.
+  request's `operator_detail`; the recovery comment carries only the header and
+  one line with the summary and next step (`Next step: <human_action>`, or
+  `decision: <id>` only when no human action is set). The typed
+  `final_recovery_decided` history entry keeps the full diagnosis at
+  `decision.outcome.escalation.diagnosis`, and the request keeps it in
+  `operator_detail`.
 - **Pilot admission:** the `PilotAdmissionVerdict` spellings
   (`approve_anyway`, `clear`, `evaluated`; `rescope` is excluded — it edits
   criteria, which is a free-form edit). A duplicate or already-landed hold
