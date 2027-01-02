@@ -130,22 +130,17 @@ pub fn decision_digest(
     }
     requests.sort_by(|a, b| (a.raised_at, &a.id).cmp(&(b.raised_at, &b.id)));
     let now = chrono::Utc::now();
-    let notices = if rt.base().decision_channel_notice_after().is_some() {
-        let filter = NoticeListFilter {
-            isolate_unreadable: true,
-            status: NoticeStatusFilter::All,
-            include_global: true,
-            all_workspaces: false,
-            limit: None,
-            ..Default::default()
-        };
-        let listing = list_notices(rt.stored(), &filter)?;
-        warnings.extend(listing.degraded);
-        select_standing_notices(
-            listing.notices,
-            now,
-            rt.base().decision_channel_notice_after(),
-        )
+    let filter = NoticeListFilter {
+        isolate_unreadable: true,
+        status: NoticeStatusFilter::All,
+        include_global: true,
+        all_workspaces: false,
+        limit: None,
+        ..Default::default()
+    };
+    let listing = list_notices(rt.stored(), &filter)?;
+    warnings.extend(listing.degraded);
+    let notices = select_standing_notices(listing.notices, now)
         .into_iter()
         .map(|notice| DecisionDigestNotice {
             id: notice.id,
@@ -157,10 +152,7 @@ pub fn decision_digest(
                 .num_seconds()
                 .max(0) as u64,
         })
-        .collect()
-    } else {
-        Vec::new()
-    };
+        .collect();
     Ok(DecisionDigest {
         requests,
         raised,

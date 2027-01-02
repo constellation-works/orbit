@@ -116,7 +116,6 @@ These keys control worktree cleanup, local task numbering, shipped automation de
 | `seeding.routines` | `"all"` | Shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems |
 | `seeding.auto_tasks` | `"all"` | Shipped default auto-tasks this workspace seeds: `"all"`, `"none"` or a list of names |
 | `decision_channel.enabled` | `false` | Raise decision requests for work held on a human decision |
-| `decision_channel.notice_after` | `"60m"` | How long a non-operator warn notice stands before a `notice_standing` state routine observes it |
 
 ### Task ID floor
 
@@ -136,7 +135,7 @@ See [worktree reclamation](../runbooks/RB-24-worktree-reclaim.md).
 ### Seeding and decision-channel notices
 
 - Full seeding rules and preset behavior are under [Choose which shipped defaults a workspace seeds](14-extensions.md#choose-which-shipped-defaults-a-workspace-seeds).
-- `decision_channel.notice_after` accepts a duration from `1m` to `30d` (such as `60m`), or `"off"` to observe none.
+- A warn notice that an operator did not post has stood once it has been open for 60 minutes. A `notice_standing` state routine and the decision digest use that fixed wait.
 
 ## Configure operator acts
 
@@ -337,26 +336,20 @@ orbit act check 'git tag -d v0.53.0' --cwd /srv/checkouts/orbit --json
 
 ## Retry CI infrastructure failures and auto-archive sweep tasks
 
-These advanced `[workflow]` keys tell Orbit when a failed CI job is an infrastructure error to rerun, and when passing base runs resolve a CI-sweep repair task.
+These advanced `[workflow]` keys tell Orbit when a failed CI job is an infrastructure error to rerun.
 
 ```toml
 [workflow]
 ci_infrastructure_signatures = ["ci-download: outcome=failed class=transient"]
-ci_sweep_resolution_runs = 2
 
 [workflow.ci_infrastructure_retry]
-max_attempts = 3
-backoff_seconds = 60
 handoff_steps = ["Download nextest archive part *", "Await the *"]
 ```
 
 | Key | Default | Allowed | What it sets |
 |---|---|---|---|
 | `workflow.ci_infrastructure_signatures` | `[]` | Line prefixes | **Advanced.** Log-line prefixes emitted by failed CI jobs when infrastructure, not the change, failed |
-| `workflow.ci_infrastructure_retry.max_attempts` | `3` | `0..=10` | **Advanced.** Total failed-job reruns for one PR head whose authenticated failure set is infrastructure or transient (`0` disables) |
-| `workflow.ci_infrastructure_retry.backoff_seconds` | `60` | `1..=3600` seconds | **Advanced.** Initial delay between infrastructure reruns, doubled after each reservation |
 | `workflow.ci_infrastructure_retry.handoff_steps` | `[]` | Step patterns (`*` wildcard) | **Advanced.** Failed-step name patterns for CI dependency handoffs (awaiting or downloading another job's output) |
-| `workflow.ci_sweep_resolution_runs` | `2` | `0..=10` | **Advanced.** Consecutive passing base runs before admission archives a CI-sweep repair (`0` disables) |
 
 ### Match infrastructure log signatures
 
@@ -364,13 +357,13 @@ A log line emitted by the job must start with an entry in `workflow.ci_infrastru
 
 - Declare only failures a rerun can clear: no repair agent runs for a match.
 - Empty declares none, so failures take their usual route.
-- A completion, landing or review watcher treats a match like a network failure. It reruns failed jobs within `workflow.ci_infrastructure_retry`, starts no repair agent, and records an exhausted-budget hold in review if they keep failing.
+- A completion, landing or review watcher treats a match like a network failure. It reruns failed jobs within the [retry budget](#retry-budget-and-backoff), starts no repair agent, and records an exhausted-budget hold in review if they keep failing.
 - The CI failure sweep lists a matching job under `infrastructure` instead of filing a task.
 - The CI failure sweep never reruns jobs itself. A failed landing-branch run stays red until a rerun or a newer push.
 
 ### Retry budget and backoff
 
-`workflow.ci_infrastructure_retry.max_attempts` bounds reruns per PR head. A new head gets a fresh budget.
+Each PR head gets at most 3 reruns. A new head gets a fresh budget.
 
 - Reservations count across completion, landing and watch restarts and across workflow runs on that head, including unknown send outcomes. If no send outcome was recorded, later polls only observe the reservation.
 - After a recorded first `ci_check_rerun_send_failed`, Orbit may attempt one more send under the same reservation after 60 seconds once a fresh authenticated read confirms the same workflow attempt is still completed. The error can be a refusal before any request was sent.
@@ -379,7 +372,7 @@ A log line emitted by the job must start with an entry in `workflow.ci_infrastru
 - Flaky failures, conclusion-only cancellation or timeout sets, and a failure whose log is only a `ci-await` timeout keep their existing single rerun.
 - Once the budget is spent, `orbit task show` history records `ci_infrastructure_retry_exhausted` with `classification=transient` and `attempts=<n>`. The hold reason names `limit=<n>`, and no repair agent runs.
 
-By default (`backoff_seconds = 60`), the first rerun is immediate, then waits are 60 and 120 seconds.
+The first rerun is immediate, then waits are 60 and 120 seconds.
 
 - The existing watch or completion deadline is never extended.
 - When admission returns a backoff, Orbit records `ci_infrastructure_retry_backoff`.
@@ -395,13 +388,13 @@ The shortcut applies when every failed check on the PR head is answered by an un
 
 - Orbit treats the failure set as transient from the step names alone.
 - No job log is read, so a truncated or unreadable log cannot make the set unclassified or inconclusive.
-- Orbit reruns the failed jobs within `max_attempts` using the same backoff, starts no repair agent, and records `ci_infrastructure_retry_exhausted` if the budget runs out.
+- Orbit reruns the failed jobs within the same budget and backoff, starts no repair agent, and records `ci_infrastructure_retry_exhausted` if the budget runs out.
 
 When the shortcut does not apply, Orbit classifies ordinary workflow job failures one job at a time from their logs. Cancelled or timed-out jobs keep their conclusion-only route without reading logs.
 
 ### Auto-archive resolved CI-sweep repairs
 
-Before admission archives a CI-sweep repair task as resolved elsewhere, each job named by that repair must pass in `workflow.ci_sweep_resolution_runs` consecutive completed runs.
+Before admission archives a CI-sweep repair task as resolved elsewhere, each job named by that repair must pass in 2 consecutive completed runs.
 
 - The latest sweep must observe the newest run of each affected workflow on the integration tip.
 - Earlier runs in the streak may sit on earlier commits of the same branch.
@@ -457,13 +450,13 @@ These housekeeping bounds are fixed. Their former keys warn as unknown settings 
 | Operational log (`orbit.jsonl`) | 100 MiB active, 500 MiB archives, 7-day archive age | — |
 | Agent relay log (`orbit-agent.jsonl`) | 50 MiB active, 200 MiB archives, 7-day archive age | — |
 | Commit journal (`orbit gc journal`) | 14 days after a task commit is applied | `retention.journal_days` |
-| Host store size warning (`orbit doctor`) | 1 GiB without an enabled `store-gc` routine | — |
+| Host store size warning (`orbit doctor --check store-retention`) | 1 GiB, whether or not `store-gc` is enabled | — |
 | Parked worktrees (`someday`) | 336 hours (14 days) after parking | `worktree.parked_reclaim_after_hours` |
 
 ### CI failure suppression
 
 - A CI sweep finding archived or rejected without `covered_by` suppresses recurrences of its evidenced cause for 6 hours from that status event.
-- An archive made by admission as resolved elsewhere (see `workflow.ci_sweep_resolution_runs`) does not suppress recurrences, so the cause files again.
+- An archive made by admission as resolved elsewhere (see [auto-archive](#auto-archive-resolved-ci-sweep-repairs)) does not suppress recurrences, so the cause files again.
 - A recurrence with a different retained diagnostic files again.
 - A recurrence whose cause cannot be established stays held: within the 6-hour window for a plain archive, and with no expiry under a cover.
 - An explicit task or GitHub PR cover holds that cause while open, or until its landed commit is observed in the failing checkout. If it fails to hold, later completed repairs still own duplicates or defer older failures until their landing is tested.
@@ -490,7 +483,7 @@ Operational logs (`orbit.jsonl`) and agent relay output (`orbit-agent.jsonl`) us
 - Recovery replays only prepared and committed rows. Prepared, committed, aborted and each task's newest applied row stay.
 - Older raw transition diagnostics are lost, while published task history, Codebase rankings, friction stats, Cost, auto-concurrency profiles and forecast accuracy keep working.
 - `orbit gc journal --confirm` applies immediately. When enabled, the daily `store-gc` routine runs the same 14-day sweep.
-- `orbit doctor` warns when the host store file exceeds 1 GiB and this workspace has no enabled `store-gc` routine. The check stays ok under 1 GiB or while the routine is enabled.
+- `orbit doctor --check store-retention` warns when the host store file exceeds 1 GiB, whether or not this workspace has an enabled `store-gc` routine. The routine changes remediation, not the warning.
 
 ### Parked worktrees
 

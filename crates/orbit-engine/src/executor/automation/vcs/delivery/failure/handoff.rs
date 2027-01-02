@@ -657,6 +657,10 @@ fn publish_blocked_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?S
         &candidate.original_base_sha,
         &candidate.target_base_sha,
         &candidate.conflicting_paths,
+        host.run_settings()
+            .pr_config
+            .conventions
+            .withholds_task_text(&task.tags),
     );
     ensure_executing_run_not_terminal(host, failure.run_id, "pr_failure_handoff")?;
     match open_or_reuse_unchecked(

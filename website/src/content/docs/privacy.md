@@ -121,8 +121,9 @@ under their own terms.
   to each registered host to read its identity, version and workspaces.
   `orbit host list --no-probe` reads the stored registry locally.
 - `orbit workspace readiness`, run on a replica, opens an SSH session only to the
-  replica's selected owner, for its `owner-host` row. `orbit doctor`'s `hosts` row
-  probes every registered host; the readiness report probes only the owner. Its
+  replica's selected owner, for its `owner-host` row.
+  `orbit doctor --check hosts` probes every registered host; the readiness report
+  probes only the owner. Its
   other rows read local state only.
   - Separately, it runs a read-only admission preflight with the replica's
     owner: it first asks whether the owner admits this replica. The owner's

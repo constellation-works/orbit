@@ -485,6 +485,41 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
     );
 }
 
+/// A regular file where Orbit ships the executors directory is operator state
+/// the reset cannot replace, so it refuses before it changes anything.
+fn force_refuses_a_file_where_the_executors_directory_belongs() {
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let executors = root.join("resources/executors");
+    let shipped_aside = fixture.home.join("executors-aside");
+    fs::rename(&executors, &shipped_aside).expect("move executors aside");
+    fs::write(&executors, b"operator file").expect("file at executors path");
+    let before = snapshot(&root);
+
+    let refused = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!refused.status.success(), "file at executors: {refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("invalid input: cannot reset defaults:"),
+        "refusal must be an input error: {stderr}"
+    );
+    assert!(
+        stderr.contains(&executors.display().to_string())
+            && stderr.contains("is a file where Orbit ships a directory")
+            && stderr.contains("Nothing was modified"),
+        "refusal must name the executors path and the file mismatch: {stderr}"
+    );
+    assert!(
+        !stderr.contains("cursor.yaml"),
+        "refusal must not blame a retired executor: {stderr}"
+    );
+    assert!(snapshot(&root) == before, "a refusal must change nothing");
+    assert_eq!(
+        fs::read(&executors).expect("operator file kept"),
+        b"operator file"
+    );
+}
+
 #[cfg(unix)]
 fn force_permission_error_preserves_existing_state_without_partial_wipe() {
     use std::os::unix::fs::PermissionsExt;
@@ -873,6 +908,10 @@ fn init_identity_contracts() {
         (
             "force_keeps_operator_added_definitions_and_restores_shipped_ones",
             force_keeps_operator_added_definitions_and_restores_shipped_ones as fn(),
+        ),
+        (
+            "force_refuses_a_file_where_the_executors_directory_belongs",
+            force_refuses_a_file_where_the_executors_directory_belongs as fn(),
         ),
         #[cfg(unix)]
         (

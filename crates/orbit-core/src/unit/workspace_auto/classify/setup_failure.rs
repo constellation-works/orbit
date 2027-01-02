@@ -1,6 +1,7 @@
 //! The typed fact that a leaf's `worktree_setup` refused its own input before
 //! it admitted the task, read from the run that recorded it.
 
+use chrono::{DateTime, Utc};
 use orbit_store::V2AuditEventFilter;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, StepFailureCode};
@@ -26,6 +27,8 @@ pub(super) struct PreAdmissionSetupFailure {
     /// The task whose record could not be read, where that is the cause.
     pub(super) unreadable_task_id: Option<String>,
     pub(super) error: String,
+    /// When the delivery run recorded the setup failure's `step.finished`.
+    pub(super) failed_at: DateTime<Utc>,
 }
 
 /// The `step.finished` fields that carry the fact.
@@ -94,9 +97,11 @@ fn setup_failure_of(
         },
     )
     .map_err(|error| PassError::store(action, "read leaf audit for setup hold", error))?;
-    let Some((message, diagnostic)) = rows
-        .first()
-        .and_then(|row| serde_json::from_str::<FinishedStep>(&row.payload_json).ok())
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let Some((message, diagnostic)) = serde_json::from_str::<FinishedStep>(&row.payload_json)
+        .ok()
         .and_then(|step| Some((step.error_message, step.error_diagnostic?)))
         .filter(|(_, diagnostic)| {
             diagnostic.code == Some(StepFailureCode::PreAdmissionSetupFailed)
@@ -116,6 +121,7 @@ fn setup_failure_of(
         task_ids: leaf_task_ids(&run),
         unreadable_task_id: diagnostic.unreadable_task_id,
         error: message.unwrap_or_else(|| format!("run {run_id} failed at worktree setup")),
+        failed_at: row.ts,
     }))
 }
 

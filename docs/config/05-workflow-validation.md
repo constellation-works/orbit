@@ -64,7 +64,7 @@ Each attempt is limited to 10 seconds; the whole outcome, fallback included, is 
 
 **Recorded.** Each validation log and step output records `validation_env`: the PATH; its `source` (`config` when `path` has entries, else `login_shell` when the probe returned a PATH, else `launcher_fallback`); the shell and any probe error; `probe_mode` (`interactive_login` or `login`, else null); and `fallback_reason` (why interactive startup failed when login-only succeeded, else null). When both probes fail, `login_shell_error` holds both.
 
-**Diagnostics.** `orbit doctor`'s `validation-env` row shows the probe mode, fallback, PATH and the `python3`, `git` and `make` it finds, and warns (advisory) on a fallback or an earlier PATH entry shadowing a different executable (`/usr/bin/python3` before `/opt/homebrew/bin/python3`); duplicates and symlink aliases count once ([health checks](../runbooks/RB-10-health-checks.md#validation-env)). While required commands are configured, `orbit run auto`, `orbit run ship`, and Model Context Protocol (MCP) `orbit.workflow` action `auto` (`status`, `start`) and `orbit.workflow` action `ship` warn when the shell cannot be probed.
+**Diagnostics.** `orbit doctor --check validation-env` shows the probe mode, fallback, PATH and the `python3`, `git` and `make` it finds, and warns (advisory) on a fallback or an earlier PATH entry shadowing a different executable (`/usr/bin/python3` before `/opt/homebrew/bin/python3`); duplicates and symlink aliases count once ([health checks](../runbooks/RB-10-health-checks.md#validation-env)). While required commands are configured, `orbit run auto`, `orbit run ship`, and Model Context Protocol (MCP) `orbit.workflow` action `auto` (`status`, `start`) and `orbit.workflow` action `ship` warn when the shell cannot be probed.
 
 Readiness snapshots (CLI, dashboard and MCP drain status) reuse the advisory `validation_env_warning` across processes for two minutes in the local checkout’s `.orbit/state/validation-env-warning.json`. The key includes the launcher environment, shell, validation policy and Orbit version; environment or policy changes invalidate it immediately. Profile edits become visible as the process probe cache and diagnostic cache expire. Missing, invalid or unwritable cache files fall back to normal resolution.
 
@@ -130,7 +130,7 @@ Its commands then run in a non-login shell (`zsh -c`, which still reads `~/.zshe
 
 List a toolchain directory in `path` when its copy must win over the launcher's; after the session's PATH Orbit appends `~/.local/bin`, `~/.orbit/bin`, `~/.cargo/bin`, `~/bin`, `/opt/homebrew/bin` and `/usr/local/bin` when absent. With `path` empty, Codex keeps its login shell. Claude Code runs commands in a non-login shell and keeps the composed PATH.
 
-Another provider whose shell tool starts a login shell rereads profiles; check it with `zsh -l -c 'command -v python3'` against `orbit doctor`'s `validation-env` row, which warns when an agent session would resolve `python3`, `git`, `make` or `cargo` to a different executable than required validation.
+Another provider whose shell tool starts a login shell rereads profiles; check it with `zsh -l -c 'command -v python3'` against `orbit doctor --check validation-env`, which warns when an agent session would resolve `python3`, `git`, `make` or `cargo` to a different executable than required validation.
 
 ## Required validation
 

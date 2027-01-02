@@ -268,7 +268,7 @@ Under `warn`, each Linux worker runs in a transient systemd user scope (`orbit-w
 
 - **Fallback vs launcher failure.** If the availability check fails (such as inside a container with no user manager), workers run in the caller's cgroup and each Linux Orbit process logs one warning. Once the check succeeds, a later scoped launcher failure fails worker startup without an uncontained retry.
 - **OOM priority.** Every Linux worker, contained or not, sets its own `oom_score_adj` to at least `500` before `systemd-run` execs it (scope units take no `OOMScoreAdjust=`). Descendants inherit it, so host-wide OOM kills a worker before the user systemd manager (`100`) or the drain. It is not configurable.
-- **CPU quota.** `machine.worker_cpu_quota` adds `CPUQuota=` to each scope. `orbit doctor`'s `worker-containment` row reads `info` while unset and `ok` once set. systemd enforces it only when the user manager delegates the `cpu` controller; otherwise it is accepted without enforcement.
+- **CPU quota.** `machine.worker_cpu_quota` adds `CPUQuota=` to each scope. `orbit doctor --check worker-containment` reports `info` while unset and `ok` once set. systemd enforces it only when the user manager delegates the `cpu` controller; otherwise it is accepted without enforcement.
 - **Script steps.** A Linux script step's `orbit-script-*` scope inherits `machine.worker_*`. `orbit script grant --memory-max`, `--tasks-max` and `--cpu-quota` narrow those limits where lower than the machine value; a grant CPU quota applies even when `machine.worker_cpu_quota` is unset.
 
 ### macOS worker watchdog
@@ -300,14 +300,9 @@ systemd (version 211 and later, including 259) copies each value from the wrappe
 
 ## Cap sandboxed scripts
 
-These keys bound what one [script step](../design/script-steps/2_design.md) may use on this host, whatever its grant records.
+Every [script step](../design/script-steps/2_design.md) runs under two fixed ceilings, whatever its grant records: a wall-clock timeout of 3600 seconds and a scratch directory of 1 GiB.
 
-| Key | Default | Tier | What it sets |
-|---|---|---|---|
-| `machine.script_timeout_max_seconds` | `3600` | Advanced | Longest wall-clock timeout, in seconds (`1` to `4294967295`) |
-| `machine.script_scratch_max_bytes` | `1073741824` | Advanced | Largest scratch directory, in bytes (`≥ 1`; the default is 1 GiB) |
-
-Each ceiling is applied when the script runs, so it only lowers a grant and takes effect without a re-grant. A grant above a ceiling still runs, at the ceiling: a step that outlasts it fails with `script_timeout`, and one that outgrows it fails with `script_scratch_cap_exceeded`. A grant whose timeout is longer than 3600 seconds needs `machine.script_timeout_max_seconds` raised to run that long. Both ceilings also cap a council-approved `free_form` act line that runs in the script sandbox.
+Each ceiling is applied when the script runs, so it only lowers a grant. A grant above a ceiling still runs, at the ceiling: a step that outlasts it fails with `script_timeout`, and one that outgrows it fails with `script_scratch_cap_exceeded`. Both also cap a council-approved `free_form` act line that runs in the script sandbox.
 
 <a id="machineauto_concurrency--host-forecast-admission"></a>
 
@@ -476,20 +471,15 @@ The global `[machine.github.app]` table holds `client_id`, `installation_id` and
 
 Every `gh` call Orbit makes on a host spends the same GitHub account quota: REST (`core`) and GraphQL (`graphql`), 5,000 calls per hour each for a user token, counted separately. Orbit keeps one record per host, account and resource and refuses reads locally before agent reads can stop a delivery [ORB-25868].
 
-```toml
-[machine.github_quota]
-agent_reserve_percent = 20
-background_reserve_percent = 10
-delivery_reserve_percent = 2
-refresh_interval_seconds = 60
-```
+The reserves are fixed. Each is a share of the resource's limit:
 
-| Key | Default | Allowed | Tier | What it sets |
-|---|---|---|---|---|
-| `machine.github_quota.agent_reserve_percent` | `20` | `0..=100` | Standard | Reserve share agent `github.*` reads may not spend (`0` disables refusal) |
-| `machine.github_quota.background_reserve_percent` | `10` | `0..=100` | Standard | Reserve share background reads may not spend (`0` disables refusal) |
-| `machine.github_quota.delivery_reserve_percent` | `2` | `0..=100` | Standard | Reserve share of the `core` bucket only delivery mutations may spend (`2` is 100 of 5,000 calls; `0` keeps none; an agent or background `0` bypasses it; `graphql` keeps no such reserve) |
-| `machine.github_quota.refresh_interval_seconds` | `60` | `10..=3600` | Advanced | Shortest interval between unclipped host rate-limit probes (endpoint costs no quota) |
+| Reserve | Share | What it keeps back |
+|---|---|---|
+| Agent | 20% | Calls that agent `github.*` reads may not spend |
+| Background | 10% | Calls that background reads may not spend |
+| Delivery | 2% of `core` (100 of 5,000 calls) | Calls that only delivery mutations may spend; `graphql` keeps no such reserve |
+
+Orbit probes GitHub's rate-limit endpoint at most once every 60 seconds per host. The endpoint costs no quota.
 
 ### Caller classes and local refusals
 
@@ -498,11 +488,11 @@ A *sweep* is a scheduled repository-wide check, such as for CI failures or secur
 | Class | Callers | Reserve |
 |---|---|---|
 | Delivery mutation | Merge and auto-merge requests, the PR view, required-checks and merge-capability reads completion makes for its final pass, the status reads that confirm a merge GitHub accepted (completion and owner landing, with or without a wait budget), and CI rerun requests with the workflow listing that selects the run to rerun | None; delivery mutations never observe a reserve |
-| Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | `delivery_reserve_percent` on `core`; none on `graphql` |
-| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | `background_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
-| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | `agent_reserve_percent` (at least `delivery_reserve_percent` on `core`; `0` disables refusal, delivery floor included) |
+| Delivery | Every other private VCS call for PR open, completion polling, landing and task PR forge | The delivery reserve on `core`; none on `graphql` |
+| Background | CI and security-alert sweeps, auto-task sources and deterministic job-step `github.*` calls | The background reserve |
+| Agent | Agent `github.*` tool calls and any other `github.*` call, including attention's CI read | The agent reserve |
 
-A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the `core` calls its merge needs; the delivery reserve does not apply to `graphql`, so completion's GraphQL status reads keep their prior policy. A class whose own reserve is `0` has its refusal disabled, the delivery reserve included.
+A read is refused locally, without calling GitHub, once the resource's remaining count is at or below its class's reserve. It stays refused until GitHub's reset. Delivery's own polling reads therefore cannot spend the `core` calls its merge needs; the delivery reserve does not apply to `graphql`, so completion's GraphQL status reads keep their prior policy.
 
 - **Hold after exhaustion.** For each authenticated primary rate-limit answer, Orbit computes a candidate deadline in this order: the future reset named by the response; the current time plus its `Retry-After`; the recorded future reset; or the current time plus one refresh interval. It records the later of that candidate and any active hold already stored for the resource, so a newly observed deadline cannot shorten an active hold. A rate-limit read showing `0` remaining also records its future reset through that same retained-hold rule. Every read of the held resource on the host (delivery mutations included) is refused locally until the retained deadline; the other resource is unaffected.
 - **Typed refusal.** A local refusal returns the same typed throttle as GitHub's answer, naming the resource and resume time and telling agents not to retry early. Completion and landing wait under their deferral policy, and sweeps defer as usual.
@@ -529,7 +519,7 @@ Run `orbit tool run github.auth.status` to inspect the record under `quota`.
 |---|---|
 | Limit, remaining, reset | Current resource counts (`state: unknown` if GitHub's answer could not be read) |
 | Refusal flags | Whether agent (`agent_reads_refused`), background (`background_reads_refused`), delivery polling (`delivery_reads_refused`), and delivery mutation (`delivery_mutations_refused`, only under a rate-limit hold) reads are currently refused |
-| Reserve shares | The configured `agent_reserve_percent`, `background_reserve_percent`, and `delivery_reserve_percent` |
+| Reserve shares | The fixed `agent_reserve_percent`, `background_reserve_percent`, and `delivery_reserve_percent` |
 | Class counters | Calls and refusals per caller class in the current window |
 | `consumers` | Guarded calls per normalized consumer, highest first |
 | `untracked_calls` | Calls GitHub counted in the window not made by guarded calls here (other hosts, other processes or external `gh`) |

@@ -501,7 +501,7 @@ pub fn run_required_validation<H: HostEnvironment + ?Sized>(
     let environment = run.environment_record();
     Ok(RequiredValidationRun {
         command: run.command,
-        passed: run.passed,
+        passed: run.passed && failure_kind.is_none(),
         exit_code: run.exit_code,
         timed_out: run.timed_out,
         failure_kind,

@@ -231,7 +231,7 @@ It never falls back to load. I/O pressure remains independently gated by `io ful
 
 #### Where the CPU source shows
 
-Readiness reports `capacity.resource_cpu_source` in JSON and a CPU source line in text. It does so while admission is healthy and while the throttle is disabled. `orbit doctor` reports the effective source as well.
+Readiness reports `capacity.resource_cpu_source` in JSON and a CPU source line in text. It does so while admission is healthy and while the throttle is disabled. `orbit doctor --check resource-throttle` reports the effective source as well.
 
 ### How a verdict is reached
 
@@ -375,6 +375,6 @@ The keeper admits no task. The drain it submits goes through the unchanged admis
 - Its submissions are recorded as the keeper's: trigger routine and actor `standing-drain-keeper`.
 - Each leaves a `drain.keeper.submit` audit event with the effective window, concurrency, `complete`, `approve_proposed` and `auto_fix`.
 - A skip leaves `drain.keeper.skip` with its `reason`, when the reason differs from the keeper's previous decision.
-- While it is enabled, `orbit run readiness`, the owner's `orbit doctor` `standing-drain` row and the attention kinds `drain_paused` and `drain_breaker_open` report it. `drain_paused` means paused over 12 hours with work waiting.
+- While it is enabled, `orbit run readiness`, `orbit doctor --check standing-drain` and the attention kinds `drain_paused` and `drain_breaker_open` report it. `drain_paused` means paused over 12 hours with work waiting.
 
 Operation: [distributed-drain runbook](../runbooks/RB-41-standing-drain.md#standing-drain-keeper-phase-2).

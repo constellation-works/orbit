@@ -106,10 +106,17 @@ fn judge_open_attempt(
     runtime: &Run,
     request: &ReviewReportCorrectionRequest,
 ) -> Result<Option<OpenAttemptJudgement>, OrbitError> {
+    let job_run_id = request
+        .job_run_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&request.run_id);
     let context = GateContext::load(
         runtime,
         &json!({
-            "job_run_id": request.run_id,
+            "run_id": request.run_id,
+            "job_run_id": job_run_id,
             "completed_task_ids": request.task_ids,
             "workspace_path": request.workspace_path,
         }),

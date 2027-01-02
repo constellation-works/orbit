@@ -91,7 +91,7 @@ In App mode, the `github-auth` row reads the key and requests a fresh installati
 - The repository is missing or unreachable. Check the installation ID and the App's repository selection.
 - A required permission is missing or below its level. Grant it on the App's installation.
 
-Only `orbit doctor` sends the row's requests. The dashboard's report shows the row as skipped.
+The command above sends the row's requests. The dashboard's report shows the row as skipped.
 
 ## Return to the gh login
 

@@ -2,7 +2,7 @@
 //! shell is not evidence about a service that was started earlier.
 
 use orbit_common::Env;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use orbit_common::process::output_capture::OUTPUT_TRUNCATED_MARKER;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_common::process::run_bounded_capped;
@@ -10,6 +10,8 @@ use orbit_common::security::child_env::crew_env_file_problem;
 use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
+#[cfg(target_os = "linux")]
+use std::io::Read;
 use std::path::Path;
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 use std::path::PathBuf;
@@ -17,6 +19,11 @@ use std::path::PathBuf;
 use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
+
+/// Maximum bytes read from a systemd `EnvironmentFile=` when checking names. A
+/// longer file is not judged.
+#[cfg(target_os = "linux")]
+const MAX_SYSTEMD_ENV_FILE_BYTES: u64 = 64 * 1024;
 
 #[cfg(test)]
 type LaunchdReply = std::cell::RefCell<Option<Vec<u8>>>;
@@ -47,6 +54,376 @@ impl CrewSourceWarnings {
         all.extend(self.unverified);
         all
     }
+}
+
+/// Observed launch environment of the clock sweep service (names only, never values).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceLaunchEnv {
+    /// Where the environment came from: `"systemd_live"`, `"systemd_manager"`,
+    /// `"launchd"`, `"hidden"`, or `"unavailable"`.
+    pub source: &'static str,
+    /// True when the service's launch environment could be inspected.
+    pub observed: bool,
+    /// Variable names with non-empty values in the service's launch context.
+    /// Never holds secret values.
+    pub held_names: BTreeSet<String>,
+    /// Short non-secret explanation when `observed` is false.
+    pub note: Option<String>,
+}
+
+impl ServiceLaunchEnv {
+    fn unavailable(note: impl Into<String>) -> Self {
+        Self {
+            source: "unavailable",
+            observed: false,
+            held_names: BTreeSet::new(),
+            note: Some(note.into()),
+        }
+    }
+}
+
+/// Observe the variable names present (with non-empty values) in the clock
+/// sweep service's actual launch context. Never inspects the calling shell's
+/// interactive environment and never returns secret values.
+pub fn observe_clock_service_launch_env(global_root: &Path, env: &Env) -> ServiceLaunchEnv {
+    if evaluating_scope_hidden(global_root) {
+        return ServiceLaunchEnv {
+            source: "hidden",
+            observed: false,
+            held_names: BTreeSet::new(),
+            note: Some("sandbox hides the host launch environment".to_string()),
+        };
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = env;
+    #[cfg(target_os = "linux")]
+    {
+        let Some(home) = env.home().map(PathBuf::from) else {
+            return ServiceLaunchEnv::unavailable(
+                "HOME is unset; cannot locate orbit-sweep.service",
+            );
+        };
+        let Some(path) = find_systemd_user_unit(&home, "orbit-sweep.service") else {
+            return ServiceLaunchEnv::unavailable("orbit-sweep.service unit file not found");
+        };
+        if let Some(held_names) = linux_service_names("orbit-sweep.service", &path) {
+            return ServiceLaunchEnv {
+                source: "systemd_live",
+                observed: true,
+                held_names,
+                note: None,
+            };
+        }
+        linux_service_launch_env("orbit-sweep.service", &path)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        match launchd_service_names("com.orbit.sweep") {
+            Some(held_names) => ServiceLaunchEnv {
+                source: "launchd",
+                observed: true,
+                held_names,
+                note: None,
+            },
+            None => ServiceLaunchEnv::unavailable(
+                "launchd environment for com.orbit.sweep could not be inspected",
+            ),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        ServiceLaunchEnv::unavailable(
+            "service launch environment inspection is unsupported on this OS",
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn find_systemd_user_unit(home: &Path, unit: &str) -> Option<PathBuf> {
+    [
+        home.join(".config/systemd/user"),
+        home.join(".local/share/systemd/user"),
+        PathBuf::from("/etc/systemd/user"),
+        PathBuf::from("/usr/local/lib/systemd/user"),
+        PathBuf::from("/usr/lib/systemd/user"),
+    ]
+    .into_iter()
+    .map(|directory| directory.join(unit))
+    .find(|path| path.is_file())
+}
+
+/// Inspect the actual launch environment of an idle oneshot systemd user unit:
+/// `systemctl --user show-environment` overlaid with the unit's own environment
+/// directives after verifying canonical `FragmentPath`. Values are discarded
+/// immediately; only variable names survive.
+#[cfg(target_os = "linux")]
+fn linux_service_launch_env(unit: &str, expected_path: &Path) -> ServiceLaunchEnv {
+    let mut manager_env_cmd = Command::new("systemctl");
+    manager_env_cmd.args(["--user", "show-environment"]);
+    let Ok(manager_out) =
+        run_bounded_capped(&mut manager_env_cmd, Duration::from_secs(2), 256 * 1024)
+    else {
+        return ServiceLaunchEnv::unavailable("cannot run `systemctl --user show-environment`");
+    };
+    if !manager_out.status.success() {
+        return ServiceLaunchEnv::unavailable(
+            "`systemctl --user show-environment` failed (user manager unavailable)",
+        );
+    }
+    let Some(mut held_names) = parse_systemd_env_lines(&manager_out.stdout) else {
+        return ServiceLaunchEnv::unavailable(
+            "`systemctl --user show-environment` output was truncated or unreadable",
+        );
+    };
+
+    let mut unit_cmd = Command::new("systemctl");
+    unit_cmd.args([
+        "--user",
+        "show",
+        "--property=FragmentPath",
+        "--property=PassEnvironment",
+        "--property=Environment",
+        "--property=EnvironmentFiles",
+        "--property=UnsetEnvironment",
+        unit,
+    ]);
+    let Ok(unit_out) = run_bounded_capped(&mut unit_cmd, Duration::from_secs(2), 64 * 1024) else {
+        return ServiceLaunchEnv::unavailable(format!("cannot inspect `{unit}` properties"));
+    };
+    if !unit_out.status.success() || unit_out.stdout.ends_with(OUTPUT_TRUNCATED_MARKER) {
+        return ServiceLaunchEnv::unavailable(format!(
+            "`systemctl --user show {unit}` failed or was truncated"
+        ));
+    }
+    let Ok(text) = std::str::from_utf8(&unit_out.stdout) else {
+        return ServiceLaunchEnv::unavailable(format!("`{unit}` properties were not valid UTF-8"));
+    };
+    let fragment = text
+        .lines()
+        .find_map(|line| line.strip_prefix("FragmentPath="));
+    let Some(fragment) = fragment else {
+        return ServiceLaunchEnv::unavailable(format!("`{unit}` reported no FragmentPath"));
+    };
+    let (Ok(actual), Ok(expected)) = (
+        std::fs::canonicalize(fragment),
+        std::fs::canonicalize(expected_path),
+    ) else {
+        return ServiceLaunchEnv::unavailable(format!("cannot verify `{unit}` FragmentPath"));
+    };
+    if actual != expected {
+        return ServiceLaunchEnv::unavailable(format!(
+            "`{unit}` FragmentPath does not match the installed user unit"
+        ));
+    }
+
+    if let Err(reason) = overlay_systemd_unit_environment(&mut held_names, text) {
+        return ServiceLaunchEnv::unavailable(format!("`{unit}` {reason}"));
+    }
+
+    ServiceLaunchEnv {
+        source: "systemd_manager",
+        observed: true,
+        held_names,
+        note: None,
+    }
+}
+
+/// Apply a unit's environment directives, as `systemctl show` prints them, to
+/// the manager's `held` names in systemd's own order: `Environment=`, then each
+/// `EnvironmentFile=`, then `UnsetEnvironment=`. An error names what makes the
+/// effective environment unknowable, never a value.
+#[cfg(target_os = "linux")]
+fn overlay_systemd_unit_environment(
+    held: &mut BTreeSet<String>,
+    properties: &str,
+) -> Result<(), &'static str> {
+    // One line per property, except `EnvironmentFiles=`: one line per file.
+    let values = |key: &'static str| {
+        properties
+            .lines()
+            .filter_map(move |line| line.strip_prefix(key)?.strip_prefix('='))
+            .filter(|value| !value.trim().is_empty())
+    };
+    // These come from the manager's process, which `show-environment` does not
+    // describe.
+    if values("PassEnvironment").next().is_some() {
+        return Err("sets PassEnvironment, whose source cannot be inspected");
+    }
+    for property in values("Environment") {
+        for word in systemd_words(property).ok_or("has an unreadable Environment")? {
+            if let Some((name, value)) = word.split_once('=') {
+                set_held(held, name, !value.is_empty());
+            }
+        }
+    }
+    for property in values("EnvironmentFiles") {
+        let files = parse_systemd_environment_files(property)
+            .ok_or("has an EnvironmentFile entry that cannot be parsed")?;
+        for (path, ignore_errors) in files {
+            if let Some(contents) = read_systemd_env_file(&path, ignore_errors)? {
+                apply_systemd_env_file_names(held, &contents)
+                    .ok_or("has an EnvironmentFile whose lines cannot be told apart")?;
+            }
+        }
+    }
+    for property in values("UnsetEnvironment") {
+        for word in systemd_words(property).ok_or("has an unreadable UnsetEnvironment")? {
+            match word.split_once('=') {
+                None => {
+                    held.remove(&word);
+                }
+                // Removed only when the value matches, and values are not kept.
+                Some((name, _)) if held.contains(name) => {
+                    return Err("unsets a variable only for one value, which is not compared");
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The contents of one `EnvironmentFile=`, or `None` for a missing optional one.
+#[cfg(target_os = "linux")]
+fn read_systemd_env_file(path: &str, ignore_errors: bool) -> Result<Option<String>, &'static str> {
+    if path.contains(['*', '?', '[']) {
+        return Err("has an EnvironmentFile pattern, which is not expanded");
+    }
+    let file = match orbit_common::fs::io::open_read_only_no_follow(Path::new(path)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && ignore_errors => {
+            return Ok(None);
+        }
+        Err(_) => return Err("has an EnvironmentFile that cannot be opened"),
+    };
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Err("has an EnvironmentFile that is not a regular file");
+    }
+    let mut contents = String::new();
+    file.take(MAX_SYSTEMD_ENV_FILE_BYTES + 1)
+        .read_to_string(&mut contents)
+        .map_err(|_| "has an EnvironmentFile that cannot be read")?;
+    if contents.len() as u64 > MAX_SYSTEMD_ENV_FILE_BYTES {
+        return Err("has an EnvironmentFile that is too large to inspect");
+    }
+    Ok(Some(contents))
+}
+
+/// Record whether `name` ends up with a non-empty value.
+#[cfg(target_os = "linux")]
+fn set_held(held: &mut BTreeSet<String>, name: &str, set: bool) {
+    if name.is_empty() {
+        return;
+    }
+    if set {
+        held.insert(name.to_string());
+    } else {
+        held.remove(name);
+    }
+}
+
+/// Parse `NAME=VALUE` lines from `systemctl --user show-environment`, keeping
+/// only variable names whose value is non-empty. Returns `None` on truncation
+/// or invalid UTF-8.
+#[cfg(target_os = "linux")]
+fn parse_systemd_env_lines(stdout: &[u8]) -> Option<BTreeSet<String>> {
+    if stdout.ends_with(OUTPUT_TRUNCATED_MARKER) {
+        return None;
+    }
+    let text = std::str::from_utf8(stdout).ok()?;
+    let mut held = BTreeSet::new();
+    for line in text.lines() {
+        if let Some((name, value)) = line.split_once('=') {
+            set_held(&mut held, name, !value.is_empty());
+        }
+    }
+    Some(held)
+}
+
+/// Parse systemd's `EnvironmentFiles=` show property into `(path, ignore_errors)`
+/// entries. Returns `None` if an entry cannot be parsed unambiguously.
+#[cfg(target_os = "linux")]
+fn parse_systemd_environment_files(property: &str) -> Option<Vec<(String, bool)>> {
+    let mut rest = property.trim();
+    let mut out = Vec::new();
+    while !rest.is_empty() {
+        let (path, after) = rest.split_once(" (ignore_errors=")?;
+        let path = path.trim();
+        if path.is_empty() {
+            return None;
+        }
+        let (flag, next) = after.split_once(')')?;
+        let ignore_errors = match flag {
+            "yes" => true,
+            "no" => false,
+            _ => return None,
+        };
+        out.push((path.to_string(), ignore_errors));
+        rest = next.trim_start();
+    }
+    Some(out)
+}
+
+/// Overlay `NAME=VALUE` lines from a systemd `EnvironmentFile=` onto `held`,
+/// keeping only variable names and discarding all values immediately. `None`
+/// when a value continues on the next line, which would hide or invent names.
+#[cfg(target_os = "linux")]
+fn apply_systemd_env_file_names(held: &mut BTreeSet<String>, text: &str) -> Option<()> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.ends_with('\\') {
+            return None;
+        }
+        if line.starts_with(['#', ';']) {
+            continue;
+        }
+        if let Some((name, value)) = line.split_once('=') {
+            set_held(held, name.trim(), systemd_value_is_set(value.trim())?);
+        }
+    }
+    Some(())
+}
+
+/// Whether an `EnvironmentFile=` value is non-empty. Quoted parts at its start
+/// are joined, so `""` sets nothing. `None` when a quote stays open.
+#[cfg(target_os = "linux")]
+fn systemd_value_is_set(mut value: &str) -> Option<bool> {
+    let mut set = false;
+    while let Some(quote @ ('"' | '\'')) = value.chars().next() {
+        let quoted = &value[1..];
+        let mut escaped = false;
+        let close = quoted.find(|ch| {
+            let closes = ch == quote && !escaped;
+            escaped = ch == '\\' && !escaped;
+            closes
+        })?;
+        set |= close > 0;
+        value = quoted[close + 1..].trim_start();
+    }
+    Some(set || !value.is_empty())
+}
+
+/// Split a `systemctl show` list property into its words. A word may be
+/// double-quoted with `\"` and `\\` escapes. `None` when a quote stays open.
+#[cfg(target_os = "linux")]
+fn systemd_words(property: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = None::<String>;
+    let mut in_quotes = false;
+    let mut chars = property.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                word.get_or_insert_default();
+            }
+            '\\' if in_quotes => word.get_or_insert_default().push(chars.next()?),
+            ch if ch.is_whitespace() && !in_quotes => words.extend(word.take()),
+            ch => word.get_or_insert_default().push(ch),
+        }
+    }
+    words.extend(word);
+    (!in_quotes).then_some(words)
 }
 
 /// Whether this process runs inside an agent sandbox that hides the host's
@@ -149,16 +526,7 @@ pub fn crew_source_environment_warnings(
     }
     #[cfg(target_os = "linux")]
     for unit in ["orbit-web.service", "orbit-sweep.service"] {
-        let Some(path) = [
-            home.join(".config/systemd/user"),
-            home.join(".local/share/systemd/user"),
-            PathBuf::from("/etc/systemd/user"),
-            PathBuf::from("/usr/local/lib/systemd/user"),
-            PathBuf::from("/usr/lib/systemd/user"),
-        ]
-        .into_iter()
-        .map(|directory| directory.join(unit))
-        .find(|path| path.is_file()) else {
+        let Some(path) = find_systemd_user_unit(&home, unit) else {
             continue;
         };
         let location = format!(

@@ -111,9 +111,9 @@ yourself while nothing is using Orbit:
 sqlite3 ~/.orbit/orbit.db 'VACUUM;'
 ```
 
-`orbit doctor --check store-retention` (or `--all` / `--json`; bare runs defer
-it, `--deep` shows only store size) reports audit, run and journal candidates
-with the host store size, free pages and largest tables and indexes. Workspace payload
+`orbit doctor --check store-retention` reports audit, run and journal candidates
+with the host store size, free pages and largest tables and indexes. Bare runs
+defer this check; `--deep` shows the store size only when it warns. Workspace payload
 is a lower bound and excludes indexes and other tables; host candidates use the
 current workspace's windows and exclude index space.
 

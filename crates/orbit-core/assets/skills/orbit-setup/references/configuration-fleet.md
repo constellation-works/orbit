@@ -77,8 +77,8 @@ labels = ["gpu", "cuda-12"]
 
 Each host also carries its OS (`linux`, `macos` or `windows`) as an implicit
 label; do not add it. Orbit detects no capabilities: it uses the configured
-labels and the OS. Verify in `orbit doctor`'s `host-labels` row,
-which reports `machine.labels` with the implicit OS label.
+labels and the OS. Verify with `orbit doctor --check host-labels`, which reports `machine.labels`
+with the implicit OS label.
 
 A task's `requires_labels` lists labels a host must **all** carry to start
 it. `orbit task add` and task updates refuse a label set that no registered

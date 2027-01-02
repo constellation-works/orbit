@@ -594,8 +594,10 @@ reports that same hold across different startup environments (`eligible: false`,
 admission because task <id> cannot be read: <error>`), so a held task is not projected as ready
 and does not take a slot from work the drain will start.
 
-A task update after the failed leaf ended (`task.updated_at > finished_at`) lifts any of the
-holds, and a new drain carries no hold from an earlier one. A setup hold that names an unreadable
+A task update after the failed leaf ended (`task.updated_at > finished_at`) lifts a job-load or
+startup-configuration hold; for a setup hold, the comparison uses the delivery run's
+`step.finished` timestamp for the refusal so an edit made before the gate and wrapper finish
+unwinding still lifts it. A new drain carries no hold from an earlier one. A setup hold that names an unreadable
 task also lifts, without an edit, once that task can be read: each pass and each readiness read
 asks for it the way setup does. A setup hold with no such task, such as one for an unusable branch
 name, waits for the task update or a new drain even when configuration was the cause. Admission and readiness compare the recorded
@@ -1344,10 +1346,12 @@ Only attributable readable log answers are cached; older cache entries that coul
 unattributable output are ignored.
 A failed pull request check, owed or not, is classified from its failed-step log with the CI sweep's
 error signature [ORB-15956]: `inherited` (the signature also fails on the candidate's base, or the
-same job passes on the moved landing tip) updates the pull request branch from the landing branch
-within the inherited-recovery budget below. Logged infrastructure/transient failures use the
-configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its
-exponential backoff, when the complete authenticated failed-job set is eligible; a candidate
+same job passes on the moved landing tip) stops before reserving or sending a branch update when
+the handoff carries an approved completion hold (store base-update admission also refuses it),
+and otherwise updates the pull request branch from the landing branch within the
+inherited-recovery budget below. Logged infrastructure/transient failures use the
+fixed budget of 3 reruns per PR head and its exponential backoff, when the complete authenticated
+failed-job set is eligible; a candidate
 failure in the set vetoes that shared action. Flaky failures and sets transient solely because jobs
 concluded `cancelled` or `timed_out` retain one shared rerun. A job with either conclusion is in
 that single-rerun set even when its log cannot be read, as is a failure job whose log is only a
@@ -1370,7 +1374,8 @@ failing again while the same-check base run passes makes the failure `candidate`
 own evidence (plan authentication or a log it reads) stays unreadable for `max_base_ci_cycles`
 consecutive polls, a same-check base pass sends a flaky failure to repair (or requeue once spent).
 Candidate failures keep their backlog requeue route, and inherited failures keep their
-base update/wait route. Other failure classes whose rerun evidence stays unreadable stop in review
+base update/wait route (except approved held handoffs, which stop before reserving or sending
+a branch update). Other failure classes whose rerun evidence stays unreadable stop in review
 naming the read failure. A provider throttle keeps its paced hold. Without both
 results, `handoff_land` holds the candidate in review as
 `delivery_base_checks_pending` after
@@ -1491,7 +1496,9 @@ prompt names the failed check and its signature, records typed `TaskDecision::Ca
 the stopped one, and closes the stopped one once its own is open. After two requeues since the last
 `landing_repair_exhausted`, the next such stop settles the claim `failed`, still keeping the
 candidate, blocks the task with a comment carrying that stop and each counted requeue's note, and
-records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An inherited failure on a still-red or unproven base waits within the landing deadline
+records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An approved held handoff stops before reserving or sending a branch update (store base-update
+admission also refuses it); for other handoffs, an inherited failure on a still-red or unproven
+base waits within the landing deadline
 [ORB-19393]. After the first update, the same job must pass on a newer base commit the
 head does not contain before another update is reserved; the cumulative limit is three
 inherited updates per handoff, each onto a distinct base. The wait records

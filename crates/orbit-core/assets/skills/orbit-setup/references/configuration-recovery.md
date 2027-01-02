@@ -61,13 +61,8 @@ starting a code-repair agent. The read-only
 [GitHub evidence sweep](automation-built-in.md#github-evidence-sweeps) lists
 such jobs under `infrastructure` without rerunning them.
 
-- `workflow.ci_infrastructure_retry.max_attempts`: total failed-jobs reruns
-  for one PR head. Default `3`; integer `0`..`10`. `0` disables this recovery,
-  so logged infrastructure failures keep their usual route.
-- `workflow.ci_infrastructure_retry.backoff_seconds`: initial delay between
-  reruns. Default `60`; integer `1`..`3600` seconds. The first rerun is
-  immediate, then each reservation doubles the wait (by default `60`, then
-  `120` seconds, and so on).
+One PR head gets at most 3 reruns. The first is immediate, then the waits are 60
+and 120 seconds. Neither value has a key.
 
 `workflow.ci_infrastructure_signatures` selects what counts: a failed job
 matches only when a line it emitted starts with one of those prefixes. Declare
@@ -123,12 +118,10 @@ disposable fixture), set the keys:
 
 ```sh
 orbit config keys | grep ci_infrastructure_retry
-orbit config get workflow.ci_infrastructure_retry.max_attempts
-orbit config get workflow.ci_infrastructure_retry.backoff_seconds
+orbit config get workflow.ci_infrastructure_retry.handoff_steps
 orbit config show --all | grep ci_infrastructure_retry
 # Only where authorized to change policy:
-orbit config set workflow.ci_infrastructure_retry.max_attempts 3
-orbit config set workflow.ci_infrastructure_retry.backoff_seconds 60
+orbit config set workflow.ci_infrastructure_retry.handoff_steps '["Await the *"]'
 ```
 
 Confirm the exhausted-budget record in `orbit task show <task-id>` history.

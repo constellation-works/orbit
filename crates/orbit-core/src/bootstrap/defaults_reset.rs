@@ -63,8 +63,11 @@ pub(super) fn plan_defaults_reset(
             _ => {}
         }
     }
-    plan_retired_executors(orbit_root, &mut plan.remove)?;
+    // Installs first: they refuse a file or directory mismatch on a shipped
+    // path (such as `resources/executors`) before the retired-executor probe
+    // can fail on it with an unrelated `ENOTDIR`.
     plan_installs(orbit_root, stage_root, Path::new(""), &mut plan.install)?;
+    plan_retired_executors(orbit_root, &mut plan.remove)?;
     // Provenance records and the defaults stamp land after the files they
     // describe.
     plan.install.sort_by_key(|path| {
