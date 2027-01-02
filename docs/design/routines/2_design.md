@@ -289,9 +289,11 @@ Field semantics:
   defaults to 60 and doubles as the staleness horizon (§4), `retries` defaults to
   `{max: 0, backoff_minutes: 2}`. Retries re-dispatch a *failed* fire under the same slot
   once the backoff has elapsed, evaluated on later sweep passes. `retries.max` counts
-  non-skipped attempts on that slot (the initial fire plus re-dispatches). A skipped
-  attempt occupies its number but does not spend budget, so the next re-dispatch uses
-  the next free attempt. With no skipped rows that number is still 2..max+1. A fire
+  non-skipped attempts on that slot (the initial fire plus re-dispatches). A slot
+  consumed without dispatch (`state = skipped`, no `run_id`) occupies its attempt
+  number without spending budget, so the next re-dispatch uses the next free attempt;
+  a dispatched run that ends `skipped` or `held` keeps its `run_id`, spends its
+  attempt, and stops retries for that slot. With no skipped rows that number is still 2..max+1. A fire
   that *errored at dispatch* (`submit_pipeline_run` failed synchronously — lock contention, a
   momentary catalog/store hiccup) is retried under the same policy as a run-level failure
   ([ORB-00422]): a transient dispatch failure is the class retries exist to absorb, so it must
@@ -887,7 +889,9 @@ Per pass:
    entries are reclaimed after the routine's `timeout_minutes` staleness horizon, so a
    sweep that crashed between intent and dispatch cannot block `overlap: forbid` forever.
    A run that ends `skipped` or `held` settles its fire as `skipped` (detail `run skipped` or
-   `run held`), which is neither a success nor a failure. A fire whose `created_at` cannot
+   `run held`, keeping its `run_id`), which releases its overlap slot and is neither a success
+   nor a failure (it does not count toward a breaker trip), while still spending its retry
+   attempt and using up an admitted breaker trial or bypass. A fire whose `created_at` cannot
    be read is left unresolved, and the pass reports its routine as failed without
    evaluating it.
    Fires recorded for a routine this host no longer loads are deliberately untouched.
@@ -1056,9 +1060,10 @@ pause controls use `routine_*` tables (`crates/orbit-store/src/repository/routin
 
 - **routine_cursors** — per routine: first-observation baseline + last slot consumed.
 - **routine_fires** — one row per fire attempt: `(name, slot, attempt)` idempotency key,
-  state (`intent → dispatched → succeeded/failed/timed_out/error/skipped`, or
-  `skipped` for a slot consumed without dispatch, written with its cursor advance in one
-  transaction), dispatched run id when one exists. A skipped row says why in `detail`.
+  state (`intent → dispatched → succeeded/failed/timed_out/error/skipped` with
+  `run_id` kept for a dispatched run that ended `skipped` or `held`, or
+  `skipped` with no `run_id` for a slot consumed without dispatch, written with
+  its cursor advance in one transaction). A skipped row says why in `detail`.
   `created_at` is the pass's clock.
 - **routine_pauses** — host-local suppressions written by `orbit routine pause <name>` /
   cleared by `resume`. Durable across reboots; invisible to git. Each CLI pause or resume
@@ -1123,8 +1128,11 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   bypass. While that fire runs the routine is skipped as
   `breaker_trial_in_flight`. A successful trial closes the breaker; a failed
   one re-opens it with the longer backoff, and a dry run reports it as
-  `breaker_open`. A skipped or held trial decides nothing: the trial stays
-  admitted.
+  `breaker_open`. A slot consumed without dispatch (`run_id` absent) decides
+  nothing and leaves the trial admitted; a dispatched trial or bypass run that
+  ends `skipped` or `held` (`run_id` set) neither closes nor re-opens the
+  breaker, uses up that trial or bypass, and holds the routine `breaker_open`
+  until a new bypass request or reset.
 - **Operator controls.** `orbit routine breaker reset <name>` closes the breaker
   (older failures no longer count); `orbit routine breaker bypass <name>` lets
   one fire through on the next sweep. A cron routine fires then even between

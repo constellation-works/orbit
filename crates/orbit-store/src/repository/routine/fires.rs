@@ -33,8 +33,11 @@ impl<Access> RoutineRepository<'_, Access> {
         )
     }
 
-    /// Newest fire that is not a skipped slot. Retry looks here so a later
-    /// `missed_run: skip` row cannot bury a failed attempt that still has budget.
+    /// Newest fire that is not a no-dispatch skip (`state != 'skipped'` or
+    /// `run_id IS NOT NULL`). Retry looks here so a later `missed_run: skip`
+    /// row cannot bury a failed attempt that still has budget, while a
+    /// dispatched run that ended `skipped` or `held` still ends retries on its
+    /// slot.
     pub fn latest_non_skip_fire(
         &self,
         routine_name: &str,
@@ -42,7 +45,7 @@ impl<Access> RoutineRepository<'_, Access> {
         self.one_fire(
             &format!(
                 "SELECT {FIRE_COLUMNS} FROM routine_fires
-                 WHERE routine_name = ?1 AND state != 'skipped'
+                 WHERE routine_name = ?1 AND (state != 'skipped' OR run_id IS NOT NULL)
                  ORDER BY slot DESC, attempt DESC LIMIT 1"
             ),
             routine_name,
@@ -52,9 +55,11 @@ impl<Access> RoutineRepository<'_, Access> {
     /// Highest attempt number on one slot, and how many of those rows are
     /// real tries. `None` when the slot has no fires.
     ///
-    /// A drain-skipped retry occupies `highest` and is excluded from
-    /// `non_skipped`, so retry selection can step past it without spending
-    /// `retries.max`.
+    /// A slot consumed without dispatch (`state = 'skipped'` and `run_id IS
+    /// NULL`) occupies `highest` and is excluded from `non_skipped`, so retry
+    /// selection can step past it without spending `retries.max`. A dispatched
+    /// run that ended `skipped` or `held` (`run_id IS NOT NULL`) is counted in
+    /// `non_skipped` and spends retry budget.
     pub fn slot_attempts(
         &self,
         routine_name: &str,
@@ -64,7 +69,7 @@ impl<Access> RoutineRepository<'_, Access> {
         let (highest, non_skipped) = conn
             .query_row(
                 "SELECT MAX(attempt),
-                        COALESCE(SUM(CASE WHEN state != 'skipped' THEN 1 ELSE 0 END), 0)
+                        COALESCE(SUM(CASE WHEN state != 'skipped' OR run_id IS NOT NULL THEN 1 ELSE 0 END), 0)
                  FROM routine_fires
                  WHERE routine_name = ?1 AND slot = ?2",
                 params![routine_name, slot],

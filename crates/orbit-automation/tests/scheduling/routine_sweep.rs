@@ -1593,3 +1593,414 @@ fn skipped_and_held_runs_settle_at_once_and_a_dry_run_reports_a_failed_trial_ope
 
     assert_eq!(reports[0].reason.as_deref(), Some(BREAKER_OPEN_REASON));
 }
+
+/// With `retries.max: 1`, a retry run that ends `held` or `skipped` keeps its
+/// `run_id` and spends that retry attempt, so later sweep passes never dispatch
+/// the slot again.
+#[test]
+fn retry_ending_held_or_skipped_is_not_retried_again() {
+    if super::isolated("routine_sweep::retry_ending_held_or_skipped_is_not_retried_again") {
+        return;
+    }
+    for (run_state, detail) in [
+        (JobRunState::Held, "run held"),
+        (JobRunState::Skipped, "run skipped"),
+    ] {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let coll = collection(vec![routine_spec(
+            "hourly",
+            "0 * * * *",
+            "skip",
+            "forbid",
+            "noop",
+            (1, 1),
+            30,
+        )]);
+        let baseline = ts(2025, 12, 31, 23, 0, 0);
+        let slot = ts(2026, 1, 1, 0, 0, 0);
+        store
+            .write(|tx| tx.routine().insert_cursor("hourly", &baseline.to_rfc3339()))
+            .expect("baseline");
+        let dispatch = FakeDispatch::default();
+        let sweep = |minutes: i64| {
+            run_sweep_core(
+                &store,
+                &coll,
+                &dispatch,
+                SweepOptions::default(),
+                slot + Duration::minutes(minutes),
+                super::sweep_deadline(),
+            )
+            .expect("sweep")
+            .into_iter()
+            .next()
+            .expect("one routine row")
+        };
+
+        let first = sweep(0);
+        assert_eq!(first.action, "fired", "{run_state:?}");
+        let first_run = first.run_id.expect("first run");
+        dispatch
+            .states
+            .borrow_mut()
+            .insert(first_run, JobRunState::Failed);
+
+        // Settle the failure and push its updated_at past the 1-minute backoff.
+        assert_eq!(sweep(1).reason.as_deref(), Some("not_due"));
+        store
+            .connection()
+            .lock()
+            .expect("store")
+            .execute(
+                "UPDATE routine_fires SET updated_at = '2026-01-01T00:00:30+00:00' \
+                 WHERE routine_name = 'hourly' AND attempt = 1",
+                [],
+            )
+            .expect("backdate failure");
+
+        let retry = sweep(2);
+        assert_eq!(retry.action, "retry_fired", "{run_state:?}");
+        let retry_run = retry.run_id.expect("retry run");
+        dispatch
+            .states
+            .borrow_mut()
+            .insert(retry_run.clone(), run_state);
+
+        for minute in 3..=14 {
+            let report = sweep(minute);
+            assert_eq!(report.action, "skipped", "{run_state:?} minute {minute}");
+            assert_eq!(
+                report.reason.as_deref(),
+                Some("not_due"),
+                "{run_state:?} minute {minute}"
+            );
+        }
+        assert_eq!(
+            dispatch.submit_count(),
+            2,
+            "{run_state:?}: initial run plus one retry only"
+        );
+        let attempt_2 = fires(&store, "hourly")
+            .into_iter()
+            .find(|fire| fire.slot == slot.to_rfc3339() && fire.attempt == 2)
+            .expect("attempt 2 row");
+        assert_eq!(attempt_2.state, RoutineFireState::Skipped, "{run_state:?}");
+        assert_eq!(
+            attempt_2.run_id.as_deref(),
+            Some(retry_run.as_str()),
+            "{run_state:?}"
+        );
+        assert_eq!(attempt_2.detail.as_deref(), Some(detail), "{run_state:?}");
+        let attempts = store
+            .read()
+            .unwrap()
+            .routine()
+            .slot_attempts("hourly", &slot.to_rfc3339())
+            .expect("slot attempts")
+            .expect("slot exists");
+        assert_eq!(attempts.highest, 2, "{run_state:?}");
+        assert_eq!(attempts.non_skipped, 2, "{run_state:?}");
+    }
+}
+
+/// A slot consumed without dispatch (`state = 'skipped'`, `run_id = None`)
+/// occupies its attempt number without spending `retries.max`.
+#[test]
+fn no_dispatch_skip_still_spends_no_retry_budget() {
+    if super::isolated("routine_sweep::no_dispatch_skip_still_spends_no_retry_budget") {
+        return;
+    }
+    let store = Store::open_in_memory().expect("in-memory store");
+    let coll = collection(vec![routine_spec(
+        "hourly",
+        "0 * * * *",
+        "skip",
+        "forbid",
+        "noop",
+        (1, 1),
+        30,
+    )]);
+    let slot = ts(2026, 1, 1, 0, 0, 0);
+    store
+        .write(|tx| tx.routine().insert_cursor("hourly", &slot.to_rfc3339()))
+        .expect("baseline");
+    claim(&store, "hourly", slot, RoutineFireState::Dispatched, None);
+    store
+        .write(|tx| {
+            tx.routine().update_fire(
+                ("hourly", &slot.to_rfc3339(), 1),
+                RoutineFireState::Failed,
+                None,
+                Some("failed"),
+            )
+        })
+        .expect("fail attempt 1");
+    orbit_automation::routines::sweep::record_fire_intent(
+        &store,
+        &RoutineFireIntentParams {
+            routine_name: "hourly".into(),
+            slot: slot.to_rfc3339(),
+            attempt: 2,
+            source_workspace: "polaris".into(),
+        },
+        true,
+        slot + Duration::seconds(30),
+    )
+    .expect("attempt 2 intent");
+    store
+        .write(|tx| {
+            tx.routine().update_fire(
+                ("hourly", &slot.to_rfc3339(), 2),
+                RoutineFireState::Skipped,
+                None,
+                Some("drain yielded"),
+            )
+        })
+        .expect("mark attempt 2 skipped without dispatch");
+    store
+        .connection()
+        .lock()
+        .expect("store")
+        .execute(
+            "UPDATE routine_fires SET updated_at = '2026-01-01T00:00:30+00:00' \
+             WHERE routine_name = 'hourly' AND attempt = 1",
+            [],
+        )
+        .expect("backdate failure");
+
+    let attempts = store
+        .read()
+        .unwrap()
+        .routine()
+        .slot_attempts("hourly", &slot.to_rfc3339())
+        .expect("slot attempts")
+        .expect("slot exists");
+    assert_eq!(attempts.highest, 2);
+    assert_eq!(attempts.non_skipped, 1);
+
+    let dispatch = FakeDispatch::default();
+    let reports = run_sweep_core(
+        &store,
+        &coll,
+        &dispatch,
+        SweepOptions::default(),
+        slot + Duration::minutes(2),
+        super::sweep_deadline(),
+    )
+    .expect("sweep");
+    assert_eq!(reports[0].action, "retry_fired");
+    assert_eq!(dispatch.submit_count(), 1);
+    let retry = fires(&store, "hourly")
+        .into_iter()
+        .find(|fire| fire.slot == slot.to_rfc3339() && fire.attempt == 3)
+        .expect("attempt 3 row");
+    assert_eq!(retry.state, RoutineFireState::Dispatched);
+}
+
+/// Runs that end `held` or `skipped` still release their `overlap: forbid` slot
+/// on the next pass and never count toward tripping the circuit breaker.
+#[test]
+fn held_and_skipped_runs_release_overlap_slot_and_do_not_trip_breaker() {
+    let store = Store::open_in_memory().expect("in-memory store");
+    let coll = collection(vec![routine("job", "forbid")]);
+    let base = ts(2026, 1, 1, 0, 0, 0);
+    store
+        .write(|tx| tx.routine().insert_cursor("job", &base.to_rfc3339()))
+        .expect("baseline");
+    let dispatch = FakeDispatch::default();
+
+    for minute in 1..=4 {
+        let report = run_sweep_core(
+            &store,
+            &coll,
+            &dispatch,
+            SweepOptions::default(),
+            base + Duration::minutes(minute),
+            super::sweep_deadline(),
+        )
+        .expect("sweep")
+        .into_iter()
+        .next()
+        .expect("one routine row");
+        assert_eq!(report.action, "fired", "minute {minute}");
+        let run_id = report.run_id.expect("dispatched run");
+        let state = if minute % 2 == 1 {
+            JobRunState::Held
+        } else {
+            JobRunState::Skipped
+        };
+        dispatch.states.borrow_mut().insert(run_id, state);
+    }
+
+    let fifth = run_sweep_core(
+        &store,
+        &coll,
+        &dispatch,
+        SweepOptions::default(),
+        base + Duration::minutes(5),
+        super::sweep_deadline(),
+    )
+    .expect("sweep")
+    .into_iter()
+    .next()
+    .expect("one routine row");
+    assert_eq!(fifth.action, "fired");
+    assert_eq!(dispatch.submit_count(), 5);
+    assert!(
+        store
+            .read()
+            .unwrap()
+            .routine()
+            .breakers()
+            .expect("breakers")
+            .is_empty(),
+        "held and skipped runs must not trip the breaker"
+    );
+}
+
+/// One `breaker bypass` dispatches at most one run even when that run ends
+/// `held` or `skipped`; later passes report `breaker_open` until a new bypass
+/// is requested.
+#[test]
+fn bypass_ending_held_or_skipped_fires_once_until_new_bypass_requested() {
+    use orbit_automation::routines::breaker::{
+        BREAKER_OPEN_REASON, BreakerTrialPhase, breaker_trial_status, request_breaker_bypass,
+    };
+    use orbit_store::contract::{RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState};
+
+    for (run_state, detail) in [
+        (JobRunState::Held, "run held"),
+        (JobRunState::Skipped, "run skipped"),
+    ] {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let loaded = routine("job", "forbid");
+        let coll = collection(vec![loaded.clone()]);
+        let base = ts(2026, 1, 1, 0, 0, 0);
+        store
+            .write(|tx| tx.routine().insert_cursor("job", &base.to_rfc3339()))
+            .expect("baseline");
+        store
+            .write(|tx| {
+                tx.routine().put_breaker(&RoutineBreakerRecord {
+                    routine_name: "job".into(),
+                    source_workspace: "polaris".into(),
+                    state: RoutineBreakerState::Open,
+                    error_class: Some("failed".into()),
+                    last_run_id: None,
+                    tripped_at: Some(base.to_rfc3339()),
+                    trips: 1,
+                    next_trial_at: Some((base + Duration::days(1)).to_rfc3339()),
+                    orbit_build: None,
+                    trial_started_at: None,
+                    trial_reason: None,
+                    bypass_requested_at: None,
+                    floor_at: None,
+                    updated_at: base.to_rfc3339(),
+                })?;
+                tx.routine().insert_breaker_event(&RoutineBreakerEvent {
+                    routine_name: "job".into(),
+                    event: "tripped".into(),
+                    actor: "sweep".into(),
+                    detail: Some("failed".into()),
+                    run_id: None,
+                    at: base.to_rfc3339(),
+                })
+            })
+            .expect("seed open breaker");
+        let dispatch = FakeDispatch::default();
+        let sweep = |minutes: i64, dry_run: bool| {
+            run_sweep_core(
+                &store,
+                &coll,
+                &dispatch,
+                SweepOptions {
+                    dry_run,
+                    ..SweepOptions::default()
+                },
+                base + Duration::minutes(minutes),
+                super::sweep_deadline(),
+            )
+            .expect("sweep")
+            .into_iter()
+            .next()
+            .expect("one routine row")
+        };
+
+        assert!(request_breaker_bypass(&store, "job", "human:test").expect("bypass"));
+        let bypass = sweep(1, false);
+        assert_eq!(bypass.action, "fired", "{run_state:?}");
+        assert_eq!(bypass.reason.as_deref(), Some("breaker_bypass"));
+        let run_1 = bypass.run_id.expect("bypass run");
+        dispatch
+            .states
+            .borrow_mut()
+            .insert(run_1.clone(), run_state);
+
+        for minute in 2..=12 {
+            let report = sweep(minute, false);
+            assert_eq!(report.action, "skipped", "{run_state:?} minute {minute}");
+            assert_eq!(
+                report.reason.as_deref(),
+                Some(BREAKER_OPEN_REASON),
+                "{run_state:?} minute {minute}"
+            );
+        }
+        assert_eq!(dispatch.submit_count(), 1, "{run_state:?}");
+        assert_eq!(
+            sweep(12, true).reason.as_deref(),
+            Some(BREAKER_OPEN_REASON),
+            "{run_state:?}: dry run reports open"
+        );
+        let fire_1 = fires(&store, "job")
+            .into_iter()
+            .find(|fire| fire.run_id.as_deref() == Some(run_1.as_str()))
+            .expect("bypass fire row");
+        assert_eq!(fire_1.state, RoutineFireState::Skipped, "{run_state:?}");
+        assert_eq!(fire_1.detail.as_deref(), Some(detail), "{run_state:?}");
+        let breaker = store.read().unwrap().routine().breakers().unwrap()["job"].clone();
+        assert_eq!(breaker.state, RoutineBreakerState::Open, "{run_state:?}");
+        assert_eq!(breaker.trips, 1, "{run_state:?}: not reopened");
+        let cron_fires = fires(&store, "job");
+        assert_eq!(
+            breaker_trial_status(
+                Some(&breaker),
+                &loaded,
+                &cron_fires,
+                &[],
+                None,
+                base + Duration::minutes(12),
+            ),
+            (BreakerTrialPhase::None, None),
+            "{run_state:?}"
+        );
+
+        // A new bypass request fires once more and again stops after settling.
+        assert!(request_breaker_bypass(&store, "job", "human:test").expect("second bypass"));
+        let breaker = store.read().unwrap().routine().breakers().unwrap()["job"].clone();
+        assert_eq!(
+            breaker_trial_status(
+                Some(&breaker),
+                &loaded,
+                &cron_fires,
+                &[],
+                None,
+                base + Duration::minutes(13),
+            )
+            .0,
+            BreakerTrialPhase::Armed,
+            "{run_state:?}"
+        );
+        assert_eq!(sweep(13, true).action, "would_fire", "{run_state:?}");
+        let second = sweep(13, false);
+        assert_eq!(second.action, "fired", "{run_state:?}");
+        assert_eq!(second.reason.as_deref(), Some("breaker_bypass"));
+        let run_2 = second.run_id.expect("second bypass run");
+        dispatch.states.borrow_mut().insert(run_2, run_state);
+        assert_eq!(dispatch.submit_count(), 2, "{run_state:?}");
+        for minute in 14..=16 {
+            let report = sweep(minute, false);
+            assert_eq!(report.reason.as_deref(), Some(BREAKER_OPEN_REASON));
+        }
+        assert_eq!(dispatch.submit_count(), 2, "{run_state:?}");
+    }
+}

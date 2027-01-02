@@ -17,9 +17,13 @@ pub enum RoutineFireState {
     Dispatched,
     /// The dispatched run finished successfully.
     Succeeded,
-    /// The scheduled slot was consumed without dispatch. A workspace drain
-    /// already owned the coordinator slot, or `missed_run: skip` recorded a
-    /// gap. `detail` carries the reason.
+    /// Terminal non-failure outcome with two forms distinguished by `run_id`:
+    /// with `run_id` absent, the scheduled slot was consumed without dispatch
+    /// (for example `missed_run: skip` or `guard_miss: skip`) and spends no
+    /// retry budget or breaker trial; with `run_id` set, the dispatched run
+    /// ended `skipped` or `held`, releasing its overlap slot without counting
+    /// toward a breaker trip, while still spending its retry attempt and using
+    /// up an admitted breaker trial or bypass. `detail` carries the reason.
     Skipped,
     /// The dispatched run finished in failure.
     Failed,
@@ -92,14 +96,17 @@ pub struct RoutineFireIntentParams {
 
 /// Attempt occupancy for one scheduled slot.
 ///
-/// `highest` includes skipped rows, which occupy the idempotency key.
-/// `non_skipped` counts real tries. A drain yield that recorded `skipped`
-/// does not spend `retries.max`.
+/// `highest` includes all skipped rows, which occupy the idempotency key.
+/// `non_skipped` counts attempts that dispatched a run or were not skipped: a
+/// slot consumed without dispatch (`state = 'skipped'` and `run_id` absent)
+/// does not spend `retries.max`, while a dispatched run that ended `skipped`
+/// or `held` (`run_id` set) does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RoutineSlotAttempts {
     /// Largest attempt number stored for the slot, skipped rows included.
     pub highest: u32,
-    /// How many of those rows are not `skipped`.
+    /// How many of those rows are not no-dispatch skips (`state != 'skipped'`
+    /// or `run_id` is set).
     pub non_skipped: u32,
 }
 
