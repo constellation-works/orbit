@@ -242,8 +242,8 @@ pub fn list_job_catalog_with_last_run(
 /// answer even in a workspace whose `resources/jobs` directory is empty; the
 /// shipped asset is the same document seeding would have written there.
 pub(crate) fn resolved_job_spec(rt: &Host, job_id: &str) -> Result<JobV2, OrbitError> {
-    match show_job_catalog_entry(rt, job_id) {
-        Ok(entry) => Ok(entry.spec),
+    match load_v2_job_asset_by_name(rt, job_id) {
+        Ok((_, spec)) => Ok(spec),
         Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id),
         Err(error) => Err(error),
     }
@@ -254,32 +254,16 @@ pub(crate) fn resolved_job_spec(rt: &Host, job_id: &str) -> Result<JobV2, OrbitE
 /// name the catalog does not hold reads its shipped asset, as
 /// `resolved_job_spec` does (ORB-11253).
 pub fn job_default_input(rt: &Host, job_id: &str) -> Result<Option<Value>, OrbitError> {
-    let spec = match load_v2_job_asset_by_name(rt, job_id) {
-        Ok((_, spec)) => spec,
-        Err(OrbitError::NotFound { .. }) => shipped_job_spec(job_id)?,
-        Err(error) => return Err(error),
-    };
-    Ok(spec.default_input)
+    Ok(resolved_job_spec(rt, job_id)?.default_input)
 }
 
 pub fn show_job_catalog_entry(rt: &Host, job_id: &str) -> Result<JobCatalogEntry, OrbitError> {
-    let dirs = v2_job_asset_dirs(rt.base());
-    let (mut v2_jobs, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
-    let selected_path = v2_jobs.get(job_id).map(|(path, _)| path.to_path_buf());
-    if let Some(diagnostic) = diagnostics
-        .into_iter()
-        .find(|diagnostic| diagnostic.applies_to_job(job_id, selected_path.as_deref(), &dirs))
-    {
-        return Err(diagnostic.error);
-    }
-    if let Some((path, spec)) = v2_jobs.take(job_id) {
-        return Ok(JobCatalogEntry {
-            job_id: job_id.to_string(),
-            path,
-            spec,
-        });
-    }
-    Err(OrbitError::not_found(NotFoundKind::Job, job_id.to_string()))
+    let (path, spec) = load_v2_job_asset_in_dirs(rt, job_id, v2_job_asset_dirs(rt.base()))?;
+    Ok(JobCatalogEntry {
+        job_id: job_id.to_string(),
+        path,
+        spec,
+    })
 }
 
 pub(crate) fn load_v2_job_assets(rt: &Host) -> Result<V2JobCatalog, OrbitError> {
@@ -491,7 +475,18 @@ pub(crate) fn load_v2_job_asset_by_name(
     rt: &Host,
     job_id: &str,
 ) -> Result<(PathBuf, JobV2), OrbitError> {
-    let dirs = v2_job_asset_dirs_for_execution(rt.base(), job_id);
+    load_v2_job_asset_in_dirs(
+        rt,
+        job_id,
+        v2_job_asset_dirs_for_execution(rt.base(), job_id),
+    )
+}
+
+fn load_v2_job_asset_in_dirs(
+    rt: &Host,
+    job_id: &str,
+    dirs: Vec<CatalogDirectory<V2JobCatalogDirKind>>,
+) -> Result<(PathBuf, JobV2), OrbitError> {
     let (mut catalog, diagnostics) = load_v2_job_catalog_with_diagnostics(rt, dirs.clone())?;
     let selected_path = catalog.get(job_id).map(|(path, _)| path.to_path_buf());
     if let Some(diagnostic) = diagnostics

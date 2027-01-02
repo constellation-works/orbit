@@ -15,10 +15,10 @@ use crate::app::run::RunBindingView;
 use crate::app::run::activity_invocation_evidence;
 use crate::app::run::catalog_reference_layers;
 use crate::app::run::delivery_hold;
+use crate::app::run::load_v2_job_asset_by_name;
 use crate::app::run::read_run_state;
 use crate::app::run::run_binding_view;
 use crate::app::run::run_failure_context;
-use crate::app::run::show_job_catalog_entry;
 use crate::app::run::show_job_run_observed;
 use crate::app::run::worker_resource_limit_evidence;
 use crate::app::run::{
@@ -315,8 +315,8 @@ pub(super) fn collect_delivery_holds(
 /// Activity step ids whose workflow definition invokes an agent. This only
 /// affects human rendering; `activity_provenance` stays complete in JSON.
 fn agent_activity_ids_for_job(runtime: &Host, job_id: &str) -> HashSet<String> {
-    let job = match show_job_catalog_entry(runtime, job_id) {
-        Ok(entry) => entry.spec,
+    let job = match load_v2_job_asset_by_name(runtime, job_id) {
+        Ok((_, spec)) => spec,
         Err(error) => {
             tracing::debug!(%job_id, %error, "run show cannot resolve activity provenance definitions");
             return HashSet::new();
