@@ -168,7 +168,7 @@ against a pre-approved pattern is read into words and run directly, never given 
 ## An approved act passes its input unchanged, with nothing as `request_id`
 
 **Recorded:** 2026-12-11 · [ORB-35161] (decision request `dr-3aafe5750def1464`, option 1)
-**Paths:** `crates/orbit-core/src/app/task/decision/act.rs`
+**Paths:** `crates/orbit-core/src/app/task/decision/act/`
 
 ### Context
 

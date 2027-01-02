@@ -24,8 +24,6 @@
 //! way, before any write.
 
 mod act;
-mod act_preview;
-mod act_summary;
 mod admissibility;
 mod allow_check;
 mod allow_settle;
@@ -44,10 +42,10 @@ pub(crate) mod rules;
 mod withdraw;
 mod wording;
 
+pub(crate) use act::attention_summary as attention_act_summary;
 pub(crate) use act::{
     call_card, checked_write_call, free_form_act_digest, operator_session, script_act_digest,
 };
-pub(crate) use act_summary::attention_summary as attention_act_summary;
 pub(crate) use allow_check::check_allowed_line;
 pub(crate) use allow_settle::{ActAllows, ActRaiser, live_allowed_line};
 pub use answering::answer_decision_request_as_human;

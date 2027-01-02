@@ -9,7 +9,7 @@ use orbit_types::task::{
 use orbit_types::tool::McpIdRoute;
 use serde_json::{Value, json};
 
-use super::act::hides_or_reorders_text;
+use super::hides_or_reorders_text;
 use crate::app::task;
 use crate::runtime::Host;
 
