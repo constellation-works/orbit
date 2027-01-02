@@ -4,7 +4,8 @@
 //! so the host side of the ruleset is decided here. Granting `$HOME` or `/etc`
 //! wholesale would hand an agent every credential on the machine, and granting
 //! nothing stops a dynamically linked program from starting at all. The tables
-//! below are the complete middle ground, in three groups:
+//! here and in [`super::runtime_table`] are the complete middle ground, in three
+//! groups:
 //!
 //! 1. **Runtime** — what any program needs to execute: the loader, its cache,
 //!    the system binaries and libraries, and the character devices a process
@@ -34,33 +35,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::LandlockPathGrant;
-
-/// System directories a dynamically linked program executes out of.
-pub(crate) const RUNTIME_DIRS: &[&str] = &[
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/lib",
-    "/lib32",
-    "/lib64",
-    "/libx32",
-    "/etc/alternatives",
-    "/etc/ld.so.conf.d",
-    "/dev/pts",
-];
-
-/// Loader configuration and the character devices a process opens on startup.
-pub(crate) const RUNTIME_FILES: &[&str] = &[
-    "/etc/ld.so.cache",
-    "/etc/ld.so.conf",
-    "/dev/null",
-    "/dev/zero",
-    "/dev/full",
-    "/dev/random",
-    "/dev/urandom",
-    "/dev/tty",
-    "/dev/ptmx",
-];
+use super::runtime_table::{RESOLVER_FILES, RUNTIME_DIRS, RUNTIME_FILES, TRUST_DIRS};
 
 /// `/proc` entries describing the machine rather than another process.
 ///
@@ -83,25 +58,6 @@ const RUNTIME_PROC_FILES: &[&str] = &[
     "/proc/uptime",
     "/proc/version",
 ];
-
-/// Name resolution, service lookup, and time zone data.
-pub(crate) const RESOLVER_FILES: &[&str] = &[
-    "/etc/gai.conf",
-    "/etc/gitconfig",
-    "/etc/group",
-    "/etc/host.conf",
-    "/etc/hosts",
-    "/etc/localtime",
-    "/etc/nsswitch.conf",
-    "/etc/passwd",
-    "/etc/protocols",
-    "/etc/resolv.conf",
-    "/etc/services",
-    "/etc/timezone",
-];
-
-/// Certificate authority stores.
-pub(crate) const TRUST_DIRS: &[&str] = &["/etc/ca-certificates", "/etc/pki", "/etc/ssl"];
 
 /// Tool state Orbit's own shipped activity allowlists depend on.
 ///
