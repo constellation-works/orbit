@@ -252,21 +252,43 @@ test was read, not run here.
   writes its execution claim in the same locked commit that moves the task to `in-progress`. Apply
   therefore reads `in-progress` where prepare read `backlog`.
 
-The fence settles the write as `superseded`, reason `execution_claim`, when the current status is
-`in-progress` or `review` and a footprint-protecting claim holds the task (`protects_footprint` in
-`crates/orbit-store/src/contract/task/coordination/claim.rs`). In `persist/apply_task.rs` it runs before
-the drift check (`task_snapshot_drift`), so a status change that the claim caused is reported as
-`superseded`, not as drift.
+For a non-CI-sweep apply, the fence settles the write as `superseded`, reason `execution_claim`, when
+the current status is `in-progress` or `review` and a footprint-protecting claim holds the task
+(`protects_footprint` in `crates/orbit-store/src/contract/task/coordination/claim.rs`). In
+`persist/apply_task.rs` this check runs before the drift check (`task_snapshot_drift`), so a status
+change that the claim caused is reported as `superseded`, not as drift. This `execution_claim`
+outcome and reported-as-superseded behavior describe the non-CI-sweep apply path.
 
-**The supported post-prepare outcome.** A backlog task that is prepared, then admitted by the owner's
-pull, gets no assessment written. Apply returns `superseded`, reason `execution_claim`, with zero applied
-and zero unresolved assessments. The owner task is unchanged, and the pipeline still succeeds. The test
+CI-sweep applies handle a changed status separately. `superseded_with_current` handles a task that
+became `rejected` or `archived` first, as `superseded` with reason `operator_rejected`. For another
+status change, it returns no fence result before the `execution_claim` check. If a claim moved the
+task to `in-progress`, CI-sweep admission refuses the stale pilot output with
+`CI-sweep task <id> changed to <status> before admission; refusing stale pilot output`
+(`assess_ci_sweep_admission` in
+`crates/orbit-core/src/unit/sweep_filing/ci_failure/admission.rs`). That is an admission error, not
+the `execution_claim` superseded outcome or drift.
+
+**The supported post-prepare outcome.** An active task-pilot preparation normally holds its backlog
+task out of the owner's pull. `active_task_pilot_preparations`
+(`crates/orbit-core/src/app/automation/preparation.rs`) includes a live run's reservation and its
+successful prepare checkpoint; `AdmissionContext::prepass`
+(`crates/orbit-core/src/unit/distributed/serve/admission.rs`) adds those tasks to `admission_holds`.
+`owner_pull_defers_an_active_pilot_and_admits_it_after_the_hold_ends`
+(`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) asserts that deferral.
+
+The apply fence is a backstop for a claim that gets past that hold: for example, when the owner's
+pull read its holds in `prepass` before the pilot reserved the task, or when preparation happened
+outside a live pilot run. A backlog task that is prepared and then admitted by the owner's pull gets
+no assessment written. A non-CI-sweep apply returns `superseded`, reason `execution_claim`, with zero
+applied and zero unresolved assessments. The owner task is unchanged, and the pipeline still succeeds.
+The test
 `follower_claim_supersedes_a_prepared_assessment_without_unscoped_writes`
 (`crates/orbit-core/tests/runtime/distributed_drain/pilot.rs`) runs that sequence through the owner's
 tool boundary (prepare, start the drain, bind the leaf's claim, apply) and asserts each of those results.
-The clause reads the status and the claim, not how the claim was made, so it also covers a repair claim
-committed on an `in-progress` task (`commit_repair_claim` in `crates/orbit-store/src/claim/repair.rs`).
-The fixture exercises only the backlog admission.
+Its `prepare` helper runs without a run id or recorded pilot run state, so that fixture has no active
+preparation hold. The clause reads the status and the claim, not how the claim was made, so it also
+covers a repair claim committed on an `in-progress` task (`commit_repair_claim` in
+`crates/orbit-store/src/claim/repair.rs`). The fixture exercises only the backlog admission.
 
 **CLI submission, execution and application are separate steps.**
 
@@ -343,11 +365,13 @@ The fixture exercises only the backlog admission.
   In the traced path, the sandbox's authority-root deny is the only barrier. A leaf launch that
   could register its nested worker would prepare the pilot from its own config and files, and
   the trace did not cover such a launch.
-- **The fence depends on a claim moving the task out of `backlog`.** Apply fences a write only when the
-  current status is `in-progress` or `review` (§6). A claim written against a `backlog` or `proposed`
-  task would not be fenced, and no test covers one. The traced claim paths do not create one: owner
-  pull admission and repair admission both commit the claim with the task `in-progress`. A new claim
-  path must keep that, or bring its own fence.
+- **The claim fence has a status and workflow scope.** For non-CI-sweep applies, the `execution_claim`
+  fence checks only current status `in-progress` or `review` (§6); a claim against a `backlog` or `proposed`
+  task would not be fenced, and no test covers one. Owner-pull admission and repair admission commit
+  claims with the task `in-progress`. CI-sweep applies handle changed statuses through admission instead: a rejected or archived
+  task is reported as `superseded` with reason `operator_rejected`, while a claim that moves the task to
+  `in-progress` is refused as stale pilot output (§6). A new claim path must preserve the status conditions
+  of the non-CI-sweep fence or provide its own protection, and keep CI-sweep admission's stale-output check.
 - **The CLI explicit path has no replica refusal.** `PilotRequest::submit` and `dispatch_pilot`
   do not call the replica guard in `submit_explicit_task_pilot_in_mode` and `check_task_pilot_request`
   (`crates/orbit-core/src/app/run/submit/pilot_submit.rs`). Nothing else on
