@@ -402,7 +402,7 @@ Each part goes in the step that replaces it, as its own change.
 |---|---|---|---|
 | The unmet-criteria hold on a merged task and its override when the operator merged | `external_merge/candidate/landing.rs:439-513`, `external_merge/handoff.rs:137-175` | step 2 | the rule of [§5](#5-what-is-not-met). The reading of owed evidence and the acceptance of a shortfall stay, after the close |
 | The refusal of a settlement because a criterion owed to base CI names no proof | `external_merge/base_ci_scope.rs` (125 lines) | step 2 | a criterion that names no proof is read against all of base CI |
-| The refusal of `land` and auto-land before a merge because of a criterion | `external_merge/land.rs`, `external_merge/auto_land.rs` | step 2 | nothing: a criterion no longer blocks a merge |
+| The refusal of `land` and auto-land before a merge because of a criterion | `external_merge/land/`, `external_merge/auto_land.rs` | step 2 | nothing: a criterion no longer blocks a merge |
 | The merge and the approval as two acts on a held task | `docs/config/11-review.md`, "Release a held task" | step 3 | one answer |
 | The match of every candidate against the 100 most recent merges | `external_merge/entry.rs:28` | step 4 | a read of each recorded pull request |
 | Reading required checks again after the merge, with the recovery of a skipped close run | `external_merge/interrupted.rs:140-165` | step 4 | nothing in closing, where the forge enforces the required checks for whoever merges: checks gate the merge, and a red base is the CI sweep's subject. Elsewhere the reading stays |
