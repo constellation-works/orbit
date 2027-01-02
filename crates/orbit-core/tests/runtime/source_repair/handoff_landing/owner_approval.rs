@@ -75,6 +75,15 @@ fn set_base(forge: &Forge, sha: String) {
         .base_sha = sha;
 }
 
+fn set_base_branch(forge: &Forge, branch: &str) {
+    let mut st = forge.state();
+    let pull = st.pull.as_mut().unwrap();
+    pull.base_branch = branch.into();
+    if let Some(base) = pull.blockers.merge_base.as_mut() {
+        base.base_branch = branch.into();
+    }
+}
+
 fn set_check(forge: &Forge, check: Option<&str>) {
     let mut st = forge.state();
     let c = &mut st.pull.as_mut().unwrap().blockers.pending_required_checks;
@@ -380,12 +389,32 @@ fn awaited_approval_and_merged_past_hold_follow_approval_state() {
             head: f.head.clone(),
         });
         press(&f, &v, "approve-then-retarget", false).unwrap();
+        let identity_reads = forge.state().identity_reads;
         set_base(&forge, "c".repeat(40));
         assert_eq!(awaited(&f), None);
-        forge.state().pull.as_mut().unwrap().base_branch = "release".into();
+        set_base_branch(&forge, "release");
         assert_eq!(awaited(&f), asked);
-        forge.state().pull.as_mut().unwrap().base_branch = "main".into();
+        assert_eq!(
+            forge.state().identity_reads,
+            identity_reads,
+            "base branch comes from the checks reading alone"
+        );
+        set_base_branch(&forge, "main");
         assert_eq!(awaited(&f), None);
+    });
+    // Without merge_base on the checks reading, an approved head shows nothing
+    // instead of consulting a separate identity read.
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-missing-merge-base", false).unwrap();
+        let identity_reads = forge.state().identity_reads;
+        {
+            let mut st = forge.state();
+            let pull = st.pull.as_mut().unwrap();
+            pull.base_branch = "release".into();
+            pull.blockers.merge_base = None;
+        }
+        assert_eq!(awaited(&f), None);
+        assert_eq!(forge.state().identity_reads, identity_reads);
     });
     // A merge made outside Orbit past an unapproved hold records merged_past_hold.
     with_fixture(false, false, |f, forge, _v| {
@@ -795,10 +824,53 @@ fn refuses_agent_resident_managed_run_and_retry_reason() {
     });
 }
 
+/// Changing the base branch between the checks read and any follow-up
+/// identity read must not turn the old target's green checks into a signal.
+fn base_change_between_observations_shows_no_signal() {
+    let awaited = |f: &Fixture| task::awaited_approval(&f.runtime, &stored_task(f)).unwrap();
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-race-base", false).unwrap();
+        let identity_reads = forge.state().identity_reads;
+        forge.state().after_blocker_read = Some(Box::new(|st| {
+            let pull = st.pull.as_mut().unwrap();
+            pull.base_branch = "release".into();
+            if let Some(base) = pull.blockers.merge_base.as_mut() {
+                base.base_branch = "release".into();
+            }
+        }));
+        assert_eq!(awaited(&f), None);
+        assert_eq!(forge.state().identity_reads, identity_reads);
+    });
+}
+
+/// Changing the head (along with the base branch, so the second observation
+/// describes a different target and revision) between the checks read and any
+/// follow-up identity read must not synthesize a signal for the stale head.
+fn head_change_between_observations_shows_no_signal() {
+    let awaited = |f: &Fixture| task::awaited_approval(&f.runtime, &stored_task(f)).unwrap();
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-race-head", false).unwrap();
+        let identity_reads = forge.state().identity_reads;
+        let next_head = "b".repeat(40);
+        forge.state().after_blocker_read = Some(Box::new(move |st| {
+            let pull = st.pull.as_mut().unwrap();
+            pull.base_branch = "release".into();
+            if let Some(base) = pull.blockers.merge_base.as_mut() {
+                base.base_branch = "release".into();
+            }
+            pull.blockers.head_sha = next_head;
+        }));
+        assert_eq!(awaited(&f), None);
+        assert_eq!(forge.state().identity_reads, identity_reads);
+    });
+}
+
 crate::scenario_table!(
     owner_dashboard_landing,
     owner_lands_after_approval,
     awaited_approval_and_merged_past_hold_follow_approval_state,
+    base_change_between_observations_shows_no_signal,
+    head_change_between_observations_shows_no_signal,
     guards_withdraw_refusal_and_uncertain_send,
     moved_base_and_unsent_refusals_keep_approval_usable,
     refuses_agent_resident_managed_run_and_retry_reason
