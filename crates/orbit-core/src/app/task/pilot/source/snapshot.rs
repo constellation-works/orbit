@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::git::{
-    FetchLockError, fetch_origin_branch, git, git_tree_path, has_origin_remote, is_commit_id,
-    is_git_work_tree, publish_remote_tracking_ref, rev_parse_commit, tree_of,
+    fetch_origin_branch, git, git_tree_path, has_origin_remote, is_commit_id, is_git_work_tree,
+    publish_remote_tracking_ref, rev_parse_commit, tree_of,
 };
 use crate::runtime::Base;
 
@@ -32,9 +32,6 @@ pub(crate) struct SourceSnapshot {
     pub base_branch: String,
     pub source_ref: String,
     pub source_revision: String,
-    // Retained in prepared checkpoints for compatibility with earlier runs.
-    // New preparations never move the primary and always emit false.
-    pub fast_forwarded: bool,
 }
 
 impl SourceSnapshot {
@@ -43,7 +40,6 @@ impl SourceSnapshot {
             "base_branch": self.base_branch,
             "source_ref": self.source_ref,
             "source_revision": self.source_revision,
-            "fast_forwarded": self.fast_forwarded,
         })
     }
 
@@ -102,10 +98,6 @@ impl SourceSnapshot {
             base_branch: base_branch.to_string(),
             source_ref: source_ref.to_string(),
             source_revision: source_revision.to_string(),
-            fast_forwarded: object
-                .get("fast_forwarded")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
         }))
     }
 
@@ -296,26 +288,6 @@ pub(crate) enum GitPathKind {
     Other,
 }
 
-/// Why an inspection result's observed-revision proof does not establish
-/// that it read the pinned source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InspectionProofError {
-    missing: bool,
-    message: String,
-}
-
-impl InspectionProofError {
-    pub(crate) fn message(&self) -> &str {
-        &self.message
-    }
-}
-
-impl std::fmt::Display for InspectionProofError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
 #[cfg(all(test, unix))]
 pub(in crate::app::task::pilot) struct FetchDeadlineGuard {
     first_ms: u64,
@@ -327,6 +299,24 @@ impl Drop for FetchDeadlineGuard {
     fn drop(&mut self) {
         TEST_FETCH_DEADLINE_MS.store(self.first_ms, Ordering::Relaxed);
         TEST_FETCH_RETRY_DEADLINE_MS.store(self.retry_ms, Ordering::Relaxed);
+    }
+}
+
+/// The `source` object a prepared checkpoint records, one shape for every
+/// prepare step: the pinned snapshot, or for a workspace with no Git source
+/// the requested base branch with both refs null.
+pub(crate) fn prepared_source_json(
+    source: Option<&SourceSnapshot>,
+    runtime: &Base,
+    input: &Value,
+) -> Value {
+    match source {
+        Some(source) => source.to_json(),
+        None => json!({
+            "base_branch": requested_base_branch(runtime, input),
+            "source_ref": Value::Null,
+            "source_revision": Value::Null,
+        }),
     }
 }
 
@@ -351,7 +341,7 @@ pub(crate) fn inspection_proof_error(
     observed_tree: Option<&str>,
     source_revision: &str,
     source_tree: &str,
-) -> Option<InspectionProofError> {
+) -> Option<String> {
     let reported = |value: Option<&str>| {
         value
             .map(str::trim)
@@ -364,31 +354,26 @@ pub(crate) fn inspection_proof_error(
         return None;
     }
     let (Some(observed_revision), Some(observed_tree)) = (observed_revision, observed_tree) else {
-        return Some(InspectionProofError {
-            missing: true,
-            message: "inspection proof missing: report observed_revision (`git rev-parse HEAD`) \
-                      and observed_tree (`git rev-parse 'HEAD^{tree}'`) from the inspection \
-                      checkout"
+        return Some(
+            "inspection proof missing: report observed_revision (`git rev-parse HEAD`) \
+             and observed_tree (`git rev-parse 'HEAD^{tree}'`) from the inspection \
+             checkout"
                 .to_string(),
-        });
+        );
     };
     if observed_revision != source_revision.to_ascii_lowercase() {
-        return Some(InspectionProofError {
-            missing: false,
-            message: format!(
-                "inspection proof mismatch: observed_revision {observed_revision} differs from \
-                 the pinned source_revision {source_revision}"
-            ),
-        });
+        return Some(format!(
+            "inspection proof mismatch: observed_revision {observed_revision} differs from \
+             the pinned source_revision {source_revision}"
+        ));
     }
     if observed_tree != source_tree.to_ascii_lowercase() {
-        return Some(InspectionProofError {
-            missing: false,
-            message: "inspection proof mismatch: observed_tree is not the tree of the pinned \
-                      source_revision; report `git rev-parse 'HEAD^{tree}'` from the inspection \
-                      checkout"
+        return Some(
+            "inspection proof mismatch: observed_tree is not the tree of the pinned \
+             source_revision; report `git rev-parse 'HEAD^{tree}'` from the inspection \
+             checkout"
                 .to_string(),
-        });
+        );
     }
     None
 }
@@ -421,7 +406,6 @@ pub(crate) fn resolve_source_snapshot(
             base_branch,
             source_ref: revision.into(),
             source_revision: resolved,
-            fast_forwarded: false,
         }));
     }
     let has_origin = has_origin_remote(action, workspace_root)?;
@@ -446,18 +430,7 @@ pub(crate) fn resolve_source_snapshot(
         (format!("origin/{base_branch}"), revision)
     } else {
         let source_ref = format!("refs/heads/{base_branch}");
-        // Preserve the workspace-local lock-path probe without waiting on a
-        // fetch that does not affect this local branch read.
-        let revision = match runtime.try_with_repository_fetch_lock(workspace_root, || {
-            Ok::<_, FetchLockError>(rev_parse_commit(action, workspace_root, &source_ref))
-        }) {
-            Ok(Some(revision)) => revision?,
-            Ok(None) => rev_parse_commit(action, workspace_root, &source_ref)?,
-            Err(error) => {
-                tracing::debug!(%error, "could not probe the fetch lock for a local source branch");
-                rev_parse_commit(action, workspace_root, &source_ref)?
-            }
-        };
+        let revision = rev_parse_commit(action, workspace_root, &source_ref)?;
         (source_ref, revision)
     };
 
@@ -465,7 +438,6 @@ pub(crate) fn resolve_source_snapshot(
         base_branch,
         source_ref,
         source_revision,
-        fast_forwarded: false,
     }))
 }
 

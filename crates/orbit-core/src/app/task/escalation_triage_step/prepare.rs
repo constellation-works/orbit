@@ -21,7 +21,7 @@ use crate::app::task::batch_prepare::{
     BatchHooks, BatchSpec, HeldRuns, Qualification, held_by_run_detail, prepare_batch,
 };
 use crate::app::task::pilot::{
-    SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
+    prepared_source_json, requested_workspace_root, resolve_source_snapshot,
 };
 use crate::app::task::{
     TaskAutomationPort, TaskCrewPoolPort, TaskDistributedPort, TaskRunReadPort,
@@ -130,17 +130,7 @@ pub(crate) fn prepare(
         BatchSpec {
             claim,
             source_revision: source.as_ref().map(|source| source.source_revision.clone()),
-            source: source
-                .as_ref()
-                .map(SourceSnapshot::to_json)
-                .unwrap_or_else(|| {
-                    json!({
-                        "base_branch": requested_base_branch(runtime.base(), input),
-                        "source_ref": Value::Null,
-                        "source_revision": Value::Null,
-                        "fast_forwarded": false,
-                    })
-                }),
+            source: prepared_source_json(source.as_ref(), runtime.base(), input),
             workspace_path: workspace_root,
             automatic_filter: TaskListFilter {
                 statuses: Some(vec![subject.status()]),
