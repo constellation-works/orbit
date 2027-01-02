@@ -18,10 +18,12 @@ mod config;
 mod crew;
 mod execution_env;
 
-pub(crate) use compatibility::warn_compatibility_keys;
 pub use compatibility::{
     CompatibilityConfigKey, CompatibilityConfigKeyDisposition, compatibility_config_keys_at,
     compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
+};
+pub(crate) use compatibility::{
+    reject_boolean_containment_and_review_gates, warn_compatibility_keys,
 };
 pub(crate) use config::LayeredInputs;
 pub use config::{PrSettings, ResolvedConfig};

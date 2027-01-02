@@ -19,7 +19,8 @@ use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 use crate::Store;
 use crate::contract::{
-    TaskCommitJournalRecord, TaskCommitJournalState, TaskReservationReserveResult,
+    TaskCommitJournalRecord, TaskCommitJournalState, TaskCoordinationRow,
+    TaskReservationReserveResult,
 };
 
 impl Store {
@@ -192,12 +193,12 @@ impl Store {
 /// Outcome of the one transaction that decides a commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum JournalCommitOutcome {
-    Committed(Option<TaskReservationReserveResult>),
+    Committed {
+        reservation: Option<TaskReservationReserveResult>,
+        rows: Vec<TaskCoordinationRow>,
+    },
     /// Reservation files overlap an active reservation; nothing was written.
     Conflicted(TaskReservationReserveResult),
     /// A dependent coordination row already exists under this identity.
-    RowExists {
-        kind: String,
-        row_id: String,
-    },
+    RowExists { kind: String, row_id: String },
 }

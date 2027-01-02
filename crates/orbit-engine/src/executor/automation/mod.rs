@@ -210,15 +210,16 @@ pub(crate) fn execute_engine_action<H: RuntimeHost + ?Sized>(
 
 /// A non-negative whole number of hours from an activity input field.
 fn hours_input(field: &str, value: &Value) -> Result<u64, OrbitError> {
-    if value.as_i64().is_some_and(|n| n < 0) {
-        return Err(OrbitError::InvalidInput(format!(
+    match value.as_u64() {
+        Some(hours) if i64::try_from(hours).is_ok() => Ok(hours),
+        Some(_) => Err(OrbitError::InvalidInput(format!("{field} is too large"))),
+        None if value.as_i64().is_some() => Err(OrbitError::InvalidInput(format!(
             "{field} must be non-negative"
-        )));
+        ))),
+        None => Err(OrbitError::InvalidInput(format!(
+            "{field} must be a non-negative integer"
+        ))),
     }
-    value
-        .as_u64()
-        .filter(|hours| i64::try_from(*hours).is_ok())
-        .ok_or_else(|| OrbitError::InvalidInput(format!("{field} is too large")))
 }
 
 #[cfg(test)]

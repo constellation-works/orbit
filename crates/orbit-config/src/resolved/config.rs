@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::compatibility::{
-    CompatibilityKeys, deprecated_keys_present, reject_retired_strict_or_review_gate_keys,
+    CompatibilityKeys, deprecated_keys_present, reject_boolean_containment_and_review_gates,
     removed_keys_present,
 };
 use super::crew::{
@@ -206,9 +206,10 @@ impl ResolvedConfig {
         persistence: PersistenceConfig,
         operation_layer_source: OperationLayerSource,
     ) -> Result<Self, OrbitError> {
-        let document = toml::from_str::<toml::Value>(raw)
+        let mut document = toml::from_str::<toml::Value>(raw)
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
-        reject_retired_strict_or_review_gate_keys(&document, config_path)?;
+        reject_boolean_containment_and_review_gates(&document, config_path)?;
+        crate::alias::translate_worker_containment_strict(&mut document, config_path)?;
         let resolved = Self::from_document_with_warnings(
             env,
             document,

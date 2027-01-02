@@ -70,6 +70,39 @@ pub(crate) fn preserve_modified_retired_asset(
     name: &str,
     source: &Path,
 ) -> Result<PathBuf, OrbitError> {
+    let destination = free_preservation_path(active_dir, asset_kind, layout, name)?;
+    if let Some(parent) = destination.parent() {
+        orbit_common::fs::io::create_private_dir_all(parent).map_err(|error| {
+            OrbitError::io_with_context(
+                &error,
+                format!(
+                    "create retired managed asset backup '{}': {error}",
+                    parent.display()
+                ),
+            )
+        })?;
+    }
+    fs::rename(source, &destination).map_err(|error| {
+        OrbitError::io_with_context(
+            &error,
+            format!(
+                "preserve modified retired {asset_kind} '{}' as '{}': {error}",
+                source.display(),
+                destination.display()
+            ),
+        )
+    })?;
+    Ok(destination)
+}
+
+/// The first unoccupied path at which a modified retired asset can be
+/// preserved. Refuses a destination that crosses a link or a non-directory.
+pub(crate) fn free_preservation_path(
+    active_dir: &Path,
+    asset_kind: &str,
+    layout: ManagedAssetLayout,
+    name: &str,
+) -> Result<PathBuf, OrbitError> {
     if let Some(component) = unsafe_preservation_component(active_dir, asset_kind, layout, name)? {
         return Err(OrbitError::InvalidInput(format!(
             "refusing to preserve retired managed {asset_kind} `{name}` through '{}': it is linked or is not a directory",
@@ -109,27 +142,6 @@ pub(crate) fn preserve_modified_retired_asset(
             suffix += 1;
             continue;
         }
-        if let Some(parent) = destination.parent() {
-            orbit_common::fs::io::create_private_dir_all(parent).map_err(|error| {
-                OrbitError::io_with_context(
-                    &error,
-                    format!(
-                        "create retired managed asset backup '{}': {error}",
-                        parent.display()
-                    ),
-                )
-            })?;
-        }
-        fs::rename(source, &destination).map_err(|error| {
-            OrbitError::io_with_context(
-                &error,
-                format!(
-                    "preserve modified retired {asset_kind} '{}' as '{}': {error}",
-                    source.display(),
-                    destination.display()
-                ),
-            )
-        })?;
         return Ok(destination);
     }
 }

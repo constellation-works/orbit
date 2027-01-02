@@ -497,6 +497,11 @@ pub enum OrbitError {
     /// A persistence operation failed without a narrower typed storage cause.
     #[error("store error: {0}")]
     Store(String),
+    /// Requested artifact bytes were acknowledged as permanently lost.
+    /// Retains the store error's wire representation and diagnostic.
+    #[error("store error: {0}")]
+    #[serde(rename = "Store")]
+    ArtifactPayloadAcknowledgedLost(String),
     /// SQLite bootstrap exhausted its busy timeout. Recovery may retry based on the structured
     /// phase.
     #[error(

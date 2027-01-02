@@ -572,6 +572,64 @@ fn base_repo_refusal_uses_each_commands_real_zero_remotes_stderr() {
     }
 }
 
+/// With both `job` and `attempt`, the first `gh` call is the job-membership
+/// metadata read, so its refusal is the one the tool must recognize.
+#[test]
+fn run_logs_with_job_and_attempt_reports_the_base_repo_refusal() {
+    let lane = Lane::new();
+    for cause in [NO_GITHUB_REMOTE, NO_GIT_REMOTES] {
+        lane.install_refusing_gh(&format!("unable to expand placeholder in path: {cause}"));
+        assert_base_repo_invalid_input(
+            &lane,
+            &lane.run_tool("github.run.logs", r#"{"run":"7","job":"42","attempt":1}"#),
+        );
+    }
+}
+
+#[test]
+fn run_logs_with_job_and_attempt_keeps_other_metadata_failures() {
+    let lane = Lane::new();
+    let not_found = "HTTP 404: Not Found";
+    let refusal = format!("unable to expand placeholder in path: {NO_GITHUB_REMOTE}");
+    for (stderr, input) in [
+        (not_found, r#"{"run":"7","job":"42","attempt":1}"#),
+        (
+            refusal.as_str(),
+            r#"{"repo":"owner/name","run":"7","job":"42","attempt":1}"#,
+        ),
+    ] {
+        lane.install_refusing_gh(stderr);
+        let error = tool_error(&lane.run_tool("github.run.logs", input));
+        assert_eq!(error["code"], "execution_failed", "{input}: {error}");
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("could not verify that job 42 belongs to attempt 1 of run 7"),
+            "{input}: {message}"
+        );
+        assert!(
+            message.contains(stderr),
+            "{input} must keep gh's cause: {message}"
+        );
+    }
+}
+
+/// Without both `job` and `attempt`, the metadata read only probes the log
+/// cache: its failure is dropped and the plain log read's own error surfaces.
+#[test]
+fn run_logs_cache_probe_failure_falls_back_to_the_plain_read() {
+    let lane = Lane::new();
+    lane.install_run_command_refusal("HTTP 410: log expired");
+    for input in [r#"{"run":"7"}"#, r#"{"run":"7","job":"42"}"#] {
+        let error = tool_error(&lane.run_tool("github.run.logs", input));
+        assert_eq!(error["code"], "execution_failed", "{input}: {error}");
+        let message = error["error"].as_str().expect("error string");
+        assert!(
+            message.contains("gh run view --log failed: HTTP 410: log expired"),
+            "{input}: {message}"
+        );
+    }
+}
+
 #[test]
 fn zero_remotes_with_explicit_repo_stays_an_execution_failure() {
     let lane = Lane::new();

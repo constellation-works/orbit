@@ -2,17 +2,9 @@
 
 ## What attention lists
 
-`orbit attention` (CLI; MCP-advertised as `orbit_attention`, canonical id
-`orbit.attention`) is a read-only derived view. Task-level
-kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
-`review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`,
-`held_ready`, `provider_limit_wait`, `final_recovery_wait`, `parked_lock`,
-`act_open` and `act_failed`.
+`orbit attention` (CLI; MCP-advertised as `orbit_attention`, canonical id `orbit.attention`) is a read-only derived view. Task-level kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`, `review_delivery_stalled`, `merge_settlement_refused`, `held_ready`, `provider_limit_wait`, `final_recovery_wait`, `parked_lock`, `act_open` and `act_failed`.
 
-Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`,
-`delivery_stale_base`, `ci_red`, `friction_untriaged`, `host_unhealthy`,
-`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
-`drain_breaker_open`.
+Runtime, record and host kinds are `run_failed`, `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`, `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and `drain_breaker_open`.
 
 A `pilot_warning` has `detail.held: true` and stays low severity when the task has `no-auto-approve`, `no-drain`, a tag listed in `workflow.approval_hold_tags` (default `security`, `security-review` and `breaking-change`), or a recorded hold. A task of a human crew emits no `pilot_warning`; `orbit task list --pilot-warnings` still lists it.
 
@@ -50,28 +42,34 @@ While its home workspace has a pending task commit, the cycle cannot verify its 
 
 MCP advertises `orbit_attention` (canonical id `orbit.attention`) in `tasks-read`, included by the default surface and every role: operator, manager, resident, agent and reader. A role selects the tool surface; it grants no operator capability and never widens a bound workspace.
 
-Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`. CLI flags use kebab-case. Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500.
+Filters are `workspace`, `all`, `host`, `kind`, `exclude_kind`, `awaits`, `severity`, `status`, `tag`, `task`, `crew`, `orchestrator`, `older_than`, `since`, `limit`, and MCP `view` (`full` or `short`; CLI `--short`). CLI flags use kebab-case.
 
-Over MCP, agents call the advertised `orbit_attention` tool with the same filter names — for example `{"kind": ["pilot_hold", "blocked"]}` for task kinds, or `{"exclude_kind": ["ci_red"]}` to read healthy items while `ci_red` is degraded (see [red CI](attention-kinds-ci.md)).
+Repeated tool filters accept strings or arrays. Filters combine AND across fields, OR within a field; exclusions win. Task filters exclude taskless items. Durations accept `90m`, `36h`, `3d`. The public page defaults to 100, maximum 500. Prefer `view: "short"` for routine reads.
+
+Over MCP, agents call the advertised `orbit_attention` tool with the same filter names — for example `{"view": "short"}` for a routine read, `{"kind": ["pilot_hold", "blocked"]}` for task kinds, or `{"exclude_kind": ["ci_red"]}` to read healthy items while `ci_red` is degraded (see [red CI](attention-kinds-ci.md)).
 
 The shell forms below assume an operator shell holding the Operator capability (an interactive terminal supplies it): a shell with neither capability is refused with `capability_denied` before filtering — including `orbit tool run orbit.attention` from such a shell — so a sandboxed agent uses only the `orbit_attention` MCP tool.
 
 ```sh
+orbit attention --short --json
 orbit attention --kind pilot_warning --status proposed --json
 orbit attention --all --severity high --json
-orbit attention --all --awaits operator --json
 orbit attention --host build-box --exclude-kind host_unhealthy --json
 orbit attention --since '<cursor.next from the previous read>' --json
-orbit tool run orbit.attention --input '{"kind":["pilot_hold","blocked"]}'
+orbit tool run orbit.attention --input '{"view":"short","kind":["pilot_hold","blocked"]}'
 ```
 
 Each item's `awaits` says who settles it: `operator` (only an operator or a person can), `agent` (an agent or Orbit does) or `held` (held on purpose). An item without it comes from an older host and counts as `operator`.
 
 ## Response envelope
 
-The envelope includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A read with `awaits` adds `others`: the other parties' items counted by kind, and their open incidents. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
+The full envelope (`view: "full"`, the default) includes `items`, resolved `filters`, `counts`, `cursor`, `degraded`, an explicit `message` and, across hosts, `hosts` with each host's reachability. A read with `awaits` adds `others`: the other parties' items counted by kind, and their open incidents. A workspace filter is echoed after it is resolved. An empty `message` names the hosts and workspaces actually read.
 
-`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held, or a capped entry dropped no operator item. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
+With `view: "short"` (CLI `--short --json`), the response returns `counts`, `degraded` (`{scope, kind, code}`, with no `awaits`, `message` or `subject`), `cursor`, and compact `items` (`{severity, kind, awaits, workspace, host, ref, age_s, reason}`), omitting `reason_full`, `next`, `detail`, `fingerprint`, `filters`, and nested `task` tags/title. `wait_grant` stays in the response when `wait_grant: true` is supplied.
+
+`orbit attention --short` prints one line per item (`<severity> <kind> <workspace> <ref> [<age>] — <1-line reason>`) with no `Next:` block plus a one-line counts/degraded summary. Federated reads strip `view` from hops and project once.
+
+`degraded` means a source or host was unreadable or capped; empty is not all-clear. Each full-envelope entry's `awaits` says whose items could be missing; `operator` unless every item of the unread kind waits for an agent or is held, or a capped entry dropped no operator item. An owner of a named workspace who was not among the hosts read is `degraded`, not an empty all-clear. `candidate_read` is reserved for Orbit's own fan-out; never send it. NDJSON writes items followed by a summary record.
 
 ## Delta cursor
 

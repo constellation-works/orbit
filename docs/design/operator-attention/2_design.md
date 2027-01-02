@@ -2,7 +2,7 @@
 title: Operator Attention — Design
 owner: claude
 created_date: 2026-11-01
-updated_date: 2026-12-28
+updated_date: 2027-01-01
 last_validated: 2026-12-05
 status: Draft
 feature: operator-attention
@@ -315,8 +315,11 @@ unmeasured.
 - **Claim inspection is diagnostic.** Only the workspace owner derives `claim_stale`, using
   the non-repairing inspection behind `orbit.drain.claims`. Unsettled claims qualify on expired
   reservation, absent/terminal host-local bound run, unresolved merge intent or invalidated
-  landing. A bound remote run's absence from the owner's store proves nothing and is not a
-  diagnostic; that machine's recent report that the run is alive replaces recovery advice with
+  landing, except a `handed_off` claim whose task is in `review` under a current review hold
+  (`completion_hold`, `delivery_hold` or `unmet_criteria_held`) when the only diagnostics are
+  expired reservation, absent or terminal bound run: `review_waiting` already shows that wait.
+  A merge intent or invalidated landing still qualifies. A bound remote run's absence from the
+  owner's store proves nothing and is not a diagnostic; that machine's recent report that the run is alive replaces recovery advice with
   inspecting the run. `since` is the inspection's last event time (`updated_at`). Advice says
   “possibly stale”; recovery is never called. `needs` uses exact tool keys `reason`,
   `request_key`, `expected_phase`, and `status` (operator chooses a lifecycle-valid status);

@@ -348,7 +348,7 @@ fn attention_items_keep_the_reason_and_next_command_together() {
     assert_eq!(document["message"], "1 item needs attention");
 
     for width in ["60", "80", "120"] {
-        let stdout = operator_terminal(&workspace, attention, width).replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&operator_terminal(&workspace, attention, width));
         assert!(stdout.starts_with("1 item needs attention\n"), "{stdout:?}");
         assert_has(width, &stdout, &["Reason:", "Next:", reason]);
         assert!(
@@ -613,7 +613,7 @@ fn task_list_filtered_status_and_priority_are_neutral_only_in_terminal_tables() 
         ),
     ] {
         let line = format!("task list {filter} --format table");
-        let stdout = terminal(&workspace, &line, "120").0.replace("\r\n", "\n");
+        let stdout = normalize_pty_newlines(&terminal(&workspace, &line, "120").0);
         assert_has(filter, &stdout, has);
         assert_lacks(filter, &stdout, &lacks);
     }
@@ -705,6 +705,59 @@ fn workspace() -> TestWorkspace {
 
 fn unenclosed_workspace() -> TestWorkspace {
     TestWorkspace::new_unenclosed("table-rendering-test", workspace_template())
+}
+
+/// Collapses one or more carriage returns directly before a line feed into `\n`,
+/// leaving carriage returns anywhere else intact so unexpected raw `\r` bytes
+/// still fail assertions.
+///
+/// On macOS, the PTY `ONLCR` output path can deliver `\r\r\n` when its
+/// 1024-byte output buffer fills between `\r` and `\n`.
+pub(super) fn normalize_pty_newlines(output: &str) -> String {
+    let mut normalized = String::with_capacity(output.len());
+    let mut pending_cr = 0usize;
+    for ch in output.chars() {
+        match ch {
+            '\r' => pending_cr += 1,
+            '\n' => {
+                pending_cr = 0;
+                normalized.push('\n');
+            }
+            _ => {
+                for _ in 0..pending_cr {
+                    normalized.push('\r');
+                }
+                pending_cr = 0;
+                normalized.push(ch);
+            }
+        }
+    }
+    for _ in 0..pending_cr {
+        normalized.push('\r');
+    }
+    normalized
+}
+
+#[test]
+fn normalize_pty_newlines_collapses_only_crlf_runs() {
+    assert_eq!(normalize_pty_newlines("a\r\nb\n"), "a\nb\n");
+    assert_eq!(normalize_pty_newlines("a\r\r\nb\n"), "a\nb\n");
+    assert_eq!(normalize_pty_newlines("a\r\r\r\nb"), "a\nb");
+    assert_eq!(normalize_pty_newlines("a\rb\n"), "a\rb\n");
+    assert_eq!(normalize_pty_newlines("a\r\rb\n"), "a\r\rb\n");
+    assert_eq!(normalize_pty_newlines("a\r"), "a\r");
+    assert_eq!(normalize_pty_newlines("\r"), "\r");
+    assert_eq!(normalize_pty_newlines("\r\r\n"), "\n");
+    assert_eq!(
+        normalize_pty_newlines("a\r b\r\nc\r\r\nd\r"),
+        "a\r b\nc\nd\r"
+    );
+    assert_eq!(normalize_pty_newlines(""), "");
+    assert_eq!(normalize_pty_newlines("plain\nline"), "plain\nline");
+    assert_eq!(
+        normalize_pty_newlines("日本語\r\r\nテスト\r"),
+        "日本語\nテスト\r"
+    );
 }
 
 /// [`run_cli_on_terminal_at_width`] for a command line, with decoded streams.
@@ -2499,7 +2552,7 @@ fn assert_no_raw_terminal_controls(case: &str, text: &str, allow_tab: bool) {
 #[cfg(unix)]
 #[track_caller]
 fn assert_terminal_output_escapes_stored_controls(case: &str, raw_stdout: &str) {
-    let normalized = raw_stdout.replace("\r\n", "\n");
+    let normalized = normalize_pty_newlines(raw_stdout);
     let stripped = strip_ansi_sgr(&normalized);
     assert_no_raw_terminal_controls(case, &stripped, false);
 }
@@ -2689,7 +2742,7 @@ fn human_cli_views_escape_terminal_controls_and_preserve_json() {
         assert_terminal_output_escapes_stored_controls("friction show PTY", &friction_show_pty);
         assert_has(
             "friction show PTY",
-            &friction_show_pty.replace("\r\n", "\n"),
+            &normalize_pty_newlines(&friction_show_pty),
             &["first body line\n", ESCAPED_PROBE, "\nlast body line"],
         );
 
@@ -2750,7 +2803,8 @@ fn human_cli_views_escape_terminal_controls_and_preserve_json() {
         assert_no_raw_terminal_controls("attention plain", &attention_plain, true);
         assert_has("attention plain", &attention_plain, &[ESCAPED_PROBE]);
 
-        let attention_pty = operator_terminal(&workspace, attention, "240").replace("\r\n", "\n");
+        let attention_pty =
+            normalize_pty_newlines(&operator_terminal(&workspace, attention, "240"));
         assert_terminal_output_escapes_stored_controls("attention PTY", &attention_pty);
         assert_has(
             "attention PTY",
@@ -2813,7 +2867,7 @@ fn task_list_auto_terminal_keeps_title_when_only_escaped_values_match() {
 
     let (raw_stdout, stderr) = terminal(&workspace, "task list", "240");
     assert_terminal_output_escapes_stored_controls("task list auto PTY", &raw_stdout);
-    let plain = strip_ansi_sgr(&raw_stdout.replace("\r\n", "\n"));
+    let plain = strip_ansi_sgr(&normalize_pty_newlines(&raw_stdout));
     let lines = plain.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 3, "header plus two one-line rows: {plain:?}");
 
@@ -3045,7 +3099,7 @@ fn detail_views_escape_terminal_controls_and_preserve_json() {
         format!("task show {task}"),
         "run show jrun-probe --no-reconcile".to_string(),
     ] {
-        let raw = terminal(&workspace, &line, "400").0.replace("\r\n", "\n");
+        let raw = normalize_pty_newlines(&terminal(&workspace, &line, "400").0);
         assert_has(&line, &raw, &["\x1b[1m"]);
         assert_no_raw_terminal_controls(&line, &strip_ansi_sgr(&raw), true);
         assert_has(&line, &strip_ansi_sgr(&raw), &[ESCAPED]);
@@ -3054,4 +3108,155 @@ fn detail_views_escape_terminal_controls_and_preserve_json() {
     let shown = document(&workspace, &format!("task show {task} --json"));
     assert_eq!(shown["title"], PROBE);
     assert_eq!(shown["description"], BODY);
+}
+
+#[cfg(unix)]
+#[test]
+fn attention_short_renders_one_line_per_item_summary_and_compact_json() {
+    let workspace = workspace();
+    let friction_out = workspace.run(
+        &[
+            "tool",
+            "run",
+            "orbit.friction",
+            "--input",
+            r#"{"action":"add","title":"Short check friction","body":"Verify short view","tags":["other"]}"#,
+        ],
+        "add friction",
+    );
+    let friction: Value = serde_json::from_slice(&friction_out.stdout).expect("friction JSON");
+    let friction_id = friction["id"].as_str().expect("friction id").to_string();
+    let short_json = serde_json::from_str::<Value>(&utf8(
+        operator(
+            &workspace,
+            "attention --kind friction_untriaged --short --json",
+        )
+        .stdout,
+    ))
+    .expect("short json");
+    let top = short_json.as_object().expect("short object");
+    assert!(top.contains_key("counts"));
+    assert!(top.contains_key("degraded"));
+    assert!(top.contains_key("cursor"));
+    assert!(top.contains_key("items"));
+    for omitted in ["filters", "message", "hosts", "schema_version"] {
+        assert!(
+            !top.contains_key(omitted),
+            "short json leaked {omitted}: {short_json}"
+        );
+    }
+    assert_eq!(short_json["items"].as_array().unwrap().len(), 1);
+    let compact = &short_json["items"][0];
+    assert_eq!(compact["ref"], friction_id);
+    for omitted in ["reason_full", "next", "detail", "fingerprint", "task"] {
+        assert!(
+            compact.get(omitted).is_none(),
+            "compact item leaked {omitted}: {compact}"
+        );
+    }
+
+    // Default JSON stays full and unchanged.
+    let full_json = serde_json::from_str::<Value>(&utf8(
+        operator(&workspace, "attention --kind friction_untriaged --json").stdout,
+    ))
+    .expect("full json");
+    assert!(full_json.get("filters").is_some());
+    assert!(full_json.get("message").is_some());
+    assert!(full_json["items"][0].get("next").is_some());
+    assert!(full_json["items"][0].get("detail").is_some());
+    assert!(full_json["items"][0].get("fingerprint").is_some());
+
+    // Terminal --short prints one line per item with no Next: block plus summary.
+    let rendered = operator_terminal(
+        &workspace,
+        "attention --kind friction_untriaged --short",
+        "120",
+    );
+    let lines: Vec<&str> = rendered.lines().collect();
+    assert_eq!(lines.len(), 2, "{rendered}");
+    assert!(lines[0].contains("friction_untriaged"), "{rendered}");
+    assert!(lines[0].contains(&friction_id), "{rendered}");
+    assert!(lines[0].contains(" — "), "{rendered}");
+    assert!(!rendered.contains("Next:"), "{rendered}");
+    assert!(lines[1].contains("1 item"), "{rendered}");
+    assert!(lines[1].contains("degraded: 0"), "{rendered}");
+
+    // Plain --short --header omits NEXT and appends the one-line summary.
+    let plain = utf8(
+        operator(
+            &workspace,
+            "attention --kind friction_untriaged --short --format plain --header",
+        )
+        .stdout,
+    );
+    let plain_lines: Vec<&str> = plain.lines().collect();
+    assert_eq!(plain_lines.len(), 3, "{plain}");
+    assert_eq!(
+        plain_lines[0],
+        "SEVERITY\tKIND\tWORKSPACE\tREF\tAGE\tREASON"
+    );
+    assert!(plain_lines[2].contains("degraded: 0"), "{plain}");
+
+    // Renderer boundary check: multi-line reason, degraded entry, terminal escaping.
+    let output = run_child(
+        "table_rendering::render_attention_short_child",
+        ("ORBIT_ATTENTION_SHORT_CHILD", "1"),
+    );
+    let body = marked(&utf8(output.stdout), "ATTENTION_SHORT");
+    let body_lines: Vec<&str> = body.lines().collect();
+    assert_eq!(body_lines.len(), 2, "{body}");
+    assert!(
+        body_lines[0].starts_with("high blocked orbit ORB-9 [2h] — line one line two"),
+        "{body}"
+    );
+    assert!(!body.contains("Next:"), "{body}");
+    assert!(
+        body_lines[1].contains(
+            "1/3 items (high: 1, truncated); degraded: 1 (ws:orbit ci_red:source_timeout)"
+        ),
+        "{body}"
+    );
+}
+
+#[test]
+fn render_attention_short_child() {
+    if std::env::var_os("ORBIT_ATTENTION_SHORT_CHILD").is_none() {
+        return;
+    }
+    let sink = OutputSink::resolve(
+        false,
+        &SinkEnv::default(),
+        None,
+        Some(FormatArg::Table),
+        false,
+    );
+    let short = json!({
+        "counts": {
+            "matching": 3,
+            "returned": 1,
+            "truncated": true,
+            "by_kind": {"blocked": 1},
+            "by_severity": {"high": 1}
+        },
+        "cursor": {"next": "atc1.x", "status": "none"},
+        "degraded": [
+            {"scope": "ws:orbit", "kind": "ci_red", "code": "source_timeout"}
+        ],
+        "items": [
+            {
+                "severity": "high",
+                "kind": "blocked",
+                "awaits": "operator",
+                "workspace": "orbit",
+                "host": "box-1",
+                "ref": "ORB-9",
+                "age_s": 7200,
+                "reason": "line one\n  line two"
+            }
+        ]
+    });
+    let output = attention::envelope_output(short).expect("short envelope");
+    writeln!(std::io::stdout(), "BEGIN_ATTENTION_SHORT").expect("start marker");
+    render::emit(output, &sink, &mut || {}).expect("emit");
+    writeln!(std::io::stdout(), "END_ATTENTION_SHORT").expect("end marker");
 }

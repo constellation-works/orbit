@@ -22,6 +22,7 @@ use orbit_common::governance::attention::filter::{AttentionFilter, attention_str
 use orbit_common::governance::attention::page::{
     AttentionPageCursor, AttentionPageInput, attention_public_page,
 };
+use orbit_common::governance::attention::short::{AttentionView, project_attention_short};
 use orbit_common::governance::attention::{
     ATTENTION_AGGREGATOR_CLIENT, attention_candidate_read_refusal, attention_wait_grant_refusal,
 };
@@ -244,6 +245,7 @@ impl FederatedMcpHost {
                 "all",
                 "wait_grant",
                 "awaits",
+                "view",
             ] {
                 object.remove(key);
             }
@@ -501,6 +503,7 @@ impl FederatedMcpHost {
             object.remove("since");
             object.remove("model");
             object.remove("agent");
+            object.remove("view");
         }
         echoed["workspace"] = Value::Array(workspaces);
         let envelope = attention_public_page(
@@ -521,6 +524,11 @@ impl FederatedMcpHost {
             },
             now,
         );
+        if filter.view == AttentionView::Short {
+            return serde_json::to_value(project_attention_short(envelope, None)).map_err(
+                |error| OrbitError::Execution(format!("serialize attention response: {error}")),
+            );
+        }
         serde_json::to_value(envelope).map_err(|error| {
             OrbitError::Execution(format!("serialize attention response: {error}"))
         })

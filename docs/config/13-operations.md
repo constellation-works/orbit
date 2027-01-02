@@ -551,7 +551,8 @@ Fleet notices have no configuration keys. Former `notice.*` keys or a `[notice]`
 | Managed agent | 24 hours | 24 hours |
 | Resident cycle `warn` | 72 hours from each post | 168 hours |
 | Resident cycle status line | Twice the mandate's heartbeat | — |
-| Orbit line for a paused, taken-over or stopped mandate | 168 hours | — |
+| Orbit line for a paused or taken-over mandate | 168 hours | — |
+| Orbit line for a stopped mandate | Closed immediately on stop | — |
 
 For a resident warning with structured evidence, changing only the body does
 not renew the notice. Change the title when the ask changes. A new cycle

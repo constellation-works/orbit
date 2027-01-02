@@ -37,6 +37,7 @@ mod wait;
 mod wait_grant;
 
 use orbit_common::governance::attention::AttentionVerb;
+use orbit_common::governance::attention::short::{self, AttentionView};
 use orbit_common::governance::authorization::DASHBOARD_ATTENTION_NEXT_RUN;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -174,10 +175,18 @@ impl App for AttentionApp {
                         caller.run_id.as_deref(),
                     );
                     let mint = input.get("wait_grant").and_then(Value::as_bool) == Some(true);
+                    let view = short::parse_attention_view(input.get("view"))?;
+                    let candidate_read =
+                        input.get("candidate_read").and_then(Value::as_bool) == Some(true);
                     query::attention_query(runtime, input, &caller.session, resident_scope.as_ref())
                         .and_then(|response| {
-                            if mint {
-                                wait_grant::with_wait_grant(runtime.base(), response)
+                            let response = if mint {
+                                wait_grant::with_wait_grant(runtime.base(), response)?
+                            } else {
+                                response
+                            };
+                            if view == AttentionView::Short && !candidate_read {
+                                short::project_attention_short_value(response)
                             } else {
                                 Ok(response)
                             }

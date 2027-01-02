@@ -353,6 +353,72 @@ pub(super) fn worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing()
     assert!(other.path.exists(), "untargeted checkout remains untouched");
 }
 
+/// [ORB-45195] A non-integer hours window is reported as a type error, and a
+/// negative or overflowing window as that fault. Every refusal happens before
+/// any deletion, so the settled checkout stays.
+pub(super) fn worktree_gc_names_the_hours_input_fault_and_deletes_nothing() {
+    let (_fixture, host) = Fixture::hosted();
+    let settled = gc_checkout(
+        &host,
+        "jrun-gc-hours-settled",
+        "T-GC-HOURS-SETTLED",
+        Some(TaskStatus::Done),
+    );
+    assert!(settled.path.exists(), "setup created settled checkout");
+
+    let cases = [
+        (
+            "older_than_hours",
+            json!("24"),
+            "older_than_hours must be a non-negative integer",
+        ),
+        (
+            "older_than_hours",
+            json!(1.5),
+            "older_than_hours must be a non-negative integer",
+        ),
+        (
+            "older_than_hours",
+            json!(-1),
+            "older_than_hours must be non-negative",
+        ),
+        (
+            "older_than_hours",
+            json!(u64::MAX),
+            "older_than_hours is too large",
+        ),
+        (
+            "scratch_older_than_hours",
+            json!(true),
+            "scratch_older_than_hours must be a non-negative integer",
+        ),
+        (
+            "scratch_older_than_hours",
+            json!([]),
+            "scratch_older_than_hours must be a non-negative integer",
+        ),
+        (
+            "scratch_older_than_hours",
+            json!(-1),
+            "scratch_older_than_hours must be non-negative",
+        ),
+    ];
+    for (field, value, expected) in cases {
+        let mut input = json!({});
+        input[field] = value;
+        let err = action(&host, "worktree_gc", &input)
+            .expect_err("an invalid hours window must be refused");
+        let OrbitError::InvalidInput(message) = err else {
+            panic!("expected InvalidInput for {field}, got: {err:?}");
+        };
+        assert_eq!(message, expected, "refusal for {field}");
+        assert!(
+            settled.path.exists(),
+            "refused {field} must not delete the settled checkout"
+        );
+    }
+}
+
 /// [ORB-14101] `branch_prefix` is a Git namespace, not a path. `..` and a
 /// leading `-` are refused before any checkout exists. A slash stays in the
 /// branch ref and becomes one directory component, including when

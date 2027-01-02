@@ -724,7 +724,7 @@ pub(crate) fn pin_command_generation(
     env: &orbit_common::Env,
     resolved: &Resolved,
     root_override: Option<&std::path::Path>,
-    read_only: bool,
+    access: orbit_common::fs::generation::Access,
     participant_role: orbit_common::fs::generation::ParticipantRole,
     handover_capability: Option<&str>,
 ) -> Result<orbit_common::fs::generation::GenerationGuard, orbit_common::OrbitError> {
@@ -734,8 +734,8 @@ pub(crate) fn pin_command_generation(
     if let Some(source) = root_source {
         root_check::validate_explicit_root(root, source)?;
     }
-    let read_only =
-        read_only || below_confined_plugin_backend(env, resolved.generation_root().ok());
+    let read_only = access == orbit_common::fs::generation::Access::ReadOnly
+        || below_confined_plugin_backend(env, resolved.generation_root().ok());
     pin_executable_generation_as(env, root, read_only, participant_role, handover_capability)
         .map_err(|error| match root_source {
             Some(source) if !root_existed => root_check::missing_root_error(root, source, &error),
@@ -771,7 +771,7 @@ fn pin_generation(
         // A confined plugin backend's child joins as a reader whatever it
         // runs: the host that spawned the backend owns the root and runs the
         // child's writes. Where joining would need a write, it is refused.
-        let read_only = operation.generation_pin_read_only
+        let access = if operation.generation_pin_read_only
             || matches!(
                 runtime_need,
                 RuntimeNeed::ReadOnly
@@ -779,12 +779,16 @@ fn pin_generation(
                     | RuntimeNeed::Inspection
                     | RuntimeNeed::PluginReadOnly
                     | RuntimeNeed::HostReadOnly
-            );
+            ) {
+            orbit_common::fs::generation::Access::ReadOnly
+        } else {
+            orbit_common::fs::generation::Access::Write
+        };
         match pin_command_generation(
             env,
             resolved,
             root_override,
-            read_only,
+            access,
             participant_role,
             handover_capability,
         ) {

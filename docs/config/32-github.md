@@ -34,7 +34,7 @@ Unknown modes, missing settings and workspace overrides of machine keys fail con
 
 ## Check access
 
-Run `orbit doctor` in a workspace with a GitHub origin. The `github-auth` row checks the key, requests a fresh installation token, compares the granted permissions with the ones Orbit needs and checks repository access. It reports the bot identity and server clock offset. Check the client ID, key and clock on an authentication refusal. For a missing repository, check the installation ID and repository selection.
+Run `orbit doctor --check github-auth` (or `--all`) in a workspace with a GitHub origin. The `github-auth` row checks the key, requests a fresh installation token, compares the granted permissions with the ones Orbit needs and checks repository access. It reports the bot identity and server clock offset (bare `orbit doctor` omits `ok` rows). Check the client ID, key and clock on an authentication refusal. For a missing repository, check the installation ID and repository selection.
 
 Orbit caches the installation token in the owner-only `state/github-app/` directory under its global data root. Processes share a refresh lock. Orbit normally refreshes when fewer than ten minutes remain. A temporary network failure can reuse an unexpired token. A rejected token cannot be reused.
 

@@ -97,6 +97,8 @@ type ContractRow = (&'static str, fn(&Fixture));
 /// sandbox deferral handoffs) and earns no credit.
 enum RowOutcome {
     Passed,
+    /// Only a Linux row defers, on its Bubblewrap notice; elsewhere it is unused.
+    #[cfg(target_os = "linux")]
     Deferred,
     Unavailable(String),
 }
@@ -105,6 +107,7 @@ impl RowOutcome {
     fn report(self, name: &str) {
         match self {
             Self::Passed => orbit_common::test_env::record_scenario_pass(name),
+            #[cfg(target_os = "linux")]
             Self::Deferred => {}
             Self::Unavailable(reason) => {
                 writeln!(std::io::stderr(), "test-note: {name}: {reason}")

@@ -42,11 +42,13 @@ Linux uses `/proc` start identity with PID-namespace fencing; macOS uses libproc
 
 `claim_stale` uses owner-side claim inspection and says “possibly stale”: reservation expiry, a missing/terminal local bound run, unresolved merge intent, or invalidated landing are diagnostics. A remote run missing locally proves nothing.
 
+A `handed_off` claim raises no `claim_stale` item when its task is in `review`, a current review hold (`completion_hold`, `delivery_hold`, or `unmet_criteria_held`) explains the wait, and the only diagnostics are `reservation_expired`, `bound_run_terminal`, or `bound_run_absent` (`review_waiting` already shows that wait). An unresolved merge intent, invalidated landing, missing review hold, or non-`review` status still reports `claim_stale`.
+
 When the reservation expired but the bound run is known alive (`detail.run_alive`), `next` inspects the run and offers no recovery.
 
 Otherwise, recovery advice uses `orbit.task.recover` `recover_claim` (`claim_id`, `workspace` known); `needs` declares `reason`, `request_key`, `expected_phase`, and a lifecycle-allowed `status` (e.g. blocked/backlog). Read `detail.phase` and inspect the claim first.
 
-The summary names who may call it: an operator, or a resident cycle holding `recover` after reservation expiry with no live run on the claiming host. Attention never executes recovery/resume/cancellation; generic resume advice keeps ordinary admission guards.
+The summary names who may call it: an operator, or a resident cycle holding `recover` after reservation expiry with no live run on the claiming host. A `claim_stale` item wakes a resident holding `recover` only for `claimed` or `running` claims without `detail.run_alive`. Attention never executes recovery/resume/cancellation; generic resume advice keeps ordinary admission guards.
 
 Host, fleet and provider kinds are in [attention-kinds-hosts.md](attention-kinds-hosts.md).
 

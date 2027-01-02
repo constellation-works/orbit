@@ -9,8 +9,13 @@
 //! a resolved choice, and a stop-and-report that is itself the specified
 //! handling do not match.
 
+mod markdown;
+
 use serde_json::{Value, json};
 
+use self::markdown::{
+    blocks, mark_literal_underscores, normalize_whitespace, sentences, split_sentences,
+};
 use super::promotion::UNDECIDED_CONSEQUENTIAL_DECISION;
 
 const STOP_WINDOW_CHARS: usize = 160;
@@ -98,27 +103,6 @@ struct Decision {
     /// Substring that identifies this decision in an existing finding.
     name: String,
     text: String,
-}
-
-/// One source line with its indentation and blockquote markers removed.
-struct Line<'a> {
-    /// The line is inside a blockquote (`>`).
-    quoted: bool,
-    content: &'a str,
-}
-
-impl<'a> Line<'a> {
-    fn from_text(line: &'a str) -> Self {
-        let mut rest = line.trim_start();
-        let quoted = rest.starts_with('>');
-        while let Some(after) = rest.strip_prefix('>') {
-            rest = after.trim_start();
-        }
-        Self {
-            quoted,
-            content: rest.trim_end(),
-        }
-    }
 }
 
 /// Attach holding `utility_warnings` for each consequential decision the
@@ -232,7 +216,10 @@ fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
 /// but also ..." affirms the verb and does resolve the choice.
 fn ownership_name(description: &str) -> Option<&'static str> {
     let mut open = Vec::new();
-    for sentence in sentences(description) {
+    let marked = blocks(description)
+        .into_iter()
+        .map(|block| mark_literal_underscores(&block));
+    for sentence in marked.flat_map(|block| split_sentences(&block)) {
         let lower = sentence.to_ascii_lowercase();
         // Split only to scope a negation. An ordinary comma can separate
         // a choice from its open marker ("the retry policy, still unsettled").
@@ -273,14 +260,16 @@ fn sentence_has_open_marker(lower: &str) -> bool {
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
-/// Underscores stay inside a word, matching [`contains_term`], so a
-/// snake_case identifier is one modifier.
+/// Outside inline code, an underscore at a word's edge is Markdown emphasis and
+/// is trimmed, so `_retry policy_` is the same modifier as `retry policy`; an
+/// internal underscore stays, so a snake_case identifier is one modifier.
 fn ownership_choice_identity(lower: &str, name: &str) -> String {
     if name == "the ownership choice" {
         return name.to_string();
     }
     let mut modifiers = Vec::new();
     for word in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+        let word = word.trim_matches('_');
         if matches!(word, "policy" | "policies") {
             break;
         }
@@ -337,12 +326,12 @@ fn ownership_resolution(lower: &str) -> bool {
 }
 
 fn resolution_verb_applies(lower: &str, verb: &str) -> bool {
+    let bytes = lower.as_bytes();
     let mut from = 0;
     while let Some(relative) = lower[from..].find(verb) {
         let at = from + relative;
         let end = at + verb.len();
-        let word = (at == 0 || !lower.as_bytes()[at - 1].is_ascii_alphanumeric())
-            && (end >= lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric());
+        let word = !joins_before(bytes, at) && !joins_after(bytes, end);
         if word && !resolution_verb_negated(lower, at) {
             return true;
         }
@@ -519,7 +508,7 @@ fn omission_subject(sentence: &str) -> Option<String> {
     } else {
         subject_after(sentence, at + cue.len())
     };
-    Some(normalize_subject(&subject))
+    Some(normalize_whitespace(&subject))
 }
 
 fn subject_after(sentence: &str, start: usize) -> String {
@@ -550,10 +539,6 @@ fn subject_before(sentence: &str, cue_at: usize) -> String {
     subject
 }
 
-fn normalize_subject(subject: &str) -> String {
-    subject.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 fn usable_subject(subject: &str) -> bool {
     let lower = subject.to_ascii_lowercase();
     lower.chars().count() >= 3
@@ -562,132 +547,41 @@ fn usable_subject(subject: &str) -> bool {
         && !lower.starts_with("nothing ")
 }
 
-/// Sentences of a description, each with its whitespace collapsed. A soft line
-/// break inside a paragraph, list item or blockquote is a space, so a
-/// convention wrapped over `>` continuation lines stays one sentence. Sentence
-/// punctuation, blank lines, headings, list items, table rows and a blockquote
-/// that opens after plain text still end a sentence [ORB-25039].
-fn sentences(description: &str) -> Vec<String> {
-    let lines: Vec<Line<'_>> = description.lines().map(Line::from_text).collect();
-    let table_rows = markdown_table_rows(&lines);
-    let mut sentences = Vec::new();
-    let mut current = String::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index > 0 {
-            if block_boundary(
-                &lines[index - 1],
-                line,
-                table_rows[index - 1],
-                table_rows[index],
-            ) {
-                push_sentence(&mut current, &mut sentences);
-            } else {
-                current.push(' ');
-            }
-        }
-        for character in line.content.chars() {
-            if matches!(character, '.' | '!' | '?') {
-                push_sentence(&mut current, &mut sentences);
-            } else {
-                current.push(character);
-            }
-        }
-    }
-    push_sentence(&mut current, &mut sentences);
-    sentences
-}
-
-/// Whether a line break between two lines ends the sentence. A soft break
-/// inside a paragraph, list item or blockquote does not.
-fn block_boundary(
-    previous: &Line<'_>,
-    next: &Line<'_>,
-    previous_is_table_row: bool,
-    next_is_table_row: bool,
-) -> bool {
-    previous.content.is_empty()
-        || next.content.is_empty()
-        || previous_is_table_row
-        || next_is_table_row
-        || previous.content.starts_with('#')
-        || opens_block(next.content)
-        || (next.quoted && !previous.quoted)
-}
-
-/// Mark rows in a Markdown table whose delimiter row establishes the table.
-/// This handles both table styles with and without leading or trailing pipes.
-fn markdown_table_rows(lines: &[Line<'_>]) -> Vec<bool> {
-    let mut rows = vec![false; lines.len()];
-    for (index, line) in lines.iter().enumerate() {
-        if !is_table_delimiter_row(line.content) || index == 0 {
-            continue;
-        }
-        let header = &lines[index - 1];
-        if header.content.is_empty() || !header.content.contains('|') {
-            continue;
-        }
-        rows[index - 1] = true;
-        rows[index] = true;
-        for (row, line) in lines.iter().enumerate().skip(index + 1) {
-            if line.content.is_empty() || !line.content.contains('|') {
-                break;
-            }
-            rows[row] = true;
-        }
-    }
-    rows
-}
-
-fn is_table_delimiter_row(content: &str) -> bool {
-    let cells: Vec<_> = content
-        .split('|')
-        .map(str::trim)
-        .filter(|cell| !cell.is_empty())
-        .collect();
-    cells.len() >= 2
-        && cells.iter().all(|cell| {
-            let alignment = cell.trim_matches(':');
-            !alignment.is_empty() && alignment.chars().all(|character| character == '-')
-        })
-}
-
-/// A line that begins its own block: a table row, a heading or a list item.
-fn opens_block(content: &str) -> bool {
-    if content.starts_with(['|', '#']) {
-        return true;
-    }
-    let digits = content.bytes().take_while(u8::is_ascii_digit).count();
-    let after_marker = if digits > 0 {
-        content[digits..].strip_prefix(['.', ')'])
-    } else {
-        content.strip_prefix(['-', '*', '+'])
-    };
-    after_marker.is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-}
-
-fn push_sentence(current: &mut String, sentences: &mut Vec<String>) {
-    let sentence = current.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !sentence.is_empty() {
-        sentences.push(sentence);
-    }
-    current.clear();
-}
-
-/// Whether `term` occurs in `haystack` as whole words. `_` is a word
-/// character, so a snake_case identifier is one word and its parts do not
-/// match alone [F2026-12-666]; punctuation, hyphens, quotes and backticks
-/// still bound a term.
+/// Whether `term` occurs in `haystack` as whole words. An underscore joins a
+/// word only when a letter or digit lies beyond it, so a snake_case identifier
+/// is one word and its parts do not match alone [F2026-12-666]. An underscore
+/// with no word character beyond it is Markdown emphasis and bounds the term
+/// [ORB-45104]; [`mark_literal_underscores`] first takes the literal ones in
+/// inline code out of that reading. Punctuation, hyphens, quotes and backticks
+/// bound a term too.
 fn contains_term(haystack: &str, term: &str) -> bool {
+    let bytes = haystack.as_bytes();
     haystack.match_indices(term).any(|(at, matched)| {
-        let before = at == 0 || !is_word_byte(haystack.as_bytes()[at - 1]);
         let end = at + matched.len();
-        let after = end >= haystack.len() || !is_word_byte(haystack.as_bytes()[end]);
-        before && after
+        !joins_before(bytes, at) && !joins_after(bytes, end)
     })
 }
 
+/// Whether the word continues before `at`, past any run of underscores.
+fn joins_before(bytes: &[u8], at: usize) -> bool {
+    let mut index = at;
+    while index > 0 && bytes[index - 1] == b'_' {
+        index -= 1;
+    }
+    index > 0 && is_word_byte(bytes[index - 1])
+}
+
+/// Whether the word continues from `end`, past any run of underscores.
+fn joins_after(bytes: &[u8], end: usize) -> bool {
+    let mut index = end;
+    while index < bytes.len() && bytes[index] == b'_' {
+        index += 1;
+    }
+    index < bytes.len() && is_word_byte(bytes[index])
+}
+
 fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
+    byte.is_ascii_alphanumeric()
 }
 
 fn floor_char(text: &str, mut index: usize) -> usize {

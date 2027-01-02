@@ -38,11 +38,6 @@ fn purged_expired_keys_are_reported_as_unknown_and_ignored() {
             &["review.before_pr", "review.before_landing"],
         ),
         (
-            "machine worker_containment_strict",
-            "[machine]\nworker_containment_strict = true\n",
-            &["machine.worker_containment_strict"],
-        ),
-        (
             "runtime backend and crew backend",
             "[runtime]\nbackend = \"cli\"\n\n[crews.sol]\nprovider = \"codex\"\n\
              model = \"gpt-5.6-sol\"\nbackend = \"cli\"\n",
@@ -105,55 +100,117 @@ fn boolean_worker_containment_is_rejected() {
 }
 
 #[test]
-fn retired_strict_containment_fails_closed_unless_canonical_strict_is_set() {
-    let cases: &[(&str, &str, bool)] = &[
-        ("[machine]\nworker_containment_strict = true\n", "", false),
+fn deprecated_worker_containment_strict_translates_warns_and_keeps_doctor_refusal() {
+    let cases = [
+        (
+            "[machine]\nworker_containment_strict = true\n",
+            orbit_config::WorkerContainmentMode::Strict,
+            true,
+        ),
+        (
+            "[machine]\nworker_containment_strict = false\n",
+            orbit_config::WorkerContainmentMode::Warn,
+            false,
+        ),
         (
             "[machine]\nworker_containment_strict = true\nworker_containment = \"warn\"\n",
-            "",
-            false,
+            orbit_config::WorkerContainmentMode::Warn,
+            true,
         ),
         (
             "[machine]\nworker_containment_strict = true\nworker_containment = \"off\"\n",
-            "",
-            false,
+            orbit_config::WorkerContainmentMode::Off,
+            true,
         ),
         (
             "[machine]\nworker_containment_strict = true\nworker_containment = \"strict\"\n",
-            "",
-            true,
-        ),
-        ("[machine]\nworker_containment_strict = false\n", "", true),
-        (
-            "[machine]\nworker_containment_strict = true\n",
-            "[workflow]\nbase_branch = \"agent-main\"\n",
+            orbit_config::WorkerContainmentMode::Strict,
             false,
         ),
     ];
-    for (global_body, workspace_body, should_load) in cases {
+    for (global_body, expected_mode, doctor_must_refuse) in cases {
         let global = tempdir().expect("global tempdir");
         let workspace = tempdir().expect("workspace tempdir");
         review_layers_write_config(global.path(), global_body);
-        if !workspace_body.is_empty() {
-            review_layers_write_config(workspace.path(), workspace_body);
-        }
-        let result = ResolvedConfig::load(
-            &orbit_common::Env::capture(),
-            &ConfigRoots::new(global.path(), workspace.path()),
+        let path = global.path().join("config.toml");
+
+        let (loaded, logs) = super::operation::capture_logs(|| {
+            ResolvedConfig::load(
+                &orbit_common::Env::capture(),
+                &ConfigRoots::new(global.path(), workspace.path()),
+            )
+        });
+        let config =
+            loaded.unwrap_or_else(|err| panic!("expected load for {global_body:?}: {err}"));
+        assert_eq!(
+            config.snapshot.machine_worker_containment, expected_mode,
+            "{global_body:?}"
         );
-        if *should_load {
-            result.unwrap_or_else(|err| panic!("expected load for {global_body:?}: {err}"));
-        } else {
-            let err = result
-                .expect_err(&format!("must fail closed for {global_body:?}"))
-                .to_string();
+        assert!(
+            logs.contains("machine.worker_containment_strict") && logs.contains("deprecated"),
+            "{global_body:?}: expected deprecation warning: {logs}"
+        );
+
+        let compat = orbit_config::compatibility_config_keys_at(&path).expect("compat keys");
+        assert!(
+            compat.iter().any(|entry| {
+                entry.key == "machine.worker_containment_strict"
+                    && entry.disposition
+                        == orbit_config::CompatibilityConfigKeyDisposition::Deprecated
+            }),
+            "{global_body:?}: expected deprecated compat entry: {compat:?}"
+        );
+        let unknown = orbit_config::unknown_config_keys_at(&path).expect("unknown keys");
+        assert!(
+            !unknown
+                .iter()
+                .any(|entry| entry.key == "machine.worker_containment_strict"),
+            "{global_body:?}: deprecated key must not also be unknown: {unknown:?}"
+        );
+
+        let doc: toml::Value = toml::from_str(global_body).expect("valid TOML");
+        let doctor_guard = orbit_config::reject_retired_strict_or_review_gate_keys(&doc, &path);
+        assert_eq!(
+            doctor_guard.is_err(),
+            doctor_must_refuse,
+            "{global_body:?}: doctor guard mismatch: {doctor_guard:?}"
+        );
+        if doctor_must_refuse {
+            let err = doctor_guard.expect_err("must refuse").to_string();
             assert!(
-                err.contains("machine.worker_containment_strict")
-                    && err.contains("machine.worker_containment = \"strict\""),
+                err.contains("machine.worker_containment = \"strict\""),
                 "{global_body:?}: {err}"
             );
         }
     }
+
+    // Non-boolean values fail closed.
+    let global = tempdir().expect("global tempdir");
+    let workspace = tempdir().expect("workspace tempdir");
+    review_layers_write_config(
+        global.path(),
+        "[machine]\nworker_containment_strict = \"yes\"\n",
+    );
+    let err = ResolvedConfig::load(
+        &orbit_common::Env::capture(),
+        &ConfigRoots::new(global.path(), workspace.path()),
+    )
+    .expect_err("non-boolean worker_containment_strict must fail closed")
+    .to_string();
+    assert!(
+        err.contains("machine.worker_containment_strict"),
+        "expected key in error: {err}"
+    );
+
+    // Config set refuses writing the deprecated key with its migration note.
+    let set_err = orbit_config::admit_settable_config_key("machine.worker_containment_strict")
+        .expect_err("deprecated key must not be settable")
+        .to_string();
+    assert!(
+        set_err.contains("machine.worker_containment_strict")
+            && set_err.contains("machine.worker_containment"),
+        "{set_err}"
+    );
 }
 
 /// Settings lists one spelling per `review.timing` value, while every older

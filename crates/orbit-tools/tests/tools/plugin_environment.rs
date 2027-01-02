@@ -200,6 +200,7 @@ impl FollowFixture {
             description: "report the declared program's output".into(),
             parameters: Vec::new(),
             input_schema: None,
+            compiled_input_schema: None,
             output_schema: None,
             execution_kind: PluginExecutionKind::ReadOnly,
             binding: Arc::new(binding),
@@ -338,6 +339,7 @@ fn caller_credentials_require_a_plugin_env_pass_request_and_grant_for_both_trans
                 parameters: Vec::new(),
                 input_schema: None,
                 execution_kind: PluginExecutionKind::ReadOnly,
+                compiled_input_schema: None,
                 output_schema: None,
                 binding: Arc::new(PluginToolBinding {
                     provenance: spec.provenance.clone(),
@@ -513,6 +515,7 @@ fn granted_program_directories_are_put_on_child_path_with_restricted_caller_path
             parameters: Vec::new(),
             input_schema: None,
             execution_kind: PluginExecutionKind::ReadOnly,
+            compiled_input_schema: None,
             output_schema: None,
             binding: Arc::new(PluginToolBinding {
                 provenance: spec.provenance.clone(),
@@ -623,6 +626,7 @@ fn declared_program_reached_through_symlink_runs_recorded_file_by_name() {
         parameters: Vec::new(),
         input_schema: None,
         execution_kind: PluginExecutionKind::ReadOnly,
+        compiled_input_schema: None,
         output_schema: None,
         binding: Arc::new(PluginToolBinding {
             provenance: spec.provenance.clone(),

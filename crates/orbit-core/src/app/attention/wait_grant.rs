@@ -58,7 +58,7 @@ impl AttentionWaitScope {
     /// Refuse an input that reaches past the grant: the whole host, other
     /// hosts, grant minting, or a workspace the grant does not name.
     pub(super) fn check_input(&self, input: &Value) -> Result<(), OrbitError> {
-        for field in ["all", "host", "wait_grant", "candidate_read"] {
+        for field in ["all", "host", "wait_grant", "candidate_read", "view"] {
             if input.get(field).is_some_and(|value| !value.is_null()) {
                 return Err(OrbitError::CapabilityDenied(format!(
                     "attention wait reads only the workspaces its grant names; `{field}` is not allowed"

@@ -14,7 +14,12 @@ pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
 /// (`resolved::warn_compatibility_keys`), and
 /// `orbit config get`/`set` refuse it with this note. A later release makes
 /// them errors; move each to its replacement before then [ORB-13992].
-pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[];
+pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[(
+    "machine.worker_containment_strict",
+    "translated: true sets machine.worker_containment = \"strict\" and false sets \"warn\" \
+     when machine.worker_containment is unset; an explicit string mode wins. Set \
+     machine.worker_containment to off, warn or strict instead",
+)];
 
 /// Registry keys `orbit config set` refuses to write, with the reason an
 /// operator needs. Unlike [`REMOVED_CONFIG_KEYS`] these are live settings —

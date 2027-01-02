@@ -1993,3 +1993,115 @@ fn version_skew_marks_work_stopped_only_for_owner_and_follower_with_differing_pr
     assert_eq!(skew["detail"]["work_stopped"], false, "{response}");
     assert_eq!(skew["awaits"], "agent", "{response}");
 }
+
+#[test]
+fn federated_view_short_strips_view_on_hops_and_projects_merged_page() {
+    let fleet = Fleet::default();
+    let mut verbose = item("blocked", OWNER_MACHINE, "ORB-42", "fp-42");
+    verbose["reason"] = json!("line one\n  line two");
+    verbose["reason_full"] = json!("full extended reason text");
+    verbose["detail"] = json!({"blocker_kind": "dependency"});
+    verbose["awaits"] = json!("operator");
+    let mut act = item("act_open", OWNER_MACHINE, "ORB-holder", "fp-act");
+    act["workspace"] = json!({"id": null, "name": null});
+    act["host"] = json!({"machine_id": OWNER_MACHINE, "name": ""});
+    act["refs"] = json!({"decision_id": "dr-99", "task_id": "ORB-holder"});
+    act["age_seconds"] = Value::Null;
+    act["since"] = json!("2026-11-02T00:00:00Z");
+    let mut body = candidate_read(vec![verbose, act]);
+    body["degraded"] = json!([
+        {
+            "scope": "workspace:ws_orbit",
+            "kind": "ci_red",
+            "code": "source_timeout",
+            "awaits": "agent",
+            "message": "verbose timeout diagnostic"
+        }
+    ]);
+    fleet.set(FOLLOWER_MACHINE, Behaviour::Answer(candidate_read(vec![])));
+    fleet.set(OWNER_MACHINE, Behaviour::Answer(body));
+    let host = mux(&fleet, Duration::from_secs(20));
+
+    let short = attention(&host, json!({"all": true, "view": "short"}));
+    // Hops must never receive `view`, so older destinations and candidate reads work.
+    for (_, sent) in fleet.hops.lock().unwrap().iter() {
+        assert!(
+            sent.get("view").is_none(),
+            "hop must strip view before forwarding: {sent}"
+        );
+    }
+    let top = short.as_object().expect("short object");
+    assert_eq!(top.len(), 4, "{short}");
+    for omitted in [
+        "filters",
+        "message",
+        "hosts",
+        "acknowledged",
+        "schema_version",
+        "generated_at",
+    ] {
+        assert!(
+            !top.contains_key(omitted),
+            "short leaked {omitted}: {short}"
+        );
+    }
+    assert_eq!(
+        short["degraded"],
+        json!([{"scope": "workspace:ws_orbit", "kind": "ci_red", "code": "source_timeout"}])
+    );
+    assert_eq!(short["items"].as_array().unwrap().len(), 2);
+    let compact = &short["items"][0];
+    assert_eq!(
+        compact,
+        &json!({
+            "severity": "medium",
+            "kind": "blocked",
+            "awaits": "operator",
+            "workspace": "orbit",
+            "host": OWNER_MACHINE,
+            "ref": "ORB-42",
+            "age_s": 3600,
+            "reason": "line one line two"
+        })
+    );
+    assert_eq!(
+        short["items"][1],
+        json!({
+            "severity": "medium",
+            "kind": "act_open",
+            "awaits": "operator",
+            "workspace": null,
+            "host": OWNER_MACHINE,
+            "ref": "dr-99",
+            "age_s": null,
+            "reason": "ORB-holder holds a warning"
+        })
+    );
+    for omitted in ["reason_full", "next", "detail", "fingerprint", "task"] {
+        assert!(
+            compact.get(omitted).is_none(),
+            "compact item leaked {omitted}: {compact}"
+        );
+    }
+    assert!(short["cursor"]["next"].as_str().is_some());
+    assert_eq!(short["counts"]["returned"], 2);
+    assert!(
+        host.call_tool(
+            "orbit_attention",
+            json!({"all": true, "view": "compact"}),
+            ToolSessionContext::default(),
+        )
+        .is_err(),
+        "unknown view must be rejected"
+    );
+
+    // Default call without `view` keeps the full envelope intact.
+    let full = attention(&host, json!({"all": true}));
+    assert!(full.get("filters").is_some(), "{full}");
+    assert!(full.get("message").is_some(), "{full}");
+    assert!(full["items"][0].get("next").is_some(), "{full}");
+    assert!(full["items"][0].get("detail").is_some(), "{full}");
+    assert!(full["items"][0].get("fingerprint").is_some(), "{full}");
+    assert!(full["items"][0].get("task").is_some(), "{full}");
+    assert!(full["degraded"][0].get("message").is_some(), "{full}");
+}

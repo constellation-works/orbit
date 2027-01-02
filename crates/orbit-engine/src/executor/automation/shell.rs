@@ -56,6 +56,20 @@ const DEFAULT_SHELL_EXECUTOR: &str = "local-shell";
 /// definition sets one.
 const DEFAULT_TIMEOUT_MS: u64 = 600_000;
 
+/// The keys a `local_shell` config may set. An unlisted key is refused rather
+/// than ignored, so a misspelling cannot silently run with the defaults.
+const SHELL_CONFIG_KEYS: &[&str] = &[
+    "command",
+    "args",
+    "shell",
+    "script",
+    "executor",
+    "cwd",
+    "env",
+    "timeout_ms",
+    "allow_nonzero_exit",
+];
+
 /// Upper bound on a single step's budget. A step that legitimately needs more
 /// than an hour belongs in its own job, where the run-level controls apply.
 const MAX_TIMEOUT_MS: u64 = 3_600_000;
@@ -280,6 +294,7 @@ fn failure_message(
 }
 
 fn parse_shell_config(config: &Value) -> Result<ShellConfig, OrbitError> {
+    reject_unsupported_config(config)?;
     let command = config_string(config, "command")?;
     let shell = config_string(config, "shell")?;
     let script = config
@@ -466,6 +481,30 @@ fn apply_env_overrides(
     for (name, value) in overrides {
         upsert_env(environment, name, value.clone());
     }
+}
+
+/// Refuse a config that is not an object, and any key outside
+/// `SHELL_CONFIG_KEYS`. An omitted config arrives as `Value::Null`.
+fn reject_unsupported_config(config: &Value) -> Result<(), OrbitError> {
+    let object = match config {
+        Value::Null => return Ok(()),
+        Value::Object(object) => object,
+        _ => {
+            return Err(OrbitError::InvalidInput(
+                "local_shell config must be an object".to_string(),
+            ));
+        }
+    };
+    if let Some(key) = object
+        .keys()
+        .find(|key| !SHELL_CONFIG_KEYS.contains(&key.as_str()))
+    {
+        return Err(OrbitError::InvalidInput(format!(
+            "local_shell config.{key} is not a supported key; supported keys are {}",
+            SHELL_CONFIG_KEYS.join(", ")
+        )));
+    }
+    Ok(())
 }
 
 fn config_string(config: &Value, key: &str) -> Result<Option<String>, OrbitError> {

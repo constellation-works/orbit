@@ -297,7 +297,7 @@ max_rounds = 2
 
 A new global config seeded by `orbit init` sets `enabled` to `true`. When the key is absent it resolves to `false`. With `enabled = false`, prompts, task records and run state are exactly what they are without the feature.
 
-`orbit doctor`'s `mid-run-steering` row shows the resolved values.
+`orbit doctor --check mid-run-steering` (or `--all`) shows the resolved values.
 
 ### What the watermark is
 

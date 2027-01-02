@@ -689,16 +689,30 @@ fn write_external_merge_settlement_checked(
     // which answers a rule; a recorded hold or an open decision stands against
     // it. A link an agent's session wrote answers none of them.
     let verified = delivery.is_some_and(|delivery| delivery.head_verified);
-    let approved = delivery
+    let manual_approved = delivery
         .and_then(|delivery| delivery.manual_link.as_ref())
         .is_some_and(|linked| linked.by_the_operator);
-    let rule_hold = if approved {
-        None
+    let (approved, rule_hold) = if manual_approved {
+        (true, None)
     } else {
-        match merged_rule_hold(rt, &task::get_task(rt.stored(), id)?, landing) {
-            Ok(rule) => rule,
-            Err(error) if verified => Some(unreadable_hold_rule(&error)),
-            Err(error) => return Err(error.into()),
+        let current_task = task::get_task(rt.stored(), id)?;
+        let owner_approved = verified
+            && delivery.is_some_and(|delivery| delivery.owner_revision.is_some())
+            && super::owner_approval::approved_landing(
+                rt,
+                &current_task,
+                &task::get_task_history(rt.stored(), id)?,
+                landing,
+            );
+        if owner_approved {
+            (true, None)
+        } else {
+            let rule = match merged_rule_hold(rt, &current_task, landing) {
+                Ok(rule) => rule,
+                Err(error) if verified => Some(unreadable_hold_rule(&error)),
+                Err(error) => return Err(error.into()),
+            };
+            (false, rule)
         }
     };
     if verified

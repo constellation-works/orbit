@@ -833,3 +833,51 @@ fn legacy_file_consent_tracks_enabled_state_on_replacement() {
         assert_eq!(content.files.unwrap().granted, enabled);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn invalid_plugin_input_is_safe_in_errors_and_audit() {
+    let test = "invalid_plugin_input_is_safe_in_errors_and_audit";
+    if !super::plugin_fixture::enter_isolated_child(module_path!(), test) {
+        return;
+    }
+    let fixture = PluginFixture::new();
+    let source = fixture.write_plugin(PluginSpecFixture::new("demo", "demo"));
+    install_plugin(
+        fixture.runtime.host(),
+        source.to_str().unwrap(),
+        &PluginAddOptions {
+            enable: true,
+            ..Default::default()
+        },
+    )
+    .expect("install");
+    let runtime = fixture.reopen();
+    let secret = "private-caller-content-".repeat(1000);
+    for input in [
+        serde_json::json!({"subject": {"nested": secret}}),
+        serde_json::json!({"subject": [secret]}),
+    ] {
+        let error = fixture
+            .call_with_input(&runtime, "demo.hello", input)
+            .expect_err("invalid input")
+            .to_string();
+        assert!(!error.contains("private-caller-content"), "{error}");
+        assert!(error.len() <= 2100, "{}", error.len());
+    }
+    let events = orbit_core::app::audit::list_audit_events(
+        runtime.stored(),
+        None,
+        Some("demo.hello".to_string()),
+        None,
+        None,
+        10,
+    )
+    .expect("events");
+    assert_eq!(events.len(), 2);
+    for event in events {
+        let message = event.error_message.expect("error message");
+        assert!(!message.contains("private-caller-content"), "{message}");
+        assert!(message.len() <= 2100, "{}", message.len());
+    }
+}

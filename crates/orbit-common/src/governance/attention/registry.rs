@@ -66,6 +66,8 @@ const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("critical"),
 ];
 
+const VIEWS: &[EnumValue] = &[EnumValue::plain("full"), EnumValue::plain("short")];
+
 const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
     verb: AttentionVerb::Query,
     cli_path: &["query"],
@@ -197,6 +199,12 @@ const QUERY: OperationSpec<AttentionVerb> = OperationSpec {
             "Limit 1-500 (default 100).",
             CliArgKind::flag("limit"),
             "Public response limit, 1–500 (default 100)",
+            Redaction::None,
+        ),
+        mcp_only(
+            "view",
+            ParamType::Enum(VIEWS),
+            "View: full or short.",
             Redaction::None,
         ),
         mcp_only(

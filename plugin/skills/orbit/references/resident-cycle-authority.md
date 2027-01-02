@@ -25,12 +25,12 @@ friction between workspaces stays with the operator and the curation pass.
 
 | Right | What it permits in the mandate's own workspace unless specified |
 |---|---|
-| `dispatch` | Start a leaf run with `orbit.workflow` action `ship`; move work to `in-progress` |
-| `promote` | Move an ordinary proposal to `backlog` or file a task directly in `backlog` |
+| `dispatch` | Start a leaf run (`orbit.workflow` `ship`); move work to `in-progress` |
+| `promote` | Move an ordinary proposal to `backlog` or file a task in `backlog` |
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"`; never one with a tag `workflow.approval_hold_tags` lists (default `security`, `security-review` and `breaking-change`) |
-| `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done`, unless completion holds it in review on its implementer's unmet-criteria report |
+| `merge` | Land a reviewed delivery (`orbit.workflow` `land`); move a task with no open PR to `done`, unless held in review on unmet criteria |
 | `accept_shortfall` | Complete a landed `review` task held on partly met criteria with `orbit.task.update`, `status: "done"` and `accept_shortfall` (see below) |
-| `archive_superseded` | Archive a `proposed`, `backlog` or `blocked` task the base branch already resolved with `orbit.task.update`, `status: "archived"` and `archive_superseded` (see below) |
+| `archive_superseded` | Archive a `proposed`, `backlog` or `blocked` task already resolved on base with `orbit.task.update`, `status: "archived"` and `archive_superseded` (see below) |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
 | `recover` | Start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task (with before-PR or before-landing review policy) or a review task whose pull request conflicts with its base (under any review policy, including `review.timing = off`); the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead; recover an abandoned drain claim ([Claim recovery](#claim-recovery)) |
 | `answer_triage` | Answer only a final-recovery `block_triage` request's recommended option with `orbit.decision.answer`. Requires no human action, request-wide and recommended-answer risk of `routine` or `reversible`, and a recommended answer that does not archive, reject or land. |
@@ -74,7 +74,8 @@ cycle's grant in a task comment when it approves the proposal.
 
 `orbit.attention` reads the runtime kinds (`run_failed`, `run_stuck`, `claim_stale`,
 `delivery_stale_base`) and `host_unhealthy` for the covered workspaces while the cycle's grant is
-live; any other workspace still reports them as `capability` degraded.
+live; any other workspace reports them as `capability` degraded. Prefer `view: "short"` for routine
+reads.
 
 The cycle's instruction gives the drain status read (`orbit.workflow` action `auto` with `mode: "status"`) and its limits. A workspace outside the grant is refused as `resident_scope_refused`. Both are reads only: they grant no write.
 

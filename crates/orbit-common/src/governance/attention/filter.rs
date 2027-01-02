@@ -9,6 +9,7 @@ use std::str::FromStr;
 
 use crate::OrbitError;
 use crate::governance::attention::AttentionVerb;
+use crate::governance::attention::short::{AttentionView, parse_attention_view};
 use crate::governance::operation::OperationVerb;
 use crate::protocol::tool_input::parse_duration_seconds;
 
@@ -27,6 +28,8 @@ pub struct AttentionFilter {
     pub older_than: Option<u64>,
     /// Public response limit (1–500, default 100).
     pub limit: usize,
+    /// Output projection requested (`full` or `short`).
+    pub view: AttentionView,
     /// Whether the federated aggregator asked for its candidate read.
     pub candidate_read: bool,
 }
@@ -101,6 +104,7 @@ impl AttentionFilter {
                 "all conflicts with workspace".into(),
             ));
         }
+        let view = parse_attention_view(input.get("view"))?;
         let candidate_read = match input.get("candidate_read") {
             None | Some(Value::Bool(false)) => false,
             Some(Value::Bool(true)) => true,
@@ -117,6 +121,7 @@ impl AttentionFilter {
             severity,
             older_than,
             limit: limit as usize,
+            view,
             candidate_read,
         })
     }

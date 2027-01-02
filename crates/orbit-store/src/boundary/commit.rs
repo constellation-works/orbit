@@ -238,7 +238,7 @@ impl TaskCommitBoundary {
                 self.compensate_prepared(&journal_id, lease)?;
                 Ok(TaskCoordinationCommitOutcome::RowExists { kind, row_id })
             }
-            JournalCommitOutcome::Committed(reservation) => {
+            JournalCommitOutcome::Committed { reservation, rows } => {
                 // Past the commit point: the decision is durable and the
                 // bundle apply is a replay obligation, never a rollback.
                 // Lock-free envelope readers see the decided status from
@@ -262,7 +262,7 @@ impl TaskCommitBoundary {
                         task_id: params.task_id.clone(),
                         status,
                         reservation,
-                        rows: params.rows.clone(),
+                        rows,
                     },
                 ))
             }
@@ -372,6 +372,8 @@ impl TaskCommitBoundary {
                     TaskCommitJournalState::Applied | TaskCommitJournalState::Aborted => {}
                 }
             }
+            #[cfg(test)]
+            super::apply::after_recover_scan::run();
             self.clear_dead_commit_leases()
         })
     }

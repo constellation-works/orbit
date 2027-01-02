@@ -19,8 +19,9 @@ use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
     MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixAttempt,
-    PrAutoFixOutOfRunStart, PrChecksRetrigger, PreservedPublication, SourceRepairAdmission,
-    SourceRepairLink, SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
+    PrAutoFixOutOfRunStart, PrBaseUpdateReservation, PrChecksRetrigger,
+    PrInfrastructureReservation, PreservedPublication, SourceRepairAdmission, SourceRepairLink,
+    SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
 
 macro_rules! emit_public_task_decision {
@@ -517,6 +518,20 @@ pub enum TaskDecision {
     /// [`REVIEW_VERDICT_RECORDED_EVENT`](super::REVIEW_VERDICT_RECORDED_EVENT).
     /// Read it through [`RecordedReviewVerdict::from_entry`].
     ReviewVerdict(RecordedReviewVerdict),
+    /// Cumulative owner reservation for a provider pull-request base update,
+    /// recorded on
+    /// [`PR_BASE_UPDATE_RESERVED_EVENT`](crate::workflow::PR_BASE_UPDATE_RESERVED_EVENT).
+    /// Read it through
+    /// [`pr_base_update_reservations`](crate::workflow::pr_base_update_reservations),
+    /// which decodes legacy notes only when no decision is recorded.
+    PrBaseUpdateReserved(PrBaseUpdateReservation),
+    /// Cumulative owner reservation for evidenced workflow infrastructure
+    /// recovery, recorded on
+    /// [`PR_INFRASTRUCTURE_RESERVED_EVENT`](crate::workflow::PR_INFRASTRUCTURE_RESERVED_EVENT).
+    /// Read it through
+    /// [`pr_infrastructure_reservations`](crate::workflow::pr_infrastructure_reservations),
+    /// which decodes legacy notes only when no decision is recorded.
+    PrInfrastructureReserved(Box<PrInfrastructureReservation>),
 }
 }
 

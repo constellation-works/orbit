@@ -1,6 +1,6 @@
 use clap::Args;
 use orbit_common::OrbitError;
-use orbit_common::fs::generation::{GenerationGuard, ParticipantRole};
+use orbit_common::fs::generation::{Access, GenerationGuard, ParticipantRole};
 use orbit_common::{Env, env_vars};
 use orbit_core::app::workspace::{
     InitOptions, allocated_task_prefix, ensure_exclusive_maintenance_root, init_global_tx,
@@ -35,9 +35,10 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                   the sandbox ready. Fix the cause named in the warning, then retry with \
                   `orbit init --host-prerequisites-only`.",
     after_long_help = "--force resets shipped defaults (config outside [machine], skills, \
-                       activities, jobs, executors, and policies) atomically while preserving \
-                       bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, and \
-                       [machine] identity.\n\n\
+                       activities, jobs, executors, and policies) atomically. It replaces \
+                       shipped files you customized and keeps definitions you added beside \
+                       them, bin/, tasks/, hosts.toml, workspaces.json, orbit.db, plugins, \
+                       and [machine] identity.\n\n\
                        --wipe-all deletes all state in ~/.orbit/ via a staged swap, reads no \
                        stdin, and always requires --confirm, --machine-name, and \
                        --task-prefix.\n\n\
@@ -50,7 +51,7 @@ const MAX_TASK_PREFIX_ATTEMPTS: usize = 4;
                        orbit-setup skill `references/linux-sandbox.md`."
 )]
 pub struct InitCommand {
-    /// Reset shipped defaults atomically; preserves operator state and identity
+    /// Reset shipped defaults, edited or not; keeps added definitions and state
     #[arg(long)]
     pub force: bool,
 
@@ -159,6 +160,14 @@ impl InitCommand {
             eprintln!("{notice}");
             return Ok(CommandOutput::Silent);
         }
+        if self.force && self.wipe_all {
+            return Err(OrbitError::InvalidInput(
+                "`--force` cannot be combined with `--wipe-all`. Use `--force` to reset shipped \
+                 defaults while preserving operator state, or `--wipe-all --confirm` to delete \
+                 all state."
+                    .to_string(),
+            ));
+        }
         if self.confirm && !self.wipe_all {
             return Err(OrbitError::InvalidInput(
                 "--confirm requires --wipe-all".to_string(),
@@ -253,7 +262,7 @@ impl InitCommand {
                 env,
                 resolved,
                 root_override,
-                false,
+                Access::Write,
                 ParticipantRole::Command,
                 None,
             )?);

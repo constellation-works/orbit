@@ -5,9 +5,10 @@ use orbit_core::app::task::TaskAddParams;
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
+use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{
     PR_INFRASTRUCTURE_RESERVED_EVENT, PrInfrastructureAdmission, PrInfrastructureEvidence,
-    pr_infrastructure_reservations,
+    PrInfrastructureReservation, pr_infrastructure_reservations,
 };
 use serde_json::json;
 
@@ -83,6 +84,22 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
         reservations[0].evidence, evidence,
         "original policy/source/log evidence survives reopen"
     );
+    let reserved_entry = history
+        .iter()
+        .find(|entry| entry.event == PR_INFRASTRUCTURE_RESERVED_EVENT)
+        .expect("persisted infrastructure reservation entry");
+    assert_eq!(
+        reserved_entry.decision,
+        Some(TaskDecision::PrInfrastructureReserved(Box::new(
+            reservations[0].clone(),
+        ))),
+        "writer persists the typed decision atomically on the reservation event"
+    );
+    assert_eq!(
+        reserved_entry.note.as_deref(),
+        Some(serde_json::to_string(&reservations[0]).unwrap().as_str()),
+        "writer retains the exact JSON note beside the typed decision"
+    );
     let mut advanced = evidence.clone();
     advanced.run_attempt = 2;
     assert!(matches!(
@@ -145,6 +162,106 @@ fn owner_reservation_survives_concurrent_sibling_and_reopened_store() {
             PrInfrastructureAdmission::Refused(_)
         ),
         "a malformed ledger cannot grant a fresh budget"
+    );
+
+    // Pre-change note-only fixture replays identically across reopen, and a
+    // mismatched decision refuses admission without awarding a new budget.
+    let legacy_task = task::add_task(
+        &owner,
+        TaskAddParams {
+            title: "Legacy note-only infrastructure recovery".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let legacy_reservation = PrInfrastructureReservation {
+        execution: "legacy-run".into(),
+        evidence: evidence.clone(),
+    };
+    let legacy_note = serde_json::to_string(&legacy_reservation).unwrap();
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&owner),
+        &legacy_task.id,
+        TaskAutomationUpdate {
+            append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
+                at: chrono::Utc::now(),
+                by: "system".into(),
+                event: PR_INFRASTRUCTURE_RESERVED_EVENT.into(),
+                note: Some(legacy_note.clone()),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision: None,
+                surface: None,
+                caller: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reopened_legacy = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let legacy_ids = vec![legacy_task.id.clone()];
+    assert_eq!(
+        ReviewGate::admit_pr_infrastructure(
+            &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+            "resumed-legacy",
+            &legacy_ids,
+            &evidence
+        )
+        .unwrap(),
+        PrInfrastructureAdmission::Observe(legacy_reservation),
+        "legacy note-only reservation observes the same evidence after reopen"
+    );
+    assert!(
+        matches!(
+            ReviewGate::admit_pr_infrastructure(
+                &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+                "legacy-next-attempt",
+                &legacy_ids,
+                &advanced
+            )
+            .unwrap(),
+            PrInfrastructureAdmission::Refused(_)
+        ),
+        "legacy note-only reservation still spends the cumulative budget"
+    );
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+        &legacy_task.id,
+        TaskAutomationUpdate {
+            append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
+                at: chrono::Utc::now(),
+                by: "system".into(),
+                event: PR_INFRASTRUCTURE_RESERVED_EVENT.into(),
+                note: Some(legacy_note),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision: Some(TaskDecision::RunTransition {
+                    run_id: "wrong-kind".into(),
+                    failure: None,
+                }),
+                surface: None,
+                caller: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            ReviewGate::admit_pr_infrastructure(
+                &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+                "mismatched-decision",
+                &legacy_ids,
+                &evidence
+            )
+            .unwrap(),
+            PrInfrastructureAdmission::Refused(_)
+        ),
+        "a mismatched decision refuses admission without consulting the note"
     );
 }
 
@@ -247,10 +364,24 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
             "{field} cannot reset the inherited/absent cumulative budget"
         );
     }
+    let history = task::get_task_history(reopened.stored(), &task.id).unwrap();
     assert_eq!(
-        pr_base_update_reservations(&task::get_task_history(reopened.stored(), &task.id).unwrap())
-            .unwrap(),
-        vec![request]
+        pr_base_update_reservations(&history).unwrap(),
+        vec![request.clone()]
+    );
+    let reserved_entry = history
+        .iter()
+        .find(|entry| entry.event == PR_BASE_UPDATE_RESERVED_EVENT)
+        .expect("persisted base update reservation entry");
+    assert_eq!(
+        reserved_entry.decision,
+        Some(TaskDecision::PrBaseUpdateReserved(request.clone())),
+        "writer persists the typed decision atomically on the reservation event"
+    );
+    assert_eq!(
+        reserved_entry.note.as_deref(),
+        Some(serde_json::to_string(&request).unwrap().as_str()),
+        "writer retains the exact JSON note beside the typed decision"
     );
     RunLifecycle::apply_task_automation_update(
         &orbit_core::test_support::EngineHost::new(&reopened),
@@ -284,6 +415,101 @@ fn base_update_reservation_is_shared_by_causes_and_survives_reopen() {
             PrBaseUpdateAdmission::Refused(PrBaseUpdateRefusal::UnreadableHistory(_))
         ),
         "unreadable history cannot grant a new budget"
+    );
+
+    // Pre-change note-only fixture replays identically across reopen, and a
+    // mismatched decision refuses admission without awarding a new budget.
+    let legacy_task = task::add_task(
+        &owner,
+        TaskAddParams {
+            title: "Legacy note-only base update recovery".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let legacy_note = serde_json::to_string(&request).unwrap();
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&owner),
+        &legacy_task.id,
+        TaskAutomationUpdate {
+            append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
+                at: chrono::Utc::now(),
+                by: "system".into(),
+                event: PR_BASE_UPDATE_RESERVED_EVENT.into(),
+                note: Some(legacy_note.clone()),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision: None,
+                surface: None,
+                caller: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let reopened_legacy = orbit_core::composition::from_roots(&global, &workspace).unwrap();
+    let legacy_ids = vec![legacy_task.id.clone()];
+    assert_eq!(
+        ReviewGate::admit_pr_base_update(
+            &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+            &legacy_ids,
+            &resumed
+        )
+        .unwrap(),
+        PrBaseUpdateAdmission::Observe(Box::new(request.clone())),
+        "legacy note-only reservation observes the same evidence after reopen"
+    );
+    let mut next_head = resumed.clone();
+    next_head.head_sha = "d".repeat(40);
+    assert!(
+        matches!(
+            ReviewGate::admit_pr_base_update(
+                &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+                &legacy_ids,
+                &next_head
+            )
+            .unwrap(),
+            PrBaseUpdateAdmission::Refused(PrBaseUpdateRefusal::BudgetSpent { .. })
+        ),
+        "legacy note-only reservation still spends the cumulative budget"
+    );
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+        &legacy_task.id,
+        TaskAutomationUpdate {
+            append_history: vec![orbit_types::task::TaskHistoryEntry {
+                actor: None,
+                at: chrono::Utc::now(),
+                by: "system".into(),
+                event: PR_BASE_UPDATE_RESERVED_EVENT.into(),
+                note: Some(legacy_note),
+                from_status: None,
+                to_status: None,
+                operation_id: None,
+                decision: Some(TaskDecision::RunTransition {
+                    run_id: "wrong-kind".into(),
+                    failure: None,
+                }),
+                surface: None,
+                caller: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(
+            ReviewGate::admit_pr_base_update(
+                &orbit_core::test_support::EngineHost::new(&reopened_legacy),
+                &legacy_ids,
+                &resumed
+            )
+            .unwrap(),
+            PrBaseUpdateAdmission::Refused(PrBaseUpdateRefusal::UnreadableHistory(_))
+        ),
+        "a mismatched decision refuses admission without consulting the note"
     );
 }
 

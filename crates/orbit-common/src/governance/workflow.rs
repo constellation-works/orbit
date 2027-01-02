@@ -81,7 +81,12 @@ const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::Auto,
     cli_path: &[],
     tool_name: "orbit.workflow.auto",
-    tool_description: "Read auto-drain readiness or start, stop, or resize a drain. A live resident cycle may read status within covered workspaces; controls are operator-only. Rules: the orbit skill's tool-surface-capability-map.md reference, row `Control auto drains`.",
+    tool_description: concat!(
+        "Read auto-drain status or start, stop, or resize a drain. Status requires operator ",
+        "capability or a live resident cycle within covered workspaces; other agent sessions ",
+        "should use `orbit run readiness`. Drain controls are operator-only. Rules: the orbit ",
+        "skill's tool-surface-capability-map.md reference, row `Control auto drains`.",
+    ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,

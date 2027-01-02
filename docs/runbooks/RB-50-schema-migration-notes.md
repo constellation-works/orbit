@@ -60,7 +60,7 @@ The search database keeps its `state/semantic.db` filename, so existing backup a
 
 On the first writable open, Orbit keeps `chunks` and `corpus_fts`, and migrates older inline FTS tables, which held their own copy of the text. It creates `source_index_coverage` and the trigram `corpus_substring_fts` index; tasks without current coverage still use the bundle matcher until a reindex or task write covers them. It drops the obsolete `embeddings` table and its indexes, plus `id_allocations`. It runs `VACUUM` to reclaim disk space only when one of those two obsolete tables existed before the open. Read-only opens do not migrate.
 
-Task create, update and delete refresh chunks after releasing task and admission locks; when indexing is busy or sidecars are unreadable, Orbit keeps the task change and marks it for pending repair so the next sweep or write retries. `orbit doctor` reports `search-index` counts.
+Task create, update and delete refresh chunks after releasing task and admission locks; when indexing is busy or sidecars are unreadable, Orbit keeps the task change and marks it for pending repair so the next sweep or write retries. `orbit doctor --check search-index` (or `--all`) reports `search-index` counts.
 
 ### Before the first writable open
 
@@ -81,7 +81,7 @@ This does not affect task records or the lexical index.
 
 Legacy `[semantic]` configuration and `search.model` are ordinary unknown settings. Loading ignores them with the generic unknown-key warning.
 
-1. Run `orbit doctor`. It names the file that holds them.
+1. Run `orbit doctor --all` (or `--json`). It names the file that holds them.
 2. Delete them from `config.toml`, or run `orbit doctor --fix-retired-config-keys`. That command backs the file up and removes the unknown table with the other unknown paths.
 
 `orbit config get` and `set` report an unknown key for them. The runtime no longer honors `ORBIT_SEARCH_COMPANION*` environment overrides.

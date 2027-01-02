@@ -26,6 +26,7 @@ pub(crate) const SEATBELT_CONFORMANCE_ROWS: &[&str] = &[
     "goldens_supply_fixture_secrets_and_the_host_store_is_never_read",
     "a_workspace_exact_file_grant_passes_conformance_on_a_created_file",
     "overlapping_golden_patterns_keep_a_unique_case_selectable",
+    "an_input_schema_refusal_matches_only_an_invalid_input_expectation",
 ];
 
 /// Skip a row the lane's Seatbelt sandbox cannot run, printing only the
@@ -479,6 +480,123 @@ fn a_case_name_in_two_golden_files_is_refused_for_selection() {
     );
 }
 
+/// A golden input that the declared `input_schema` refuses is refused before
+/// the backend starts. That refusal satisfies only an `expect.error` of
+/// `invalid_input` that is not retryable and names no detail. Every other
+/// expectation fails and prints the refusal, and a backend failure is not an
+/// input refusal, so it fails too. The backend answers any other input with
+/// output, which fails an `expect.error` case: a pass on a refused input shows
+/// the refusal came first.
+#[cfg(unix)]
+fn an_input_schema_refusal_matches_only_an_invalid_input_expectation() -> Outcome {
+    if let Some(skipped) = nested_seatbelt_skip() {
+        return skipped;
+    }
+    if !super::plugin_fixture::enter_isolated_child(
+        module_path!(),
+        "an_input_schema_refusal_matches_only_an_invalid_input_expectation",
+    ) {
+        return Outcome::Passed;
+    }
+    let fixture = PluginFixture::new();
+    let root = write_tested_plugin(&fixture, "refusedinput", "world");
+    let manifest = root.join("plugin.yaml");
+    let text = std::fs::read_to_string(&manifest).expect("read manifest");
+    let patched = text.replacen(
+        "      mcp_scope: workspace\n",
+        "      mcp_scope: workspace\n      input_schema: {type: object, properties: {subject: \
+         {type: string}}, additionalProperties: false}\n",
+        1,
+    );
+    assert_ne!(patched, text, "the fixture manifest shape changed");
+    std::fs::write(&manifest, patched).expect("write manifest");
+    std::fs::write(
+        root.join("bin/backend.sh"),
+        r#"#!/bin/sh
+input=$(cat)
+case "$input" in
+  *'"subject":"boom"'*) exit 3 ;;
+  *'"subject":"retry"'*) printf '{"ok":false,"error":{"code":"not_ready","message":"retry","retryable":true}}\n'; exit 0 ;;
+esac
+printf '{"ok":true,"output":{"subject":"world"}}\n'
+"#,
+    )
+    .expect("write backend");
+    std::fs::write(
+        root.join("tests/conformance/greet.yaml"),
+        r#"schemaVersion: 1
+kind: PluginTest
+tests:
+  - name: unknown_key_is_refused
+    tool: greet
+    input: {subject: world, extra: 1}
+    expect: {error: {code: invalid_input}}
+  - name: wrong_type_is_refused
+    tool: greet
+    input: {subject: 3}
+    expect: {error: {code: invalid_input, retryable: false}}
+  - name: refusal_with_another_code_fails
+    tool: greet
+    input: {subject: 3}
+    expect: {error: {code: not_found}}
+  - name: refusal_with_retryable_fails
+    tool: greet
+    input: {subject: 3}
+    expect: {error: {code: invalid_input, retryable: true}}
+  - name: refusal_with_detail_fails
+    tool: greet
+    input: {subject: 3}
+    expect: {error: {code: invalid_input, detail: {}}}
+  - name: backend_exit_is_not_an_input_refusal
+    tool: greet
+    input: {subject: boom}
+    expect: {error: {code: invalid_input}}
+  - name: backend_error_is_matched_on_code
+    tool: greet
+    input: {subject: retry}
+    expect: {error: {code: not_ready, retryable: true}}
+"#,
+    )
+    .expect("write golden");
+
+    let report = run(&fixture.runtime, &root).expect("run the conformance suite");
+    let case = |name: &str| {
+        report
+            .results
+            .iter()
+            .find(|result| result.name == name)
+            .unwrap_or_else(|| panic!("no case named {name}: {:?}", report.results))
+    };
+    for name in [
+        "unknown_key_is_refused",
+        "wrong_type_is_refused",
+        "backend_error_is_matched_on_code",
+    ] {
+        let result = case(name);
+        assert!(result.passed, "{name} must pass: {}", result.detail);
+    }
+    for name in [
+        "refusal_with_another_code_fails",
+        "refusal_with_retryable_fails",
+        "refusal_with_detail_fails",
+    ] {
+        let result = case(name);
+        assert!(!result.passed, "{name} must fail: {}", result.detail);
+        assert!(
+            result.detail.contains("input_schema"),
+            "{name} prints the refusal: {}",
+            result.detail
+        );
+    }
+    let result = case("backend_exit_is_not_an_input_refusal");
+    assert!(
+        !result.passed && result.detail.contains("exited with 3"),
+        "a backend failure is not an input refusal: {}",
+        result.detail
+    );
+    Outcome::Passed
+}
+
 // Related boundary scenarios share the isolated table fixture.
 #[cfg(unix)]
 crate::scenario_table!(
@@ -486,7 +604,8 @@ crate::scenario_table!(
     a_config_templated_write_root_outside_scratch_needs_fs_consent,
     goldens_supply_fixture_secrets_and_the_host_store_is_never_read,
     a_workspace_exact_file_grant_passes_conformance_on_a_created_file,
-    overlapping_golden_patterns_keep_a_unique_case_selectable
+    overlapping_golden_patterns_keep_a_unique_case_selectable,
+    an_input_schema_refusal_matches_only_an_invalid_input_expectation
 );
 
 /// A nested-Seatbelt lane [ORB-19501]: with the Seatbelt apply refused, the

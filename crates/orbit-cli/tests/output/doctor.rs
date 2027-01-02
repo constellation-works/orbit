@@ -1338,7 +1338,13 @@ fn doctor_retired_review_repair_preserves_or_refuses_policy() {
         let fx = Fx::new();
         let cfg = fx.cfg(global, &ws);
         let before = review(&fx);
-        let out = fx.doctor("--fix-retired-config-keys");
+        fx.settle();
+        let out = fx
+            .cmd()
+            .env_remove("RUST_LOG")
+            .args(["doctor", "--json", "--fix-retired-config-keys"])
+            .output()
+            .expect("orbit doctor");
         assert!(!out.status.success(), "repair must refuse: {out:?}");
         let se = String::from_utf8_lossy(&out.stderr);
         has(&se, "orbit auto-task enable delivery-code-review");
@@ -1507,7 +1513,13 @@ fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates(
     for (global, ws, expected) in cases {
         let fx = Fx::new();
         let cfg = fx.cfg(global, ws);
-        let out = fx.doctor("--fix-retired-config-keys");
+        fx.settle();
+        let out = fx
+            .cmd()
+            .env_remove("RUST_LOG")
+            .args(["doctor", "--json", "--fix-retired-config-keys"])
+            .output()
+            .expect("orbit doctor");
         assert!(
             !out.status.success(),
             "repair must refuse global={global:?} ws={ws:?}: {out:?}"
@@ -1522,6 +1534,31 @@ fn doctor_retired_repair_refuses_unmigrated_strict_containment_and_review_gates(
             "no backups allowed on refusal: global={global:?} ws={ws:?}"
         );
     }
+
+    // `machine.worker_containment_strict` loads with enforcement ("strict")
+    // while `config get`/`set` refuse it and `doctor --fix-retired-config-keys`
+    // refuses blind deletion without explicit `machine.worker_containment = "strict"`.
+    let fx = Fx::new();
+    let global = "[machine]\nworker_containment_strict = true\n";
+    let cfg = fx.cfg(global, "");
+    assert_eq!(
+        fx.json("config get machine.worker_containment --json")["value"],
+        "strict"
+    );
+    let get_out = fx.run("config get machine.worker_containment_strict --json");
+    assert!(!get_out.status.success(), "config get must refuse");
+    has(
+        &String::from_utf8_lossy(&get_out.stderr),
+        "machine.worker_containment",
+    );
+    let set_out = fx.run("config set --global machine.worker_containment_strict false");
+    assert!(!set_out.status.success(), "config set must refuse");
+    has(
+        &String::from_utf8_lossy(&set_out.stderr),
+        "machine.worker_containment",
+    );
+    expect_file(&cfg.global, global);
+    assert!(backup_names(&fx.global()).is_empty());
 }
 
 /// Doctor reports mid-run steering's resolved settings from both config layers.
@@ -2459,4 +2496,80 @@ fn short_report_healthy_is_a_single_line_with_or_without_deferred_checks() {
         doctor::short_report(&[ok, info, skipped], &["store-retention"]),
         "orbit doctor: 1 check fine, 1 skipped, 1 info    1 check not run (store-retention, use --deep)"
     );
+}
+
+#[test]
+fn short_report_counts_multiple_overdue_routines() {
+    let single = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a' last succeeded 20h ago, older than 3× its schedule interval".into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let single_report = doctor::short_report(&[single], &[]);
+    assert!(
+        single_report.contains("a last succeeded 20h ago"),
+        "{single_report}"
+    );
+    assert!(!single_report.contains("(+"), "{single_report}");
+
+    let multi = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a' last succeeded 20h ago, older than 3× its schedule interval; \
+         routine 'b' last succeeded 10h ago, older than 3× its schedule interval"
+            .into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let multi_report = doctor::short_report(&[multi], &[]);
+    assert!(
+        multi_report.contains("a last succeeded 20h ago (+1 more)"),
+        "{multi_report}"
+    );
+    for line in multi_report.lines().filter(|line| line.starts_with("  ")) {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+
+    let long_name = "very-long-routine-name-that-overflows";
+    let overflow = short_doctor_warning(
+        "routine-freshness",
+        format!(
+            "routine '{long_name}' has not succeeded since it was first observed 20h ago, \
+             older than 3× its schedule interval; \
+             routine 'b' last succeeded 10h ago, older than 3× its schedule interval; \
+             routine 'c' last succeeded 8h ago, older than 3× its schedule interval"
+        ),
+        Some("Inspect `orbit routine list`."),
+    );
+    let overflow_report = doctor::short_report(&[overflow], &[]);
+    assert!(
+        overflow_report.contains("3 enabled routines are overdue"),
+        "{overflow_report}"
+    );
+    for line in overflow_report
+        .lines()
+        .filter(|line| line.starts_with("  "))
+    {
+        let rendered = detail_text(line);
+        assert!(
+            display_width(&rendered) <= 100,
+            "rendered line exceeds 100 cols: {rendered}"
+        );
+    }
+
+    let unsafe_multi = short_doctor_warning(
+        "routine-freshness",
+        "routine 'a\u{202e}' last succeeded 20h ago, older than 3× its schedule interval; \
+         routine 'b' last succeeded 10h ago, older than 3× its schedule interval"
+            .into(),
+        Some("Inspect `orbit routine list`."),
+    );
+    let unsafe_report = doctor::short_report(&[unsafe_multi], &[]);
+    assert!(
+        unsafe_report.contains("2 enabled routines are overdue"),
+        "{unsafe_report}"
+    );
+    assert!(!unsafe_report.contains("\\u{202e}"), "{unsafe_report}");
 }

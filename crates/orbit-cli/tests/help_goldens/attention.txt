@@ -21,6 +21,7 @@ Options:
       --older-than <OLDER_THAN>  Minimum age, such as 90m, 36h or 3d
       --since <SINCE>            Prior response's opaque cursor; a bad one restarts the list
       --limit <LIMIT>            Public response limit, 1–500 (default 100)
+      --short                    Print one line per item and a compact summary
   -h, --help                     Print help
 
 --kind values:

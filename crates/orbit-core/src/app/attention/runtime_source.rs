@@ -4,13 +4,13 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::attention::cursor;
-use orbit_store::contract::{ClaimInspection, JobRunQuery, LocalPullPhase};
-use orbit_types::task::Task;
+use orbit_store::contract::{ClaimInspection, ExecutionClaimPhase, JobRunQuery, LocalPullPhase};
+use orbit_types::task::{Task, TaskStatus};
 use orbit_types::tool::{
     AttentionHost, AttentionItem, AttentionKind, AttentionNext, AttentionSeverity,
     AttentionWorkspace,
 };
-use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
+use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, UnmetCriteriaReport};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -654,6 +654,12 @@ impl RuntimeAttention<'_> {
             if diagnostics.is_empty() {
                 continue;
             }
+            if claim.phase == ExecutionClaimPhase::HandedOff
+                && is_quiet_handed_off_diagnostics(&diagnostics)
+                && self.handed_off_hold_explains_wait(&claim.task_id)
+            {
+                continue;
+            }
             let claims_input = json!({
                 "workspace": self.workspace.id,
                 "task_id": claim.task_id,
@@ -752,6 +758,68 @@ impl RuntimeAttention<'_> {
         }
         Ok(items)
     }
+
+    /// True when a `handed_off` claim's task is in `review` and a current
+    /// review hold (`completion_hold`, `delivery_hold` or
+    /// `unmet_criteria_held`) already explains the wait via `review_waiting`.
+    /// Read errors keep `claim_stale` visible rather than hiding a stuck claim.
+    fn handed_off_hold_explains_wait(&self, task_id: &str) -> bool {
+        if !self
+            .tasks
+            .get(task_id)
+            .is_some_and(|task| task.status == TaskStatus::Review)
+        {
+            return false;
+        }
+        let row = match task::observe_listed_task_row(self.runtime.stored(), task_id) {
+            Ok(Some(row)) => row,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(
+                    task_id,
+                    %error,
+                    "claim_stale kept visible: task history unreadable while checking review hold",
+                );
+                return false;
+            }
+        };
+        if row.task.status != TaskStatus::Review {
+            return false;
+        }
+        match run::current_review_hold(self.runtime.stored(), &row.task, &row.history) {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    task_id,
+                    %error,
+                    "claim_stale kept visible: review hold unreadable",
+                );
+                return false;
+            }
+        }
+        match UnmetCriteriaReport::current_hold(&row.history) {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(
+                    task_id,
+                    %error,
+                    "claim_stale kept visible: unmet-criteria hold unreadable",
+                );
+                false
+            }
+        }
+    }
+}
+
+fn is_quiet_handed_off_diagnostics(diagnostics: &BTreeSet<&str>) -> bool {
+    diagnostics.iter().all(|diagnostic| {
+        matches!(
+            *diagnostic,
+            "reservation_expired" | "bound_run_terminal" | "bound_run_absent"
+        )
+    })
 }
 
 fn parse_claim_time(time: &str) -> Result<DateTime<Utc>, OrbitError> {
