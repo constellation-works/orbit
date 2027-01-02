@@ -334,18 +334,20 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (a `workflow.lock_modes` table's exact shared paths move to `workflow.unlocked_context_paths`), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired, deprecated and unknown keys removed, replacement keys written (exact `shared` paths from `[[workflow.lock_modes]]` move to `workflow.unlocked_context_paths`, and global `[acts]` settings to `[decision]`), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
 
-On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
+On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed, and a clean config writes nothing. The only values written are the two moves in that row.
 
-Four cases refuse before either config file is changed or backed up:
+Six cases refuse before either config file is changed or backed up:
 
 - Any layer sets boolean `machine.worker_containment` or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load), or sets deprecated `machine.worker_containment_strict = true` without explicit `machine.worker_containment = "strict"` in the same file (load still warns deprecated and translates `machine.worker_containment_strict` for compatibility, while the repair refuses blind removal until `machine.worker_containment = "strict"` is set).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
+- A `[[workflow.lock_modes]]` table cannot be moved: it is not a list of tables, or an entry has no `pattern` or an unknown `mode`. A table with `shared` entries also refuses when it is in the global file, also has `exclusive` entries, has a pattern that does not name exact paths, has a path that a `!` pattern keeps locked, or when `workflow.unlocked_path_validation_commands` is set or the `workflow.unlocked_context_paths` in force is invalid ([what to do](../config/22-workflow-concurrency.md#move-workflowlock_modes-to-unlocked-paths)).
+- The global file's `[[acts.allow]]` list still settles lines. Add each one you need with `orbit decision act add`, or delete the tables.
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
 - Any layer sets `tasks.id_start` to a value that is not a whole number from `0` to `4294967295`, the floor cannot be saved to the task registry, or the floor is above `0` on a machine with no `[machine]` identity and no issued task IDs (saving it would fix the task prefix).
 
-A floor above `0` is saved to the task registry before any config file is backed up or edited, so the key is never the only copy of the floor. The repair reads every layer first, so one refusal stops the whole run.
+A floor above `0` is saved to the task registry before any config file is backed up or edited, so the key is never the only copy of the floor. The repair reads every layer first, so one refusal stops the whole run. An edited file that would fail config validation also stops it before any write.
 
 To clear an after-landing refusal:
 
@@ -424,7 +426,9 @@ The repair backs up each edited file to `config.toml.bak` (or `config.toml.bak.N
 orbit doctor --fix-retired-config-keys
 ```
 
-It removes only those keys and unknown tables, keeping comments, neighboring keys, untouched files and emptied parent tables in place. Rerunning when none remain writes nothing. `orbit config get` and `orbit config set` still refuse retired keys.
+Before removing `[[workflow.lock_modes]]`, it adds the exact paths of its `shared` entries to `workflow.unlocked_context_paths`. Before removing global `[acts]` keys, it writes the `[decision]` settings that replace them. The [refusal cases](#conditional-repair-rows) change no file.
+
+Otherwise it removes only those keys and unknown tables, keeping comments, neighboring keys, untouched files and emptied parent tables in place. Rerunning when none remain writes nothing. `orbit config get` and `orbit config set` still refuse retired keys.
 
 <a id="repair-stale-task-reservations"></a>
 

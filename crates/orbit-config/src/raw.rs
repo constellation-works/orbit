@@ -1,6 +1,6 @@
 //! Private serde schema for the parts of `config.toml` that are not fixed
-//! registry keys: dynamically named crew tables, and the retired keys whose
-//! continued presence has to be diagnosed rather than ignored.
+//! registry keys: the dynamically named `[crews.<name>]` and `[plugins.<ns>]`
+//! tables.
 //!
 //! Fixed settings are admitted by [`crate::registry`] instead. Nothing here is
 //! public.
