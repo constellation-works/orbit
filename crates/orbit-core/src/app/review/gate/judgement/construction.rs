@@ -12,7 +12,6 @@ use orbit_types::workflow::{
 use std::collections::BTreeMap;
 
 use super::Judgement;
-use crate::app::review::automation_error;
 use crate::app::review::certificate_meaning::meaning_kept_since;
 use crate::app::review::gate::context::GateContext;
 use crate::app::task;
@@ -350,9 +349,10 @@ fn selectors_only_grew(
         restored.context_files = admitted.clone();
         digests.push((
             task.id.to_string(),
-            task_meaning_digest(&restored).map_err(automation_error)?,
+            task_meaning_digest(&restored).map_err(orbit_automation::automation_error_to_orbit)?,
         ));
     }
-    let restored_digest = combined_task_meaning_digest(&digests).map_err(automation_error)?;
+    let restored_digest = combined_task_meaning_digest(&digests)
+        .map_err(orbit_automation::automation_error_to_orbit)?;
     Ok(restored_digest == attempt.task_meaning_digest)
 }

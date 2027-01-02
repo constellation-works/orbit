@@ -3,8 +3,8 @@
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::identity::validate_machine_id;
 use orbit_types::workspace::{
-    Workspace, WorkspaceCheckoutRole, WorkspaceError, WorkspacePublicationBinding,
-    WorkspaceRegistry, canonicalize_publication_branch, git_remotes_equivalent, redact_git_remote,
+    Workspace, WorkspaceCheckoutRole, WorkspacePublicationBinding, WorkspaceRegistry,
+    canonicalize_publication_branch, git_remotes_equivalent, redact_git_remote,
     validate_publication_remote,
 };
 use std::collections::HashSet;
@@ -176,8 +176,7 @@ pub fn record_publication_success_by_id(
         last_success_generation: Some(generation),
         last_success_commit: Some(commit),
     }
-    .validated()
-    .map_err(workspace_error)?;
+    .validated()?;
     *binding = next.clone();
     Ok(next)
 }
@@ -344,8 +343,8 @@ fn build_binding(
             existing.workspace_id
         )));
     }
-    let branch = canonicalize_publication_branch(publication_branch).map_err(workspace_error)?;
-    validate_publication_remote(publication_remote).map_err(workspace_error)?;
+    let branch = canonicalize_publication_branch(publication_branch)?;
+    validate_publication_remote(publication_remote)?;
     if git_remotes_equivalent(publication_remote, fingerprint).unwrap_or(false) {
         return Err(publication_error(format!(
             "publication remote '{}' is equivalent to the workspace source remote",
@@ -363,11 +362,7 @@ fn build_binding(
         last_success_commit: None,
     }
     .validated()
-    .map_err(workspace_error)
-}
-
-fn workspace_error(error: WorkspaceError) -> OrbitError {
-    publication_error(error.to_string())
+    .map_err(OrbitError::from)
 }
 
 fn publication_error(message: String) -> OrbitError {

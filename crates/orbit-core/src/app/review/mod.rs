@@ -366,11 +366,6 @@ pub(crate) fn lineage_key(
     format!("{workspace_id}/{}/{base}/{root_run_id}", ids.join("+"))
 }
 
-/// Translate a shared-rule failure into the Core error vocabulary.
-pub(crate) fn automation_error(error: orbit_automation::AutomationError) -> OrbitError {
-    orbit_automation::automation_error_to_orbit(error)
-}
-
 /// Record an operator decision resetting one explicitly selected review lineage.
 /// The tool chokepoint supplies operator authorization; managed leaves are
 /// refused here as well, including an accidentally elevated run.

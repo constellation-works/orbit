@@ -76,9 +76,7 @@ impl HostPluginMcpCache {
         let (registry, load) =
             discovery::host_plugin_registry(global_root, &discovery_store, &host.config.plugins)?;
         drop(discovery_store);
-        let definitions = registry
-            .mcp_tool_definitions()
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let definitions = registry.mcp_tool_definitions()?;
         let owners = load
             .registered
             .iter()

@@ -2373,5 +2373,20 @@
     "identifier": "lock_modes",
     "doc": "docs/design/_archived/conflict-budget/2_design.md",
     "reason": "Archived design; names the workflow.lock_modes config key it was written against."
+  },
+  {
+    "identifier": "workspace_error",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/multi-host.md",
+    "reason": "Names the workspace_error refusal code, which still exists, not the deleted helper functions."
+  },
+  {
+    "identifier": "workspace_error",
+    "doc": "docs/design/host-onboarding/2_design.md",
+    "reason": "Names the workspace_error refusal code, which still exists, not the deleted helper functions."
+  },
+  {
+    "identifier": "workspace_error",
+    "doc": "plugin/skills/orbit-setup/references/multi-host.md",
+    "reason": "Names the workspace_error refusal code, which still exists, not the deleted helper functions."
   }
 ]

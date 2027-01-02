@@ -26,8 +26,10 @@
 #   3. No ad-hoc boundary mapping — outside the owning crate, a registered
 #      error type's name must not appear on the same source line as an
 #      `OrbitError::` constructor (the `FooError::X(..) => OrbitError::Y(..)`
-#      match-arm shape). Multi-line closures can evade this; the same-line
-#      rule is the widest net that stays false-positive-free on this tree.
+#      match-arm shape). Nor may a caller define a helper that takes a
+#      registered error and returns `OrbitError`, however many lines it spans.
+#      Multi-line closures that never name the type can still evade this; these
+#      rules are the widest net that stays false-positive-free on this tree.
 #
 # What this deliberately does NOT flag: one-line stringify conversions
 # (`.map_err(|e| OrbitError::Execution(e.to_string()))`) of errors without a
@@ -59,8 +61,10 @@ trap 'rm -f "$scan_err" "$scan_paths"' EXIT
 # argument array, never through whitespace-splitting consumers, so roots
 # and filenames containing spaces or quotes are scanned intact. A scan
 # error (exit status above 1) fails closed instead of yielding success.
+# Arguments after the pattern are extra ripgrep options.
 run_rg_scan() {
   local pattern="$1"
+  shift
   scan_output=""
   local scan_files=()
   local file
@@ -76,7 +80,7 @@ run_rg_scan() {
     return 0
   fi
   local status=0
-  scan_output="$(rg -n -H -- "$pattern" "${scan_files[@]}" 2>"$scan_err")" || status=$?
+  scan_output="$(rg -n -H "$@" -- "$pattern" "${scan_files[@]}" 2>"$scan_err")" || status=$?
   if [[ "$status" -gt 1 ]]; then
     echo "error-translation: scan failed for pattern '$pattern':" >&2
     cat "$scan_err" >&2
@@ -103,9 +107,11 @@ registry=(
 from_translation_crate="orbit-common"
 from_registry=(
   "ArchiveDigestError:orbit-types"
+  "ConventionTemplateError:orbit-types"
   "FinalRecoveryError:orbit-types"
   "IdentityError:orbit-types"
   "JobRunStateError:orbit-types"
+  "McpToolDefinitionError:orbit-types"
   "PluginGrantError:orbit-types"
   "PluginPinError:orbit-types"
   "PolicyError:orbit-types"
@@ -121,6 +127,7 @@ from_registry=(
   "TaskError:orbit-types"
   "WorkerBindingError:orbit-types"
   "WorkflowError:orbit-types"
+  "WorkspaceError:orbit-types"
 )
 
 # --- Allowlist: fn names matching *_error_to_orbit that are NOT crate-boundary
@@ -255,12 +262,51 @@ for entry in "${from_registry[@]}"; do
     if [[ "$(crate_of "$file")" == "$from_translation_crate" ]]; then
       continue # the From impl beside OrbitError is the one legitimate site
     fi
+    # An enum variant may share the type's name (`OrbitError::WorkspaceError`);
+    # only a mention outside such a variant path names the error type.
+    named="$(sed -E "s/[A-Z][A-Za-z0-9_]*::${err_type}([^A-Za-z0-9_]|\$)/OrbitError::\\1/g" <<<"$text")"
+    if ! grep -Eq "(^|[^A-Za-z0-9_])${err_type}([^A-Za-z0-9_]|\$)" <<<"$named"; then
+      continue
+    fi
     echo "error-translation: ${file#"$repo_root"/}:$line maps '$err_type' to OrbitError ad hoc:"
     echo "    ${text#"${text%%[![:space:]]*}"}"
     echo "  convert with '?' or OrbitError::from (impl in '$from_translation_crate') instead"
     fail=1
   done <<< "$scan_output"
 done
+
+# --- Check 3b: no `fn helper(<registered error>) -> OrbitError` outside the
+# translating crate, on one line or several. One scan covers every registered
+# type; the replacement prints each match as `<type>:<fn name>`. ---
+type_pattern=""
+for entry in "${registry[@]}" "${from_registry[@]}"; do
+  type_pattern="${type_pattern:+$type_pattern|}${entry%%:*}"
+done
+
+translating_crate() {
+  local name="$1" entry err_type crate _translator
+  for entry in "${registry[@]}"; do
+    IFS=':' read -r err_type crate _translator <<<"$entry"
+    if [[ "$err_type" == "$name" ]]; then
+      echo "$crate"
+      return 0
+    fi
+  done
+  echo "$from_translation_crate"
+}
+
+run_rg_scan "fn\\s+(\\w+)\\s*(?:<[^(]*>)?\\s*\\([^)]*\\b(${type_pattern})\\b[^)]*\\)\\s*->\\s*(?:\\w+::)*OrbitError\\b" \
+  --multiline --only-matching --replace '$2:$1' || true
+while IFS=: read -r file line err_type name; do
+  [[ -n "$file" ]] || continue
+  owner="$(translating_crate "$err_type")"
+  if [[ "$(crate_of "$file")" == "$owner" ]]; then
+    continue
+  fi
+  echo "error-translation: ${file#"$repo_root"/}:$line defines helper '$name' translating '$err_type' to OrbitError"
+  echo "  delete it and use the translator in '$owner' (registry in scripts/architecture/check-error-translation.sh)"
+  fail=1
+done <<< "$scan_output"
 
 if [[ "$fail" -ne 0 ]]; then
   exit 1

@@ -4,12 +4,13 @@ use orbit_types::policy::PolicyError;
 use orbit_types::record::RecordError;
 use orbit_types::resource::ResourceError;
 use orbit_types::task::TaskError;
-use orbit_types::tool::WorkerBindingError;
+use orbit_types::tool::{McpToolDefinitionError, WorkerBindingError};
 use orbit_types::workflow::{
-    FinalRecoveryError, JobRunStateError, PrLedgerError, ResidentCheckpointRefusalCode,
-    ResidentCommentError, RetiredBackendError, ReviewAdmissionError, ReviewHistoryError,
-    ReviewReportError, WorkflowError,
+    ConventionTemplateError, FinalRecoveryError, JobRunStateError, PrLedgerError,
+    ResidentCheckpointRefusalCode, ResidentCommentError, RetiredBackendError, ReviewAdmissionError,
+    ReviewHistoryError, ReviewReportError, WorkflowError,
 };
+use orbit_types::workspace::WorkspaceError;
 
 use super::OrbitError;
 use crate::error::FileLockTimeout;
@@ -75,6 +76,26 @@ impl From<WorkflowError> for OrbitError {
             WorkflowError::JobValidation(message) => Self::JobValidation(message),
             WorkflowError::SkillValidation(message) => Self::SkillValidation(message),
         }
+    }
+}
+
+impl From<ConventionTemplateError> for OrbitError {
+    fn from(error: ConventionTemplateError) -> Self {
+        Self::InvalidInput(error.to_string())
+    }
+}
+
+impl From<WorkspaceError> for OrbitError {
+    fn from(error: WorkspaceError) -> Self {
+        match error {
+            WorkspaceError::Invalid(message) => Self::WorkspaceError(message),
+        }
+    }
+}
+
+impl From<McpToolDefinitionError> for OrbitError {
+    fn from(error: McpToolDefinitionError) -> Self {
+        Self::InvalidInput(error.to_string())
     }
 }
 

@@ -259,6 +259,44 @@ fn pending_record_refuses_a_tip_that_is_neither_its_commit_nor_its_parent() {
 }
 
 /// A landed push with a lost local save keeps keyed evidence until acknowledged.
+/// A malformed binding is a workspace fault, as the workspace registry reports
+/// it; a malformed identifier stays invalid input.
+#[test]
+fn malformed_publish_binding_is_refused_as_a_workspace_error() {
+    if !isolated("malformed_publish_binding_is_refused_as_a_workspace_error") {
+        return;
+    }
+    let fixture = Fixture::open();
+    let refuse = |edit: fn(&mut PublicationPublishRequest)| {
+        let mut request = fixture.request();
+        edit(&mut request);
+        publish_task_snapshot(
+            &orbit_common::Env::capture(),
+            &fixture.registry,
+            request,
+            &policy(),
+        )
+        .expect_err("malformed request must be refused")
+    };
+
+    for edit in [
+        (|request| request.source_repository_fingerprint = String::new())
+            as fn(&mut PublicationPublishRequest),
+        |request| request.publication_branch = "refs/tags/v1".to_string(),
+        |request| {
+            request.last_success = Some(PublicationLastSuccess {
+                generation: 1,
+                commit: "not-a-commit".to_string(),
+            });
+        },
+    ] {
+        let error = refuse(edit);
+        assert!(matches!(error, OrbitError::WorkspaceError(_)), "{error:?}");
+    }
+    let error = refuse(|request| request.publication_id = String::new());
+    assert!(matches!(error, OrbitError::InvalidInput(_)), "{error:?}");
+}
+
 #[test]
 fn landed_evidence_survives_failed_saves_until_acknowledged() {
     if !isolated("landed_evidence_survives_failed_saves_until_acknowledged") {

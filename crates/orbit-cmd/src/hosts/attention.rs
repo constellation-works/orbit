@@ -114,8 +114,7 @@ impl LocalAttentionMcpHost {
 
 impl McpHost for LocalAttentionMcpHost {
     fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
-        orbit_mcp::canonical_mcp_tool_definitions()
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))
+        orbit_mcp::canonical_mcp_tool_definitions().map_err(OrbitError::from)
     }
 
     fn refuse_internal_drain(

@@ -6,7 +6,6 @@ use super::{
     ValidationOutcome, Value, canonical_artifact_path, combined_task_meaning_digest,
     is_reserved_review_artifact, json, task, task_meaning_digest, validate_relative_artifact_path,
 };
-use crate::app::review::automation_error;
 use crate::app::review::fulfilment::fulfilment_artifact_paths;
 use crate::app::review::resumes_owner;
 
@@ -317,9 +316,9 @@ pub(crate) fn hold_is_current(
         || hold.schema_version != 1
         || combined_task_meaning_digest(&[(
             task.id.to_string(),
-            task_meaning_digest(task).map_err(automation_error)?,
+            task_meaning_digest(task).map_err(orbit_automation::automation_error_to_orbit)?,
         )])
-        .map_err(automation_error)?
+        .map_err(orbit_automation::automation_error_to_orbit)?
             != hold.task_meaning_digest
     {
         return Ok(false);

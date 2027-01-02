@@ -48,10 +48,7 @@ pub fn list_mcp_tool_definitions(rt: &Host) -> Result<Vec<McpToolDefinition>, Or
         .host_store()
         .read()
         .and_then(|snapshot| snapshot.tool().list())?;
-    let mut definitions = rt
-        .tool_registry()
-        .mcp_tool_definitions()
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+    let mut definitions = rt.tool_registry().mcp_tool_definitions()?;
     definitions.retain(|definition| {
         stored_tools
             .iter()
