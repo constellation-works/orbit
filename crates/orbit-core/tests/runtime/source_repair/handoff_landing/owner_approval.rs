@@ -95,6 +95,96 @@ fn land(f: &Fixture) {
     task::land_completion_authorized_tasks(&f.runtime).unwrap();
 }
 
+/// Another task bound to the delivery run, as a multi-task workflow leaves it.
+fn bound_sibling(f: &Fixture) -> String {
+    let primary = stored_task(f);
+    let sibling = task::add_task(
+        &f.runtime,
+        task::TaskAddParams {
+            title: "Sibling task on same run".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+    let reg = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(
+            &f.runtime.base().global_root(),
+        ),
+    )
+    .unwrap();
+    let docs = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+        reg,
+        f.runtime.base().workspace_id().unwrap(),
+        f.runtime.stored().sqlite_store().unwrap(),
+    )
+    .unwrap()
+    .task
+    .document;
+    let bind = orbit_store::contract::TaskDocumentUpdateParams {
+        actor: "fixture".into(),
+        job_run_id: Some(primary.job_run_id.clone()),
+        job_run_machine: Some(primary.job_run_machine.clone()),
+        ..Default::default()
+    };
+    docs.update_task_document(&sibling, bind).unwrap();
+    sibling
+}
+
+/// The files under `dir` that hold exactly `content`.
+fn files_holding(dir: &std::path::Path, content: &[u8]) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_holding(&path, content));
+        } else if std::fs::read(&path).is_ok_and(|bytes| bytes == content) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// How many merge intents and not-sent records the task carries.
+fn merge_records(f: &Fixture) -> (usize, usize) {
+    let history = history(f);
+    let count = |event: &str| history.iter().filter(|e| e.event == event).count();
+    (
+        count("pr_completion_mutation_started"),
+        count("pr_completion_operator_merge_refused"),
+    )
+}
+
+fn run_input(f: &Fixture) -> String {
+    f.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            let sql = "SELECT input_json FROM job_runs WHERE run_id = ?1";
+            let row = tx
+                .connection()
+                .query_row(sql, [&f.source.run_id], |row| row.get(0));
+            Ok(row.unwrap())
+        })
+        .unwrap()
+}
+
+fn set_run_input(f: &Fixture, input: &str) {
+    f.runtime
+        .stored()
+        .sqlite_store()
+        .unwrap()
+        .with_transaction(|tx| {
+            let sql = "UPDATE job_runs SET input_json = ?1 WHERE run_id = ?2";
+            let changed = tx.connection().execute(sql, [input, &f.source.run_id]);
+            assert_eq!(changed.unwrap(), 1);
+            Ok(())
+        })
+        .unwrap();
+}
+
 fn with_fixture(tag: bool, second: bool, body: impl FnOnce(Fixture, Forge, Value)) {
     let (mut f, _) = stopped_review_publication();
     if tag {
@@ -517,39 +607,10 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
     // 3. TaskHeld in clear_delivery_merge after reserve settles the intent,
     // shows why instead of "Waiting for confirmation", and keeps the approval usable.
     with_fixture(false, false, |f, forge, v| {
-        let primary = stored_task(&f);
-        let sibling = task::add_task(
-            &f.runtime,
-            task::TaskAddParams {
-                title: "Sibling task on same run".into(),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let reg = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(
-                &f.runtime.base().global_root(),
-            ),
-        )
-        .unwrap();
-        let docs = orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
-            reg,
-            f.runtime.base().workspace_id().unwrap(),
-            f.runtime.stored().sqlite_store().unwrap(),
-        )
-        .unwrap()
-        .task
-        .document;
-        let bind = orbit_store::contract::TaskDocumentUpdateParams {
-            actor: "fixture".into(),
-            job_run_id: Some(primary.job_run_id.clone()),
-            job_run_machine: Some(primary.job_run_machine.clone()),
-            ..Default::default()
-        };
-        docs.update_task_document(&sibling.id, bind).unwrap();
+        let sibling = bound_sibling(&f);
         task::update_task_as_human(
             &f.runtime,
-            &sibling.id,
+            &sibling,
             task::TaskUpdateParams {
                 hold: Some(orbit_types::task::TaskHoldInput::Set(
                     orbit_types::task::TaskHoldText {
@@ -564,6 +625,11 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
         .unwrap();
         press(&f, &v, "approve-held", false).unwrap();
         land(&f);
+        let once = merge_records(&f);
+        assert_eq!(once, (1, 1));
+        land(&f);
+        land(&f);
+        assert_eq!(merge_records(&f), once, "a standing hold is recorded once");
         assert_eq!((forge.merges(), forge.state().sends), (0, 0));
         let c = card(&f);
         assert_eq!(c["approved"], json!(true), "{c}");
@@ -574,7 +640,7 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
         );
         task::update_task_as_human(
             &f.runtime,
-            &sibling.id,
+            &sibling,
             task::TaskUpdateParams {
                 hold: Some(orbit_types::task::TaskHoldInput::Release),
                 ..Default::default()
@@ -723,6 +789,79 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
             "sweep must always read the forge fresh"
         );
         assert_eq!(forge.merges(), 1);
+    });
+}
+
+/// Approve, then run three passes while the delivery cannot be read: one
+/// record that names `cause` and no hold, and an approval still standing.
+fn assert_unread_is_named_once(f: &Fixture, forge: &Forge, cause: &str) {
+    land(f);
+    let once = merge_records(f);
+    assert_eq!(once, (1, 1), "{cause}: {:?}", history(f).last());
+    land(f);
+    land(f);
+    assert_eq!(merge_records(f), once, "{cause}");
+    assert_eq!((forge.merges(), forge.state().sends), (0, 0), "{cause}");
+    let c = card(f);
+    assert_eq!(c["approved"], json!(true), "{c}");
+    let msg = c["reason"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains(cause) && !msg.contains("Release the hold"),
+        "{cause}: {msg}"
+    );
+}
+
+/// A delivery that cannot be read is not a held one: the reason names what
+/// could not be read, and the first pass that reads it merges.
+fn unread_delivery_is_named_once_and_merges_when_read() {
+    // Another task of the delivery cannot be read.
+    with_fixture(false, false, |f, forge, v| {
+        let sibling = bound_sibling(&f);
+        let content = "evidence of the sibling task";
+        task::update_task_as_human(
+            &f.runtime,
+            &sibling,
+            task::TaskUpdateParams {
+                upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                    "evidence.txt",
+                    content.to_string(),
+                )],
+                ..Default::default()
+            },
+            "operator".into(),
+        )
+        .unwrap();
+        press(&f, &v, "approve-unread-task", false).unwrap();
+        let blobs = files_holding(f._root.path(), content.as_bytes());
+        assert!(!blobs.is_empty(), "the artifact is stored");
+        for blob in &blobs {
+            std::fs::write(blob, "tampered").unwrap();
+        }
+        assert_unread_is_named_once(&f, &forge, &format!("task {sibling} could not be read"));
+        for blob in &blobs {
+            std::fs::write(blob, content).unwrap();
+        }
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "merges once the task is read");
+        assert_status(&f, TaskStatus::Done, "task read again");
+    });
+
+    // The run record names no task the merge can read.
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-unread-run", false).unwrap();
+        let recorded = run_input(&f);
+        let mut input: Value = serde_json::from_str(&recorded).unwrap();
+        // The approved task stays named, so the run stays its delivery.
+        input["task_id"] = json!(f.task);
+        input["task_ids"] = json!([f.task, 7]);
+        set_run_input(&f, &input.to_string());
+        assert_unread_is_named_once(&f, &forge, "recorded task_ids contains an invalid task");
+        set_run_input(&f, &recorded);
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "merges once the run is read");
+        assert_status(&f, TaskStatus::Done, "run read again");
     });
 }
 
@@ -1010,6 +1149,7 @@ crate::scenario_table!(
     head_change_between_observations_shows_no_signal,
     guards_withdraw_refusal_and_uncertain_send,
     moved_base_and_unsent_refusals_keep_approval_usable,
+    unread_delivery_is_named_once_and_merges_when_read,
     refuses_agent_resident_managed_run_and_retry_reason,
     current_completion_hold_rules_reloads_and_preserves_run_settings
 );
