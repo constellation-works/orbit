@@ -250,6 +250,24 @@ pub struct WorkspaceDoctorResult {
 }
 
 impl WorkspaceDoctorResult {
+    /// Build a doctor row before the runner stamps its duration or a caller
+    /// attaches a structured remediation call.
+    pub fn new(
+        check_name: impl Into<String>,
+        status: WorkspaceDoctorStatus,
+        message: String,
+        remediation: Option<String>,
+    ) -> Self {
+        Self {
+            check_name: check_name.into(),
+            status,
+            message,
+            remediation,
+            call: None,
+            duration_ms: 0,
+        }
+    }
+
     /// Measure a single diagnostic, including unsuccessful or skipped outcomes.
     pub fn timed(probe: impl FnOnce() -> Self) -> Self {
         let start = std::time::Instant::now();
@@ -464,14 +482,7 @@ pub(super) fn check(
         "Address the condition named in the diagnostic details, then rerun `orbit doctor`."
             .to_string()
     });
-    WorkspaceDoctorResult {
-        check_name: name.to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new(name, status, message, remediation)
 }
 
 /// `orbit auto-task disable <name>` as its call: the checked toggle,
@@ -499,14 +510,7 @@ pub(super) fn actionable_check(
     message: String,
     remediation: String,
 ) -> WorkspaceDoctorResult {
-    WorkspaceDoctorResult {
-        check_name: name.to_string(),
-        status,
-        message,
-        remediation: Some(remediation),
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new(name, status, message, Some(remediation))
 }
 
 /// The workspace doctor rows the attention read reports as `host_unhealthy`,

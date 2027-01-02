@@ -409,14 +409,7 @@ fn row(
     message: String,
     remediation: Option<String>,
 ) -> WorkspaceDoctorResult {
-    WorkspaceDoctorResult {
-        check_name: CHECK.to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new(CHECK, status, message, remediation)
 }
 
 #[cfg(test)]

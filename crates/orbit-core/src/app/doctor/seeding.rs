@@ -15,7 +15,8 @@ pub(super) fn doctor_check_seeding_policy(runtime: &Base) -> Vec<WorkspaceDoctor
     let policies = match runtime_seeding_policies(runtime) {
         Ok(policies) => policies,
         Err(error) => {
-            return vec![row(
+            return vec![WorkspaceDoctorResult::new(
+                CHECK,
                 WorkspaceDoctorStatus::Warning,
                 format!("cannot read the workspace seeding policy: {error}"),
                 Some("Fix `seeding.routines` or `seeding.auto_tasks` in config.toml.".to_string()),
@@ -26,7 +27,8 @@ pub(super) fn doctor_check_seeding_policy(runtime: &Base) -> Vec<WorkspaceDoctor
         return Vec::new();
     }
     let left_out = SeedingPolicyExclusions::of(&policies);
-    vec![row(
+    vec![WorkspaceDoctorResult::new(
+        CHECK,
         WorkspaceDoctorStatus::Info,
         format!(
             "seeding.routines = {}, seeding.auto_tasks = {}: this workspace leaves out {} \
@@ -43,19 +45,4 @@ pub(super) fn doctor_check_seeding_policy(runtime: &Base) -> Vec<WorkspaceDoctor
 
 fn label(policy: &SeedingPolicy) -> String {
     policy.to_json().to_string()
-}
-
-fn row(
-    status: WorkspaceDoctorStatus,
-    message: String,
-    remediation: Option<String>,
-) -> WorkspaceDoctorResult {
-    WorkspaceDoctorResult {
-        check_name: CHECK.into(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
 }

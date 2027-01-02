@@ -19,28 +19,24 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
     let statuses = match runtime.script_statuses() {
         Ok(statuses) => statuses,
         Err(error) => {
-            return vec![WorkspaceDoctorResult {
-                check_name: "script-grants".into(),
-                status: WorkspaceDoctorStatus::Warning,
-                message: format!("Cannot inspect script grants: {error}"),
-                remediation: Some(
+            return vec![WorkspaceDoctorResult::new(
+                "script-grants",
+                WorkspaceDoctorStatus::Warning,
+                format!("Cannot inspect script grants: {error}"),
+                Some(
                     "Fix the script manifest or store error it names, then rerun `orbit doctor`."
                         .into(),
                 ),
-                call: None,
-                duration_ms: 0,
-            }];
+            )];
         }
     };
     if statuses.is_empty() {
-        return vec![WorkspaceDoctorResult {
-            check_name: "script-grants".into(),
-            status: WorkspaceDoctorStatus::Skipped,
-            message: "This workspace declares no scripts and holds no script grants.".into(),
-            remediation: None,
-            call: None,
-            duration_ms: 0,
-        }];
+        return vec![WorkspaceDoctorResult::new(
+            "script-grants",
+            WorkspaceDoctorStatus::Skipped,
+            "This workspace declares no scripts and holds no script grants.".into(),
+            None,
+        )];
     }
     let mut rows: Vec<WorkspaceDoctorResult> = Vec::new();
     let mut granted = 0usize;
@@ -82,31 +78,27 @@ pub(super) fn script_grant_rows(runtime: &Stored) -> Vec<WorkspaceDoctorResult> 
                 )),
             ),
         };
-        rows.push(WorkspaceDoctorResult {
-            check_name: "script-grants".into(),
-            status: doctor_status,
-            message: format!(
+        rows.push(WorkspaceDoctorResult::new(
+            "script-grants",
+            doctor_status,
+            format!(
                 "script `{}` is {}: {}",
                 status.name, status.state, status.detail
             ),
             remediation,
-            call: None,
-            duration_ms: 0,
-        });
+        ));
     }
     rows.push(script_sandbox_row(runtime.base()));
     if rows.len() == 1 {
-        rows.push(WorkspaceDoctorResult {
-            check_name: "script-grants".into(),
-            status: WorkspaceDoctorStatus::Ok,
-            message: format!(
+        rows.push(WorkspaceDoctorResult::new(
+            "script-grants",
+            WorkspaceDoctorStatus::Ok,
+            format!(
                 "{granted} script grant{} current at the granted digest.",
                 if granted == 1 { " is" } else { "s are" }
             ),
-            remediation: None,
-            call: None,
-            duration_ms: 0,
-        });
+            None,
+        ));
     }
     rows
 }
@@ -147,12 +139,5 @@ fn script_sandbox_row(runtime: &Base) -> WorkspaceDoctorResult {
             ),
         },
     };
-    WorkspaceDoctorResult {
-        check_name: "script-sandbox".into(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new("script-sandbox", status, message, remediation)
 }
