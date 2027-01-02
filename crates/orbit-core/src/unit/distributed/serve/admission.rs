@@ -53,6 +53,12 @@ struct AdmissionPrepass {
     history_by_task: BTreeMap<String, Vec<TaskHistoryEntry>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HoldPhase {
+    Prepass,
+    CommitValidation,
+}
+
 struct AdmissionContext<'a> {
     rt: &'a Run,
     identity: &'a AdmissionIdentity,
@@ -143,127 +149,27 @@ impl AdmissionContext<'_> {
         admission_holds: &mut BTreeMap<String, String>,
         history_by_task: &mut BTreeMap<String, Vec<TaskHistoryEntry>>,
     ) -> Result<(), OrbitError> {
-        let Self {
-            rt,
-            identity,
-            request,
-        } = *self;
-        if let Some(hold) = no_drain_pull_hold(task) {
-            admission_holds.insert(task.id.clone(), hold);
-            return Ok(());
-        }
-        // Operator work: no follower claims a human crew's task.
-        if let Some(hold) = human_crew_pull_hold(rt.host(), task) {
-            admission_holds.insert(task.id.clone(), hold);
-            return Ok(());
-        }
         let history_cache: RefCell<Option<Vec<TaskHistoryEntry>>> = RefCell::new(None);
         let load_history = || -> Result<Vec<TaskHistoryEntry>, OrbitError> {
             if let Some(cached) = history_cache.borrow().as_ref() {
                 return Ok(cached.clone());
             }
-            let history = task::get_task_history(rt.stored(), &task.id)?;
+            let history = task::get_task_history(self.rt.stored(), &task.id)?;
             *history_cache.borrow_mut() = Some(history.clone());
             Ok(history)
         };
-        if let Some(wait) = task::recovery_wait_in(rt, task, &load_history()?, now)? {
-            admission_holds.insert(task.id.clone(), wait.detail());
-            return Ok(());
-        }
-        // A task scheduled ahead is claimed by no follower until its
-        // time; the first request after it may take it.
-        if let Some(hold) = schedule_hold_in(task, now, &load_history)? {
-            admission_holds.insert(task.id.clone(), hold.detail());
-            if let Some(cached) = history_cache.borrow().as_ref() {
-                history_by_task.insert(task.id.clone(), cached.clone());
-            }
-            return Ok(());
-        }
-        // A task an auto-task job step minted is claimed only while its
-        // step still admits it (ORB-20158).
-        if let Some(hold) = DistributedAutoTask(rt).step_bound_claim_hold(task, &load_history) {
-            admission_holds.insert(task.id.clone(), hold);
-            if let Some(cached) = history_cache.borrow().as_ref() {
-                history_by_task.insert(task.id.clone(), cached.clone());
-            }
-            return Ok(());
-        }
-        let comments = task::get_task_comments(rt.stored(), &task.id)?;
-        match pilot_admission_hold_in(rt, task, &comments, &load_history)? {
-            Some(PilotAdmissionHold::StaleAssessment(detail)) => {
-                admission_holds.insert(task.id.clone(), detail);
-            }
-            Some(PilotAdmissionHold::HostOperational(hold)) => {
-                record_host_operational_hold(rt, &task.id, &hold)?;
-                admission_holds.insert(task.id.clone(), hold.detail());
-            }
-            Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-                record_operator_validation_hold(rt, &task.id, &hold)?;
-                admission_holds.insert(task.id.clone(), hold.detail());
-            }
-            Some(PilotAdmissionHold::FootprintUnresolved(detail)) => {
-                admission_holds.insert(task.id.clone(), detail);
-            }
-            Some(PilotAdmissionHold::NativeOs(hold)) => {
-                if let Some(wait) = hold.wait_on(task, request.os, machine_id) {
-                    admission_holds.insert(task.id.clone(), wait);
-                }
-            }
-            _ => {}
-        }
-        if identity.is_remote()
-            && !admission_holds.contains_key(&task.id)
-            && let Some(hold) = explicit_owner_host_claim_hold(
-                &OwnerHostClaimContext {
-                    owner_machine_id: rt.stored().automation_machine_identity(),
-                    workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
-                    audit: &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
-                },
-                task,
-                &comments,
-                &load_history,
-                machine_id,
-            )?
-        {
+        if let Some(hold) = self.candidate_hold(
+            HoldPhase::Prepass,
+            machine_id,
+            now,
+            task,
+            None,
+            &load_history,
+        )? {
             admission_holds.insert(task.id.clone(), hold);
         }
-        // A requeue preserved the owner-local publication this task's next
-        // run adopts and completes. A claim carries only candidates claims
-        // kept, so a claimed leaf would implement it again and open a second
-        // pull request beside the published one.
-        if let Some(hold) = published_resume_pull_hold(published_resume(rt, task)) {
-            admission_holds.insert(task.id.clone(), hold);
-            if let Some(cached) = history_cache.borrow().as_ref() {
-                history_by_task.insert(task.id.clone(), cached.clone());
-            }
-            return Ok(());
-        }
-        // Exclude unsatisfiable requirements before candidate bundle reads;
-        // the transaction checks newly added tasks again below.
-        // Owner-local activity admission keeps its existing authority.
-        if identity.is_remote()
-            && let Some(why) = claimed_tool_hold(rt.base(), task)
-        {
-            admission_holds.entry(task.id.clone()).or_insert(why);
-        }
-        // [ORB-15573] A standing provider hold keeps the task from an
-        // executor that would run it as an excluded crew: its own, or the
-        // executor's default for a task naming none. Another executor, or
-        // this owner's own draw, takes it on a crew the hold leaves.
-        match load_history() {
-            Ok(history) => {
-                if let Some(why) =
-                    pull_provider_hold(rt.base(), task, request, machine_id, &history)
-                {
-                    admission_holds.entry(task.id.clone()).or_insert(why);
-                }
-            }
-            Err(error) => {
-                tracing::warn!(task_id = %task.id, "could not read provider failure hold: {error}");
-            }
-        }
-        if let Some(cached) = history_cache.borrow().as_ref() {
-            history_by_task.insert(task.id.clone(), cached.clone());
+        if let Some(cached) = history_cache.into_inner() {
+            history_by_task.insert(task.id.clone(), cached);
         }
         Ok(())
     }
@@ -275,6 +181,25 @@ impl AdmissionContext<'_> {
         comments: &[TaskComment],
         history: &[TaskHistoryEntry],
     ) -> Result<Option<String>, OrbitError> {
+        self.candidate_hold(
+            HoldPhase::CommitValidation,
+            machine_id,
+            chrono::Utc::now(),
+            task,
+            Some(comments),
+            &|| Ok(history.to_vec()),
+        )
+    }
+
+    fn candidate_hold(
+        &self,
+        phase: HoldPhase,
+        machine_id: Option<&str>,
+        now: chrono::DateTime<chrono::Utc>,
+        task: &Task,
+        comments: Option<&[TaskComment]>,
+        load_history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+    ) -> Result<Option<String>, OrbitError> {
         let Self {
             rt,
             identity,
@@ -283,61 +208,143 @@ impl AdmissionContext<'_> {
         if let Some(hold) = no_drain_pull_hold(task) {
             return Ok(Some(hold));
         }
-        if task::task_close_in_progress(rt.stored(), &task.id)? {
-            return Ok(Some("the operator is closing this task".into()));
+        if phase == HoldPhase::CommitValidation {
+            if task::task_close_in_progress(rt.stored(), &task.id)? {
+                return Ok(Some("the operator is closing this task".into()));
+            }
+            // [ORB-32026] A task an Orbit upgrade refused waits while
+            // that upgrade is still pending on this owner.
+            if let Some(hold) =
+                upgrade_readmission_deferral(&rt.base().paths().global_dir, &load_history()?)
+            {
+                return Ok(Some(hold));
+            }
         }
-        // [ORB-32026] A task an Orbit upgrade refused waits while
-        // that upgrade is still pending on this owner.
-        if let Some(hold) = upgrade_readmission_deferral(&rt.base().paths().global_dir, history) {
-            return Ok(Some(hold));
-        }
-        // Re-read under the section: the crew may have been changed
-        // to a human crew since the backlog read.
+        // Operator work: no follower claims a human crew's task.
         if let Some(hold) = human_crew_pull_hold(rt.host(), task) {
             return Ok(Some(hold));
         }
-        if let Some(wait) = task::recovery_wait_in(rt, task, history, chrono::Utc::now())? {
+        if let Some(wait) = task::recovery_wait_in(rt, task, &load_history()?, now)? {
             return Ok(Some(wait.detail()));
         }
-        // Re-read under the section: a `not_before` set after the
-        // backlog read above still holds the candidate.
-        if let Some(hold) = schedule_hold_in(task, chrono::Utc::now(), &|| Ok(history.to_vec()))? {
+        // A task scheduled ahead is claimed by no follower until its
+        // time; the first request after it may take it.
+        if let Some(hold) = schedule_hold_in(task, now, load_history)? {
             return Ok(Some(hold.detail()));
         }
-        // Re-read under the section: the step may have expired or
-        // its definition held since the backlog read.
-        if let Some(hold) =
-            DistributedAutoTask(rt).step_bound_claim_hold(task, &|| Ok(history.to_vec()))
-        {
+        // A task an auto-task job step minted is claimed only while its
+        // step still admits it (ORB-20158).
+        if let Some(hold) = DistributedAutoTask(rt).step_bound_claim_hold(task, load_history) {
             return Ok(Some(hold));
         }
-        if identity.is_remote()
-            && let Some(why) = claimed_tool_hold(rt.base(), task)
+        // Owner-local activity admission keeps its existing authority.
+        // In commit validation this check runs ahead of pilot holds; in
+        // prepass it runs after pilot/owner-host and published-resume holds so
+        // prepass still records pilot operator handoffs and preserves their
+        // winning hold reason.
+        let tool_hold = identity
+            .is_remote()
+            .then(|| claimed_tool_hold(rt.base(), task))
+            .flatten();
+        if phase == HoldPhase::CommitValidation
+            && let Some(why) = tool_hold
         {
             return Ok(Some(why));
         }
-        let hold = match pilot_admission_hold_in(rt, task, comments, &|| Ok(history.to_vec()))? {
+        let owned_comments;
+        let comments = match comments {
+            Some(comments) => comments,
+            None => {
+                owned_comments = task::get_task_comments(rt.stored(), &task.id)?;
+                &owned_comments
+            }
+        };
+        let mut hold = self.pilot_pull_hold(phase, machine_id, task, comments, load_history)?;
+        if hold.is_none() && identity.is_remote() {
+            hold = explicit_owner_host_claim_hold(
+                &OwnerHostClaimContext {
+                    owner_machine_id: rt.stored().automation_machine_identity(),
+                    workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
+                    audit: &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
+                },
+                task,
+                comments,
+                load_history,
+                machine_id,
+            )?;
+        }
+        if phase == HoldPhase::Prepass {
+            // A requeue preserved the owner-local publication this task's next
+            // run adopts and completes. A claim carries only candidates claims
+            // kept, so a claimed leaf would implement it again and open a second
+            // pull request beside the published one.
+            if let Some(resume_hold) = published_resume_pull_hold(published_resume(rt, task)) {
+                return Ok(Some(resume_hold));
+            }
+            if hold.is_some() {
+                return Ok(hold);
+            }
+            if let Some(why) = tool_hold {
+                return Ok(Some(why));
+            }
+            // [ORB-15573] A standing provider hold keeps the task from an
+            // executor that would run it as an excluded crew: its own, or the
+            // executor's default for a task naming none. Another executor, or
+            // this owner's own draw, takes it on a crew the hold leaves.
+            return match load_history() {
+                Ok(history) => Ok(pull_provider_hold(
+                    rt.base(),
+                    task,
+                    request,
+                    machine_id,
+                    &history,
+                )),
+                Err(error) => {
+                    tracing::warn!(
+                        task_id = %task.id,
+                        "could not read provider failure hold: {error}"
+                    );
+                    Ok(None)
+                }
+            };
+        }
+        Ok(hold)
+    }
+
+    fn pilot_pull_hold(
+        &self,
+        phase: HoldPhase,
+        machine_id: Option<&str>,
+        task: &Task,
+        comments: &[TaskComment],
+        load_history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+    ) -> Result<Option<String>, OrbitError> {
+        let Self { rt, request, .. } = *self;
+        let hold = match pilot_admission_hold_in(rt, task, comments, load_history)? {
+            // Stable-tier-breaking holds apply only to `proposed` work; tasks
+            // already in `backlog` are never retroactively held.
+            Some(PilotAdmissionHold::StableTierBreaking(_)) | None => None,
             Some(PilotAdmissionHold::StaleAssessment(detail)) => Some(detail),
-            Some(PilotAdmissionHold::HostOperational(hold)) => Some(hold.detail()),
-            Some(PilotAdmissionHold::OperatorValidation(hold)) => Some(hold.detail()),
+            Some(PilotAdmissionHold::HostOperational(hold)) => {
+                if phase == HoldPhase::Prepass {
+                    record_host_operational_hold(rt, &task.id, &hold)?;
+                }
+                Some(hold.detail())
+            }
+            Some(PilotAdmissionHold::OperatorValidation(hold)) => {
+                if phase == HoldPhase::Prepass {
+                    record_operator_validation_hold(rt, &task.id, &hold)?;
+                }
+                Some(hold.detail())
+            }
             Some(PilotAdmissionHold::FootprintUnresolved(detail)) => Some(detail),
             Some(PilotAdmissionHold::NativeOs(hold)) => hold.wait_on(task, request.os, machine_id),
-            _ => None,
+            Some(PilotAdmissionHold::Duplicate) => Some(PilotAdmissionHold::duplicate_detail()),
+            Some(PilotAdmissionHold::AlreadyLanded) => {
+                Some(PilotAdmissionHold::already_landed_detail())
+            }
         };
-        if hold.is_some() || !identity.is_remote() {
-            return Ok(hold);
-        }
-        explicit_owner_host_claim_hold(
-            &OwnerHostClaimContext {
-                owner_machine_id: rt.stored().automation_machine_identity(),
-                workspace_owner_machine_id: rt.base().workspace_owner_machine_id(),
-                audit: &|receipt| task_pilot_audit(rt.stored(), &task.id, receipt),
-            },
-            task,
-            comments,
-            &|| Ok(history.to_vec()),
-            machine_id,
-        )
+        Ok(hold)
     }
 }
 

@@ -47,6 +47,25 @@ pub(crate) enum PilotAdmissionHold {
 }
 
 impl PilotAdmissionHold {
+    /// Backlog hold detail for an unoverridden `duplicate_of` finding.
+    pub(crate) fn duplicate_detail() -> String {
+        Self::decision_detail("duplicate_of")
+    }
+
+    /// Backlog hold detail for an unoverridden `already_landed` finding.
+    pub(crate) fn already_landed_detail() -> String {
+        Self::decision_detail("already_landed")
+    }
+
+    fn decision_detail(field: &str) -> String {
+        format!(
+            "The latest task-pilot assessment records {field}. Run task-pilot again \
+             to clear the finding, or append a human comment whose first line is \
+             `task-pilot-admission: approve-anyway` or `task-pilot-admission: clear`. \
+             A later pilot assessment supersedes that decision."
+        )
+    }
+
     /// Whether evidenced operator clear/override actions can resolve this hold.
     pub(crate) fn is_resolvable(&self) -> bool {
         matches!(
