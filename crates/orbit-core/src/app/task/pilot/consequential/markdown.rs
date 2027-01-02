@@ -127,14 +127,15 @@ pub(super) fn split_sentences(block: &str) -> Vec<String> {
 /// and `keep_` are identifiers, not a policy noun or a resolution verb
 /// [ORB-45323]. Anywhere else they are Markdown emphasis and are dropped, for
 /// every term and phrase alike: "not _undecided_" is "not undecided"
-/// [ORB-45324]. An underscore inside a word stays.
+/// [ORB-45324]. An underscore inside a word stays, whatever alphabet the
+/// letters beside it belong to.
 pub(super) fn resolve_underscores(block: &str) -> ResolvedBlock {
     let bytes = block.as_bytes();
     let spans = code_spans(bytes);
     let mut text = String::with_capacity(block.len());
     let mut scan = String::with_capacity(block.len());
     for (at, character) in block.char_indices() {
-        if character != '_' || (joins_before(bytes, at) && joins_after(bytes, at + 1)) {
+        if character != '_' || (joins_before(block, at) && joins_after(block, at + 1)) {
             text.push(character);
             scan.push(character);
         } else if spans.iter().any(|span| span.contains(&at)) {

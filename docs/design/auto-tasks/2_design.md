@@ -2,7 +2,7 @@
 title: Auto-tasks — Design
 owner: claude
 created_date: 2026-07-12
-updated_date: 2026-12-24
+updated_date: 2027-01-01
 last_validated: 2026-11-08
 status: Accepted
 feature: auto-tasks
@@ -185,8 +185,10 @@ Admission and persistence share one stable sidecar lock,
 not tied to the inode being replaced and a reader never observes truncated
 JSON. Updates re-read under that lock, so concurrent upserts for different
 definitions keep both cursors, and overlapping settlement passes serialize
-per-key load, decision, merge, and save so newer keys, newer reasons, and
-monotonic `summary_at` timestamps are preserved.
+per-key load, decision, merge, and save so newer keys, newer reasons, newer
+removals, and monotonic `summary_at` timestamps are preserved. An older pass
+does not re-add or warn about a reason it knew when it opened once another pass
+has removed it.
 
 A missing file is empty state and may baseline on first observation. An
 existing file that cannot be read or parsed is an explicit error; the bytes

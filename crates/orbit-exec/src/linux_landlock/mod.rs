@@ -3,7 +3,7 @@
 //! `cw-sandbox` compiles a boundary into grants, builds the kernel ruleset
 //! and applies it between `fork` and `exec`, so the child and its descendants
 //! inherit the same confinement. Orbit decides here what goes in: the host
-//! paths every confined child may read ([`host`]), the child's environment
+//! paths every confined child may read (`host`, on Unix), the child's environment
 //! and the wording of a refusal. See [`LandlockBoundary`].
 //!
 //! Off Unix only the boundary type and the spawn exist, and the spawn refuses.
