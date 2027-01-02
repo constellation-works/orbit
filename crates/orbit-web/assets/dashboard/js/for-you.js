@@ -35,7 +35,6 @@ import {
 } from './common.js';
 import {
   acknowledgedOf,
-  attentionActionHooks,
   degradedEntries,
   degradedMessageText,
   hostsOf,
@@ -558,7 +557,6 @@ function itemHooksFor(item) {
     focusNext();
   };
   return {
-    ...attentionActionHooks,
     keepSelected: () => {},
     redrawDetail: ({ focus } = {}) => {
       redraws += 1;

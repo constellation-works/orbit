@@ -70,14 +70,6 @@ function expireFeedback(id) {
   }
 }
 
-export function triggerFeedbackClear(id) {
-  const timer = feedbackClearTimers.get(id);
-  if (timer) {
-    clearTimeout(timer);
-    expireFeedback(id);
-  }
-}
-
 export function initOperations(nextContext) {
   operationsState.context = nextContext;
   unsubscribeWorkspace?.();

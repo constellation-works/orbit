@@ -26,16 +26,6 @@ import { el, pinnedInfoHint, syncNodes, fetchJson, requestPanel, getWindow, getW
 
 const $ = (id) => document.getElementById(id);
 
-// Mirrors the windows the endpoint accepts. `all` is deliberately absent:
-// a failure rate with no time range is not actionable. When the dashboard
-// window is `all`, Reliability keeps a labeled independent 7d cutoff.
-const RELIABILITY_WINDOWS = ["1h", "24h", "7d", "30d"];
-const DEFAULT_RELIABILITY_WINDOW = "7d";
-
-function getReliabilityWindow() {
-  return reliabilityWindowFor(getWindow()).window;
-}
-
 const pctFormatter = new Intl.NumberFormat("en-US", {
   style: "percent",
   maximumFractionDigits: 1,
@@ -700,8 +690,5 @@ export {
   renderReliability,
   fetchAndRenderReliability,
   wireReliabilityWindowSelector,
-  getReliabilityWindow,
   describeRate,
-  RELIABILITY_WINDOWS,
-  DEFAULT_RELIABILITY_WINDOW,
 };

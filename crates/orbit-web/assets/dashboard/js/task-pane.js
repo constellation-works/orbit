@@ -4,7 +4,7 @@
 import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, onPanelStatus, onWorkspaceChange, panelFailure, readFailureNote, readFailureWords, syncNodes } from './common.js';
 import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneCovered, taskPaneFloors, tasksContentWidth, taskState } from './task-shared.js';
 import * as taskShared from './task-shared.js';
-import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
+import { closeTaskPane, filterTasks, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { hasTaskDetail, taskDetailState, taskDrainSignature, taskDrainState, taskReadFailure } from './task-data.js';
 import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, placeTaskHold, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, buildWorkspaceRow, refreshDeliverySummary, sizeCrewSelect, workspaceRowShown } from './task-lifecycle.js';

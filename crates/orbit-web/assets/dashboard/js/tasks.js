@@ -1,7 +1,7 @@
 // Orbit dashboard task-domain rendering and actions.
 // Pure vanilla JS, split into ES modules with no build step.
 
-import { findRegisteredHost, findRegisteredHostByMachineId, getHost, getServingHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, registeredHostToken, requestHostSwitch, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, formatDate, formatDateTime, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
+import { findRegisteredHost, findRegisteredHostByMachineId, getHost, getUnownedReplicas, getWorkspace, hostWriteRefusal, isAggregateView, registeredHostToken, requestHostSwitch, workspaceColor, workspacePickerIndex, onWorkspaceChange, panelCanRender, raiseMessageSlot, el, formatDate, formatDateTime, syncNodes, makeRowDisclosure, enableRovingRows, makeCopyButton, setBadgeDescription } from './common.js';
 import { DRAIN_POOLS, backlogReadiness, drainReadinessFor, drainWaitSignature } from './drain-waits.js';
 import { elapsedLabel, runStartedAt, taskLockFiles } from './task-runtime.js';
 import { buildRiskRowPart, riskinessSignature } from './task-riskiness.js';
@@ -9,7 +9,7 @@ import { $, GROUP_ORDER, absTimeNode, rerender, taskState, setRenderer, taskList
 import { aggregateCrewPayload, aggregateCrewUnavailable, buildMutationFeedback, crewOptionsSignature, explicitCrewValue, feedbackSignature, hasStaleExplicitCrew, humanCrewFor } from './task-crew.js';
 import { invalidateDistributedConsole } from './distributed.js';
 import { clearTaskAgentActionState } from './task-agent-actions.js';
-export { normalizeCrewPayload, cacheCrewPayload, hasCrewOptions } from './task-crew.js';
+export { normalizeCrewPayload, cacheCrewPayload } from './task-crew.js';
 import * as taskReadiness from './task-readiness.js';
 import { buildOpenDecisionsUnavailableBadge } from './task-decision.js';
 import * as taskComments from './task-comments.js';
@@ -168,12 +168,6 @@ function executionIdentity(machine) {
   return { known: true, machine_id: machineId, machine_name: machineName };
 }
 
-function selectedExecutionHost() {
-  const selector = getHost();
-  const row = selector ? findRegisteredHost(selector) : getServingHost();
-  return { name: row?.name || selector || "", machine_id: row?.machine_id || "" };
-}
-
 function runCellParts(task) {
   const identity = executionIdentity(task.job_run_machine);
   let host = "";
@@ -188,17 +182,11 @@ function runCellParts(task) {
     host = "unknown";
     provenance = "unknown";
   }
-  const selected = selectedExecutionHost();
-  const sameMachine = identity.known && (
-    (selected.machine_id && identity.machine_id === selected.machine_id)
-    || (identity.machine_name && selected.name && identity.machine_name === selected.name)
-  );
   const started = task.status === "in-progress" ? runStartedAt(task.job_run_id) : null;
   const files = taskLockFiles(task.id);
   return {
     host,
     provenance,
-    remote: identity.known && !sameMachine,
     elapsed: started != null ? elapsedLabel(Date.now() - started) : "",
     files,
   };
@@ -229,20 +217,6 @@ function runCellSignature(task) {
   const { provenance, host, elapsed, files } = runCellParts(task);
   return JSON.stringify([provenance, host, elapsed, files]);
 }
-/* ORB-10444: one-click Ship. The dispatch carries only the task id — the
-   pipeline resolves the crew from the task's own record and the mode from the
-   workspace's configured default — so there is deliberately no crew picker and
-   no PR/local toggle here. The resulting run id (or the server's error) is
-   surfaced so the operator can see the click took effect. */
-
-/* ORB-10444: human comments on a task. The write goes to the task's existing
-   review-thread structure via POST /api/tasks/<id>/comments, which records a
-   human identity rather than the server process's ambient one.
-
-   ORB-12645: the draft is Markdown and the thread renders it, so the composer
-   says so — in the placeholder, in a hint line naming the marks that carry,
-   and in a preview that runs the draft through the same renderMarkdown() the
-   posted comment will go through. The write itself is unchanged. */
 // The feedback of a status change whose detail folded in, with its undo. Null
 // while the detail is open again (it shows the feedback itself) or once the
 // feedback has expired.

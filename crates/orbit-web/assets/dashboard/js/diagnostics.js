@@ -68,17 +68,6 @@ function relativeCell(v, td) {
   return formatAge(v);
 }
 
-// `actor_identity` is the persisted ActorIdentity enum: a flat label string,
-// or the tagged `{"human": "..."}` / `{"agent": {"model": "..."}}` shape used
-// for the labels a flat string cannot represent. Both render as one label.
-function actorIdentityLabel(v) {
-  if (v == null) return "";
-  if (typeof v !== "object") return String(v);
-  if (typeof v.human === "string") return v.human;
-  const agent = v.agent || {};
-  return agent.model || agent.name || "";
-}
-
 function errorRunLabel(row) {
   if (row.job_run) return row.job_run;
   if (row.affiliation === "unaffiliated") return "unaffiliated";
@@ -309,7 +298,7 @@ function renderDiagnosticsTable(rows, columns, ctx, emptyText, { cards = false, 
       else td.appendChild(document.createTextNode(rendered));
       tr.appendChild(td);
     }
-    tr.dataset.key = `diag-${row.ts || ''}-${row.job_run || row.affiliation || ''}-${row.step || i}-${row.command || actorIdentityLabel(row.actor_identity) || ''}`;
+    tr.dataset.key = `diag-${row.ts || ''}-${row.job_run || row.affiliation || ''}-${row.step || i}`;
     // Include the displayed relative age so syncNodes rebuilds the row when
     // the age advances instead of reusing the first-render age forever.
     tr.dataset.hash = `${JSON.stringify(row)}|${row.ts ? formatAge(row.ts) : ''}`;

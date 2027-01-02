@@ -1,6 +1,6 @@
 import { el, selectedHostName, setRailCountText } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
-import { $, operationsState, selectedWorkspace } from './operations-shared.js';
+import { $, selectedWorkspace } from './operations-shared.js';
 
 // A view that waits for the snapshot must not wait on every host: one that
 // does not answer holds its read for the whole request timeout. `settleMs`
