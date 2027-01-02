@@ -559,11 +559,13 @@ A failed check is classified first:
 
 | Failure class | What `handoff_land` does |
 | --- | --- |
-| Inherited from the base | Gets a branch update. While the base stays red, the landing waits within its deadline for a newer passing base and updates again: at most three updates per handoff, recording each wait and update in task history. |
+| Inherited from the base | Stops before reserving or sending a branch update for an approved held handoff (see below). Otherwise gets up to three base updates per handoff while waiting within its deadline, recording each wait and update. |
 | Logged transient | Uses the configured bounded infrastructure reruns ([below](#infrastructure-reruns)). |
 | Caused by the candidate | Returns the task to the backlog with its candidate for repair ([distributed drain runbook](RB-39-owner-landing.md)). |
 | Base-suspect: a new failure whose log cites only files the candidate did not change | Waits for a successful same-check push run on the accepted base ancestry, then requests one rerun of the original run ([below](#base-suspect-failures)). |
 | No cause evidence | Gets one eligible classification rerun on the unchanged head ([below](#failures-with-no-cause-evidence)). |
+
+For an inherited failure on an approved held handoff, recovery stops before reserving or sending a branch update, because updating would create an unapproved version; store base-update admission also refuses to reserve one. Other handoffs keep the bounded update and wait route: while the base stays red, landing waits within its deadline for a newer passing base and updates again, up to three updates per handoff, recording each wait and update in task history.
 
 #### Base-suspect failures
 
@@ -581,7 +583,7 @@ A candidate set with no cause evidence (no aggregate, no changed-file citation, 
 
 - `ci_check_rerun_reserved` spends the shared once-per-head budget before sending.
 - A repeated candidate failure returns the task to the backlog for repair.
-- Other candidate failures take the same route, and inherited failures keep their base update/wait route.
+- Other candidate failures take the same route. Inherited failures keep their base update/wait route, except an approved held handoff, which stops before reserving or sending a branch update.
 - Other failure classes with unreadable rerun evidence stop naming the read failure.
 
 #### Infrastructure reruns
