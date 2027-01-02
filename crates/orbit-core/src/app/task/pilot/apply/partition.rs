@@ -160,7 +160,7 @@ fn assessments<'a>(
     // failure settles the partition invalid, so the repair loop re-runs the
     // pilot with this error like any other validation error.
     if let (Some(source), Some(source_tree)) = (context.source, context.source_tree)
-        && let Some(error) = inspection_proof_error(
+        && let Some(message) = inspection_proof_error(
             inspection_proof_required(context.prepared),
             result.observed_revision.get().map(String::as_str),
             result.observed_tree.get().map(String::as_str),
@@ -168,7 +168,7 @@ fn assessments<'a>(
             source_tree,
         )
     {
-        return Err(format!("partition {index}: {error}"));
+        return Err(format!("partition {index}: {message}"));
     }
     Ok((by_id, normalizations))
 }

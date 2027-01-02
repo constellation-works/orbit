@@ -154,9 +154,8 @@ pub(crate) use skip::{
     skips_pilot,
 };
 pub(crate) use source::{
-    INSPECTION_PROOF_KEY, SourceSnapshot, inspection_proof_error, inspection_proof_required,
-    is_commit_id, requested_base_branch, resolve_source_snapshot, tree_of,
-    validate_task_pilot_base_branch,
+    INSPECTION_PROOF_KEY, inspection_proof_error, inspection_proof_required, is_commit_id,
+    prepared_source_json, resolve_source_snapshot, tree_of, validate_task_pilot_base_branch,
 };
 
 // An entry point a shipped build reaches only through `exec`; fixtures drive it directly.

@@ -275,18 +275,6 @@ impl Base {
         orbit_common::fs::git::run_git_within(&self.env, workspace, args, deadline)
     }
 
-    /// Run an optional ref update under the repository's shared fetch lock.
-    pub fn try_with_repository_fetch_lock<T, E>(
-        &self,
-        workspace: &std::path::Path,
-        update: impl FnOnce() -> Result<T, E>,
-    ) -> Result<Option<T>, E>
-    where
-        E: From<std::io::Error>,
-    {
-        orbit_common::fs::git::try_with_git_fetch_lock(&self.env, workspace, update)
-    }
-
     /// The directory of the caller this runtime serves: the one
     /// [`Self::serving_caller`] recorded, otherwise this process's own.
     pub fn working_directory(&self) -> std::io::Result<PathBuf> {

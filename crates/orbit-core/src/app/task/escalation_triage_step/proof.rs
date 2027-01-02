@@ -136,7 +136,7 @@ pub(crate) fn check_triage_inspection_proof(
         &expected,
         &source_tree,
     ) {
-        Some(error) => Err(refuse(error.message().to_string())),
+        Some(message) => Err(refuse(message)),
         None => Ok(()),
     }
 }

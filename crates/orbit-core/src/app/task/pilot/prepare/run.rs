@@ -21,12 +21,13 @@ use crate::app::task::pilot::input::{bounded_usize, requested_workspace_root, st
 use crate::app::task::pilot::persist::source_superseded;
 use crate::app::task::pilot::recheck::{RECHECK, RECHECKS, RecheckRequest};
 use crate::app::task::pilot::source::INSPECTION_PROOF_KEY;
-use crate::app::task::pilot::source::{SourceSnapshot, resolve_source_snapshot};
+use crate::app::task::pilot::source::{
+    SourceSnapshot, prepared_source_json, resolve_source_snapshot,
+};
 use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::pilot::{
     AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
     CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
-    requested_base_branch,
 };
 use crate::app::task::{TaskAutomationPort, TaskDispatchPort, TaskRunReadPort};
 use crate::runtime::Run;
@@ -355,14 +356,7 @@ impl<'a> Prep<'a> {
             FEASIBILITY_RULES: lane.pilot_rules(),
             // Results of this run must carry the observed-revision proof.
             INSPECTION_PROOF_KEY: true,
-            "source": source.map(SourceSnapshot::to_json).unwrap_or_else(|| {
-                json!({
-                    "base_branch": requested_base_branch(self.runtime.base(), self.input),
-                    "source_ref": Value::Null,
-                    "source_revision": Value::Null,
-                    "fast_forwarded": false,
-                })
-            }),
+            "source": prepared_source_json(source, self.runtime.base(), self.input),
             "task_count": reserved.task_ids.len(),
             "task_ids": reserved.task_ids,
             "tasks": reserved.snapshots,

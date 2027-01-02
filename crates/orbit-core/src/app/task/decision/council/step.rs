@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::ActCouncils;
 use crate::app::task::pilot::{
-    SourceSnapshot, requested_base_branch, requested_workspace_root, resolve_source_snapshot,
+    prepared_source_json, requested_workspace_root, resolve_source_snapshot,
 };
 
 impl ActCouncils<'_> {
@@ -26,17 +26,8 @@ impl ActCouncils<'_> {
         let run_id = owner(action, run_id)?;
         let task_id = holder(action, input)?;
         let workspace_root = requested_workspace_root(rt.base(), action, input)?;
-        let source = resolve_source_snapshot(rt.base(), action, input, &workspace_root)?
-            .as_ref()
-            .map(SourceSnapshot::to_json)
-            .unwrap_or_else(|| {
-                json!({
-                    "base_branch": requested_base_branch(rt.base(), input),
-                    "source_ref": Value::Null,
-                    "source_revision": Value::Null,
-                    "fast_forwarded": false,
-                })
-            });
+        let pinned = resolve_source_snapshot(rt.base(), action, input, &workspace_root)?;
+        let source = prepared_source_json(pinned.as_ref(), rt.base(), input);
         // Every member reads the source with native tools: the pipeline hands
         // each one the inspection fields, a null revision included, so a crew
         // that cannot inspect is no member of a council in any workspace.

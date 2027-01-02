@@ -17,7 +17,7 @@ pub(super) use git::fetch_origin_branch;
 pub(crate) use git::{is_commit_id, tree_of};
 pub(crate) use snapshot::{
     GitPathKind, INSPECTION_PROOF_KEY, SourceSnapshot, inspection_proof_error,
-    inspection_proof_required, requested_base_branch, resolve_source_snapshot,
+    inspection_proof_required, prepared_source_json, resolve_source_snapshot,
 };
 #[cfg(all(test, unix))]
 pub(super) use snapshot::{
