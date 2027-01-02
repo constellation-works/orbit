@@ -77,6 +77,7 @@ use tempfile::TempDir;
 
 use self::checkout::{
     a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later,
+    a_run_recording_no_member_lands_its_bound_task,
     local_landing_names_only_untracked_paths_conflicting_with_the_candidate,
     local_landing_precheck_uses_the_normalized_base_checkout,
     local_landing_preserves_unrelated_untracked_files, local_landing_reports_the_actual_landing,
@@ -3676,6 +3677,7 @@ worktree_families! {
     worktree_contracts_3: [
         a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later,
         recorded_batch_members_must_be_readable_and_released,
+        a_run_recording_no_member_lands_its_bound_task,
         local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge,
         a_validated_candidate_is_resumed_on_the_new_base_without_implementation,
         // An upgrade refusal or a parent wait timeout leaves a carried candidate.

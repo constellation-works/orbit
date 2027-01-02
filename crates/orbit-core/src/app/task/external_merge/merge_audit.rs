@@ -71,10 +71,18 @@ pub(crate) fn clear_delivery_merge(
     let named = task::get_task(rt.stored(), id).map_err(unread)?;
     let mut delivered = BTreeSet::from([named.id.clone()]);
     if let Some(run_id) = run_id {
+        // A run ID is unique on one machine only, so a local run with the ID of
+        // the run this task is bound to elsewhere says nothing about it.
+        if named.job_run_id.as_deref() == Some(run_id) && !rt.stored().task_run_is_local(&named) {
+            return Err(orbit_engine::unread_delivery_refusal(
+                run_id,
+                "the run belongs to another host",
+            ));
+        }
         delivered.extend(orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?);
     }
     if let Some(bound_run) = named.job_run_id.as_deref() {
-        // A run ID is unique on one machine only.
+        // Only tasks bound on the same machine share the run.
         let bound =
             task::list_tasks_filtered(rt.stored(), None, None, None, Some(bound_run), None, None)
                 .map_err(unread)?;

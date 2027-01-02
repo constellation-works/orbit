@@ -154,6 +154,7 @@ Orbit found a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-alr
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
 - **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
 - **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.
+- **An unknown delivery is refused too.** Orbit reads the tasks of a delivery from its run. If that run has no record on the landing host, or belongs to another host, the landing stops here and a release does not help. Check that no task in the pull request has a hold, merge the pull request on the forge yourself, then run `orbit task settle-merged <task-id>` for each task.
 
 ### `delivery_merge_in_progress`
 

@@ -32,6 +32,7 @@ crate::scenario_table!(
     a_held_task_is_merged_once_after_its_hold_is_released,
     a_released_hold_leaves_the_completion_rule_in_force,
     a_hold_on_another_task_of_the_delivery_holds_the_merge,
+    a_delivery_whose_run_is_not_on_this_host_is_merged_by_hand,
     setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold,
     a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
@@ -1051,6 +1052,66 @@ fn a_hold_on_another_task_of_the_delivery_holds_the_merge() {
         crate::task_hold_fixture::release(&fx.runtime, &other);
         task::land_task_pull_request(&fx.runtime, &task, Some("operator")).expect("released");
         assert_eq!(forge.merges().len(), 1, "rebound {rebound}");
+    }
+}
+
+/// The tasks of a run without a record here, or of a run of another host, are
+/// unknown, so Orbit sends no merge. A local run with the same ID says nothing
+/// about the foreign one. The operator merges by hand and settles the task.
+fn a_delivery_whose_run_is_not_on_this_host_is_merged_by_hand() {
+    for (case, why) in [
+        ("no record", "no record on this host"),
+        ("another host", "belongs to another host"),
+    ] {
+        let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+        let run = delivery_run(&fx, &task, "done", JobRunState::Success, None);
+        let foreign = case == "another host";
+        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(
+                &fx.runtime.base().global_root(),
+            ),
+        )
+        .unwrap();
+        orbit_store::CoordinatedWorkspaceBackends::workspace_coordinated_backends(
+            registry,
+            fx.runtime.base().workspace_id().unwrap(),
+            fx.runtime.stored().sqlite_store().unwrap(),
+        )
+        .unwrap()
+        .task
+        .document
+        .update_task_document(
+            &task,
+            orbit_store::contract::TaskDocumentUpdateParams {
+                actor: "fixture".into(),
+                job_run_id: Some(Some(if foreign { run } else { "jrun-gone".into() })),
+                job_run_machine: Some(foreign.then(|| orbit_types::task::ExecutionLocation {
+                    machine_id: "hm_another_host".into(),
+                    machine_name: None,
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+            .expect_err("the delivery is unknown");
+        assert!(
+            matches!(
+                refused,
+                OrbitError::DeliveryRefused {
+                    refusal: orbit_types::workflow::DeliveryRefusal::TaskHeld,
+                    ..
+                }
+            ),
+            "{case}: {refused:?}"
+        );
+        assert!(refused.to_string().contains(why), "{case}: {refused}");
+        assert!(forge.merges().is_empty(), "{case}");
+
+        fx.merge(LAND_PR, &task, BOT, &fx.base.clone());
+        fx.settle_one(&task);
+        fx.assert_done(&task, case);
     }
 }
 
