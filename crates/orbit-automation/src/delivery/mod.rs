@@ -19,7 +19,7 @@ use crate::AutomationError;
 
 pub(crate) use digest::json_definition_epoch;
 pub use digest::{definition_epoch, digest, input_digest};
-pub use evaluate::evaluate;
+pub use evaluate::{SchedulingClassification, classify_scheduling, evaluate};
 pub use reconcile::{ActionLiveness, action_liveness};
 pub use waiver::waive;
 

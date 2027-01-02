@@ -160,6 +160,13 @@ impl<'a> Source<'a> {
             .collect())
     }
 
+    pub(super) fn remaining_budget(&self) -> Result<Duration, AutomationError> {
+        SOURCE_DEADLINE
+            .checked_sub(self.elapsed())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| AutomationError::Deferred(DeferredReason::SourceDeadline))
+    }
+
     fn fetched_head(&self, branch: &str) -> Result<SourceRevision, AutomationError> {
         if self.origin_url()?.is_some() {
             if self.fetch_origin {
@@ -210,13 +217,6 @@ impl<'a> Source<'a> {
             Err(FetchLockError::Io(error)) => Err(fetch_failure(&error.to_string())),
             Err(FetchLockError::Deferred(error)) => Err(error),
         }
-    }
-
-    fn remaining_budget(&self) -> Result<Duration, AutomationError> {
-        SOURCE_DEADLINE
-            .checked_sub(self.elapsed())
-            .filter(|remaining| !remaining.is_zero())
-            .ok_or_else(|| AutomationError::Deferred(DeferredReason::SourceDeadline))
     }
 
     fn fetch_origin_branch_locked(&self, spec: &str) -> Result<(), FetchLockError> {

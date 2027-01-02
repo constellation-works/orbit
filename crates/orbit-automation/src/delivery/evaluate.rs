@@ -1,5 +1,6 @@
 //! One evaluation pass: baseline, reconcile, observe, then admit what is due.
 
+use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation;
 use orbit_types::workflow::automation::*;
@@ -16,6 +17,128 @@ enum Admission {
     Admitted(AutomationState),
     /// The host holds the claim; the consumer is stalled until it clears.
     Held(AutomationDiagnostic),
+}
+
+/// Pure scheduling classification of a baselined delivery consumer from
+/// persisted state alone, before consulting host admission deferrals.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulingClassification {
+    /// An active batch ended in `Exhausted` or `Failed`.
+    NeedsAttention,
+    /// A claimed retry passed its deadline before admission.
+    RetryDeadlineExpired,
+    /// A claimed retry is still inside its backoff window.
+    RetryBackoff,
+    /// Another active batch is currently in flight.
+    BatchPending,
+    /// Pending debt is due for admission with the given evaluator reason.
+    Due(&'static str),
+    /// Pending debt is not yet due (`evidence_unavailable`, `low_risk_only`, or `not_due`).
+    NotDue(&'static str),
+}
+
+impl SchedulingClassification {
+    /// The operator-facing scheduling reason, applying `admission_deferral`
+    /// when pending debt is due for admission.
+    pub fn reason(self, admission_deferral: Option<&str>) -> &str {
+        match self {
+            Self::NeedsAttention => "needs_attention",
+            Self::RetryDeadlineExpired => "retry_deadline_expired",
+            Self::RetryBackoff => "retry_backoff",
+            Self::BatchPending => "batch_pending",
+            Self::Due(reason) => admission_deferral.unwrap_or(reason),
+            Self::NotDue(reason) => reason,
+        }
+    }
+
+    /// Whether an active batch is in flight (including parked or waiting retries).
+    pub fn has_active_batch(self) -> bool {
+        matches!(
+            self,
+            Self::NeedsAttention
+                | Self::RetryDeadlineExpired
+                | Self::RetryBackoff
+                | Self::BatchPending
+        )
+    }
+
+    /// Whether pending debt is due for admission now.
+    pub fn is_due(self) -> bool {
+        matches!(self, Self::Due(_))
+    }
+}
+
+/// Classify a baselined delivery consumer's scheduling position from persisted
+/// state alone. Shared by evaluation, read-only inspection, and health views
+/// so their precedence ladder and `max_wait_minutes` boundary cannot drift.
+pub fn classify_scheduling(
+    state: &AutomationState,
+    trigger: &DeliveryTrigger,
+    now: DateTime<Utc>,
+) -> SchedulingClassification {
+    if let Some(active) = &state.active {
+        if matches!(active.state, BatchState::Exhausted | BatchState::Failed) {
+            return SchedulingClassification::NeedsAttention;
+        }
+        if active.action_id.is_none() && active.state == BatchState::Claimed {
+            if active.attempt > 1 && now > active.deadline() {
+                return SchedulingClassification::RetryDeadlineExpired;
+            }
+            if active.retry_after.is_some_and(|at| now < at) {
+                return SchedulingClassification::RetryBackoff;
+            }
+        }
+        return SchedulingClassification::BatchPending;
+    }
+
+    classify_pending_due(state, trigger, now)
+}
+
+fn classify_pending_due(
+    state: &AutomationState,
+    trigger: &DeliveryTrigger,
+    now: DateTime<Utc>,
+) -> SchedulingClassification {
+    let security_trigger_risk = if trigger.classifies_security_risk() {
+        highest_pending_security_risk(state).max(
+            state
+                .security_lookahead
+                .as_ref()
+                .and_then(|probe| (!state.pending.is_empty()).then_some(probe.risk).flatten()),
+        )
+    } else {
+        None
+    };
+    let due_security =
+        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
+    let due_count = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.len() >= trigger.threshold;
+    let due_age = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
+        && state.pending.first().is_some_and(|oldest| {
+            now.signed_duration_since(oldest.landed_at).num_minutes()
+                >= i64::from(trigger.max_wait_minutes)
+        });
+
+    if !due_security && !due_count && !due_age {
+        let reason = if !state.unresolved.is_empty() {
+            "evidence_unavailable"
+        } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1
+            && !state.pending.is_empty()
+        {
+            "low_risk_only"
+        } else {
+            "not_due"
+        };
+        return SchedulingClassification::NotDue(reason);
+    }
+
+    let due_reason = match security_trigger_risk {
+        Some(SecurityRiskLevel::TrustBoundary) => "security_boundary_triggered",
+        Some(SecurityRiskLevel::Unmapped) => "unmapped_security_change",
+        _ if due_count => "threshold_reached",
+        _ => "max_wait_reached",
+    };
+    SchedulingClassification::Due(due_reason)
 }
 
 /// Evaluate explicit configuration without another scheduler or ticking loop.
@@ -170,11 +293,7 @@ fn evaluate_pass(
     // Parked batches retain their debt until recovery. Reconciliation and
     // definition adoption above still run, but source observation cannot help
     // a batch whose executor budget has already ended.
-    if state
-        .active
-        .as_ref()
-        .is_some_and(|active| matches!(active.state, BatchState::Exhausted | BatchState::Failed))
-    {
+    if classify_scheduling(&state, trigger, now) == SchedulingClassification::NeedsAttention {
         return diagnostic(store, consumer, "needs_attention", Some(state));
     }
 
@@ -191,20 +310,22 @@ fn evaluate_pass(
         && active.state == BatchState::Claimed
         && !dry_run
     {
-        if active.attempt > 1 && now > active.deadline() {
-            let mut next = state.clone();
-            if let Some(attempt) = &mut next.active {
-                attempt.state = BatchState::Exhausted;
-                attempt.reason = Some("retry_deadline_expired".into());
+        match classify_scheduling(&state, trigger, now) {
+            SchedulingClassification::RetryDeadlineExpired => {
+                let mut next = state.clone();
+                if let Some(attempt) = &mut next.active {
+                    attempt.state = BatchState::Exhausted;
+                    attempt.reason = Some("retry_deadline_expired".into());
+                }
+
+                state = commit(store, &state, next, None)?;
+
+                return diagnostic(store, consumer, "retry_deadline_expired", Some(state));
             }
-
-            state = commit(store, &state, next, None)?;
-
-            return diagnostic(store, consumer, "retry_deadline_expired", Some(state));
-        }
-
-        if active.retry_after.is_some_and(|at| now < at) {
-            return diagnostic(store, consumer, "retry_backoff", Some(state));
+            SchedulingClassification::RetryBackoff => {
+                return diagnostic(store, consumer, "retry_backoff", Some(state));
+            }
+            _ => {}
         }
 
         state = match admit_active(store, host, &request, &state)? {
@@ -339,44 +460,9 @@ fn evaluate_pass(
         return diagnostic(store, consumer, reason, Some(state));
     }
 
-    let security_trigger_risk = if trigger.classifies_security_risk() {
-        highest_pending_security_risk(&state).max(
-            state
-                .security_lookahead
-                .as_ref()
-                .and_then(|probe| (!state.pending.is_empty()).then_some(probe.risk).flatten()),
-        )
-    } else {
-        None
-    };
-    let due_security =
-        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
-    let due_count = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
-        && state.pending.len() >= trigger.threshold;
-    let due_age = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
-        && state.pending.first().is_some_and(|d| {
-            now.signed_duration_since(d.landed_at).num_minutes()
-                >= i64::from(trigger.max_wait_minutes)
-        });
-
-    if !due_security && !due_count && !due_age {
-        let reason = if !state.unresolved.is_empty() {
-            "evidence_unavailable"
-        } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1
-            && !state.pending.is_empty()
-        {
-            "low_risk_only"
-        } else {
-            "not_due"
-        };
-        return diagnostic(store, consumer, reason, Some(state));
-    }
-
-    let due_reason = match security_trigger_risk {
-        Some(SecurityRiskLevel::TrustBoundary) => "security_boundary_triggered",
-        Some(SecurityRiskLevel::Unmapped) => "unmapped_security_change",
-        _ if due_count => "threshold_reached",
-        _ => "max_wait_reached",
+    let due_reason = match classify_scheduling(&state, trigger, now) {
+        SchedulingClassification::Due(reason) => reason,
+        other => return diagnostic(store, consumer, other.reason(None), Some(state)),
     };
 
     if let Some(reason) = host.admission_deferral()? {

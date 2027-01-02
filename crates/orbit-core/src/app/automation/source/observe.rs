@@ -18,12 +18,21 @@ impl<'a> Source<'a> {
         state: &AutomationState,
     ) -> Result<SourcePage, AutomationError> {
         self.observe_with_lookup(branch, state, &|repository, sha| {
-            let request = orbit_tools::github_cli::commit_pull_requests_request(repository, sha)?;
-            self.command(
-                "gh",
-                &request.args.iter().map(String::as_str).collect::<Vec<_>>(),
-            )
+            self.commit_pull_requests(repository, sha)
         })
+    }
+
+    /// Query the provider for pull requests associated with `sha` in `repository`.
+    pub(super) fn commit_pull_requests(
+        &self,
+        repository: &str,
+        sha: &str,
+    ) -> Result<String, AutomationError> {
+        let request = orbit_tools::github_cli::commit_pull_requests_request(repository, sha)?;
+        self.command(
+            "gh",
+            &request.args.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
     }
 
     pub(crate) fn observe_with_lookup(
@@ -306,21 +315,29 @@ impl<'a> Source<'a> {
             if page.delivery_paths.contains_key(&delivery.key) {
                 continue;
             }
-            let paths = self.git_matching_paths(
-                &[
-                    "diff",
-                    "--name-only",
-                    "--no-renames",
-                    "-z",
-                    &delivery.before.commit,
-                    &delivery.after.commit,
-                    "--",
-                ],
-                |_| true,
-            )?;
+            let paths = self.delivery_paths(delivery)?;
             page.delivery_paths.insert(delivery.key.clone(), paths);
         }
         Ok(())
+    }
+
+    /// Every `--no-renames` changed path for `delivery`'s `before..after` diff.
+    pub(super) fn delivery_paths(
+        &self,
+        delivery: &Delivery,
+    ) -> Result<Vec<String>, AutomationError> {
+        self.git_matching_paths(
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                &delivery.before.commit,
+                &delivery.after.commit,
+                "--",
+            ],
+            |_| true,
+        )
     }
 }
 

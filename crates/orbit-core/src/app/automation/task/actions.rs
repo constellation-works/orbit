@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
 use crate::app::automation::AutomationAutoTaskPort;
-use crate::app::automation::for_each_workspace_consumer_state;
+use crate::app::automation::consumer_states;
 use crate::app::automation::minted_review_crew;
 use crate::app::automation::source::Source;
 use crate::app::automation::source::is_batch_mismatch;
@@ -255,45 +255,33 @@ pub(crate) fn accepted_action_coverage(
     task_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<CoverageEvidence>, OrbitError> {
-    let Some(machine) = runtime.stored().automation_machine_identity() else {
-        return Ok(None);
-    };
-    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
-    let store = runtime.stored().sqlite_store()?;
-    let result = for_each_workspace_consumer_state(
-        &prefix,
-        |after, limit| {
-            store
+    let result = consumer_states::for_each_workspace_automation_state(runtime.stored(), |state| {
+        let accepted = match state
+            .active
+            .as_ref()
+            .filter(|attempt| attempt.action_id.as_deref() == Some(task_id))
+        {
+            Some(attempt) => validated_evidence(runtime, attempt, now)?,
+            None => runtime
+                .stored()
+                .sqlite_store()?
                 .read()
-                .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
-        },
-        |state| &state.consumer,
-        |state| {
-            let accepted = match state
-                .active
-                .as_ref()
-                .filter(|attempt| attempt.action_id.as_deref() == Some(task_id))
-            {
-                Some(attempt) => validated_evidence(runtime, attempt, now)?,
-                None => store
-                    .read()
-                    .and_then(|snapshot| {
-                        snapshot
-                            .automation()
-                            .receipts(&state.consumer, RECEIPT_LIMIT)
-                    })?
-                    .into_iter()
-                    .find(|receipt| receipt.action_id == task_id)
-                    .map(|receipt| receipt.evidence),
-            };
-            match accepted {
-                Some(bytes) => serde_json::from_slice(&bytes)
-                    .map(ControlFlow::Break)
-                    .map_err(|error| OrbitError::Store(format!("accepted coverage: {error}"))),
-                None => Ok(ControlFlow::Continue(())),
-            }
-        },
-    )?;
+                .and_then(|snapshot| {
+                    snapshot
+                        .automation()
+                        .receipts(&state.consumer, RECEIPT_LIMIT)
+                })?
+                .into_iter()
+                .find(|receipt| receipt.action_id == task_id)
+                .map(|receipt| receipt.evidence),
+        };
+        match accepted {
+            Some(bytes) => serde_json::from_slice(&bytes)
+                .map(ControlFlow::Break)
+                .map_err(|error| OrbitError::Store(format!("accepted coverage: {error}"))),
+            None => Ok(ControlFlow::Continue(())),
+        }
+    })?;
     Ok(result.break_value())
 }
 
@@ -476,24 +464,7 @@ fn evidence_owner(
     }
 
     // A follower's run is not in this store; only a claimed witness proves it.
-    if !runtime.stored().task_run_is_local(task) {
-        return Ok(None);
-    }
-    let run = match show_job_run(runtime, &submission.run_id) {
-        Ok(run) => run,
-        Err(OrbitError::NotFound {
-            kind: NotFoundKind::JobRun,
-            ..
-        }) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    // Exact, untrimmed membership. A padded stored id must not match the
-    // canonical task: that would flip `assigned` and the `run:<id>` owner.
-    // The singular key still counts; the array half is the shared raw reader.
-    let assigned = run.input.as_ref().is_some_and(|input| {
-        input.get("task_id").and_then(serde_json::Value::as_str) == Some(task.id.as_str())
-            || recorded_task_ids(input).iter().any(|id| *id == task.id)
-    });
+    let assigned = local_run_owns_task(runtime, task, &submission.run_id)?;
 
     Ok(assigned.then(|| format!("run:{}", submission.run_id)))
 }
@@ -542,20 +513,8 @@ pub(crate) fn open_delivery_batch_attempt(
     runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<BatchAttempt>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
-        return Ok(None);
-    };
-    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
-    let store = runtime.sqlite_store()?;
-    let found = for_each_workspace_consumer_state(
-        &prefix,
-        |after, limit| {
-            store
-                .read()
-                .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
-        },
-        |state| &state.consumer,
-        |state| {
+    let found =
+        consumer_states::for_each_workspace_automation_state(runtime, |state| {
             let Some(attempt) = state.active.as_ref().filter(|attempt| {
                 matches!(attempt.state, BatchState::Claimed | BatchState::Admitted)
             }) else {
@@ -573,8 +532,7 @@ pub(crate) fn open_delivery_batch_attempt(
             } else {
                 Ok(ControlFlow::Continue(()))
             }
-        },
-    )?;
+        })?;
     Ok(found.break_value())
 }
 
@@ -583,9 +541,9 @@ pub(crate) fn superseded_delivery_attempt(
     runtime: &Stored,
     task_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    let Some(machine) = runtime.automation_machine_identity() else {
+    if runtime.automation_machine_identity().is_none() {
         return Ok(None);
-    };
+    }
     // The task's own key names the one batch and attempt that can be replaced.
     let Some((batch, prev)) = runtime
         .stores()
@@ -597,45 +555,35 @@ pub(crate) fn superseded_delivery_attempt(
     else {
         return Ok(None);
     };
-    let prefix = format!("{machine}/{}/", runtime.base().workspace_id()?);
-    let store = runtime.sqlite_store()?;
-    let result = for_each_workspace_consumer_state(
-        &prefix,
-        |after, limit| {
-            store
-                .read()
-                .and_then(|snapshot| snapshot.automation().states_page(&prefix, after, limit))
-        },
-        |state| &state.consumer,
-        |state| {
-            if let Some(active) = &state.active {
-                // The current action must remain available for recovery, even if
-                // an older receipt exists for the same batch.
-                if active.action_id.as_deref() == Some(task_id) {
-                    return Ok(ControlFlow::Continue(()));
-                }
-                if active.batch.id == batch && prev < active.attempt {
-                    return Ok(ControlFlow::Break(format!(
-                        "consumer {} batch {batch} attempt {prev} was superseded by attempt {}",
-                        state.consumer, active.attempt
-                    )));
-                }
+    let result = consumer_states::for_each_workspace_automation_state(runtime, |state| {
+        if let Some(active) = &state.active {
+            // The current action must remain available for recovery, even if
+            // an older receipt exists for the same batch.
+            if active.action_id.as_deref() == Some(task_id) {
+                return Ok(ControlFlow::Continue(()));
             }
-            let receipt = store
-                .read()
-                .and_then(|snapshot| snapshot.automation().receipt(&state.consumer, &batch))?;
-            if let Some(receipt) = receipt
-                && receipt.action_id != task_id
-                && precedes_action(runtime, &batch, prev, &receipt.action_id)?
-            {
+            if active.batch.id == batch && prev < active.attempt {
                 return Ok(ControlFlow::Break(format!(
-                    "consumer {} batch {batch} attempt {prev} was superseded by settled receipt for {}",
-                    state.consumer, receipt.action_id
+                    "consumer {} batch {batch} attempt {prev} was superseded by attempt {}",
+                    state.consumer, active.attempt
                 )));
             }
-            Ok(ControlFlow::Continue(()))
-        },
-    )?;
+        }
+        let receipt = runtime
+            .sqlite_store()?
+            .read()
+            .and_then(|snapshot| snapshot.automation().receipt(&state.consumer, &batch))?;
+        if let Some(receipt) = receipt
+            && receipt.action_id != task_id
+            && precedes_action(runtime, &batch, prev, &receipt.action_id)?
+        {
+            return Ok(ControlFlow::Break(format!(
+                "consumer {} batch {batch} attempt {prev} was superseded by settled receipt for {}",
+                state.consumer, receipt.action_id
+            )));
+        }
+        Ok(ControlFlow::Continue(()))
+    })?;
     Ok(result.break_value())
 }
 
@@ -658,17 +606,11 @@ fn precedes_action(
         }))
 }
 
-/// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`
-/// authenticates it: `task.job_run_id` names `run_id`, the run is local to this
-/// store, and its recorded input names `task.id`.
-pub(crate) fn is_task_own_orbit_run(
-    runtime: &Run,
-    task: &Task,
-    run_id: Option<&str>,
-) -> Result<bool, OrbitError> {
-    let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
-        return Ok(false);
-    };
+/// Whether `run_id` (compared verbatim as passed by the caller) is the local
+/// Orbit run that owns `task`: `task.job_run_id` names `run_id`, the run is
+/// local to this store, and its recorded input names `task.id` with exact,
+/// untrimmed membership.
+fn local_run_owns_task(runtime: &Run, task: &Task, run_id: &str) -> Result<bool, OrbitError> {
     if task.job_run_id.as_deref() != Some(run_id) || !runtime.stored().task_run_is_local(task) {
         return Ok(false);
     }
@@ -680,8 +622,25 @@ pub(crate) fn is_task_own_orbit_run(
         }) => return Ok(false),
         Err(error) => return Err(error),
     };
+    // Exact, untrimmed membership. A padded stored id must not match the
+    // canonical task: that would flip `assigned` and the `run:<id>` owner.
+    // The singular key still counts; the array half is the shared raw reader.
     Ok(run.input.as_ref().is_some_and(|input| {
         input.get("task_id").and_then(serde_json::Value::as_str) == Some(task.id.as_str())
             || recorded_task_ids(input).iter().any(|id| *id == task.id)
     }))
+}
+
+/// Whether `run_id` is the local Orbit run that owns `task` as `evidence_owner`
+/// authenticates it: `task.job_run_id` names `run_id`, the run is local to this
+/// store, and its recorded input names `task.id`.
+pub(crate) fn is_task_own_orbit_run(
+    runtime: &Run,
+    task: &Task,
+    run_id: Option<&str>,
+) -> Result<bool, OrbitError> {
+    let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    local_run_owns_task(runtime, task, run_id)
 }

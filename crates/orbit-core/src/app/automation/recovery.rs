@@ -42,9 +42,16 @@ pub(crate) fn recover_auto_task(
     let consumer = super::consumer_key(runtime.stored(), "auto-task", &definition.name)?;
     let by = runtime.base().actor().resolve_write_label(None, None)?;
     let store = runtime.stored().sqlite_store()?;
-    let state = store
-        .read()
-        .and_then(|snapshot| snapshot.automation().state(&consumer))?;
+    let (state, receipts) = store.read().and_then(|snapshot| {
+        let automation = snapshot.automation();
+        let state = automation.state(&consumer)?;
+        let receipts = if request.replay_history && state.is_some() {
+            automation.receipt_count(&consumer)?
+        } else {
+            0
+        };
+        Ok((state, receipts))
+    })?;
     let action_liveness =
         super::auto_task_action_liveness(runtime, definition, state.as_ref(), now);
     let resolved_action_id = state
@@ -77,26 +84,20 @@ pub(crate) fn recover_auto_task(
     };
 
     let replay = if request.replay_history {
-        let state = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().state(&consumer))?
+        let state = state
+            .as_ref()
             .ok_or_else(|| OrbitError::InvalidInput("unknown delivery consumer".into()))?;
-        let receipts = store
-            .read()
-            .and_then(|snapshot| snapshot.automation().receipt_count(&consumer))?;
-        let (mut page, record) = source
-            .replay_history(&trigger.branch, &state, receipts)
-            .map_err(automation_error_to_orbit)?;
-        // Replayed deliveries are attributed and risk-classified exactly as
-        // observed ones are.
-        super::provider::attribute(runtime.stored(), &mut page.deliveries)
-            .map_err(automation_error_to_orbit)?;
-        if trigger.classifies_security_risk() {
-            source
-                .populate_delivery_paths(&mut page)
-                .map_err(automation_error_to_orbit)?;
-        }
-        Some(recovery::HistoryReplayInput { page, record })
+        Some(
+            super::evaluation::replay_delivery_history(
+                runtime.stored(),
+                &source,
+                &trigger.branch,
+                state,
+                receipts,
+                trigger.classifies_security_risk(),
+            )
+            .map_err(automation_error_to_orbit)?,
+        )
     } else {
         None
     };

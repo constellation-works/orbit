@@ -4,12 +4,9 @@ use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{
-    AutomationDiagnostic, AutomationState, BatchState, CoverageClass, DeliveryOwnership,
-    DeliveryTrigger, OwnerAuthority, SecurityRiskLevel,
+    AutomationDiagnostic, AutomationState, DeliveryOwnership, DeliveryTrigger, OwnerAuthority,
 };
-use orbit_types::workflow::{
-    AutoTaskDefinition, AutoTaskSchedule, DedupePolicy, RoutineDefinition,
-};
+use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 
 use super::after_landing::AFTER_LANDING_CONSUMER;
 use super::{SourceCache, ownership};
@@ -296,9 +293,7 @@ pub(crate) fn inspect_auto_task(
     now: DateTime<Utc>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     inspect_auto_task_inner(runtime, definition, now, || {
-        AutomationAutoTask(runtime.host())
-            .open_auto_task_instance_id(definition)
-            .map(|id| id.is_some())
+        AutomationAutoTask(runtime.host()).open_auto_task_instance_id(definition)
     })
 }
 
@@ -311,28 +306,25 @@ pub(crate) fn inspect_auto_task_with_open_instance(
     now: DateTime<Utc>,
     has_open_instance: bool,
 ) -> Result<AutomationDiagnostic, OrbitError> {
-    inspect_auto_task_inner(runtime, definition, now, || Ok(has_open_instance))
+    inspect_auto_task_inner(runtime, definition, now, || {
+        Ok(has_open_instance.then(String::new))
+    })
 }
 
 fn inspect_auto_task_inner(
     runtime: &Run,
     definition: &AutoTaskDefinition,
     now: DateTime<Utc>,
-    has_open_instance: impl FnOnce() -> Result<bool, OrbitError>,
+    open_instance: impl FnOnce() -> Result<Option<String>, OrbitError>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let (ownership, trigger, epoch) =
         ownership::resolve_delivery_auto_task(runtime.stored(), definition)?;
-    // Match `auto_task_admission_deferral`: stale bundled contracts hold
-    // admission regardless of `dedupe` and ahead of `skip_if_open`.
-    let admission_deferral = if let Err(error) =
-        AutomationAutoTask(runtime.host()).auto_task_stale_contract_hold(definition)
-    {
-        Some(error.to_string())
-    } else if definition.dedupe == DedupePolicy::SkipIfOpen && has_open_instance()? {
-        Some("open_instance".into())
-    } else {
-        None
-    };
+    let admission_deferral = super::evaluation::auto_task_admission_deferral_with(
+        runtime.host(),
+        definition,
+        super::evaluation::OpenInstanceDeferral::Token,
+        open_instance,
+    )?;
 
     inspect(
         runtime,
@@ -489,9 +481,9 @@ fn inspect(
             // and the evaluator reports it so.
             Some(state) => match &state.stall {
                 Some(stall) => delivery::stall::stalled_reason(&stall.reason),
-                None => {
-                    scheduling_reason(state, trigger, admission_deferral.as_deref(), now).into()
-                }
+                None => delivery::classify_scheduling(state, trigger, now)
+                    .reason(admission_deferral.as_deref())
+                    .into(),
             },
         }
     };
@@ -539,84 +531,4 @@ fn adoption_refusals(
 
     delivery::adopt::refusals(store, state, epoch, trigger, &repository, action_terminal)
         .map_err(orbit_automation::automation_error_to_orbit)
-}
-
-/// Why a baselined consumer owned here is or is not due, read from persisted
-/// state alone.
-fn scheduling_reason<'a>(
-    state: &AutomationState,
-    trigger: &DeliveryTrigger,
-    admission_deferral: Option<&'a str>,
-    now: DateTime<Utc>,
-) -> &'a str {
-    let active_is_settled = state
-        .active
-        .as_ref()
-        .is_some_and(|active| matches!(active.state, BatchState::Exhausted | BatchState::Failed));
-    let claim_awaiting_admission = state
-        .active
-        .as_ref()
-        .filter(|active| active.action_id.is_none() && active.state == BatchState::Claimed);
-    let security_trigger_risk = if trigger.classifies_security_risk() {
-        state
-            .pending
-            .iter()
-            .map(|delivery| {
-                state
-                    .risk_classifications
-                    .get(&delivery.key)
-                    .map_or(SecurityRiskLevel::Unmapped, |entry| entry.risk)
-            })
-            .max()
-            .max(
-                state
-                    .security_lookahead
-                    .as_ref()
-                    .and_then(|probe| (!state.pending.is_empty()).then_some(probe.risk).flatten()),
-            )
-    } else {
-        None
-    };
-    let due_security =
-        security_trigger_risk.is_some_and(SecurityRiskLevel::requires_security_review);
-    let threshold_reached = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
-        && state.pending.len() >= trigger.threshold;
-    let oldest_waited_out = trigger.coverage != CoverageClass::ScopedSecurityReviewV1
-        && state.pending.first().is_some_and(|oldest| {
-            now.signed_duration_since(oldest.landed_at).num_minutes()
-                >= i64::from(trigger.max_wait_minutes)
-        });
-
-    if active_is_settled {
-        "needs_attention"
-    } else if claim_awaiting_admission
-        .is_some_and(|active| active.attempt > 1 && now > active.deadline())
-    {
-        "retry_deadline_expired"
-    } else if claim_awaiting_admission
-        .is_some_and(|active| active.retry_after.is_some_and(|at| now < at))
-    {
-        "retry_backoff"
-    } else if state.active.is_some() {
-        "batch_pending"
-    } else if (due_security || threshold_reached || oldest_waited_out)
-        && let Some(reason) = admission_deferral
-    {
-        reason
-    } else if security_trigger_risk == Some(SecurityRiskLevel::TrustBoundary) {
-        "security_boundary_triggered"
-    } else if security_trigger_risk == Some(SecurityRiskLevel::Unmapped) {
-        "unmapped_security_change"
-    } else if threshold_reached {
-        "threshold_reached"
-    } else if oldest_waited_out {
-        "max_wait_reached"
-    } else if !state.unresolved.is_empty() {
-        "evidence_unavailable"
-    } else if trigger.coverage == CoverageClass::ScopedSecurityReviewV1 && !state.pending.is_empty()
-    {
-        "low_risk_only"
-    } else {
-        "not_due"
-    }
 }
