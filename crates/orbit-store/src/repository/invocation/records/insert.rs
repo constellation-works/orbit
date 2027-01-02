@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use crate::contract::InvocationInsertParams;
 use crate::now_string;
+use crate::repository::invocation::InvocationRepository;
+use crate::store::Tx;
 
 /// Every column the invocation-trace insert binds, in bind order.
 ///
@@ -49,52 +51,56 @@ static INVOCATION_INSERT_SQL: LazyLock<String> = LazyLock::new(|| {
     format!("INSERT INTO invocations({columns}) VALUES ({placeholders})")
 });
 
-pub(in crate::repository::invocation) fn insert(
-    conn: &Connection,
-    workspace_id: &str,
-    params: &InvocationInsertParams,
-) -> Result<(), OrbitError> {
-    // `NULL` records that the provider output exposed no per-request usage.
-    let long_prompt_requests_json = params
-        .trace
-        .long_prompt_requests
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .map_err(|error| {
-            OrbitError::Store(format!("could not encode long-prompt requests: {error}"))
-        })?;
+impl InvocationRepository<'_, Tx<'_>> {
+    /// Insert one invocation trace, its task links and its tool calls.
+    pub fn insert(
+        &self,
+        workspace_id: &str,
+        params: &InvocationInsertParams,
+    ) -> Result<(), OrbitError> {
+        // `NULL` records that the provider output exposed no per-request usage.
+        let long_prompt_requests_json = params
+            .trace
+            .long_prompt_requests
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| {
+                OrbitError::Store(format!("could not encode long-prompt requests: {error}"))
+            })?;
 
-    conn.execute(
-        INVOCATION_INSERT_SQL.as_str(),
-        params![
-            params.agent_execution_id,
-            now_string(),
-            workspace_id,
-            params.job_run_id,
-            params.activity_id,
-            params.agent,
-            params.provider,
-            params.model,
-            params.trace.duration_ms as i64,
-            params.trace.usage.input as i64,
-            params.trace.usage.cache_read as i64,
-            params.trace.usage.cache_create as i64,
-            params.trace.usage.cache_create_1h as i64,
-            params.trace.usage.output as i64,
-            params.trace.tool_calls.len() as i64,
-            params.trace.provider_cost_usd,
-            params.account,
-            long_prompt_requests_json,
-            params.trace.tool_calls_incomplete,
-        ],
-    )
-    .map_err(sqlite_store_error)?;
+        self.conn
+            .execute(
+                INVOCATION_INSERT_SQL.as_str(),
+                params![
+                    params.agent_execution_id,
+                    now_string(),
+                    workspace_id,
+                    params.job_run_id,
+                    params.activity_id,
+                    params.agent,
+                    params.provider,
+                    params.model,
+                    params.trace.duration_ms as i64,
+                    params.trace.usage.input as i64,
+                    params.trace.usage.cache_read as i64,
+                    params.trace.usage.cache_create as i64,
+                    params.trace.usage.cache_create_1h as i64,
+                    params.trace.usage.output as i64,
+                    params.trace.tool_calls.len() as i64,
+                    params.trace.provider_cost_usd,
+                    params.account,
+                    long_prompt_requests_json,
+                    params.trace.tool_calls_incomplete,
+                ],
+            )
+            .map_err(sqlite_store_error)?;
 
-    let invocation_id = conn.last_insert_rowid();
-    insert_invocation_task_ids(conn, invocation_id, &params.task_ids)?;
-    insert_tool_calls(conn, invocation_id, &params.trace.tool_calls)?;
-    Ok(())
+        let invocation_id = self.conn.last_insert_rowid();
+        insert_invocation_task_ids(self.conn, invocation_id, &params.task_ids)?;
+        insert_tool_calls(self.conn, invocation_id, &params.trace.tool_calls)?;
+        Ok(())
+    }
 }
 
 fn insert_invocation_task_ids(

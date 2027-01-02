@@ -4,8 +4,46 @@ use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use orbit_common::{OrbitError, StorageLayer};
 use orbit_types::record::{FrictionDedupeKey, FrictionRecord};
 
+use super::FrictionRepository;
 use super::queries::encode_timestamp;
 use crate::Tx;
+
+impl FrictionRepository<'_, Tx<'_>> {
+    /// Next monthly sequence for a friction row, under the writer lock. The
+    /// write transaction prevents another allocator from inserting between
+    /// this query and its matching put.
+    pub fn next_month_seq(&self, workspace_id: &str, month: &str) -> Result<i64, OrbitError> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM friction_records
+                 WHERE workspace_id = ?1 AND month = ?2",
+                rusqlite::params![workspace_id, month],
+                |row| row.get(0),
+            )
+            .map_err(sqlite_store_error)
+    }
+
+    /// Replace the applicability of one report in the same transaction as its
+    /// edit, independently of the taxonomy and origin.
+    pub fn set_applicability(
+        &self,
+        workspace_id: &str,
+        id: &str,
+        targets: &[String],
+    ) -> Result<(), OrbitError> {
+        let targets = serde_json::to_string(targets).map_err(|error| {
+            OrbitError::Store(format!("serialize friction applicability: {error}"))
+        })?;
+        self.conn
+            .execute(
+                "UPDATE friction_records SET applicable_workspace_ids = ?3
+                 WHERE workspace_id = ?1 AND friction_id = ?2",
+                rusqlite::params![workspace_id, id, targets],
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(())
+    }
+}
 
 /// Writes the record row and replaces its denormalized tag rows. The
 /// `friction_records` triggers assign any missing hub identity as part of the
@@ -95,41 +133,5 @@ pub(super) fn upsert_record(
         )
         .map_err(sqlite_store_error)?;
     }
-    Ok(())
-}
-
-/// Next per-month counter for a workspace. The write transaction prevents
-/// another allocator from inserting between this query and its matching put.
-pub(super) fn next_month_seq(
-    tx: &Tx<'_>,
-    workspace_id: &str,
-    month: &str,
-) -> Result<i64, OrbitError> {
-    tx.connection()
-        .query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM friction_records
-             WHERE workspace_id = ?1 AND month = ?2",
-            rusqlite::params![workspace_id, month],
-            |row| row.get(0),
-        )
-        .map_err(sqlite_store_error)
-}
-
-/// Replace applicability independently of the taxonomy and origin.
-pub(super) fn set_applicability(
-    tx: &Tx<'_>,
-    workspace_id: &str,
-    id: &str,
-    targets: &[String],
-) -> Result<(), OrbitError> {
-    let targets = serde_json::to_string(targets)
-        .map_err(|error| OrbitError::Store(format!("serialize friction applicability: {error}")))?;
-    tx.connection()
-        .execute(
-            "UPDATE friction_records SET applicable_workspace_ids = ?3
-             WHERE workspace_id = ?1 AND friction_id = ?2",
-            rusqlite::params![workspace_id, id, targets],
-        )
-        .map_err(sqlite_store_error)?;
     Ok(())
 }
