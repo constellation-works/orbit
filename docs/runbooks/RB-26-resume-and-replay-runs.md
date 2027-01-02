@@ -8,9 +8,9 @@ tags: [operations, jobs, runs, recovery, debugging]
 paths: ["crates/orbit-core/src/app/run/**", "crates/orbit-cli/src/command/run/**"]
 related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-17179]
-last_validated: 2026-12-29
+last_validated: 2027-01-02
 created_date: 2026-12-10
-updated_date: 2027-01-01
+updated_date: 2027-01-02
 ---
 
 # Resume or replay a stopped run
@@ -46,7 +46,7 @@ Resume accepts the states below, except on [an explicit source-repair run](#an-e
 | `held` as `base_chase_exhausted` | Resume continues from certified checkpoints with a fresh budget for following the moving base. |
 | `held` as `review_budget_exhausted` | Reset the local review budget before resuming. Admission checks the budget again. |
 | `held` as `delivery_merge_quota_unsent` | The local GitHub quota guard refused the merge request before sending it. An owner drain with `--complete` resumes eligible runs after the reset. You can also resume the run manually once quota returns. |
-| `held` as `delivery_task_held` | A task of the delivery is held. Resume refuses it and every other run of its retry lineage, also after the release. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
+| `held` as `delivery_task_held` | A task of the delivery is held, or a task or the delivery record could not be read. Resume refuses this run and every other run of its retry lineage, before and after a release. Release a recorded hold with `orbit task update <task-id> --release-hold` when its conditions are met. An unread task or delivery has nothing to release: restore access, and if the read keeps failing merge it by hand. See [a held task](../config/30-validation-holds.md#delivery_task_held). |
 | `held` as `operator_stopped` | The host manager stopped the run. Resume accepts it. |
 | `held`, stopped by an implementer's blocker | Resume refuses it, with salvage steps in [a task blocked by an implementer's blocker](./RB-31-operator-decision-holds.md#a-task-blocked-by-an-implementers-blocker). |
 | Any state or hold code, on an explicit source-repair run | Resume refuses it, whatever the rows above say. See [an explicit source-repair run](#an-explicit-source-repair-run). |
@@ -156,7 +156,7 @@ Generic `orbit job resume` refuses every such run, whatever its state or hold co
 
 The refusal reads `operator source-repair authority covers one attempt only; inspect and submit a new explicit recovery request`. A quota reset or a review budget reset does not change it.
 
-Once the run has stopped, take a one-attempt recovery route. For `delivery_task_held`, release [the task's hold](../config/30-validation-holds.md#delivery_task_held) first.
+Once the run has stopped, take a one-attempt recovery route. For `delivery_task_held`, release [the task's hold](../config/30-validation-holds.md#delivery_task_held) first only when a hold is recorded. When the stop is an unread task or delivery, restore access instead of releasing a hold; a release does not repair an unreadable record. The source-repair run still cannot be resumed: its authority covers one attempt.
 
 | Situation | Route |
 |---|---|
@@ -179,7 +179,7 @@ All lineage runs share one worktree, so a second one would edit it concurrently.
 1. Watch or cancel the named run with `orbit run show <run_id>` or `orbit run cancel <run_id> --confirm`.
 2. Once it is terminal, resume again.
 
-A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. It is refused once any run of the lineage stopped at [a task's hold](../config/30-validation-holds.md#delivery_task_held). To continue from further along, resume the latest attempt instead of the original source.
+A later resume chains from the run you name, using that run's checkpoints and `attempt + 1`. It is refused once any run of the lineage stopped on `delivery_task_held`, whether that stop was [a task hold or an unread delivery](../config/30-validation-holds.md#delivery_task_held). To continue from further along, resume the latest attempt instead of the original source.
 
 A lineage run stuck as `running` after its worker died, for example after a host reboot, is reconciled to `interrupted` before the check. It does not block recovery.
 

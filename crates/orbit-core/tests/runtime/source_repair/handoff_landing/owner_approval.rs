@@ -867,6 +867,58 @@ fn unread_delivery_is_named_once_and_merges_when_read() {
     });
 }
 
+/// A malformed nonempty member is not a second task. The card names it and
+/// the merge stays unsent. A real sibling task stays ineligible for this path.
+fn malformed_membership_is_named_and_a_sibling_stays_ineligible() {
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-malformed-member", false).unwrap();
+        let mut input: Value = serde_json::from_str(&run_input(&f)).unwrap();
+        input["task_id"] = json!(f.task);
+        input["task_ids"] = json!([f.task, "not-a-task"]);
+        set_run_input(&f, &input.to_string());
+        land(&f);
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let c = card(&f);
+        assert_eq!(c["approved"], json!(true), "{c}");
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("not-a-task")
+                && msg.contains("not a task")
+                && msg.contains("Correct the recorded membership")
+                && msg.contains("orbit task settle-merged")
+                && !msg.contains("Release the hold"),
+            "ORB-45662: malformed membership must be named with a recovery: {msg}"
+        );
+    });
+
+    with_fixture(false, false, |f, forge, v| {
+        let sibling = task::add_task(
+            &f.runtime,
+            task::TaskAddParams {
+                title: "Valid sibling task".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .id
+        .to_string();
+        press(&f, &v, "approve-valid-sibling", false).unwrap();
+        let mut input: Value = serde_json::from_str(&run_input(&f)).unwrap();
+        input["task_id"] = json!(f.task);
+        input["task_ids"] = json!([f.task, sibling]);
+        set_run_input(&f, &input.to_string());
+        let c = card(&f);
+        let msg = c["reason"].as_str().unwrap_or_default();
+        assert!(
+            msg.contains("no longer current or authorized") && !msg.contains("not a task"),
+            "ORB-45662: a valid sibling stays ineligible: {c}"
+        );
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+    });
+}
+
 fn refuses_agent_resident_managed_run_and_retry_reason() {
     use orbit_core::app::resident;
     use orbit_core::composition::core_for_command;
@@ -1152,6 +1204,7 @@ crate::scenario_table!(
     guards_withdraw_refusal_and_uncertain_send,
     moved_base_and_unsent_refusals_keep_approval_usable,
     unread_delivery_is_named_once_and_merges_when_read,
+    malformed_membership_is_named_and_a_sibling_stays_ineligible,
     refuses_agent_resident_managed_run_and_retry_reason,
     current_completion_hold_rules_reloads_and_preserves_run_settings
 );

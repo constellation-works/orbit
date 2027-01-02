@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus, is_valid_orb_task_id};
 use orbit_types::workflow::{
     JobRun, JobRunState, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixPush,
 };
@@ -42,7 +42,13 @@ pub(super) fn latest_push_at(
 
 pub(super) fn single_task(run: &JobRun, task_id: &str) -> bool {
     let carried = run.input.as_ref().map(carried_task_ids).unwrap_or_default();
-    carried.len() == 1 && carried.contains(task_id)
+    // A nonempty string that is not a task id is malformed membership, not a
+    // second task. Counting it here kept the merge classifier from naming it.
+    let tasks = carried
+        .iter()
+        .filter(|id| is_valid_orb_task_id(id))
+        .collect::<Vec<_>>();
+    tasks.len() == 1 && tasks.iter().any(|id| *id == task_id)
 }
 
 pub(super) fn run_failed(run: &JobRun) -> bool {

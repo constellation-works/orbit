@@ -15,7 +15,10 @@ use orbit_types::workflow::{
     current_completion_hold,
 };
 
-use crate::app::run::{newest_single_task_delivery_run, refusal_sentence};
+use crate::app::run::{
+    newest_single_task_delivery_run, refusal_sentence, released_task_hold_sentence,
+    unread_delivery_stop_sentence,
+};
 use crate::app::task;
 use crate::runtime::Stored;
 
@@ -408,7 +411,7 @@ pub fn current_review_hold(
         return Ok(None);
     }
     if let Some(run) = newest.as_ref()
-        && let Some(refusal) = delivery_refusal_code(run)
+        && let Some((refusal, message)) = delivery_refusal(run)
         && !local_delivery_refusal_retired(run, history)
     {
         let code = refusal.error_code();
@@ -437,18 +440,23 @@ pub fn current_review_hold(
             run_id: run.run_id.clone(),
             pr_number: task.github_pr_number().map(str::to_string),
             since: run.finished_at.unwrap_or(run.recency_at()),
-            reason: hold.map_or_else(
-                || refusal_sentence(refusal).to_string(),
-                |hold| {
-                    format!(
-                        "{}: {} (until: {}; set by {})",
-                        refusal_sentence(refusal),
-                        hold.reason,
-                        hold.until,
-                        hold.set_by
-                    )
-                },
-            ),
+            reason: if let Some(hold) = hold {
+                format!(
+                    "{}: {} (until: {}; set by {})",
+                    refusal_sentence(DeliveryRefusal::TaskHeld),
+                    hold.reason,
+                    hold.until,
+                    hold.set_by
+                )
+            } else if refusal == DeliveryRefusal::TaskHeld
+                && message.is_some_and(orbit_engine::delivery_stop_message_is_unread)
+            {
+                unread_delivery_stop_sentence().to_string()
+            } else if refusal == DeliveryRefusal::TaskHeld {
+                released_task_hold_sentence().to_string()
+            } else {
+                refusal_sentence(refusal).to_string()
+            },
             next_summary,
             task_held: hold.is_some(),
             task_hold_claim_id,
@@ -511,9 +519,9 @@ fn delivery_run_is_live(run: &JobRun) -> bool {
     )
 }
 
-/// The newest `delivery_*` refusal on a held run. `base_chase_exhausted` is a
-/// hold and is not one of these codes.
-fn delivery_refusal_code(run: &JobRun) -> Option<DeliveryRefusal> {
+/// The newest `delivery_*` refusal on a held run, with the message recorded
+/// beside it. `base_chase_exhausted` is a hold and is not one of these codes.
+fn delivery_refusal(run: &JobRun) -> Option<(DeliveryRefusal, Option<&str>)> {
     if run.state != JobRunState::Held {
         return None;
     }
@@ -526,7 +534,7 @@ fn delivery_refusal_code(run: &JobRun) -> Option<DeliveryRefusal> {
         refusal
             .error_code()
             .starts_with("delivery_")
-            .then_some(refusal)
+            .then_some((refusal, step.error_message.as_deref()))
     })
 }
 

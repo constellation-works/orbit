@@ -18,6 +18,17 @@ const UNREAD_LEAD: &str = "could not be read directly before the merge, so a hol
 #[must_use]
 pub struct MergeClearance(());
 
+/// Whether `message` is the refusal written when a task or delivery could not
+/// be read before a merge.
+///
+/// A failed read and a standing hold share [`DeliveryRefusal::TaskHeld`]. The
+/// typed cause is not stored on the run, so a later sentence distinguishes
+/// them by this phrase, which only the unread refusals contain.
+#[must_use]
+pub fn delivery_stop_message_is_unread(message: &str) -> bool {
+    message.contains(UNREAD_LEAD)
+}
+
 /// The tasks delivery run `run_id` carries: those its input records, and any
 /// other task bound to it. A recorded task counts whatever it is bound to now,
 /// and a bound one counts although the input leaves it out, as a custom

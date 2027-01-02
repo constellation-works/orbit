@@ -1,10 +1,13 @@
 //! What stopped a run or a step, in one sentence a person can read.
 //!
 //! A stopped run records a typed code and the raw text of the failure. The
-//! sentence is written from the code alone and stands beside that text on
-//! every surface. A code Orbit does not define (an agent may declare its own)
-//! and a failure without a code have no sentence: the raw text speaks then,
-//! and its wording is never matched to guess one.
+//! sentence is written from the code and stands beside that text on every
+//! surface. A code Orbit does not define (an agent may declare its own) and a
+//! failure without a code have no sentence: the raw text speaks then, and its
+//! wording is never matched to guess one. One shared delivery code is the
+//! exception: an unread task or delivery and a standing hold record the same
+//! code, and the sentence reads the phrase Orbit itself writes for the unread
+//! case.
 //!
 //! A sentence names no command, no internal check and no code, since its
 //! reader may have only a button to press.
@@ -47,14 +50,19 @@ pub fn audit_step_error_sentence(step: &RunAuditStep) -> Option<String> {
 /// The sentence for a failure recorded under `error_code`, or `None` when the
 /// code is absent or not one Orbit defines.
 ///
-/// `message` is read for one thing: the provider, and the reset time of its
-/// usage limit, that Orbit itself stamps as fields in front of the provider's
-/// own text.
+/// `message` is read for two things Orbit itself stamps: the provider and the
+/// reset time of a usage limit, and the unread-delivery phrase that shares a
+/// hold's code.
 #[must_use]
 pub(super) fn stop_sentence(error_code: Option<&str>, message: Option<&str>) -> Option<String> {
     let code = error_code?;
     if let Some(refusal) = DeliveryRefusal::from_error_code(code) {
-        return Some(refusal_sentence(refusal).to_string());
+        let sentence = if refusal == DeliveryRefusal::TaskHeld {
+            task_held_run_sentence(message)
+        } else {
+            refusal_sentence(refusal)
+        };
+        return Some(sentence.to_string());
     }
     let sentence = match StepFailureCode::parse(code) {
         StepFailureCode::OwnerRouteUnavailable => {
@@ -177,8 +185,30 @@ fn other_sentence(code: &str, message: Option<&str>) -> Option<String> {
     Some(sentence.to_string())
 }
 
-/// The plain sentence for a `delivery_*` refusal. It names no code, so a
-/// held delivery's reason reads the same on every surface.
+/// What a run summary says when `delivery_task_held` recorded an unread task
+/// or delivery rather than a hold.
+pub(crate) const fn unread_delivery_stop_sentence() -> &'static str {
+    "The work is finished, but a task or its delivery could not be read, so nothing was merged"
+}
+
+/// What a readiness summary says when the stop was a hold and none remains.
+pub(crate) const fn released_task_hold_sentence() -> &'static str {
+    "The work is finished, and the task no longer has a hold"
+}
+
+/// The run sentence for `delivery_task_held`. An unread record does not claim
+/// a hold exists; every other record of this code keeps the hold sentence.
+pub(crate) fn task_held_run_sentence(message: Option<&str>) -> &'static str {
+    if message.is_some_and(orbit_engine::delivery_stop_message_is_unread) {
+        unread_delivery_stop_sentence()
+    } else {
+        refusal_sentence(DeliveryRefusal::TaskHeld)
+    }
+}
+
+/// The plain sentence for a `delivery_*` refusal. It names no code. A held
+/// delivery's unread record uses [`task_held_run_sentence`] instead, because
+/// that code also covers a task that could not be read.
 pub(crate) const fn refusal_sentence(refusal: DeliveryRefusal) -> &'static str {
     match refusal {
         DeliveryRefusal::HeadChanged => {

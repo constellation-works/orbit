@@ -435,8 +435,9 @@ fn newest_matching_delivery_run(
 /// Owner (`task_pr_pipeline`) and claimed (`task_claimed_pr_pipeline`)
 /// pipelines both count. Each contributes its newest run that carries
 /// exactly this task, and the later of the two wins. An equal timestamp
-/// keeps the owner pipeline, which is read first. This does not change
-/// which runs [`delivery_attention_map`] treats as delivery attention.
+/// keeps the owner pipeline, which is read first. A recorded string that is
+/// not a task id does not count as another task. This does not change which
+/// runs [`delivery_attention_map`] treats as delivery attention.
 pub fn newest_single_task_delivery_run(
     rt: &Stored,
     task_id: &str,
