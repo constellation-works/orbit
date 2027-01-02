@@ -457,14 +457,6 @@ fn post_recovery_attempt(
         Err(error @ DispatchError::CandidateAbsorbed { .. }) => {
             ("absorbed", Some(error.to_string()))
         }
-        // A typed stop the retry met is attributed as the stop it is, as a
-        // direct one is on `step.finished`.
-        Err(DispatchError::ReviewEvidenceHold(_) | DispatchError::DeliveryRefused { .. }) => {
-            ("held", None)
-        }
-        Err(error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }) => {
-            ("held", Some(error.to_string()))
-        }
         // Only an owner-local top-level step settles this refusal as a hold.
         // Nested steps can be masked by their join and are audited as errors.
         Err(error @ DispatchError::PrOpenGraphqlQuota { .. })
@@ -472,10 +464,14 @@ fn post_recovery_attempt(
         {
             ("held", Some(error.to_string()))
         }
-        Err(error @ DispatchError::ChildRunCancelled { .. }) => {
-            ("cancelled", Some(error.to_string()))
+        Err(error) => {
+            let message = (!matches!(
+                error,
+                DispatchError::ReviewEvidenceHold(_) | DispatchError::DeliveryRefused { .. }
+            ))
+            .then(|| error.to_string());
+            (error.audit_outcome(), message)
         }
-        Err(error) => ("error", Some(error.to_string())),
     };
     let error_message = error_message.map(|message| redacted_recovery_diagnostic(&message));
     emit_job_event_lossy(
@@ -511,17 +507,6 @@ fn post_recovery_attempt(
             PostRecovery::RecoverAgain(handoff)
         }
         Err(error @ DispatchError::RunTerminal { .. }) => PostRecovery::Settled(Err(error)),
-        Err(DispatchError::DeliveryRefused {
-            cause,
-            action,
-            refusal,
-            message,
-        }) => PostRecovery::Settled(Err(DispatchError::DeliveryRefused {
-            cause,
-            action,
-            refusal,
-            message: format!("{message}; original error before recovery: {original}"),
-        })),
         Err(hold @ DispatchError::ForgeUnavailableHold(_)) => PostRecovery::Settled(Err(hold)),
         // [ORB-14313] A settled review awaiting named evidence holds the run
         // whether the first attempt or the retry after recovery reached it:
@@ -530,78 +515,41 @@ fn post_recovery_attempt(
             hold @ (DispatchError::ReviewEvidenceHold(_)
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }),
         ) => PostRecovery::Settled(Err(hold)),
-        // [ORB-15202] Nor for a child the retry found cancelled: an
-        // operator's cancel is not a parent failure. The original error
-        // stays on the message for diagnosis.
-        Err(DispatchError::ChildRunCancelled { message }) => {
-            PostRecovery::Settled(Err(DispatchError::ChildRunCancelled {
-                message: format!("{message}; original error before recovery: {original}"),
-            }))
+        // Keep these typed stops with the original diagnostic appended:
+        // `DeliveryRefused` holds the run, `ChildRunCancelled` is not a
+        // parent failure [ORB-15202], `OwnerRouteUnavailable` lets core
+        // classify a claimed leaf as `owner_route` [ORB-23470], and
+        // `WorktreeSetupFailed` keeps its drain-hold and payload-fault facts.
+        Err(error)
+            if matches!(
+                error,
+                DispatchError::DeliveryRefused { .. }
+                    | DispatchError::ChildRunCancelled { .. }
+                    | DispatchError::OwnerRouteUnavailable { .. }
+                    | DispatchError::WorktreeSetupFailed { .. }
+            ) =>
+        {
+            PostRecovery::Settled(Err(error.with_message(|message| {
+                format!("{message}; original error before recovery: {original}")
+            })))
         }
-        // [ORB-23470] A post-recovery owner-route failure keeps its typed
-        // variant, as an initial one does: final recovery must skip it and
-        // core must classify a claimed leaf as `owner_route`, not as a
-        // candidate failure. The original diagnostic stays on the message.
-        Err(DispatchError::OwnerRouteUnavailable { action, message }) => {
-            PostRecovery::Settled(Err(DispatchError::OwnerRouteUnavailable {
-                action,
-                message: format!("{message}; original error before recovery: {original}"),
-            }))
-        }
-        // A typed setup failure keeps its facts, as an initial one does: the
-        // step records them for the drain hold, and final recovery reads the
-        // payload fault. The original diagnostic stays on the message.
-        Err(DispatchError::WorktreeSetupFailed {
-            action,
-            message,
-            before_admission,
-            unreadable_task_id,
-            payload_fault,
-        }) => PostRecovery::Settled(Err(DispatchError::WorktreeSetupFailed {
-            action,
-            message: format!("{message}; original error before recovery: {original}"),
-            before_admission,
-            unreadable_task_id,
-            payload_fault,
-        })),
-        // [ORB-27443] A transient forge read the post-recovery `pr_complete`
-        // met keeps its typed variant, as an initial one does: `execute` and
-        // final recovery hold it as `ForgeObservationUnavailable` instead of
-        // failing the run. The original diagnostic stays on the message.
-        Err(DispatchError::CompletionObservationUnavailable { action, message }) => {
-            PostRecovery::Settled(Err(DispatchError::CompletionObservationUnavailable {
-                action,
-                message: format!(
+        // Keep these typed holds/observations with the post-recovery label and
+        // original diagnostic: `CompletionObservationUnavailable` [ORB-27443]
+        // and `CompletionCoreQuota` always, `PrOpenGraphqlQuota` only on an
+        // owner-local run (a claimed leaf falls through to `JobExecution`).
+        Err(error)
+            if matches!(
+                error,
+                DispatchError::CompletionObservationUnavailable { .. }
+                    | DispatchError::CompletionCoreQuota { .. }
+            ) || (matches!(error, DispatchError::PrOpenGraphqlQuota { .. })
+                && !is_claimed_run(&ctx.input)) =>
+        {
+            PostRecovery::Settled(Err(error.with_message(|message| {
+                format!(
                     "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
-                ),
-            }))
-        }
-        // Keep the typed quota hold so `execute` can persist the refusal and
-        // stop the run instead of turning an unsent merge into a failure.
-        Err(DispatchError::CompletionCoreQuota { hold, message }) => {
-            PostRecovery::Settled(Err(DispatchError::CompletionCoreQuota {
-                hold,
-                message: format!(
-                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
-                ),
-            }))
-        }
-        // Keep the typed quota refusal so `execute` holds the run until the
-        // quota resets. A claimed leaf keeps the ordinary failure below.
-        Err(DispatchError::PrOpenGraphqlQuota {
-            reset_epoch_seconds,
-            delivery_task_ids,
-            resource,
-            message,
-        }) if !is_claimed_run(&ctx.input) => {
-            PostRecovery::Settled(Err(DispatchError::PrOpenGraphqlQuota {
-                reset_epoch_seconds,
-                delivery_task_ids,
-                resource,
-                message: format!(
-                    "post-recovery attempt {outcome}: {message}; original error before recovery: {original}"
-                ),
-            }))
+                )
+            })))
         }
         // The unsuccessful-outcome form of the same failure: keep the
         // outcome shape (and its typed code) so `execute` records
