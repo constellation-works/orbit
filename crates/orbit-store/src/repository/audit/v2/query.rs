@@ -1,7 +1,7 @@
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 
-use super::rows::{collect_rows, row_to_v2_audit_event};
+use super::rows::{V2_AUDIT_EVENT_COLUMNS, collect_rows, row_to_v2_audit_event};
 use crate::contract::{V2AuditEventFilter, V2AuditEventRow};
 
 pub(super) fn run_ids_filter_sql(
@@ -9,7 +9,6 @@ pub(super) fn run_ids_filter_sql(
     run_ids: &[String],
     source: Option<&str>,
     body_kind: Option<&str>,
-    require_event_id: bool,
 ) -> (String, Vec<Box<dyn rusqlite::types::ToSql>>) {
     let mut conditions = vec!["workspace_id = ?1".to_string()];
     let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(workspace_id.to_string())];
@@ -17,11 +16,9 @@ pub(super) fn run_ids_filter_sql(
         conditions.push(format!("source = ?{}", params.len() + 1));
         params.push(Box::new(source.to_string()));
     }
-    if body_kind.is_some() || require_event_id {
-        // `json_extract` errors on malformed payloads; skip them the same way
-        // the per-run reconstruction skips unparseable envelope rows.
-        conditions.push("json_valid(payload_json)".to_string());
-    }
+    // `json_extract` errors on malformed payloads; skip them the same way
+    // the per-run reconstruction skips unparseable envelope rows.
+    conditions.push("json_valid(payload_json)".to_string());
     if let Some(body_kind) = body_kind {
         conditions.push(format!(
             "json_extract(payload_json, '$.body_kind') = ?{}",
@@ -29,9 +26,7 @@ pub(super) fn run_ids_filter_sql(
         ));
         params.push(Box::new(body_kind.to_string()));
     }
-    if require_event_id {
-        conditions.push("json_type(payload_json, '$.event_id') = 'text'".to_string());
-    }
+    conditions.push("json_type(payload_json, '$.event_id') = 'text'".to_string());
     let start = params.len() + 1;
     let placeholders = (0..run_ids.len())
         .map(|index| format!("?{}", start + index))
@@ -119,17 +114,18 @@ pub(super) fn count_matching(
         .map_err(sqlite_store_error)
 }
 
-pub(super) fn select_tail_page(
+pub(super) fn select_page(
     conn: &rusqlite::Connection,
     where_clause: &str,
     mut params: Vec<Box<dyn rusqlite::types::ToSql>>,
+    oldest_first: bool,
     limit: usize,
     offset: usize,
 ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
+    let order = if oldest_first { "ASC" } else { "DESC" };
     let sql = format!(
-        "SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-         run_id, agent_identity, parent_event_id, workspace_path, payload_json \
-         FROM v2_audit_events {where_clause} ORDER BY ts DESC, id DESC \
+        "SELECT {V2_AUDIT_EVENT_COLUMNS} \
+         FROM v2_audit_events {where_clause} ORDER BY ts {order}, id {order} \
          LIMIT ?{} OFFSET ?{}",
         params.len() + 1,
         params.len() + 2

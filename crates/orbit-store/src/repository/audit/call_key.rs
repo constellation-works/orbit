@@ -181,42 +181,6 @@ fn get_on_connection(
         .transpose()
 }
 
-/// Delete the claims of the calls whose rows fall before `cutoff`, ahead of
-/// pruning those rows: a claim goes with its call's final row. A call still
-/// reserved has no row, and a row kept from pruning (by a prepared step or a
-/// standing plugin load refusal) keeps its claim.
-pub(crate) fn delete_claims_of_rows_before(
-    conn: &Connection,
-    cutoff: &str,
-) -> Result<usize, OrbitError> {
-    let held = super::held_from_pruning(conn)?;
-    conn.execute(
-        &format!(
-            "DELETE FROM audit_call_keys WHERE execution_id IN (
-                 SELECT execution_id FROM audit_events
-                 WHERE timestamp < ?1 AND NOT {held})"
-        ),
-        [cutoff],
-    )
-    .map_err(sqlite_store_error)
-}
-
-/// Delete the claims of the calls whose final rows were just pruned.
-pub(crate) fn delete_claims_of(
-    conn: &Connection,
-    execution_ids: &[String],
-) -> Result<(), OrbitError> {
-    let mut statement = conn
-        .prepare("DELETE FROM audit_call_keys WHERE execution_id = ?1")
-        .map_err(sqlite_store_error)?;
-    for execution_id in execution_ids {
-        statement
-            .execute([execution_id])
-            .map_err(sqlite_store_error)?;
-    }
-    Ok(())
-}
-
 /// One claim row: the key, the execution id it names and when it was
 /// claimed.
 fn claim_from_row(row: &Row<'_>) -> rusqlite::Result<(AuditCallKey, String, DateTime<Utc>)> {

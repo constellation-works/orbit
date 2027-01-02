@@ -35,7 +35,7 @@ use crate::contract::{
     RetentionWorkspaceScope, StoreSpace, TaskLockDenialRecord,
 };
 use crate::driver::sqlite::codec::{stamp, unsigned};
-use crate::repository::audit::{self, call_key, step};
+use crate::repository::audit;
 use crate::repository::plugin_load_refusal;
 use crate::store::{Snapshot, Tx};
 
@@ -164,8 +164,7 @@ impl<'a, 'tx> RetentionRepository<'a, Tx<'tx>> {
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(sqlite_store_error)?;
                 // A pruned row takes its call's steps and key claim with it.
-                step::delete_steps_of(self.conn, &pruned)?;
-                call_key::delete_claims_of(self.conn, &pruned)?;
+                audit::delete_companions_of(self.conn, &pruned)?;
                 Ok(pruned.len())
             }
             AuditRetentionTable::CallerReport => self

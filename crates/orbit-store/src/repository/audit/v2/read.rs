@@ -1,13 +1,13 @@
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 
 use super::V2AuditRepository;
-use super::query::{count_matching, run_ids_filter_sql, select_tail_page, v2_filter_sql};
+use super::query::{count_matching, run_ids_filter_sql, select_page, v2_filter_sql};
 #[cfg(test)]
 use super::rendezvous::fire_tail_snapshot_rendezvous;
-use super::rows::{collect_rows, row_to_v2_audit_event};
+use super::rows::{V2_AUDIT_EVENT_COLUMNS, collect_rows, row_to_v2_audit_event};
 use crate::contract::{
     V2AuditEventFilter, V2AuditEventRow, V2AuditEventTailPage, V2AuditKindForwardPayloads,
     V2AuditKindForwardQuery,
@@ -16,13 +16,11 @@ use crate::contract::{
 /// Run ids per `IN (...)` list, under SQLite's bound-parameter cap.
 const AUDIT_RUN_ID_CHUNK: usize = 500;
 
-/// [`V2AuditRepository::list_for_body_kind_crew`]'s statement. The `json_extract` expressions and
-/// the `json_valid` guard must match the partial expression index
-/// `idx_v2_audit_events_ws_body_kind_crew_ts` term for term, or the planner
-/// falls back to visiting the workspace's whole history.
-const BODY_KIND_CREW_SQL: &str = "\
-    SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-           run_id, agent_identity, parent_event_id, workspace_path, payload_json \
+/// [`V2AuditRepository::list_for_body_kind_crew`]'s filter and ordering clauses.
+/// The `json_extract` expressions and the `json_valid` guard must match the
+/// partial expression index `idx_v2_audit_events_ws_body_kind_crew_ts` term for
+/// term, or the planner falls back to visiting the workspace's whole history.
+const BODY_KIND_CREW_QUERY_SQL: &str = "\
     FROM v2_audit_events \
     WHERE workspace_id = ?1 \
       AND json_valid(payload_json) \
@@ -42,47 +40,20 @@ pub(crate) struct V2AuditRunEventRow {
     pub(crate) payload_json: String,
 }
 
-trait OptionalQueryRow {
-    fn optional_row(self) -> Result<Option<()>, OrbitError>;
-}
-
-impl OptionalQueryRow for Result<(), rusqlite::Error> {
-    fn optional_row(self) -> Result<Option<()>, OrbitError> {
-        match self {
-            Ok(()) => Ok(Some(())),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(error) => Err(sqlite_store_error(error)),
-        }
-    }
-}
-
 impl<Access> V2AuditRepository<'_, Access> {
     /// V2 audit rows matching `filter`.
     pub fn list(&self, filter: &V2AuditEventFilter) -> Result<Vec<V2AuditEventRow>, OrbitError> {
         let (where_clause, params) = v2_filter_sql(filter);
         let limit = filter.limit.unwrap_or(1000);
         let offset = filter.offset.unwrap_or(0);
-        let order = if filter.oldest_first { "ASC" } else { "DESC" };
-        let sql = format!(
-            "SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-             run_id, agent_identity, parent_event_id, workspace_path, payload_json \
-             FROM v2_audit_events {where_clause} ORDER BY ts {order}, id {order} \
-             LIMIT ?{} OFFSET ?{}",
-            params.len() + 1,
-            params.len() + 2
-        );
-        let mut params = params;
-        // Saturate: a wrapped negative LIMIT/OFFSET means "no bound" to SQLite.
-        params.push(Box::new(i64::try_from(limit).unwrap_or(i64::MAX)));
-        params.push(Box::new(i64::try_from(offset).unwrap_or(i64::MAX)));
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
-            params.iter().map(|b| b.as_ref()).collect();
-
-        let mut stmt = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
-        let rows = stmt
-            .query_map(param_refs.as_slice(), row_to_v2_audit_event)
-            .map_err(sqlite_store_error)?;
-        collect_rows(rows)
+        select_page(
+            self.conn,
+            &where_clause,
+            params,
+            filter.oldest_first,
+            limit,
+            offset,
+        )
     }
 
     /// Count of v2 audit rows matching `filter`.
@@ -107,7 +78,7 @@ impl<Access> V2AuditRepository<'_, Access> {
         let total = count_matching(self.conn, &where_clause, &params)?;
         #[cfg(test)]
         fire_tail_snapshot_rendezvous();
-        let mut events = select_tail_page(self.conn, &where_clause, params, limit, offset)?;
+        let mut events = select_page(self.conn, &where_clause, params, false, limit, offset)?;
         events.reverse();
         Ok(V2AuditEventTailPage { total, events })
     }
@@ -127,15 +98,13 @@ impl<Access> V2AuditRepository<'_, Access> {
         let mut rows = Vec::new();
         for chunk in run_ids.chunks(AUDIT_RUN_ID_CHUNK) {
             let (where_clause, mut params) =
-                run_ids_filter_sql(workspace_id, chunk, source, body_kind, true);
+                run_ids_filter_sql(workspace_id, chunk, source, body_kind);
             let limit_idx = params.len() + 1;
             params.push(Box::new(per_run_limit as i64));
             let sql = format!(
-                "SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-                 run_id, agent_identity, parent_event_id, workspace_path, payload_json \
+                "SELECT {V2_AUDIT_EVENT_COLUMNS} \
                  FROM ( \
-                    SELECT id, workspace_id, event_id, source, schema_version, event_type, ts, \
-                           run_id, agent_identity, parent_event_id, workspace_path, payload_json, \
+                    SELECT {V2_AUDIT_EVENT_COLUMNS}, \
                            ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY ts DESC, id DESC) AS rn \
                     FROM v2_audit_events {where_clause} \
                  ) WHERE rn <= ?{limit_idx} \
@@ -162,10 +131,10 @@ impl<Access> V2AuditRepository<'_, Access> {
         crew: &str,
         limit: Option<usize>,
     ) -> Result<Vec<V2AuditEventRow>, OrbitError> {
-        let sql = BODY_KIND_CREW_SQL;
+        let sql = format!("SELECT {V2_AUDIT_EVENT_COLUMNS} {BODY_KIND_CREW_QUERY_SQL}");
         // Saturate: a wrapped negative LIMIT means "no bound" to SQLite.
         let limit = i64::try_from(limit.unwrap_or(usize::MAX)).unwrap_or(i64::MAX);
-        let mut stmt = self.conn.prepare(sql).map_err(sqlite_store_error)?;
+        let mut stmt = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
         let rows = stmt
             .query_map(
                 rusqlite::params![workspace_id, body_kind, crew, limit],
@@ -187,8 +156,7 @@ impl<Access> V2AuditRepository<'_, Access> {
             return Ok(present);
         }
         for chunk in run_ids.chunks(AUDIT_RUN_ID_CHUNK) {
-            let (where_clause, params) =
-                run_ids_filter_sql(workspace_id, chunk, source, None, true);
+            let (where_clause, params) = run_ids_filter_sql(workspace_id, chunk, source, None);
             let sql = format!("SELECT DISTINCT run_id FROM v2_audit_events {where_clause}");
             let param_refs: Vec<&dyn rusqlite::types::ToSql> =
                 params.iter().map(|b| b.as_ref()).collect();
@@ -311,7 +279,8 @@ fn kind_window_has_row_past_limit(
                ORDER BY ts ASC, id ASC LIMIT 1 OFFSET ?4";
     let present = conn
         .query_row(sql, (workspace_id, run_id, source, scan_limit), |_| Ok(()))
-        .optional_row()?;
+        .optional()
+        .map_err(sqlite_store_error)?;
     Ok(present.is_some())
 }
 
