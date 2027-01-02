@@ -702,9 +702,10 @@ fn refuse(
     Ok(record)
 }
 
-/// Comment the settled outcome on the task and audit it, idempotently so an
-/// interrupted settlement finished on replay writes at most one comment and
-/// one settled audit row.
+/// Comment the settled outcome on the task and audit it. A replay finishes an
+/// interrupted settlement, and replays may run at once in several processes,
+/// so each row is looked for and written under the task's write lock: one
+/// comment and one settled audit row remain.
 pub(super) fn conclude(
     runtime: &Run,
     record: &ReviewReconciliation,
@@ -738,47 +739,49 @@ pub(super) fn conclude(
         "Review reconciliation {} of merged head {} (pull request {}) settled ",
         record.reconciliation_id, pull_request.merged_head.commit, pull_request.url,
     );
-    let has_comment = task::get_task_comments(runtime.stored(), &record.binding.task_id)?
-        .iter()
-        .any(|comment| comment.message.starts_with(&comment_prefix));
-    if !has_comment {
-        task::update_task_as_system(
-            runtime,
-            &record.binding.task_id,
-            TaskUpdateParams {
-                comment: Some(format!(
-                    "{comment_prefix}{outcome} in run {run_id}. Validation: {validation}. \
-                     Review: {review}.{} Next: {next}.",
-                    record
-                        .follow_up_task_id
-                        .as_ref()
-                        .map(|id| format!(" Follow-up: {id}."))
-                        .unwrap_or_default(),
-                )),
-                ..TaskUpdateParams::default()
-            },
-            None,
-        )?;
-    }
-    if !has_settled_audit(runtime.stored(), &record.reconciliation_id)? {
-        record_pipeline_audit(
-            runtime.stored(),
-            RECONCILIATION_AUDIT,
-            Some(run_id),
-            None,
-            AuditEventStatus::Success,
-            json!({
-                "event": "settled",
-                "task_id": record.binding.task_id,
-                "reconciliation_id": record.reconciliation_id,
-                "binding_digest": record.binding_digest,
-                "outcome": outcome,
-                "follow_up_task_id": record.follow_up_task_id,
-            }),
-            None,
-        )?;
-    }
-    Ok(())
+    task::with_task_write_locked(runtime.stored(), &record.binding.task_id, || {
+        let has_comment = task::get_task_comments(runtime.stored(), &record.binding.task_id)?
+            .iter()
+            .any(|comment| comment.message.starts_with(&comment_prefix));
+        if !has_comment {
+            task::update_task_as_system(
+                runtime,
+                &record.binding.task_id,
+                TaskUpdateParams {
+                    comment: Some(format!(
+                        "{comment_prefix}{outcome} in run {run_id}. Validation: {validation}. \
+                         Review: {review}.{} Next: {next}.",
+                        record
+                            .follow_up_task_id
+                            .as_ref()
+                            .map(|id| format!(" Follow-up: {id}."))
+                            .unwrap_or_default(),
+                    )),
+                    ..TaskUpdateParams::default()
+                },
+                None,
+            )?;
+        }
+        if !has_settled_audit(runtime.stored(), &record.reconciliation_id)? {
+            record_pipeline_audit(
+                runtime.stored(),
+                RECONCILIATION_AUDIT,
+                Some(run_id),
+                None,
+                AuditEventStatus::Success,
+                json!({
+                    "event": "settled",
+                    "task_id": record.binding.task_id,
+                    "reconciliation_id": record.reconciliation_id,
+                    "binding_digest": record.binding_digest,
+                    "outcome": outcome,
+                    "follow_up_task_id": record.follow_up_task_id,
+                }),
+                None,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 fn has_settled_audit(runtime: &Stored, reconciliation_id: &str) -> Result<bool, OrbitError> {

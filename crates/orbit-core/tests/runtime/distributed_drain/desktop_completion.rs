@@ -2281,6 +2281,7 @@ fn replaying_after_interrupted_settlement_records_one_comment_and_audit() {
     let (sub, settled) = del.settle("interrupted-settle", "accepted", "interrupted-settle");
     let rec_id = sub["reconciliation_id"].as_str().unwrap().to_string();
     let run_id = sub["run_id"].as_str().unwrap().to_string();
+    let task_id = del.task.clone();
 
     let count_comments = || {
         let prefix = format!("Review reconciliation {rec_id} of merged head ");
@@ -2347,53 +2348,35 @@ fn replaying_after_interrupted_settlement_records_one_comment_and_audit() {
 
     // Simulate interruption before BOTH comment and audit were written:
     // remove both from the isolated fixture, then replay `review_reconciliation_settle`.
-    {
-        let conn = del.db();
-        conn.execute(
-            "DELETE FROM audit_events WHERE tool_name = 'review.reconciliation' \
-             AND arguments_json LIKE '%\"event\":\"settled\"%'",
-            [],
-        )
-        .unwrap();
-    }
-    let reg =
-        TaskRegistryStore::open(&task_registry_path(&del.owner.base().global_root())).unwrap();
-    let comments_path = reg
-        .canonical_task_bundle_path(&del.ws(), &del.task)
-        .unwrap()
-        .join("comments.jsonl");
-    let kept: Vec<String> = std::fs::read_to_string(&comments_path)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.contains(&format!("Review reconciliation {rec_id} of merged head ")))
-        .map(str::to_string)
-        .collect();
-    let rewritten = if kept.is_empty() {
-        String::new()
-    } else {
-        format!("{}\n", kept.join("\n"))
+    let interrupt_before_both = || {
+        del.db()
+            .execute(
+                "DELETE FROM audit_events WHERE tool_name = 'review.reconciliation' \
+                 AND arguments_json LIKE '%\"event\":\"settled\"%'",
+                [],
+            )
+            .unwrap();
+        let reg =
+            TaskRegistryStore::open(&task_registry_path(&del.owner.base().global_root())).unwrap();
+        let comments_path = reg
+            .canonical_task_bundle_path(&del.ws(), &del.task)
+            .unwrap()
+            .join("comments.jsonl");
+        let settled = format!("Review reconciliation {rec_id} of merged head ");
+        let kept: String = std::fs::read_to_string(&comments_path)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.contains(&settled))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        std::fs::write(&comments_path, kept).unwrap();
+        assert_eq!(count_comments(), 0);
+        assert_eq!(count_settled_audits(), 0);
     };
-    std::fs::write(&comments_path, rewritten).unwrap();
-    assert_eq!(count_comments(), 0);
-    assert_eq!(count_settled_audits(), 0);
+    interrupt_before_both();
 
-    let step_replay = orbit_engine::Dispatch::run_deterministic(
-        &EngineHost::new(&del.owner),
-        "review_reconciliation_settle",
-        &json!({}),
-        &json!({
-            "reconciliation_id": rec_id,
-            "task_id": del.task,
-        }),
-        ToolContext {
-            reservation_owner: Some(orbit_tools::ReservationOwnerContext {
-                owner_run_id: run_id.clone(),
-                owner_metadata: None,
-            }),
-            ..ToolContext::default()
-        },
-    )
-    .expect("replaying settle finishes missing comment and audit");
+    let step_replay = replay_settle(&del.owner, &rec_id, &del.task, &run_id)
+        .expect("replaying settle finishes missing comment and audit");
     assert_eq!(step_replay["outcome"], settled["record"]["outcome"]);
     assert_eq!(count_comments(), 1, "settle replay writes one comment");
     assert_eq!(
@@ -2411,6 +2394,64 @@ fn replaying_after_interrupted_settlement_records_one_comment_and_audit() {
         1,
         "second replay adds no settled audit"
     );
+
+    // Two replays at once, each over its own runtime as two processes are, one
+    // per entry point. Each pauses where its first task write starts, so both
+    // have begun before either writes.
+    interrupt_before_both();
+    let (global_root, repo) = (del.owner.base().global_root(), del.repo.clone());
+    let start = std::sync::Barrier::new(2);
+    let replay_at_once = |replay: &dyn Fn(&Run)| {
+        let owner = open_owner(&global_root, &repo);
+        start.wait();
+        orbit_store::test_support::with_task_commit_write_hold(
+            std::time::Duration::from_secs(2),
+            || replay(&owner),
+        );
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            replay_at_once(&|owner| {
+                let input = json!({"action": "submit", "request_key": "interrupted-settle"});
+                let replayed = reconcile_as(owner, &task_id, McpCapability::Operator, input)
+                    .expect("same-key submission replays");
+                assert_eq!(replayed["replayed"], true);
+            });
+        });
+        scope.spawn(|| {
+            replay_at_once(&|owner| {
+                replay_settle(owner, &rec_id, &task_id, &run_id).expect("settle step replays");
+            });
+        });
+    });
+    assert_eq!(count_comments(), 1, "concurrent replays write one comment");
+    assert_eq!(
+        count_settled_audits(),
+        1,
+        "concurrent replays write one settled audit"
+    );
+}
+
+/// Run the settle step again for the settled reconciliation `rec_id`.
+fn replay_settle(
+    owner: &Run,
+    rec_id: &str,
+    task_id: &str,
+    run_id: &str,
+) -> Result<Value, orbit_engine::DispatchError> {
+    orbit_engine::Dispatch::run_deterministic(
+        &EngineHost::new(owner),
+        "review_reconciliation_settle",
+        &json!({}),
+        &json!({"reconciliation_id": rec_id, "task_id": task_id}),
+        ToolContext {
+            reservation_owner: Some(orbit_tools::ReservationOwnerContext {
+                owner_run_id: run_id.to_string(),
+                owner_metadata: None,
+            }),
+            ..ToolContext::default()
+        },
+    )
 }
 
 // Related boundary scenarios share the isolated table fixture.
