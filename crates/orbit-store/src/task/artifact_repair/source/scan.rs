@@ -1,54 +1,21 @@
-//! Open recovery sources and match their verified bytes against missing blobs.
-
-mod non_unix;
-#[cfg(unix)]
-mod unix;
+//! Validate recovery sources and match their bytes by size and SHA-256.
 
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(unix)]
-use std::fs::File;
-#[cfg(unix)]
 use std::io::Read;
 use std::path::PathBuf;
 
-/// One verified local source file whose bytes were read once via `O_NOFOLLOW`
-/// from a kernel-pinned descriptor and hashed in memory.
-pub(super) struct VerifiedSourceBlob {
-    pub(super) display_path: String,
-    pub(super) bytes: Vec<u8>,
-}
-
-pub(super) struct SourceScanResult {
-    pub(super) matched: BTreeMap<(u64, String), VerifiedSourceBlob>,
-    pub(super) mismatches: Vec<String>,
-}
-
-#[cfg(unix)]
-pub(super) enum OpenedSource {
-    File {
-        display_path: String,
-        file: File,
-    },
-    Directory {
-        display_root: PathBuf,
-        dir_fd: std::os::fd::OwnedFd,
-    },
-}
-
 #[cfg(not(unix))]
-pub(super) enum OpenedSource {
-    File {
-        display_path: String,
-        canonical_path: PathBuf,
-    },
-    Directory {
-        files: Vec<(String, PathBuf, u64)>,
-    },
-}
+use super::non_unix;
+#[cfg(unix)]
+use super::unix;
+use super::{OpenedSource, SourceScanResult, VerifiedSourceBlob};
 
-pub(super) fn open_validated_sources(paths: &[PathBuf]) -> Result<Vec<OpenedSource>, OrbitError> {
+pub(in crate::task::artifact_repair) fn open_validated_sources(
+    paths: &[PathBuf],
+) -> Result<Vec<OpenedSource>, OrbitError> {
     #[cfg(unix)]
     {
         paths
@@ -62,7 +29,7 @@ pub(super) fn open_validated_sources(paths: &[PathBuf]) -> Result<Vec<OpenedSour
     }
 }
 
-pub(super) fn scan_verified_sources(
+pub(in crate::task::artifact_repair) fn scan_verified_sources(
     sources: Vec<OpenedSource>,
     needed_keys: &BTreeSet<(u64, String)>,
     expected_blob_names: &BTreeMap<String, BTreeSet<(u64, String)>>,
@@ -180,7 +147,7 @@ fn record_explicit_file_scan(
     }
 }
 
-fn record_dir_file_scan(
+pub(super) fn record_dir_file_scan(
     display_path: &str,
     bytes: Vec<u8>,
     needed_keys: &BTreeSet<(u64, String)>,
