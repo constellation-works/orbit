@@ -34,6 +34,16 @@ NATIVE_SOURCE_PATHS = (
     "scripts/qa/full_sweep/supervisor.py",
 )
 
+# Consolidated rows a native Mac must run, by the libtest filter that selects
+# them. Such a row reports an unavailable capability with a note and lets its
+# test pass, so only its pass marker shows that it ran.
+NATIVE_REQUIRED_ROWS = {
+    "run_observation::": (
+        "a_script_that_ignores_sigterm_is_stopped",
+        "a_program_that_outlives_its_script_is_stopped",
+    ),
+}
+
 
 def _string_collection(value):
     """True for a list, tuple or set whose members are all strings."""
@@ -117,6 +127,11 @@ def native_required_commands(repo, *, workflow_path=None):
     return commands
 
 
+def native_required_rows(command):
+    """Rows that one recorded workflow command must complete."""
+    return [row for argument in command for row in NATIVE_REQUIRED_ROWS.get(argument, ())]
+
+
 def native_shell_status(evidence):
     """Status a native workflow step returns for one retained record.
 
@@ -152,7 +167,8 @@ def validate_native_execution(records, repo, head, *, workflow_path=None):
         command = row["command"]
         if row.get("executed_command") != native_execution_command(command):
             raise ValueError("macOS evidence does not retain the actual execution arguments")
-        validate_cargo_test_evidence(command[command.index("cargo"):], row)
+        validate_cargo_test_evidence(command[command.index("cargo"):], row,
+                                     required_rows=native_required_rows(command))
 
 
 def native_execution_command(command):
