@@ -531,28 +531,35 @@ impl<'de> Deserialize<'de> for ExternalRef {
     }
 }
 
-/// Whether `actor` names a human/operator writer rather than Orbit automation,
-/// an unattributed caller (`unidentified`, `unknown`, …), a bare fallback or
-/// incomplete label (`agent`, `workflow`, or `human:` with nothing after it),
-/// a precedent/model decision actor, or a reserved `application` label. The
+/// Whether `actor` names a human/operator writer rather than Orbit automation
+/// (including shared non-human aliases such as `admin`, `system`, and `hook`,
+/// agent families, model prefixes, and model shorthands such as `haiku`), an
+/// unattributed caller (`unidentified`, `unknown`, `unverified`, `anonymous`,
+/// `agent`, `program`, bare `program:`, or bare `human:`), a bare fallback
+/// (`workflow`), a precedent/model decision actor, or a reserved `application`
+/// label. Matching trims surrounding whitespace and folds ASCII case. The
 /// `application` label belongs to the removed application-consent feature; the
 /// exclusion stays so no caller can claim human attribution under it.
 pub fn is_human_attributed_task_actor(actor: &str) -> bool {
     let actor = actor.trim();
+    let lowered = actor.to_ascii_lowercase();
     !actor.is_empty()
         && !is_bare_fallback_actor(actor)
         && !crate::identity::is_automation_actor(actor)
         && !crate::identity::is_unattributed_actor(actor)
-        && actor != crate::task::PRECEDENT_ACTOR
-        && actor != "application"
-        && !actor.starts_with("application:")
+        && lowered != crate::task::PRECEDENT_ACTOR
+        && lowered != "application"
+        && !lowered.starts_with("application:")
 }
 
 /// Whether `actor` is one of the bare labels that name nobody: the `agent` and
 /// `workflow` fallbacks a non-person caller is written under, and `human:` with
-/// nothing after it. Surrounding whitespace is ignored.
+/// nothing after it. Surrounding whitespace and ASCII case are ignored.
 pub fn is_bare_fallback_actor(actor: &str) -> bool {
-    matches!(actor.trim(), "agent" | "workflow" | "human:")
+    let trimmed = actor.trim();
+    trimmed.eq_ignore_ascii_case("agent")
+        || trimmed.eq_ignore_ascii_case("workflow")
+        || trimmed.eq_ignore_ascii_case("human:")
 }
 
 fn default_task_artifact_media_type() -> String {
