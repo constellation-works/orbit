@@ -135,6 +135,12 @@ pub(super) fn write(
             } else if actor.actor_kind == RecordActorKind::Human {
                 actor = actor_for_label(author);
             }
+        } else if let Some(model) = model.as_deref()
+            && actor.actor_kind == RecordActorKind::Human
+        {
+            // A write that names its model is an agent's, whoever serves the
+            // dashboard. It must not count as a person's.
+            actor = actor_for_label(model);
         }
         provenance.actor = Some(Box::new(actor));
     }

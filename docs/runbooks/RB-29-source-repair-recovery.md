@@ -240,7 +240,7 @@ When a managed `source_repair` run (operator or resident) readmits a held `revie
 
 A held task that moves into `blocked` or `backlog`, straight from `review` or after a source-repair readmission, keeps the unresolved hold through every such move, including one recorded by a history event Orbit does not recognize. `completion_hold` does not show it there; returning the task to `review` restores or re-evaluates it.
 
-Only a person releases it: their own status change or forced move into `blocked` or `backlog`, their `orbit task requeue`, or their candidate discard. So requeuing a held task as in step 5 above releases its hold when a person runs it. The same events recorded by an agent session (even one with operator authority), a job run, a routine or no identified actor keep it.
+Only a person releases it: their own status change or forced move into `blocked` or `backlog`, their `orbit task requeue`, or their candidate discard. So requeuing a held task as in step 5 above releases its hold when a person runs it. The same events recorded by an agent session (even one with operator authority), a job run, a routine or no identified actor keep it. On a dashboard started with `--operator`, a person's press counts as that person's, also when the server has no terminal (the server records its OS user). A dashboard write that names a `model` is an agent's and keeps the hold.
 
 `done`, `archived` and `rejected` end the hold. So does a move into `in-progress` that is not a source-repair readmission, including a resumed repair or a drain starting a `backlog` task. Check the hold before either happens.
 
