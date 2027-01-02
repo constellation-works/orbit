@@ -11,6 +11,7 @@ Options:
       --non-interactive    Skip interactive prompts and never wait on stdin
       --machine-name <MACHINE_NAME>  Display name for this machine
       --task-prefix <PREFIX>  Immutable task-id namespace for this machine (2-5 uppercase letters)
+      --task-id-start <N>  Seed the local task-id allocator so the next task id is N
       --human-name <NAME>  Name of your human crew, for operator work no drain or pilot picks up
   -h, --help               Print help (-h prints a summary)
 

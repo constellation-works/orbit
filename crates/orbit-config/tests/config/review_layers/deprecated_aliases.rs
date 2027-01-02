@@ -245,10 +245,10 @@ fn review_timing_settings_list_each_value_once_and_older_spellings_still_load() 
     }
 }
 
-/// Each removed tuning key keeps loading, changes nothing, is diagnosed as
+/// Each removed key keeps loading, changes nothing, is diagnosed as
 /// removed rather than unknown, and can no longer be read or written.
 #[test]
-fn removed_tuning_keys_load_without_effect_and_are_refused() {
+fn removed_keys_load_without_effect_and_are_refused() {
     let removed = [
         ("machine.github_quota.agent_reserve_percent", "0"),
         ("machine.github_quota.background_reserve_percent", "0"),
@@ -262,6 +262,7 @@ fn removed_tuning_keys_load_without_effect_and_are_refused() {
         ("workflow.final_recovery_wait_hours", "1"),
         ("decision_channel.notice_after", "\"off\""),
         ("pr.publish_held_task_text", "true"),
+        ("tasks.id_start", "10000"),
     ];
     let body: String = removed
         .iter()

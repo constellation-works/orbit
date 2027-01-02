@@ -51,8 +51,10 @@ The default report lists findings in one line each.
   workspace's own pins that no consumer or live run still names. Legacy shared pins, other roots' and workspaces'
   pins, in-use pins and unrecognized refs are kept and reported. Refuses, deleting nothing, while the lock it shares
   with sweeps and other cleanups is busy.
-- `--fix-retired-config-keys`: Back up config.toml and remove retired, deprecated or unknown keys. Preserves
-  translated review settings. Refuses legacy after-landing policies until manually migrated.
+- `--fix-retired-config-keys`: Back up config.toml and remove retired, deprecated or unknown keys. Refuses
+  unmigrated strict containment, boolean `machine.worker_containment`, enabled retired review-gate keys
+  (until the same file sets canonical `machine.worker_containment` or `review.timing`), and legacy
+  `after-landing` policies until manually migrated.
 - `--fix-missing-pr-refs`: Restore missing review-task pull request references from follower handoffs. Reads the
   owner's accepted follower handoffs and preserves claim and landing state.
 - `--confirm`: Confirm a destructive repair. Required by --fix-orphan-task-stores, which deletes partition directories
@@ -95,6 +97,8 @@ a task history event.
 - `--task-prefix <PREFIX>`: Immutable task-id namespace for this machine (2-5 uppercase ASCII letters). Required
   when no identity exists yet and always with --wipe-all; an existing identity otherwise keeps its prefix. Reserved
   artifact namespaces cannot be chosen.
+- `--task-id-start <N>`: Seed the local task-id allocator so the next task id is N. The counter only moves forward; a
+  value below the current position is refused.
 - `--human-name <NAME>`: Name of your human crew, for operator work no drain or pilot picks up. Used only when no
   human crew exists yet; otherwise the OS user is the default (offered at an interactive prompt, taken as-is without a
   terminal or with --non-interactive).

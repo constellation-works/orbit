@@ -334,21 +334,29 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), and backup paths beside edited `config.toml` files ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
 
 On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
 
-Three cases refuse before either config file is changed or backed up:
+Four cases refuse before either config file is changed or backed up:
 
 - Any layer sets boolean `machine.worker_containment` or an enabled retired review-gate key (`operation.review_policy = "before-pr"`, `review.before_pr = true`, `review.before_landing = true`) without its canonical `review.timing` in the same file (these also fail config load), or sets deprecated `machine.worker_containment_strict = true` without explicit `machine.worker_containment = "strict"` in the same file (load still warns deprecated and translates `machine.worker_containment_strict` for compatibility, while the repair refuses blind removal until `machine.worker_containment = "strict"` is set).
 - Any layer sets legacy `operation.review_policy = "after-landing"` (even when masked by another config layer).
 - Removing retired keys would leave a workspace file holding only `[plugin_enablement]`, stopping it from overriding replace-only execution keys.
+- Any layer sets `tasks.id_start` to a value that is not a whole number from `0` to `4294967295`, the floor cannot be saved to the task registry, or the floor is above `0` on a machine with no `[machine]` identity and no issued task IDs (saving it would fix the task prefix).
+
+A floor above `0` is saved to the task registry before any config file is backed up or edited, so the key is never the only copy of the floor. The repair reads every layer first, so one refusal stops the whole run.
 
 To clear an after-landing refusal:
 
 1. Set the consumer state with `orbit auto-task enable delivery-code-review` or `orbit auto-task disable delivery-code-review`.
 2. Set `review.timing` and `review.minutes` explicitly as needed.
 3. Delete `operation.review_policy` from the file manually, then rerun `orbit doctor --fix-retired-config-keys`.
+
+To clear a `tasks.id_start` refusal:
+
+1. Fix the reported registry error, or run `orbit init` first on a machine with no identity. For an invalid value, delete the key by hand, then run `orbit init --task-id-start <N>` if this machine needs a floor. Never delete a valid `tasks.id_start` by hand: leave it for the repair to save.
+2. Rerun `orbit doctor --fix-retired-config-keys`.
 
 ## Read `orbit doctor` output, startup errors and timing
 
@@ -408,7 +416,7 @@ Run `orbit doctor --fix-stale-locks` to acquire the advisory lock, recheck that 
 
 ### Remove retired config keys
 
-`retired-config-keys` warns for keys load accepts only for compatibility, such as `workflow.system_crew` (deprecated, ignored). It also warns for unknown tables with no open recognition window, such as `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
+`retired-config-keys` warns for keys load still recognizes for compatibility, such as `machine.worker_containment_strict` (deprecated, translated on load when `machine.worker_containment` is unset) or removed keys such as `tasks.id_start` and `pr.publish_held_task_text` (removed, ignored). It also warns for unknown keys and tables with no open recognition window, such as `workflow.system_crew`, `[routines]`, `[duel]`, `[docs]` or `[scoring]`, marked `(unknown and ignored)`. Diagnosis never writes either file.
 
 The repair backs up each edited file to `config.toml.bak` (or `config.toml.bak.N` when taken) before rewriting:
 

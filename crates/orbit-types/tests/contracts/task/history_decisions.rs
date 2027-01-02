@@ -1975,6 +1975,7 @@ fn unknown_decision_kind_round_trips_losslessly_and_is_absent_to_readers() {
         | TaskDecision::PrAutoFixReadDeferred(_)
         | TaskDecision::PrAutoFixBaseRed(_)
         | TaskDecision::PrAutoFixHeadFailure(_)
+        | TaskDecision::PrAutoFixSharedRepair(_)
         | TaskDecision::CodeScanningAlert(_)
         | TaskDecision::CodeScanningGroup(_)
         | TaskDecision::CiFailureIdentity(_)

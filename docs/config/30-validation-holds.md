@@ -66,7 +66,7 @@ An `--auto-fix` drain pass (or dashboard **Fix PR**) hands a `review` task held 
 | `base_chase_exhausted` | [Details](#base_chase_exhausted) |
 | `delivery_landing_repair_requeue` | [Details](#delivery_landing_repair_requeue) |
 | `delivery_requirements_unsatisfied` | Required reviews or checks are unsatisfied, without a failed check. |
-| `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. |
+| `delivery_base_checks_pending` | Failed checks are inherited from, or suspected to affect, the base; wait for the base's own result before candidate recovery. Under `--auto-fix` it also ends a wait for [another pull request's repair of the same failure](27-pr-repair.md#failures-several-pull-requests-share). |
 | `delivery_candidate_rerun_pending` | The owner landing reached its deadline while observing a reserved CI rerun. The owner sweep can retry once the pull request is mergeable and its required and owner-owed checks pass. |
 | `delivery_completion_budget_expired` | [Details](#delivery_completion_budget_expired) |
 | `delivery_check_evidence_inconclusive` | [Details](#delivery_check_evidence_inconclusive) |
@@ -154,6 +154,7 @@ Orbit found a [hold](04-workflow-tags.md#what-a-hold-does-to-a-delivery-that-alr
 - **The review stays valid** for the head it covers, however long the wait lasts. Setting or releasing the hold, during the review or after it, does not change that.
 - **The files stay locked.** The task keeps its footprint locks while it waits. When they keep other tasks out of every drain for two hours, `orbit attention` reports `parked_lock`.
 - **A task that cannot be read waits the same way.** Nothing shows then that it is free. The delivery goes on once the task can be read and carries no hold.
+- **An unknown delivery is refused too.** Orbit reads the tasks of a delivery from its run. If that run has no record on the landing host, or belongs to another host, the landing stops here and a release does not help. Check that no task in the pull request has a hold, merge the pull request on the forge yourself, then run `orbit task settle-merged <task-id>` for each task.
 
 ### `delivery_merge_in_progress`
 

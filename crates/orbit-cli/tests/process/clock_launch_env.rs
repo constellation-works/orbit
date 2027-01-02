@@ -444,3 +444,191 @@ pass = ["HOME", "PATH", "TOKEN"]
         );
     }
 }
+
+#[test]
+fn clock_status_checks_purpose_and_type_complexity_crew_env_sources() {
+    let fixture = Fixture::new();
+    fixture.set_manager_env("PATH=/usr/bin:/bin\n");
+
+    let base_config = r#"
+[crews.default_worker]
+provider = "claude"
+model = "sonnet"
+
+[crews.routed]
+provider = "claude"
+model = "sonnet"
+env = ["CLAUDE_CODE_OAUTH_TOKEN=ROUTED_TOKEN"]
+
+[crews.parked]
+provider = "claude"
+model = "sonnet"
+env = ["CLAUDE_CODE_OAUTH_TOKEN=PARKED_TOKEN"]
+
+[[workflow.auto_effort.bands.routed]]
+effort = "low"
+complexity = ["low"]
+
+[[workflow.auto_effort.bands.routed]]
+effort = "high"
+complexity = ["medium", "hard", "xhard"]
+
+[[workflow.task_types]]
+name = "ui"
+tags = ["ui"]
+
+[workflow]
+default_crew = "default_worker"
+"#;
+
+    let shell_env = [("ROUTED_TOKEN", SECRET), ("PARKED_TOKEN", SECRET)];
+
+    let cases = [
+        (
+            "purpose_review_auto",
+            "purpose_crews.review = [\"routed@auto:100\", \"parked:0\"]\n",
+            true,
+            false,
+        ),
+        (
+            "purpose_pre_landing_review_auto",
+            "purpose_crews.pre_landing_review = [\"routed@auto:100\", \"parked:0\"]\n",
+            false,
+            true,
+        ),
+        (
+            "purpose_final_recovery",
+            "purpose_crews.final_recovery = [\"routed:100\", \"parked:0\"]\n",
+            true,
+            false,
+        ),
+        (
+            "purpose_task_pilot_auto",
+            "purpose_crews.task_pilot = [\"routed@auto:100\", \"parked:0\"]\n",
+            true,
+            false,
+        ),
+        (
+            "purpose_failure_recovery",
+            "purpose_crews.failure_recovery = [\"routed:100\", \"parked:0\"]\n",
+            false,
+            false,
+        ),
+        (
+            "purpose_auto_fix",
+            "purpose_crews.auto_fix = [\"routed:100\", \"parked:0\"]\n",
+            false,
+            false,
+        ),
+        (
+            "purpose_baseline_red_repair",
+            "purpose_crews.baseline_red_repair = [\"routed:100\", \"parked:0\"]\n",
+            false,
+            false,
+        ),
+        (
+            "purpose_sweep_tasks",
+            "purpose_crews.sweep_tasks = [\"routed:100\", \"parked:0\"]\n",
+            false,
+            false,
+        ),
+        (
+            "purpose_pilot_warning_triage",
+            "purpose_crews.pilot_warning_triage = [\"routed:100\", \"parked:0\"]\n",
+            false,
+            false,
+        ),
+        (
+            "type_complexity_auto",
+            "\n[workflow.type_complexity_crews.ui]\nmedium = [\"routed@auto:100\"]\n",
+            true,
+            true,
+        ),
+    ];
+
+    for (case, routing_toml, check_clock_env_present, check_service_env_present) in cases {
+        fixture.remove_clock_env();
+        fixture.set_manager_env("PATH=/usr/bin:/bin\n");
+        fixture.write_config(&format!("{base_config}{routing_toml}"));
+
+        // Missing from both clock.env and service env (even when set in shell) -> degraded.
+        let (doc, raw_json, stderr) = fixture.status_json(&shell_env);
+        fixture.assert_scheduler_honest(&doc);
+        assert_eq!(doc["launch_readiness"]["status"], "degraded", "{case}");
+        assert_eq!(
+            doc["launch_readiness"]["checked_env_vars"],
+            serde_json::json!(["ROUTED_TOKEN"]),
+            "{case}"
+        );
+        assert_eq!(
+            doc["launch_readiness"]["missing_env_vars"],
+            serde_json::json!(["ROUTED_TOKEN"]),
+            "{case}"
+        );
+        assert!(
+            !raw_json.contains(SECRET) && !stderr.contains(SECRET),
+            "{case}"
+        );
+
+        let (text, text_err) = fixture.run_status(&["clock", "status"], &shell_env);
+        assert!(
+            text.contains("\nlaunch readiness: degraded — ")
+                && text.contains("ROUTED_TOKEN")
+                && !text.contains("PARKED_TOKEN"),
+            "{case}: {text}"
+        );
+        assert!(
+            !text.contains(SECRET) && !text_err.contains(SECRET),
+            "{case}"
+        );
+
+        if check_clock_env_present {
+            fixture.write_clock_env(&format!("ROUTED_TOKEN={SECRET}\n"), 0o600);
+            let (doc, raw_json, stderr) = fixture.status_json(&[]);
+            fixture.assert_scheduler_honest(&doc);
+            assert_eq!(
+                doc["launch_readiness"]["status"], "ready",
+                "{case} clock.env"
+            );
+            assert_eq!(
+                doc["launch_readiness"]["checked_env_vars"],
+                serde_json::json!(["ROUTED_TOKEN"]),
+                "{case} clock.env"
+            );
+            assert_eq!(
+                doc["launch_readiness"]["clock_env"]["present_names"],
+                serde_json::json!(["ROUTED_TOKEN"]),
+                "{case} clock.env"
+            );
+            assert!(
+                !raw_json.contains(SECRET) && !stderr.contains(SECRET),
+                "{case} clock.env"
+            );
+            fixture.remove_clock_env();
+        }
+
+        if check_service_env_present {
+            fixture.set_manager_env(&format!("PATH=/usr/bin:/bin\nROUTED_TOKEN={SECRET}\n"));
+            let (doc, raw_json, stderr) = fixture.status_json(&[]);
+            fixture.assert_scheduler_honest(&doc);
+            assert_eq!(
+                doc["launch_readiness"]["status"], "ready",
+                "{case} service_env"
+            );
+            assert_eq!(
+                doc["launch_readiness"]["checked_env_vars"],
+                serde_json::json!(["ROUTED_TOKEN"]),
+                "{case} service_env"
+            );
+            assert_eq!(
+                doc["launch_readiness"]["service_env"]["present_names"],
+                serde_json::json!(["ROUTED_TOKEN"]),
+                "{case} service_env"
+            );
+            assert!(
+                !raw_json.contains(SECRET) && !stderr.contains(SECRET),
+                "{case} service_env"
+            );
+        }
+    }
+}

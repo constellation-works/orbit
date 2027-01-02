@@ -18,7 +18,8 @@ use orbit_types::workflow::{
 use serde_json::json;
 use std::path::Path;
 
-use super::checks::{AutoFixPull, recorded_red_commits, required_failures};
+use super::checks::{AutoFixPull, required_failures};
+use super::red_base::recorded_red_commits;
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::candidate::{PrBase, resolve_pr_base};
@@ -109,6 +110,8 @@ pub(in crate::executor::automation::vcs::delivery) fn refresh_inherited_failure<
             tip: &tip,
             failed: &failed,
             recorded_red: recorded_red_commits(host, auto_fix, head).as_deref(),
+            // This reading needs the fork point itself to fail the check.
+            recorded_failures: &[],
             deadline_ms: Some(deadline_ms),
         },
     ) {

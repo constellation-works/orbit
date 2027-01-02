@@ -139,7 +139,9 @@ the owner then rechecks eligibility and completion rules.
 
 Orbit checks every delivered task again immediately before sending a merge,
 including an operator's manual landing, and stops on a hold or an
-unreadable task. A hold set after that read comes too late. Orbit cannot
+unreadable task. It also stops when the delivery's run has no record on this
+host; [merge and settle that pull request yourself](../config/30-validation-holds.md#delivery_task_held).
+A hold set after that read comes too late. Orbit cannot
 cancel a merge the forge has already accepted or prevent a merge made
 directly on the forge, including GitHub auto-merge.
 
@@ -177,7 +179,7 @@ A repair that is already spent returns the task to `backlog` instead. A base tha
 
 - **Matching inherited failure.** If the base still fails a required check with the same diagnostic signature (and not behind a running job), completion preserves the `base_red` hold on the moved tip, spends no repair attempt, and waits out its completion deadline.
 - **Decisive green result.** If every non-candidate-owned required failure succeeds on the moved tip (or on a qualifying earlier first-parent commit that proves the fix, with no known-red sibling), completion ends any recorded `base_red` hold. When the head is behind, it takes the base-refresh path (or proceeds to check repair when the head already contains that base or the failure is candidate-owned).
-- **No decisive result.** When the current-tip comparison yields no verdict and the failure already matched the head's fork point (with the moved tip not yet contained in the head), completion retains the `base_red` hold if the tip's jobs cannot be read, if any matching job has not concluded, or if none of the matching jobs ran to `success` or `failure`—including a listing with no matching job, or only skipped, cancelled, neutral, timed-out, or other non-decisive conclusions. That hold clears only when every failed check's matching jobs on the moved tip have concluded and at least one ran to `success` or `failure` (for example, a failure with a different signature takes the ordinary repair path). Once a head has a recorded `base_red` hold, a later poll that cannot read base evidence keeps waiting instead of admitting a repair.
+- **No decisive result.** When the current-tip comparison yields no verdict and the failure already matched the head's fork point (with the moved tip not yet contained in the head), completion retains the `base_red` hold if the tip's jobs cannot be read, if any matching job has not concluded, or if none of the matching jobs ran to `success` or `failure`—including a listing with no matching job, or only skipped, cancelled, neutral, timed-out, or other non-decisive conclusions. That hold clears only when every failed check's matching jobs on the moved tip have concluded and at least one ran to `success` or `failure` (for example, a failure with a different signature takes the ordinary repair path). Once a head has a recorded `base_red` hold, a later poll that cannot read base evidence keeps waiting instead of admitting a repair. While the head still fails with the recorded diagnostic, that hold also outlasts a rerun of the red job, a newer tip without a result and a base that fails another way. It ends when the base passes the check on its tip, or on a commit that contains every base commit recorded red.
 
 See [A wait while the base may be fixed](../config/28-crew-recovery-details.md#a-wait-while-the-base-may-be-fixed) for walk limits and history-matching edge cases.
 

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::executor::automation::vcs::delivery::auto_fix::admission::AutoFix;
 use crate::executor::automation::vcs::delivery::auto_fix::checks::{
-    CheckRepair, repair_failed_checks,
+    AutoFixPull, CheckRepair, repair_failed_checks,
 };
 use crate::executor::automation::vcs::operations::{
     CI_COMMIT_JOBS, CI_JOB_LOG, PR_REQUIRED_CHECKS,
@@ -134,15 +134,22 @@ fn repair(host: &CheckHost) -> OrbitError {
     let failed = [(Some(WORKFLOW.to_string()), CHECK.to_string())];
     match repair_failed_checks(
         host,
-        &auto_fix,
-        "/not-a-checkout",
-        PR,
-        &status,
+        AutoFixPull {
+            auto_fix: &auto_fix,
+            input: &input,
+            workspace_path: "/not-a-checkout",
+            pr_number: PR,
+            status: &status,
+        },
         &failed,
         None,
+        false,
     ) {
         CheckRepair::Ended(error) => error,
         CheckRepair::ReadDeferred(_) => panic!("a conclusive log is not a deferred read"),
+        CheckRepair::Shared(_) | CheckRepair::SharedLanded(_) => {
+            panic!("a runner failure shares no repair")
+        }
     }
 }
 

@@ -20,6 +20,7 @@ use orbit_common::OrbitError;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::app::task::{self, EngineHostPort};
@@ -58,30 +59,44 @@ enum PrivateMergeAuditMode {
     Auto,
 }
 
-/// Clear the merge of the delivery that `id` belongs to: neither `id` nor
-/// another task bound to the same run may carry a hold.
+/// Clear the merge of the delivery that `id` belongs to: no task that delivery
+/// run `run_id` carries, and no other task bound to the run `id` is bound to,
+/// may carry a hold.
 pub(crate) fn clear_delivery_merge(
     rt: &Run,
     id: &str,
+    run_id: Option<&str>,
 ) -> Result<orbit_engine::MergeClearance, OrbitError> {
-    let mut delivered = vec![id.to_string()];
     let unread = |error: OrbitError| orbit_engine::unread_task_refusal(id, &error);
     let named = task::get_task(rt.stored(), id).map_err(unread)?;
-    if let Some(run_id) = named.job_run_id.as_deref() {
-        // A run ID is unique on one machine only.
+    let mut delivered = BTreeSet::from([named.id.clone()]);
+    if let Some(run_id) = run_id {
+        // A run ID is unique on one machine only, so a local run with the ID of
+        // the run this task is bound to elsewhere says nothing about it.
+        if named.job_run_id.as_deref() == Some(run_id) && !rt.stored().task_run_is_local(&named) {
+            return Err(orbit_engine::unread_delivery_refusal(
+                run_id,
+                "the run belongs to another host",
+            ));
+        }
+        delivered.extend(orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?);
+    }
+    if let Some(bound_run) = named.job_run_id.as_deref() {
+        // Only tasks bound on the same machine share the run.
         let bound =
-            task::list_tasks_filtered(rt.stored(), None, None, None, Some(run_id), None, None)
+            task::list_tasks_filtered(rt.stored(), None, None, None, Some(bound_run), None, None)
                 .map_err(unread)?;
         delivered.extend(
             bound
                 .into_iter()
-                .filter(|other| {
-                    other.id != named.id && other.job_run_machine == named.job_run_machine
-                })
+                .filter(|other| other.job_run_machine == named.job_run_machine)
                 .map(|other| other.id),
         );
     }
-    orbit_engine::clear_merge(&rt.engine_host(), &delivered)
+    orbit_engine::clear_merge(
+        &rt.engine_host(),
+        &delivered.into_iter().collect::<Vec<_>>(),
+    )
 }
 
 /// Send `merge` through `forge`, auditing the request and its outcome. The

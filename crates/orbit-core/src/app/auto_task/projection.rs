@@ -28,9 +28,14 @@ use crate::runtime::audit::run_logs::bounded_redacted_text;
 /// the reads that caller already required; HTTP supplies its request-wide task scan.
 #[derive(Clone, Copy)]
 pub enum AutoTaskListingProfile<'a> {
-    /// Complete definition plus scheduler fire and condition diagnostics.
+    /// Compact metadata row (name, title, schedule, enabled state and last
+    /// fire), without the template body.
     Tool,
-    /// Ordinary tool document with always-present CLI listing markers.
+    /// Complete definition plus scheduler fire and condition diagnostics, for
+    /// a single-definition read by name.
+    Full,
+    /// Complete definition plus scheduler fire, condition diagnostics and
+    /// always-present CLI listing markers.
     Cli,
     /// Operator overview, without task bodies or condition diagnostics.
     BoundedMcp {
@@ -75,24 +80,30 @@ pub fn project_auto_task_listing_row(
     profile: AutoTaskListingProfile<'_>,
 ) -> Result<Value, OrbitError> {
     let value = match profile {
-        AutoTaskListingProfile::Tool | AutoTaskListingProfile::Cli => {
+        AutoTaskListingProfile::Tool => {
+            let definition = &row.listed.definition;
+            let mut value = json!({
+                "name": definition.name,
+                "title": definition.template.title,
+                "schedule": definition.schedule,
+                "enabled": definition.enabled,
+            });
+            attach_listing_status(
+                &row.listed,
+                row.effective_enabled,
+                row.skipped_reason.as_deref(),
+                &mut value,
+            );
+            attach_listing_diagnostics(rt, row, &mut value)?;
+            value
+        }
+        AutoTaskListingProfile::Full | AutoTaskListingProfile::Cli => {
             let mut value = auto_task_definition_document(
                 &row.listed,
                 row.effective_enabled,
                 row.skipped_reason.as_deref(),
             )?;
-            value["last_fire"] =
-                last_fire_json(rt.host(), &row.listed.definition, row.cursor.as_ref())?;
-            if let Some(stale) =
-                super::setting::stale_auto_task_contract(rt.base(), &row.listed.definition)
-            {
-                value["stale_contract"] = serde_json::to_value(&stale)
-                    .map_err(|error| OrbitError::Io(format!("encode stale contract: {error}")))?;
-            }
-            if let Some(condition) = auto_task_condition_document(rt.host(), &row.listed.definition)
-            {
-                value["condition"] = condition;
-            }
+            attach_listing_diagnostics(rt, row, &mut value)?;
             value
         }
         AutoTaskListingProfile::BoundedMcp {
@@ -101,6 +112,42 @@ pub fn project_auto_task_listing_row(
         AutoTaskListingProfile::Http { minted, now } => http_listing_json(rt, row, minted, now),
     };
     Ok(profile.project_auto_task_tool_document(value))
+}
+
+fn attach_listing_diagnostics(
+    rt: &Run,
+    row: &AutoTaskListingRow,
+    value: &mut Value,
+) -> Result<(), OrbitError> {
+    value["last_fire"] = last_fire_json(rt.host(), &row.listed.definition, row.cursor.as_ref())?;
+    if let Some(stale) = super::setting::stale_auto_task_contract(rt.base(), &row.listed.definition)
+    {
+        value["stale_contract"] = serde_json::to_value(&stale)
+            .map_err(|error| OrbitError::Io(format!("encode stale contract: {error}")))?;
+    }
+    if let Some(condition) = auto_task_condition_document(rt.host(), &row.listed.definition) {
+        value["condition"] = condition;
+    }
+    Ok(())
+}
+
+fn attach_listing_status(
+    listed: &ListedAutoTask,
+    effective_enabled: bool,
+    skipped_reason: Option<&str>,
+    value: &mut Value,
+) {
+    value["effective_enabled"] = json!(effective_enabled);
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(inactive) = &listed.inactive_plugin {
+        object.insert("plugin_inactive".to_string(), json!(true));
+        object.insert("inactive_plugin".to_string(), json!(inactive));
+    }
+    if let Some(reason) = skipped_reason {
+        object.insert("skipped_reason".to_string(), json!(reason));
+    }
 }
 
 fn bounded_listing_json(row: &AutoTaskListingRow, coordination_refusal: Option<&str>) -> Value {
@@ -335,17 +382,7 @@ pub(crate) fn auto_task_definition_document(
 ) -> Result<Value, OrbitError> {
     let mut value = serde_json::to_value(&listed.definition)
         .map_err(|error| OrbitError::Io(format!("encode auto-task: {error}")))?;
-    value["effective_enabled"] = json!(effective_enabled);
-    let Some(object) = value.as_object_mut() else {
-        return Ok(value);
-    };
-    if let Some(inactive) = &listed.inactive_plugin {
-        object.insert("plugin_inactive".to_string(), json!(true));
-        object.insert("inactive_plugin".to_string(), json!(inactive));
-    }
-    if let Some(reason) = skipped_reason {
-        object.insert("skipped_reason".to_string(), json!(reason));
-    }
+    attach_listing_status(listed, effective_enabled, skipped_reason, &mut value);
     Ok(value)
 }
 

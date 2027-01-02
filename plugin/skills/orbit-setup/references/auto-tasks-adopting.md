@@ -25,9 +25,9 @@ Use the owning checkout and its registered workspace explicitly. This is an
 operator change after review, separate from preparing or testing a repair:
 
 1. Snapshot with `orbit auto-task show <name> --workspace <owner> --json`.
-   Agents can read effective definitions via the granted `orbit.auto_task`
-   action `list` tool (select the named row); CLI `show` adds layering and
-   source diagnostics. Confirm `definition_source` is the intended checkout.
+   Agents can read one effective definition via the granted `orbit.auto_task`
+   action `list` tool with `name` (`list` without `name` returns compact rows);
+   CLI `show` adds layering and source diagnostics. Confirm `definition_source` is the intended checkout.
 
    Save the complete response, including `layering.forked_fields`, not just the
    YAML or `layering.settings`: settings can live in the fork. Record enabled,

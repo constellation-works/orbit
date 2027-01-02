@@ -3,6 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::DeliveryRefusal;
+use serde_json::Value;
 
 use crate::context::RunLifecycle;
 
@@ -12,6 +13,70 @@ use crate::context::RunLifecycle;
 /// after the read comes too late.
 #[must_use]
 pub struct MergeClearance(());
+
+/// The tasks delivery run `run_id` carries: those its input records, and any
+/// other task bound to it. A recorded task counts whatever it is bound to now,
+/// and a bound one counts although the input leaves it out, as a custom
+/// workflow that names its tasks under another key does. A membership that
+/// cannot be read, or that is empty, refuses the merge, as a task that cannot
+/// be read does.
+pub fn delivery_task_ids<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+) -> Result<Vec<String>, OrbitError> {
+    let unread = |detail: &str| unread_delivery_refusal(run_id, detail);
+    let run = host
+        .get_job_run(run_id)
+        .map_err(|error| unread(&error.to_string()))?
+        .ok_or_else(|| unread("the run has no record on this host"))?;
+    let mut ids = Vec::new();
+    let mut add = |id: &str| {
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_string());
+        }
+    };
+    let input = run.input.as_ref();
+    if let Some(value) = input.and_then(|input| input.get("task_ids")) {
+        let entries = value
+            .as_array()
+            .ok_or_else(|| unread("its recorded task_ids is malformed"))?;
+        for entry in entries {
+            add(recorded_task_id(entry)
+                .ok_or_else(|| unread("its recorded task_ids contains an invalid task"))?);
+        }
+    }
+    if let Some(value) = input.and_then(|input| input.get("task_id")) {
+        add(recorded_task_id(value).ok_or_else(|| unread("its recorded task_id is malformed"))?);
+    }
+    let bound = host
+        .list_run_tasks(run_id)
+        .map_err(|error| unread(&error.to_string()))?;
+    for task in &bound {
+        add(&task.id);
+    }
+    if ids.is_empty() {
+        return Err(unread("the run records no task and none is bound to it"));
+    }
+    Ok(ids)
+}
+
+fn recorded_task_id(value: &Value) -> Option<&str> {
+    value.as_str().map(str::trim).filter(|id| !id.is_empty())
+}
+
+/// The refusal a merge gets while the tasks of delivery run `run_id` cannot be
+/// read.
+pub fn unread_delivery_refusal(run_id: &str, detail: &str) -> OrbitError {
+    tracing::warn!(%run_id, %detail, "a merge waits: its delivery could not be read");
+    OrbitError::DeliveryRefused {
+        cause: None,
+        refusal: DeliveryRefusal::TaskHeld,
+        message: format!(
+            "the tasks of delivery run {run_id} could not be read directly before the merge, so a \
+             hold cannot be ruled out and nothing was merged: {detail}"
+        ),
+    }
+}
 
 /// Read each task again and clear the merge that delivers them, or refuse it
 /// with the first hold found. Ask directly before the send, after every other

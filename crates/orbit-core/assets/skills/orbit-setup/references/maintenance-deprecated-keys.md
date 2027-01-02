@@ -24,33 +24,56 @@ them with a note naming the fixed value, and
 - `workflow.ci_infrastructure_retry.{max_attempts,backoff_seconds}`,
   `workflow.ci_sweep_resolution_runs`, `workflow.final_recovery_wait_hours`
 - `decision_channel.notice_after`, `pr.publish_held_task_text`
+- `tasks.id_start`: has no fixed value. The repair first saves the floor in the
+  task registry, and changes no config file if it cannot. Run it on every host
+  that sets the key: until then new tasks there may take lower numbers.
+  `orbit init --task-id-start <N>` sets a new floor.
 
-All other earlier compatibility shims have been purged. These former keys are
-now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
-removes (backing up edited files first), except for the enabled review-gate
-values noted below:
+All other earlier compatibility shims have been purged.
 
-- `operation.review_policy`, `review.before_pr`, `review.before_landing`
-  (disabled or other values are removable, except enabled values refuse both
-  load and repair until the same file sets canonical `review.timing`:
-  `operation.review_policy = "before-pr"` / `"before_pr"` and
-  `review.before_pr = true` require `review.timing = "before_landing"` or
-  `"before_pr"`; `review.before_landing = true` requires
-  `review.timing = "before_landing"`)
+These settings are **not** removed automatically as ordinary unknown keys; a
+same-file preflight refuses load and/or repair until you migrate them:
+
+- Boolean `machine.worker_containment` (`true`/`false`): refused by both config
+  load and `orbit doctor --fix-retired-config-keys`; set `"off"`, `"warn"`, or
+  `"strict"` explicitly in that file (if `false` conflicts with
+  `machine.worker_containment_strict = true`, resolve the conflict explicitly
+  then remove `machine.worker_containment_strict`).
+- `machine.worker_containment_strict = true`: still translated on load with a
+  deprecation warning, but `orbit doctor --fix-retired-config-keys` refuses
+  blind deletion unless `machine.worker_containment = "strict"` is explicitly
+  set in the same file.
+- Enabled retired review gates: `operation.review_policy = "before-pr"` (or
+  `"before_pr"`) and `review.before_pr = true` refuse both load and repair
+  until the same file sets `review.timing = "before_landing"` (recommended) or
+  `"before_pr"`. `review.before_landing = true` refuses both load and repair
+  until the same file sets `review.timing = "before_landing"` (only
+  `before_landing` is accepted).
+- `operation.review_policy = "after-landing"`: warns as unknown on load and
+  does not enable `delivery-code-review`, but
+  `orbit doctor --fix-retired-config-keys` refuses automatic removal until you
+  migrate it manually per
+  [Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair) first.
+
+By contrast, `review.timing` remains supported (`off`, `before_landing`, and
+deprecated `before_pr` with a bounded warning; older spellings `none`,
+`after_landing`, `after-landing`, `before-pr`, and `before-landing` still
+parse on load).
+
+The retired backend environment override is removed, and naming `agent-invoke`
+in `machine.mcp.toolsets` or `--toolset` is now refused.
+
+These remaining purged keys are ordinary unknown settings that warn and are
+ignored on load, and `orbit doctor --fix-retired-config-keys` removes them
+(backing up edited files first):
+
+- Disabled or other values of `operation.review_policy` (such as `"none"`),
+  `review.before_pr = false`, `review.before_landing = false`
 - `operation.review_minutes`, `operation.review_crew`
 - `workflow.system_crew`, `workflow.final_recovery_crews`,
   `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`
 - `[consensus]`, `[runtime]` (incl. `runtime.backend`), empty `[operation]`,
   and inert `crews.*.backend = "cli"`
-
-Boolean `machine.worker_containment` (`true`/`false`) is no longer accepted;
-set `off`, `warn`, or `strict` instead. The retired backend environment
-override is removed. Naming `agent-invoke` in `machine.mcp.toolsets` or
-`--toolset` is now refused.
-
-`orbit doctor --fix-retired-config-keys` still refuses automatically removing
-`operation.review_policy = "after-landing"`; migrate that per
-[Diagnose and repair](maintenance-diagnose.md#diagnose-and-repair) first.
 
 ### Deprecated `workflow.agent_corpus`
 

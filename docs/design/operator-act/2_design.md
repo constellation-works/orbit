@@ -87,7 +87,7 @@ An option of an agent request gains `acts`: one to eight entries, run in order.
 A request with at least one act has a new gate, `act_request`. Core sets the gate from the
 options. An option with acts is tiered `authority` whatever the raiser declares, as a plugin
 request's answers are (`DecisionRequest::new`,
-`crates/orbit-types/src/task/decision/request/model.rs`). So no precedent rule answers it, and
+`crates/orbit-types/src/task/decision/request/model/request.rs`). So no precedent rule answers it, and
 no seat does.
 
 **Where this departs from the operator's sketch, and why.**

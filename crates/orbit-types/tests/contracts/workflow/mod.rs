@@ -18,6 +18,7 @@ mod pipeline;
 mod post_deploy;
 mod pr_auto_fix_base_red;
 mod pr_auto_fix_ledger;
+mod pr_auto_fix_shared_repair;
 mod pr_completion_provenance;
 mod pull_request;
 mod review_history;

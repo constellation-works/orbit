@@ -261,7 +261,7 @@ impl TaskRegistryStore {
             let previous = read_allocator_next_number(tx)?;
             if start < previous {
                 return Err(OrbitError::InvalidInput(format!(
-                    "tasks.id_start {start} would lower the allocator below its current position {previous}; the counter only moves forward"
+                    "--task-id-start {start} would lower the allocator below its current position {previous}; the counter only moves forward"
                 )));
             }
             let changed = start != previous;
@@ -277,15 +277,22 @@ impl TaskRegistryStore {
                 previous,
                 next: start,
                 changed,
-        })
+            })
         })
     }
 
     /// Ensure the allocator will not hand out any id `< min_next`. Never lowers
     /// the counter. Used after import/reindex to move `next_number` past the
-    /// highest landed id, and on every writable runtime build to re-apply
-    /// `tasks.id_start`.
+    /// highest landed id, and when migrating a retired `tasks.id_start` floor
+    /// into SQLite.
     pub fn bump_allocator_to_at_least(&self, min_next: u32) -> Result<(), OrbitError> {
+        self.raise_allocator_floor(min_next).map(|_| ())
+    }
+
+    /// Raise the allocator floor to at least `min_next` and report whether the
+    /// counter moved. Never lowers the counter and takes no write lock when the
+    /// floor is already satisfied.
+    pub fn raise_allocator_floor(&self, min_next: u32) -> Result<AllocatorSeedOutcome, OrbitError> {
         let target = min_next;
         // Re-applying an already-satisfied floor is an observation. The counter
         // only moves forward, so a committed `next_number >= target` stays
@@ -296,7 +303,11 @@ impl TaskRegistryStore {
             let conn = self.read()?;
             let previous = read_allocator_next_number(&conn)?;
             if target <= previous {
-                return Ok(());
+                return Ok(AllocatorSeedOutcome {
+                    previous,
+                    next: previous,
+                    changed: false,
+                });
             }
         }
 
@@ -304,8 +315,18 @@ impl TaskRegistryStore {
             let previous = read_allocator_next_number(tx)?;
             if target > previous {
                 set_allocator_next_number(tx, target)?;
+                Ok(AllocatorSeedOutcome {
+                    previous,
+                    next: target,
+                    changed: true,
+                })
+            } else {
+                Ok(AllocatorSeedOutcome {
+                    previous,
+                    next: previous,
+                    changed: false,
+                })
             }
-            Ok(())
         })
     }
 

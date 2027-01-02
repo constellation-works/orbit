@@ -394,12 +394,6 @@ macro_rules! assemble_config_settings {
         allowed: format("shell commands"),
         resolve: resolve_unlocked_path_validation_commands,
     },
-    tasks_id_start: Option<u32> => u32 {
-        key: "tasks.id_start", value_type: "integer",
-        description: "Floor for this machine's local task-id allocator.",
-        section: ConfigSection::Housekeeping, order: 60,
-        resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw),
-    },
 }
     };
 }

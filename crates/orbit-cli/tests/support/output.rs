@@ -7,7 +7,7 @@ pub mod attention;
 pub mod color;
 #[path = "../../src/output/config/mod.rs"]
 pub mod config;
-#[path = "../../src/output/doctor.rs"]
+#[path = "../../src/output/doctor/mod.rs"]
 pub mod doctor;
 #[path = "../../src/output/common/json.rs"]
 pub mod json;

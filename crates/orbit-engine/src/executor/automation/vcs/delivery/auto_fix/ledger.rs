@@ -1,8 +1,9 @@
 use orbit_common::OrbitError;
-use orbit_types::task::TaskDecision;
+use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     PR_AUTO_FIX_BASE_RED_EVENT, PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_READ_DEFERRED_EVENT,
-    PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure, PrAutoFixReadDeferral,
+    PR_AUTO_FIX_SHARED_REPAIR_EVENT, PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure,
+    PrAutoFixReadDeferral, PrAutoFixSharedRepairHold,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +40,7 @@ pub(in crate::executor::automation::vcs::delivery) fn record_landed_repair<
 
 /// Reserve a base refresh separately from agent repair attempts. A previous
 /// reservation never authorizes another rewrite, including after interruption.
+/// `Some` says why no update was reserved.
 pub(in crate::executor::automation::vcs::delivery) fn reserve_base_refresh<
     H: ReviewGate + ?Sized,
 >(
@@ -47,7 +49,7 @@ pub(in crate::executor::automation::vcs::delivery) fn reserve_base_refresh<
     candidate: &orbit_types::workflow::handoff::HandoffCandidate,
     deadline_ms: u64,
     evidence: &Value,
-) -> Result<(), OrbitError> {
+) -> Result<Option<String>, OrbitError> {
     use orbit_types::workflow::{PrBaseUpdateAdmission, PrBaseUpdateReservation};
     let request = PrBaseUpdateReservation {
         execution: auto_fix.run_id.clone(),
@@ -70,14 +72,11 @@ pub(in crate::executor::automation::vcs::delivery) fn reserve_base_refresh<
         evidence: json!({"cause":"auto_fix_landed", "checks":evidence}),
     };
     match host.admit_pr_base_update(&auto_fix.task_ids, &request)? {
-        PrBaseUpdateAdmission::Reserved => Ok(()),
-        PrBaseUpdateAdmission::Observe(_) => Err(verdict::stopped(
-            &request.pr_number,
-            "the base refresh was already reserved; no second branch rewrite is allowed",
+        PrBaseUpdateAdmission::Reserved => Ok(None),
+        PrBaseUpdateAdmission::Observe(_) => Ok(Some(
+            "the base refresh was already reserved; no second branch rewrite is allowed".into(),
         )),
-        PrBaseUpdateAdmission::Refused(why) => {
-            Err(verdict::stopped(&request.pr_number, &why.to_string()))
-        }
+        PrBaseUpdateAdmission::Refused(why) => Ok(Some(why.to_string())),
     }
 }
 
@@ -104,7 +103,8 @@ pub(in crate::executor::automation::vcs::delivery) fn record_base_path<H: RunLif
 /// minimal hold never stands in for the proven failure on the same base, and a
 /// hold never stands in for a check or proof it did not carry: a later
 /// normalized signature or decisive base commit for the same check is new
-/// proof, and the evidence-bearing record is written after it.
+/// proof, and the evidence-bearing record is written after it. A record naming
+/// a head failure no earlier hold on that head named is written too.
 pub(in crate::executor::automation::vcs::delivery) fn record_base_red<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
@@ -122,7 +122,13 @@ pub(in crate::executor::automation::vcs::delivery) fn record_base_red<H: RunLife
                     .red_base
                     .as_deref()
                     .is_none_or(|red| held.red_commits().contains(&red));
+                let names_failures = record.failures.iter().all(|failure| {
+                    held.failures
+                        .iter()
+                        .any(|recorded| recorded.same_failure(failure))
+                });
                 names_red_base
+                    && names_failures
                     && ((held.same_hold(record) && held.covers_failures(record))
                         || (held.failed_head == record.failed_head
                             && held.landed_base.is_some()
@@ -154,6 +160,41 @@ pub(in crate::executor::automation::vcs::delivery) fn record_head_failure<
     )
 }
 
+/// Persist the wait for another pull request's repair of the same failure: a
+/// one-line note and the full record as the decision. Polls that find the
+/// same leader do not record it again while the hold stands.
+pub(super) fn record_shared_repair<H: RunLifecycle + ?Sized>(
+    host: &H,
+    auto_fix: &admission::AutoFix,
+    hold: &PrAutoFixSharedRepairHold,
+) -> Result<(), OrbitError> {
+    for task in &auto_fix.task_ids {
+        let history = host.get_task_history(task)?;
+        if PrAutoFixSharedRepairHold::stands(&history)
+            && PrAutoFixSharedRepairHold::latest(&history, &hold.pr_number, &hold.failed_head)
+                .is_some_and(|standing| standing == *hold)
+        {
+            continue;
+        }
+        host.apply_task_automation_update(
+            task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    TaskHistoryEntry::new(
+                        chrono::Utc::now(),
+                        "system",
+                        PR_AUTO_FIX_SHARED_REPAIR_EVENT,
+                    )
+                    .with_note(Some(hold.history_note()))
+                    .with_decision(Some(TaskDecision::PrAutoFixSharedRepair(hold.clone()))),
+                ],
+                ..TaskAutomationUpdate::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Record one throttled-read wait: a one-line note and the record as the
 /// decision. An identical record is not written again, so a resume does not
 /// rewrite a decision-less history entry.
@@ -180,7 +221,7 @@ fn append_history_note<H: RunLifecycle + ?Sized>(
     event: &str,
     note: &str,
     decision: Option<TaskDecision>,
-    already_recorded: &dyn Fn(&orbit_types::task::TaskHistoryEntry) -> bool,
+    already_recorded: &dyn Fn(&TaskHistoryEntry) -> bool,
 ) -> Result<(), OrbitError> {
     for task in &auto_fix.task_ids {
         if host
@@ -194,7 +235,7 @@ fn append_history_note<H: RunLifecycle + ?Sized>(
             task,
             TaskAutomationUpdate {
                 append_history: vec![
-                    orbit_types::task::TaskHistoryEntry::new(chrono::Utc::now(), "system", event)
+                    TaskHistoryEntry::new(chrono::Utc::now(), "system", event)
                         .with_note(Some(note.to_owned()))
                         .with_decision(decision.clone()),
                 ],

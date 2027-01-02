@@ -304,7 +304,7 @@ These keys live only in the global file. The rules for them are in
 | `machine.github.app.installation_id` | integer · **Default:** unset<br>Global positive GitHub App installation ID. |
 | `machine.github.app.private_key` | string · **Default:** unset<br>Global absolute or `~/` path to an owner-only RSA PEM file. |
 
-### Task IDs, decisions, seeding and housekeeping
+### Decisions, seeding and housekeeping
 
 The rules for these keys are in
 [Operational settings and limits](https://github.com/constellation-works/orbit/blob/main/docs/config/13-operations.md);
@@ -313,7 +313,6 @@ seeding is in
 
 | Key | Type, default and purpose |
 |---|---|
-| `tasks.id_start` | integer · **Default:** Unset<br>Floor for this machine's task-ID allocator. It moves only forward, so machines can hold disjoint ID ranges. |
 | `decision_channel.enabled` | bool · **Default:** `false`<br>Raise decision requests for work held on a human decision. |
 | `acts.host_workspace` | string · **Default:** Unset<br>Global config only. Workspace this machine owns (name or `ws_*` ID) that holds operator act requests about the machine itself or raised from a replica checkout. |
 | `acts.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names a `free_form` operator act may ask to have passed to its command line; none may start with `ORBIT_`. |
@@ -745,7 +744,7 @@ its rules. Host evidence, tag instructions and review-skip tags are written in
 | [Review-skip tags](#review-skip-tags) | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
 | Delivery templates | Templates shape a single-task pull request title and body, commit subject and body, and delivery branch. | [Delivery templates](#delivery-templates) |
 | <a id="workspace-build-output"></a>Workspace build output | `workflow.validation_env.build_output_env` points your build's output variable at a host-owned directory. | [Workflow validation](https://github.com/constellation-works/orbit/blob/main/docs/config/05-workflow-validation.md#workspace-build-output) |
-| <a id="deprecated-corpus-setting"></a>Corpus mapping | `[workflow.agent_corpus]` still loads with a deprecation warning. Legacy workspace-local pilot audits can use its mapping to locate their issue corpus; it no longer injects corpus guidance into activity prompts. | [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md#deprecated-workflowagent_corpus) |
+| <a id="deprecated-corpus-setting"></a>Corpus mapping | Removed. `[workflow.agent_corpus]` is ignored as an unknown table with an unknown-key warning and supplies no mapping to newly prepared task-pilot audits (`orbit doctor --fix-retired-config-keys` removes it). | [Workflow configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/03-workflow.md#deprecated-workflowagent_corpus) |
 | <a id="root-override"></a>Root override | The global `--root` option overrides the Orbit root directory. | [Environment variables](https://github.com/constellation-works/orbit/blob/main/docs/config/01-environment.md) |
 | <a id="retired-backend-selection"></a>Backend selection | Agent activities always run through the provider's CLI; the backend setting was removed. | [Crews and crew selection](https://github.com/constellation-works/orbit/blob/main/docs/config/06-crews.md) |
 

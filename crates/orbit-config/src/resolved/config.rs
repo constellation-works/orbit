@@ -114,10 +114,6 @@ pub struct ResolvedConfig {
     /// Resolved review preferences with per-field provenance (built-in: no
     /// before-PR review) [ORB-11333] [ORB-13992].
     pub operation: OperationPolicy,
-    /// Optional floor for the local task-id allocator (`[tasks] id_start`).
-    /// Applied forward-only on runtime build so machines can hold disjoint id
-    /// ranges. `None` leaves the allocator untouched.
-    pub tasks_id_start: Option<u32>,
     /// Optional crew tunables ignored at admission (warn-and-unset).
     pub ignored_crew_properties: Vec<IgnoredCrewProperty>,
     /// Required crew models rejected by their provider at admission
@@ -155,7 +151,6 @@ impl ResolvedConfig {
             auto_concurrency,
             default_crew,
             complexity_crews,
-            tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
         let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot);
@@ -173,7 +168,6 @@ impl ResolvedConfig {
             default_crew,
             complexity_crews,
             operation: OperationPolicy::built_in(),
-            tasks_id_start,
             ignored_crew_properties: Vec::new(),
             invalid_crew_models: Vec::new(),
             plugins: BTreeMap::new(),
@@ -377,7 +371,6 @@ impl ResolvedConfig {
             auto_concurrency,
             default_crew,
             complexity_crews,
-            tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
         let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot)
@@ -396,7 +389,6 @@ impl ResolvedConfig {
             default_crew,
             complexity_crews,
             operation,
-            tasks_id_start,
             ignored_crew_properties,
             invalid_crew_models,
             plugins,
@@ -483,7 +475,6 @@ struct SnapshotProjection {
     auto_concurrency: crate::registry::AutoConcurrencySettings,
     default_crew: Option<String>,
     complexity_crews: crate::ComplexityCrewPools,
-    tasks_id_start: Option<u32>,
     codex_execution: CodexExecutionPolicy,
 }
 
@@ -512,7 +503,6 @@ impl SnapshotProjection {
                 hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
                 xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
             },
-            tasks_id_start: snapshot.tasks_id_start,
             codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
         }
     }

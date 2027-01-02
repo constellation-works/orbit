@@ -72,7 +72,10 @@ pub trait ReviewGate: Send + Sync {
     /// complexity pool while that purpose is unset) and decides the
     /// request against the pull request's durable ledger under the primary
     /// task's lock, recording an admitted attempt in the same critical
-    /// section.
+    /// section. A failure outside its candidate that another pull request on
+    /// the same base is already repairing is answered with that repair
+    /// instead, decided under one lock for the workspace so a repair other
+    /// pull requests may wait for is recorded before any of them asks.
     fn admit_pr_auto_fix(
         &self,
         request: &PrAutoFixRequest,

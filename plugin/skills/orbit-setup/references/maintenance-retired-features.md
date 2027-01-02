@@ -11,9 +11,10 @@
 ## Retired features and their keys
 
 A removed feature can leave configuration keys or an MCP toolset name behind; a
-removed command simply stops existing. Orbit still loads leftover keys and
-toolset names, warns on every load and ignores them. Delete each leftover, then
-verify the load is clean.
+removed command simply stops existing. Leftover unknown config keys still load
+with a warning and are ignored, whereas the retired `agent-invoke` MCP toolset
+name is refused in `machine.mcp.toolsets` and `--toolset`. Delete each
+leftover, then verify the load is clean.
 
 Renamed or moved keys have been purged; the retired-key [guide
 below](maintenance-deprecated-keys.md#retired-compatibility-keys)
@@ -21,7 +22,7 @@ covers what was removed and how to clean up old config files.
 
 | Removed feature | Leftovers to delete | Replacement | Recognized until |
 |---|---|---|---|
-| Explorer and agent invocation | `[workflow.explore]` table; `workflow.purpose_crews.explorer`; `agent-invoke` in `machine.mcp.toolsets` and any `--toolset`. `orbit run agent` and the `orbit.agent.invoke` tool are gone; stored runs and experiment readouts stay readable. | None in Orbit: use task workflows or a provider CLI. | 2026-12-07 (window closed; now an unknown key) for the config keys; `agent-invoke` has no date set and still warns |
+| Explorer and agent invocation | `[workflow.explore]` table; `workflow.purpose_crews.explorer`; `agent-invoke` in `machine.mcp.toolsets` and any `--toolset`. `orbit run agent` and the `orbit.agent.invoke` tool are gone; stored runs and experiment readouts stay readable. | None in Orbit: use task workflows or a provider CLI. | 2026-12-07 (window closed; now an unknown key) for the config keys; `agent-invoke` is refused in `machine.mcp.toolsets` and `--toolset` |
 | Crew ladder | `[workflow.crew_ladder]` table. `orbit agents ladder` is gone. | Route each tier with `workflow.<tier>_complexity_crews`; compare crews with [experiments](configuration-experiments.md#experiments). | 2026-12-07 (window closed; now an unknown key) |
 | Regression-risk prompt marks | `[workflow.regression_risk]` table, including `record_sites` | None. Task riskiness scores use fixed defaults: a 30-day window, at least 5 done tasks. | 2026-12-07 (window closed; now an unknown key) |
 | Pilot explore brief | `[workflow.explore_brief]` table | None. Existing `explore-brief.json` artifacts stay readable. | 2026-12-07 (window closed; now an unknown key) |
@@ -65,12 +66,12 @@ away in the next release, so change scripts and scheduled jobs now.
 
 The workspace-agent corpus runtime is removed. Activity prompts no longer
 receive corpus guidance, corpus entries are no longer appended automatically,
-and `orbit decision consolidate` is gone. Existing `[workflow.agent_corpus]`
-tables still load with a deprecation warning.
+and `orbit decision consolidate` is gone. `[workflow.agent_corpus]` is now an
+ordinary unknown table: config load warns about it as unknown and ignores it,
+and newly prepared task-pilot audits always receive an unset mapping
+(`{"set": false}`).
 
-Only legacy workspace-local pilot audits that locate their issue corpus through
-this mapping still read it; there is no replacement for the removed runtime. See
-[deprecated-key
+There is no replacement for the removed runtime. See [deprecated-key
 cleanup](maintenance-deprecated-keys.md#deprecated-workflowagent_corpus) for
 removal and verification steps.
 

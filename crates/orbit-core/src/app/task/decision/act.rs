@@ -42,10 +42,21 @@ const NO_PREVIEW: &str = "No preview. Orbit shows the call, not its effect.";
 /// The session an approved act is called under, and its dry run previewed
 /// under: the operator's, in the workspace that holds the request. A
 /// next-step or doctor remediation press on the dashboard runs its call
-/// under the same session.
+/// under the same session. A council call starts from this session, so it
+/// carries the same selector.
 pub(crate) fn operator_session(rt: &Base) -> ToolSessionContext {
+    // `workspace_id` is the store partition. A tool that needs a workspace,
+    // such as `orbit.task.add`, reads the caller selector `workspace`. An act
+    // omits that field from its input, and the approved bytes stay as raised.
+    // The logical id is the selector this runtime serves. An empty id leaves
+    // the selector unset, so a session with no workspace is still refused.
+    let workspace = rt
+        .logical_workspace_id()
+        .ok()
+        .filter(|value| !value.is_empty());
     let mut session = ToolSessionContext {
         workspace_id: rt.workspace_id().ok(),
+        workspace,
         ..Default::default()
     };
     session

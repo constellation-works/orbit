@@ -199,15 +199,15 @@ pub fn commit_workflow_runs_api(head_sha: &str, page: usize) -> Result<ExecReque
 pub fn review_delivery(number: u64, owner: &str, name: &str) -> ExecRequest {
     let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
         nameWithOwner pullRequest(number:$pr){state isDraft headRefOid headRefName headRepository{nameWithOwner} mergeable \
-        baseRef{branchProtectionRule{requiredStatusChecks{context}} \
+        baseRef{branchProtectionRule{requiredStatusChecks{context app{databaseId}}} \
         rules(first:100){pageInfo{hasNextPage} nodes{type parameters{\
-        ... on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}} target{... on Commit{\
+        ... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} target{... on Commit{\
         statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
         ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \
         ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}} \
         commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
         pageInfo{hasNextPage} nodes{__typename \
-        ... on CheckRun{name status conclusion completedAt isRequired(pullRequestNumber:$pr)} \
+        ... on CheckRun{name status conclusion completedAt isRequired(pullRequestNumber:$pr) checkSuite{app{databaseId}}} \
         ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
     super::gh_exec_request(
         vec![

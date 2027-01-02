@@ -38,13 +38,20 @@ impl ExecuteCore for AutoTaskCommand {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let value =
-            auto_task::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value();
         let value = if spec.verb == AutoTaskVerb::List {
-            orbit_core::app::auto_task::AutoTaskListingProfile::Cli
-                .project_auto_task_tool_document(value)
+            let include_inactive_plugins = input
+                .get("include_inactive_plugins")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            auto_task::exec(
+                core,
+                Command::CliList {
+                    include_inactive_plugins,
+                },
+            )?
+            .into_value()
         } else {
-            value
+            auto_task::exec(core, Command::Operation(spec.verb, Input::new(input)))?.into_value()
         };
         render(spec.verb, &name, value, filter)
     }

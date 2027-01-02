@@ -7,7 +7,7 @@
 //! does not capture, and the time of the last hourly summary, live in the
 //! workspace's existing `state/auto-tasks.json`. Every load-decide-merge-save
 //! runs atomically under the cursor file lock so overlapping passes keep newer
-//! keys, newer reasons, and monotonic summary timestamps.
+//! keys, newer reasons, newer removals, and monotonic summary timestamps.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -125,13 +125,15 @@ impl PassNotices {
     /// Count `task_id` as still waiting. Atomically decides and persists under
     /// the cursor lock whether the full line should be logged: the first time
     /// this reason is seen, and again when it changes (without letting an
-    /// older overlapping pass overwrite a concurrent update).
+    /// older overlapping pass overwrite or revive what a newer one changed
+    /// or removed).
     pub(super) fn admit(&mut self, kind: &str, task_id: &str, reason: &str) -> bool {
         self.seen.insert(task_id.to_string(), reason.to_string());
         let key = open_key(self.pass, kind, task_id);
         self.kept.insert(key.clone());
         let initial_known = self.initial_known;
         let initial_reason = self.initial_open.get(&key).map(String::as_str);
+        let mut removed = false;
         let outcome = orbit_store::AutoTaskStore::cursor_store(&self.path).write(|tx| {
             let mut session = match tx.auto_task() {
                 Ok(session) => session,
@@ -143,6 +145,12 @@ impl PassNotices {
                 Some(existing) if initial_known && Some(existing) != initial_reason => {
                     // Another pass changed this key after this pass opened.
                     // Keep the newer value rather than rolling it back.
+                    Ok(Ok(false))
+                }
+                None if initial_reason == Some(reason) => {
+                    // Another pass saw this refusal end after this pass
+                    // opened. This pass's observation is the older one.
+                    removed = true;
                     Ok(Ok(false))
                 }
                 _ => {
@@ -166,7 +174,12 @@ impl PassNotices {
                 true
             }
             Ok(Ok(false)) => {
-                self.suppressed += 1;
+                if removed {
+                    // It is not waiting, so the hourly summary omits it too.
+                    self.seen.remove(task_id);
+                } else {
+                    self.suppressed += 1;
+                }
                 false
             }
             Ok(Err(NoticeError::Read(error))) => {
