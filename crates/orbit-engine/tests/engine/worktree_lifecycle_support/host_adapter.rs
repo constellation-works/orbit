@@ -299,11 +299,16 @@ impl_test_host! {
         _status: Option<TaskStatus>,
         _priority: Option<TaskPriority>,
         _parent_id: Option<&str>,
-        _job_run_id: Option<&str>,
+        job_run_id: Option<&str>,
         _external_ref: Option<&ExternalRef>,
         _has_external_ref_system: Option<&str>,
     ) -> Result<Vec<Task>, OrbitError> {
-        Ok(self.tasks.lock().unwrap().values().cloned().collect())
+        let tasks = self.tasks.lock().unwrap();
+        Ok(tasks
+            .values()
+            .filter(|task| job_run_id.is_none_or(|run| task.job_run_id.as_deref() == Some(run)))
+            .cloned()
+            .collect())
     }
 
     fn admit_task_for_workflow(

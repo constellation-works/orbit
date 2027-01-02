@@ -139,7 +139,9 @@ the owner then rechecks eligibility and completion rules.
 
 Orbit checks every delivered task again immediately before sending a merge,
 including an operator's manual landing, and stops on a hold or an
-unreadable task. A hold set after that read comes too late. Orbit cannot
+unreadable task. It also stops when the delivery's run has no record on this
+host; [merge and settle that pull request yourself](../config/30-validation-holds.md#delivery_task_held).
+A hold set after that read comes too late. Orbit cannot
 cancel a merge the forge has already accepted or prevent a merge made
 directly on the forge, including GitHub auto-merge.
 

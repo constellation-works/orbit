@@ -12,7 +12,9 @@ use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
 };
-use crate::executor::automation::merge_clearance::clear_merge;
+use crate::executor::automation::merge_clearance::{
+    clear_merge, delivery_task_ids, unread_task_refusal,
+};
 use crate::executor::automation::review::normalize_review_decision;
 use crate::executor::automation::vcs::candidate::{
     base_sync, delete_merged_branch, ensure_branch_fresh_against_base,
@@ -53,10 +55,8 @@ pub(in crate::executor::automation) fn git_merge<
     input: &Value,
 ) -> Result<Value, OrbitError> {
     let batch_id = required_job_run_id(input, "git_merge")?;
-    let batch_tasks = host.list_run_tasks(batch_id)?;
-    if batch_tasks.is_empty() {
-        return Ok(json!({}));
-    }
+    let task_ids = delivery_task_ids(host, batch_id)?;
+    let batch_tasks = read_delivery_tasks(host, &task_ids)?;
 
     let strategy = input
         .get("strategy")
@@ -72,7 +72,7 @@ pub(in crate::executor::automation) fn git_merge<
             if let Some(held) = local_completion_hold(host, input, batch_id, &batch_tasks)? {
                 return Ok(held);
             }
-            super::local::merge_batch_worktree_into_base(host, input, &batch_tasks)
+            super::local::merge_batch_worktree_into_base(host, input, &batch_tasks, &task_ids)
         }
         "pr_merge"
             if batch_tasks
@@ -158,12 +158,8 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
 ) -> Result<Value, OrbitError> {
     let batch_id = required_job_run_id(input, "merge_batch_pr")?;
 
-    let batch_tasks = host.list_run_tasks(batch_id)?;
-    if batch_tasks.is_empty() {
-        return Err(OrbitError::InvalidInput(format!(
-            "merge_batch_pr: no tasks found for job_run_id '{batch_id}'"
-        )));
-    }
+    let task_ids = delivery_task_ids(host, batch_id)?;
+    let batch_tasks = read_delivery_tasks(host, &task_ids)?;
 
     // Find the current GitHub PR external ref (the latest recorded) from the
     // first task that has one. The ref is re-recorded on every task below,
@@ -252,10 +248,6 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
     batch.require_mergeable(state)?;
     let merge_strategy =
         PermittedMerge::resolve(&view, &workspace_path.to_string_lossy(), &pr_number)?.strategy;
-    let task_ids = batch_tasks
-        .iter()
-        .map(|task| task.id.clone())
-        .collect::<Vec<_>>();
     let bubblewrap = require_bubblewrap_before_merge(
         host,
         &view,
@@ -376,6 +368,18 @@ pub(super) fn merge_batch_pr<H: RunLifecycle + HostEnvironment + ?Sized>(
         "merged": true,
         "strategy": merge_strategy.as_str(),
     }))
+}
+
+fn read_delivery_tasks<H: RunLifecycle + ?Sized>(
+    host: &H,
+    ids: &[String],
+) -> Result<Vec<orbit_types::task::Task>, OrbitError> {
+    ids.iter()
+        .map(|id| {
+            host.get_task(id)
+                .map_err(|error| unread_task_refusal(id, &error))
+        })
+        .collect()
 }
 
 fn resolve_batch_workspace_path<H: HostEnvironment + ?Sized>(
