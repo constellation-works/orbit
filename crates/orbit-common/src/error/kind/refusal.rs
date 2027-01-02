@@ -314,6 +314,9 @@ pub enum DecisionRefusalCode {
     RequestNotFound,
     /// The decision is already resolved or otherwise cannot accept this answer.
     AnswerNotApplicable,
+    /// The answer would merge a delivery that has a held task, or whose tasks
+    /// could not be read. Nothing was merged.
+    DeliveryTaskHeld,
     /// Decision-channel submissions are disabled by configuration.
     DecisionChannelDisabled,
     /// The plugin is unavailable on this host or in this workspace.
@@ -344,6 +347,7 @@ impl DecisionRefusalCode {
             Self::AnswerNotAllowed => "answer_not_allowed",
             Self::RequestNotFound => "request_not_found",
             Self::AnswerNotApplicable => "answer_not_applicable",
+            Self::DeliveryTaskHeld => "delivery_task_held",
             Self::DecisionChannelDisabled => "decision_channel_disabled",
             Self::PluginUnavailable => "plugin_unavailable",
             Self::HostNotOwner => "host_not_owner",

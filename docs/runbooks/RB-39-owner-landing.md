@@ -139,11 +139,16 @@ the owner then rechecks eligibility and completion rules.
 
 Orbit checks every delivered task again immediately before sending a merge,
 including an operator's manual landing, and stops on a hold or an
-unreadable task. It also stops when the delivery's run has no record on this
-host; [merge and settle that pull request yourself](../config/30-validation-holds.md#delivery_task_held).
-A hold set after that read comes too late. Orbit cannot
-cancel a merge the forge has already accepted or prevent a merge made
-directly on the forge, including GitHub auto-merge.
+unreadable task. The owner pass, the land action, an **Approve and land**
+answer and `git_merge` also read the delivery's run to find its tasks. They
+stop when that run cannot be read, is not recorded on this host, belongs to
+another host or names no task;
+[check the holds, then merge and settle by hand](../config/30-validation-holds.md#delivery_task_held).
+Landing an accepted handoff reads only the task its claim names, never the run,
+so do not merge a follower's handoff by hand because its run is on another
+host. A hold set after that read comes too late. Orbit cannot cancel a merge
+the forge has already accepted or prevent a merge made directly on the forge,
+including GitHub auto-merge.
 
 **Open decision requests.** If an unresolved decision must keep a green pull
 request from merging, leave its request open on the delivery task; owner
