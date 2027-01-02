@@ -48,7 +48,8 @@ crate::scenario_table!(
     settlement_refusal_logging,
     repeated_settlement_refusals_log_once_per_reason_across_fresh_passes,
     overlapping_settlement_passes_preserve_keys_suppress_duplicates_and_keep_summary_monotonic,
-    overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp
+    overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp,
+    overlapping_older_pass_does_not_revive_a_removed_refusal
 );
 
 struct PassGate {
@@ -1972,4 +1973,79 @@ fn overlapping_older_pass_keeps_newer_reason_and_future_summary_timestamp() {
         warn_lines(&lines_a, "settlement pass refusals still waiting").is_empty(),
         "older pass must not emit summary when stored timestamp is newer: {lines_a:?}"
     );
+}
+
+fn overlapping_older_pass_does_not_revive_a_removed_refusal() {
+    let fx = Fixture::new();
+    let task = fx.add_task("Merged then recovered", TaskStatus::Review, &[913]);
+    fx.merge(913, &task, BOT, &fx.base.clone());
+    let key = format!("settle/settle/{task}");
+    // Each touching pass refuses with "the task changed after the merge".
+    let touching = |gate: Option<std::sync::Arc<PassGate>>| {
+        orbit_core::runtime::with_task_pr_forge(
+            fx.runtime.clone(),
+            std::sync::Arc::new(GatedMergedForge {
+                inner: crate::external_merge_fixture::FakeForge(std::sync::Arc::clone(&fx.forge.0)),
+                gate,
+                touch: Some((fx.runtime.clone(), vec![task.clone()])),
+            }),
+        )
+    };
+    let settle = |rt: orbit_core::runtime::Run| {
+        super::capture_external_merge_warnings(|| {
+            assert!(
+                task::settle_externally_merged_tasks(&rt)
+                    .expect("pass completes")
+                    .is_empty()
+            );
+        })
+        .1
+    };
+    let first = settle(touching(None));
+    assert_eq!(warn_lines(&first, "could not settle a task").len(), 1);
+    assert!(refusal_state(&fx).open.contains_key(&key));
+    rewind_pass_summary(&fx, "settle");
+
+    let gate = PassGate::new();
+    let rt_older = touching(Some(std::sync::Arc::clone(&gate)));
+    let older = std::thread::spawn(move || {
+        super::capture_external_merge_warnings(|| {
+            task::settle_externally_merged_tasks(&rt_older).expect("older pass completes")
+        })
+    });
+    gate.wait_until_paused();
+
+    // The newer pass sees no merge to refuse, so it removes the entry.
+    let recovered = crate::external_merge_fixture::FakeForge(Default::default());
+    settle(orbit_core::runtime::with_task_pr_forge(
+        fx.runtime.clone(),
+        std::sync::Arc::new(GatedMergedForge {
+            inner: recovered,
+            gate: None,
+            touch: None,
+        }),
+    ));
+    assert!(!refusal_state(&fx).open.contains_key(&key));
+
+    gate.release();
+    let (settled, lines) = older.join().expect("join older pass");
+    assert!(settled.is_empty());
+    let after = refusal_state(&fx);
+    assert!(
+        !after.open.contains_key(&key),
+        "older pass revived a removed refusal: {after:?}"
+    );
+    assert!(
+        warn_lines(&lines, "could not settle a task").is_empty()
+            && warn_lines(&lines, "settlement pass refusals still waiting").is_empty(),
+        "older pass warned for a removed refusal: {lines:?}"
+    );
+
+    let returned = settle(touching(None));
+    assert_eq!(
+        warn_lines(&returned, "could not settle a task").len(),
+        1,
+        "a fresh pass logs a returning refusal: {returned:?}"
+    );
+    assert!(refusal_state(&fx).open.contains_key(&key));
 }
