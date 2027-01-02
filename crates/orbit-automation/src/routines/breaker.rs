@@ -195,7 +195,7 @@ fn maybe_trip(
     }
     let failures: Vec<&ObservedFire> = fires
         .iter()
-        .filter(|fire| floor.is_none_or(|floor| fire.created_at > floor))
+        .filter(|fire| floor.is_none_or(|floor| fire.created_at >= floor))
         // A skipped fire is not a failure and may be ignored. An in-flight
         // fire is still part of the streak: it must finish before older
         // failures can be called consecutive.
@@ -252,7 +252,7 @@ fn maybe_trip(
 
 /// Whether the newest [`BREAKER_TRIP_THRESHOLD`] of `fires`, newest first and
 /// read [`BREAKER_TRIP_THRESHOLD`] per source, already say if the failure
-/// streak trips. A shorter list is every fire there is. A fire at or before
+/// streak trips. A shorter list is every fire there is. A fire before
 /// `floor`, or one that neither failed nor was skipped, ends the streak. Only
 /// a skipped fire makes the answer depend on older ones.
 fn streak_is_decided(fires: &[ObservedFire], floor: Option<DateTime<Utc>>) -> bool {
@@ -261,7 +261,7 @@ fn streak_is_decided(fires: &[ObservedFire], floor: Option<DateTime<Utc>>) -> bo
     }
     let mut skipped = false;
     for fire in &fires[..BREAKER_TRIP_THRESHOLD] {
-        if floor.is_some_and(|floor| fire.created_at <= floor) {
+        if floor.is_some_and(|floor| fire.created_at < floor) {
             return true;
         }
         match fire.outcome {
@@ -296,7 +296,8 @@ fn open_gate(
                 ObservedOutcome::InFlight => {
                     BreakerGate::Skip(BREAKER_TRIAL_IN_FLIGHT_REASON.into())
                 }
-                _ => BreakerGate::Proceed,
+                ObservedOutcome::Failed(_) => BreakerGate::Skip(BREAKER_OPEN_REASON.into()),
+                ObservedOutcome::Succeeded | ObservedOutcome::Ignored => BreakerGate::Proceed,
             }));
         }
         return match &trial.outcome {
@@ -311,7 +312,7 @@ fn open_gate(
                     trial_started_at: None,
                     trial_reason: None,
                     bypass_requested_at: None,
-                    floor_at: Some(fire_clock_now()),
+                    floor_at: Some(now_utc.to_rfc3339()),
                     updated_at: now_utc.to_rfc3339(),
                     source_workspace: routine.source_workspace.clone(),
                     ..breaker.clone()
@@ -375,7 +376,7 @@ fn open_gate(
         return Ok(GateAttempt::Done(admitted_gate(Some(reason))));
     }
     let armed = RoutineBreakerRecord {
-        trial_started_at: Some(fire_clock_now()),
+        trial_started_at: Some(now_utc.to_rfc3339()),
         trial_reason: Some(reason.into()),
         bypass_requested_at: None,
         updated_at: now_utc.to_rfc3339(),
@@ -473,7 +474,8 @@ fn is_event_driven(routine: &LoadedRoutine) -> bool {
     trigger.deliveries_landed.is_some() || trigger.state.is_some() || trigger.condition.is_some()
 }
 
-/// The first non-ignored fire created after the trial was admitted.
+/// The first non-ignored fire created at or after the trial was admitted; the
+/// pass that admits a trial stamps its fire with the same instant.
 /// `fires` must be ordered newest first.
 fn select_trial_fire(
     fires: &[ObservedFire],
@@ -482,7 +484,7 @@ fn select_trial_fire(
     fires
         .iter()
         .rev()
-        .filter(|fire| fire.created_at > trial_started_at)
+        .filter(|fire| fire.created_at >= trial_started_at)
         .find(|fire| fire.outcome != ObservedOutcome::Ignored)
 }
 
@@ -629,13 +631,6 @@ fn failure_class(
         .as_deref()
         .and_then(|run_id| dispatch.run_failure_class(&routine.source_orbit_dir, run_id))
         .unwrap_or_else(|| "failed".into())
-}
-
-/// Now on the clock fire rows and runs are stamped with. Trial and floor
-/// markers are compared with those stamps, not with the sweep's `now`, which
-/// a caller may supply.
-fn fire_clock_now() -> String {
-    Utc::now().to_rfc3339()
 }
 
 /// Compare-and-swap a breaker and its event. The

@@ -301,6 +301,7 @@ fn routine_last_fire_reports_the_newer_state_triggered_run() {
                     source_workspace: "fixture".into(),
                 },
                 true,
+                Utc::now(),
             )
             .unwrap();
             store
@@ -610,6 +611,7 @@ fn record_fire(
             source_workspace: "fixture".into(),
         },
         true,
+        at,
     )
     .unwrap();
     if state != RoutineFireState::Error {
@@ -959,6 +961,7 @@ fn routine_health_memo_ignores_unrelated_audit_writes_but_sees_new_fires() {
                     source_workspace: "fixture".into(),
                 },
                 true,
+                Utc::now(),
             )
             .unwrap();
             store
@@ -1151,6 +1154,7 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
                     source_workspace: "fixture".into(),
                 },
                 true,
+                Utc::now(),
             )
             .unwrap();
             store

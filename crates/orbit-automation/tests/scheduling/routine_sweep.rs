@@ -288,8 +288,8 @@ fn a_dispatch_that_exhausts_the_deadline_defers_the_following_workspace() {
 
 /// Seed an `overlap: forbid` routine with one dispatched fire whose run is
 /// marked `interrupted`, and return the store, dispatch, collection, and the
-/// seeded slot. `created_at` is real-clock now, so a `now_utc` in the fixture's
-/// past keeps the fire inside its policy timeout.
+/// seeded slot. The fire is created at its slot, so a sweep shortly after it is
+/// inside the policy timeout.
 fn interrupted_forbid_fixture(
     liveness: RunOwnerLiveness,
 ) -> (Store, FakeDispatch, RoutineCollection, String) {
@@ -313,6 +313,7 @@ fn interrupted_forbid_fixture(
             source_workspace: "polaris".to_string(),
         },
         true,
+        ts(2026, 1, 1, 0, 5, 0),
     )
     .unwrap();
     store
@@ -484,6 +485,7 @@ pub(super) fn claim(
     state: RoutineFireState,
     detail: Option<&str>,
 ) {
+    let created_at = slot;
     let slot = slot.to_rfc3339();
     orbit_automation::routines::sweep::record_fire_intent(
         store,
@@ -494,6 +496,7 @@ pub(super) fn claim(
             source_workspace: "polaris".to_string(),
         },
         true,
+        created_at,
     )
     .expect("claim slot");
     if state == RoutineFireState::Dispatched {
@@ -1105,6 +1108,7 @@ fn in_flight_fire_prevents_trip_until_its_outcome_is_known() {
                 source_workspace: "polaris".into(),
             },
             true,
+            now - Duration::minutes(10 - minute),
         )
         .expect("failure intent");
         store
@@ -1129,6 +1133,7 @@ fn in_flight_fire_prevents_trip_until_its_outcome_is_known() {
             source_workspace: "polaris".into(),
         },
         true,
+        now - Duration::minutes(1),
     )
     .expect("in-flight intent");
     store
@@ -1191,8 +1196,6 @@ fn bypass_fires_an_hourly_routine_between_slots_without_consuming_a_slot() {
         120,
     )]);
     let dispatch = FakeDispatch::default();
-    // Fire rows carry the real clock; a sweep `now` in their past keeps the
-    // bypass fire inside its policy timeout.
     let base = (Utc::now() - Duration::hours(3))
         .with_minute(0)
         .and_then(|at| at.with_second(0))
@@ -1507,4 +1510,86 @@ fn a_routine_naming_a_binding_is_never_submitted_unbound() {
     let mut state = state_routine("office-state", "preparation_eligible").definition;
     state.binding = Some("governor".to_string());
     assert!(state.validate().is_err());
+}
+
+/// A run that ends `skipped` or `held` used to hold the fire until the policy
+/// timeout and then count against the breaker, and a dry run reported an open
+/// breaker with a failed trial as ready to proceed.
+#[test]
+fn skipped_and_held_runs_settle_at_once_and_a_dry_run_reports_a_failed_trial_open() {
+    use orbit_automation::routines::breaker::BREAKER_OPEN_REASON;
+    use orbit_store::contract::{RoutineBreakerRecord, RoutineBreakerState};
+
+    let coll = collection(vec![routine("job", "forbid")]);
+    let slot = ts(2026, 1, 1, 0, 5, 0);
+    let sweep = |store: &Store, dispatch: &FakeDispatch, options: SweepOptions| {
+        run_sweep_core(
+            store,
+            &coll,
+            dispatch,
+            options,
+            slot + Duration::seconds(20),
+            super::sweep_deadline(),
+        )
+        .expect("sweep")
+    };
+    let seeded = |state: RoutineFireState| {
+        let store = Store::open_in_memory().expect("in-memory store");
+        store
+            .write(|tx| tx.routine().insert_cursor("job", &slot.to_rfc3339()))
+            .expect("baseline");
+        claim(&store, "job", slot, state, None);
+        store
+    };
+
+    for (run_state, detail) in [
+        (JobRunState::Skipped, "run skipped"),
+        (JobRunState::Held, "run held"),
+    ] {
+        let store = seeded(RoutineFireState::Dispatched);
+        let dispatch = FakeDispatch::default();
+        dispatch
+            .states
+            .borrow_mut()
+            .insert("live".into(), run_state);
+
+        sweep(&store, &dispatch, SweepOptions::default());
+
+        let fire = &fires(&store, "job")[0];
+        assert_eq!(fire.state, RoutineFireState::Skipped, "{run_state:?}");
+        assert_eq!(fire.detail.as_deref(), Some(detail));
+    }
+
+    let store = seeded(RoutineFireState::Failed);
+    store
+        .write(|tx| {
+            tx.routine().put_breaker(&RoutineBreakerRecord {
+                routine_name: "job".into(),
+                source_workspace: "polaris".into(),
+                state: RoutineBreakerState::Open,
+                error_class: Some("dispatch_failed".into()),
+                last_run_id: None,
+                tripped_at: Some(slot.to_rfc3339()),
+                trips: 1,
+                next_trial_at: Some(slot.to_rfc3339()),
+                orbit_build: None,
+                trial_started_at: Some(slot.to_rfc3339()),
+                trial_reason: Some("backoff".into()),
+                bypass_requested_at: None,
+                floor_at: None,
+                updated_at: slot.to_rfc3339(),
+            })
+        })
+        .expect("seed failed trial");
+
+    let reports = sweep(
+        &store,
+        &FakeDispatch::default(),
+        SweepOptions {
+            dry_run: true,
+            ..SweepOptions::default()
+        },
+    );
+
+    assert_eq!(reports[0].reason.as_deref(), Some(BREAKER_OPEN_REASON));
 }
