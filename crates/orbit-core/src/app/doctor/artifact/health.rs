@@ -410,6 +410,12 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
             // overlapping deletes, restores and syncs cannot lose an opt-out
             // or provenance update (matches `workspace sync` and CRUD).
             //
+            // The local catalog is validated before any manifest is read, in a
+            // primary checkout and a linked worktree alike: a catalog redirected
+            // outside its Orbit directory must not be retired through its link.
+            // In a linked worktree the shared catalog is validated the same way.
+            // Absent catalogs resolve to `None` and contribute nothing.
+            //
             // When neither the local nor the shared catalog has a managed
             // manifest, retirement is a no-op for both, so do not require the
             // sidecar: an unavailable or contended cursor must not abort
@@ -417,21 +423,24 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
             // only decides whether the lock is needed; whenever a manifest
             // is present, `retire_catalog` re-reads it under the lock and
             // that locked read stays authoritative.
-            let shared_dir = resolve_shared_auto_tasks_dir(rt, &catalog.dir)?;
-            let mut catalog_dirs = vec![catalog.dir.clone()];
-            if let Some(dir) = &shared_dir {
-                catalog_dirs.push(dir.clone());
-            }
+            let local_dir = resolve_local_auto_tasks_dir(rt)?;
+            let shared_dir = resolve_shared_auto_tasks_dir(rt, local_dir.as_deref())?;
+            let catalog_dirs: Vec<PathBuf> =
+                local_dir.iter().chain(shared_dir.iter()).cloned().collect();
             if catalog_dirs
                 .iter()
                 .any(|dir| managed_manifest_present(&catalog, dir))
             {
                 let state_path = cursor_state_path(&rt.shared_root().join("state"));
                 removed += with_exclusive_file_lock(&state_path, "auto-task cursor", || {
-                    let locked_shared_dir = resolve_shared_auto_tasks_dir(rt, &catalog.dir)?;
-                    let mut count = retire_catalog(&catalog)?;
-                    if let Some(shared_dir) = locked_shared_dir {
-                        catalog.dir = shared_dir;
+                    // Re-validate both roots under the lock: the locked pass is
+                    // the one that reads, retires and rewrites each manifest.
+                    let locked_local_dir = resolve_local_auto_tasks_dir(rt)?;
+                    let locked_shared_dir =
+                        resolve_shared_auto_tasks_dir(rt, locked_local_dir.as_deref())?;
+                    let mut count = 0usize;
+                    for dir in locked_local_dir.into_iter().chain(locked_shared_dir) {
+                        catalog.dir = dir;
                         count += retire_catalog(&catalog)?;
                     }
                     Ok::<_, OrbitError>(count)
@@ -444,19 +453,37 @@ pub fn remove_stale_definition_artifacts(rt: &Base) -> Result<usize, OrbitError>
     Ok(removed)
 }
 
+/// Validate the local auto-task catalog root before reading its manifest or
+/// retiring definitions, in a primary checkout as well as a linked worktree.
+///
+/// An absent local catalog returns `Ok(None)`; any refused root fails closed
+/// with `InvalidInput`, as the shared catalog does.
+fn resolve_local_auto_tasks_dir(rt: &Base) -> Result<Option<PathBuf>, OrbitError> {
+    validated_catalog_dir(&rt.local_root())
+}
+
 /// Validate the shared auto-task catalog root for linked worktrees before
 /// reading its manifest or retiring definitions.
 ///
-/// An absent shared catalog returns `Ok(None)` so ordinary retirement keeps
-/// proceeding; any refused root fails closed with `InvalidInput`.
+/// A shared catalog that resolves to the local one is skipped, so it is never
+/// retired twice. An absent shared catalog returns `Ok(None)` so ordinary
+/// retirement keeps proceeding; any refused root fails closed with
+/// `InvalidInput`.
 fn resolve_shared_auto_tasks_dir(
     rt: &Base,
-    local_dir: &Path,
+    local_dir: Option<&Path>,
 ) -> Result<Option<PathBuf>, OrbitError> {
-    if rt.local_root() == rt.shared_root() || auto_tasks_dir(&rt.shared_root()) == local_dir {
+    if rt.local_root() == rt.shared_root() {
         return Ok(None);
     }
-    match validated_auto_tasks_dir(&rt.shared_root()) {
+    let shared = validated_catalog_dir(&rt.shared_root())?;
+    Ok(shared.filter(|dir| Some(dir.as_path()) != local_dir))
+}
+
+/// Validate one Orbit directory's auto-task catalog: `Ok(None)` when absent,
+/// `InvalidInput` when refused.
+fn validated_catalog_dir(orbit_dir: &Path) -> Result<Option<PathBuf>, OrbitError> {
+    match validated_auto_tasks_dir(orbit_dir) {
         Ok(dir) => Ok(Some(dir)),
         Err(AutoTasksDirectoryError::Missing) => Ok(None),
         Err(AutoTasksDirectoryError::Invalid(message)) => Err(OrbitError::InvalidInput(message)),
