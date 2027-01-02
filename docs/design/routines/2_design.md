@@ -1160,10 +1160,12 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   `trial_reason`, `bypass_requested_at`) and adds two server-computed trial
   fields derived from the same observed-fire check the scheduler uses (cron
   fires and automation-admitted runs for state-, delivery- and
-  condition-triggered routines): `trial_phase` (`none` when closed or a
-  finished trial awaits the next sweep, `armed` when a trial is upcoming or
-  admitted with no non-ignored fire yet, `in_flight` while the trial fire or
-  run is executing) and `trial_expected_at` (the expected fire instant for an
+  condition-triggered routines): `trial_phase` (`none` when closed, when a
+  finished trial awaits the next sweep, or when a dispatched trial or bypass
+  run ended `skipped` or `held` and no new bypass request followed it; `armed`
+  when a trial is upcoming, admitted and not yet dispatched, or a new bypass
+  request followed such a run; `in_flight` while the trial fire or run is
+  executing) and `trial_expected_at` (the expected fire instant for an
   armed cron trial — `next_trial_at` during backoff, `next_due` after
   scheduled admission, or current time for a bypass — and `null` when
   `trial_phase` is not `armed` or the routine waits for an event).
