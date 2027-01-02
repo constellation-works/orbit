@@ -103,7 +103,7 @@ recovery. A red rollup alone proves neither a code defect nor an abandoned run.
 
 | Class | Decisive evidence and owner-landing behavior |
 |---|---|
-| **Inherited** | The same signature fails on the accepted base, or a moved base tip passes the same workflow/job. Untouched-file failures go through base-suspect unless matching base failure evidence proves inheritance. If admitted, landing updates the PR branch onto the current base and rereads checks; a still-red or unproven base waits, no repair agent. |
+| **Inherited** | The same signature fails on the accepted base, or a moved base tip passes the same workflow/job. Untouched-file failures go through base-suspect unless matching base failure evidence proves inheritance. An approved held handoff stops before reserving or sending a branch update. Otherwise, if admitted, landing updates the PR branch onto the current base and rereads checks; a still-red or unproven base waits, no repair agent. |
 | **Transient** | Logs show runner or network failure. Landing reruns failed jobs within `workflow.ci_infrastructure_retry.max_attempts` (default 3), with exponential backoff from `workflow.ci_infrastructure_retry.backoff_seconds` (default 60). Budget exhaustion records the attempt count and fails the landing run. The candidate stays in review without a typed held-run outcome or code repair. Orbit classifies dependency handoff failures from step names alone when every failed check on the PR head is answered by an unsuccessful workflow job, all answering jobs belong to one workflow run, and every unsuccessful job in that run has a `failure` conclusion and exactly one reported failed step matching `workflow.ci_infrastructure_retry.handoff_steps`. When the shortcut does not apply, Orbit classifies ordinary workflow job failures from their individual logs. An unreadable log can leave a failure unknown. Cancelled or timed-out jobs keep their conclusion-only route without reading logs. |
 | **Base-suspect** | The log cites only files the candidate did not change and the base does not show the same failure. Wait for a successful same-check push run on the accepted base ancestry; even a pass predating the PR failure permits only one unchanged-head PR rerun. A passing rerun clears it; candidate attribution needs the same signature repeated on it. A matching base failure stays inherited. Exhaustion of `max_base_ci_cycles` follows the bounded wait below. |
 | **Candidate** | A real diagnostic and readable base evidence do not explain the failure, or the unchanged-head rerun repeats the base-suspect signature after a same-check base pass. A set with no cause evidence (no aggregate, no changed-file citation, no transient, inherited, unknown or inconclusive job) on a head with no prior rerun first gets one unchanged-head classification rerun, spending the shared once-per-head reservation before sending; a repeat failure requeues. Other candidate failures requeue at once (see the bounded wait below). |
@@ -130,11 +130,15 @@ jobs do not clear a failed aggregate.
 
 ### Recognize the bounded wait and its outcome
 
-Inherited handoff base updates share a persisted budget of three cumulative
-updates, each onto a different base commit, across polls, retries and restarts.
-After the first, a newer tip where every inherited job passes can permit
-another. A red, pending or unproven tip waits within the landing deadline,
-budget spent or not.
+An approved held handoff stops before reserving or sending a branch update
+(store base-update admission also refuses it), because updating would create an
+unapproved version.
+
+For other handoffs, inherited handoff base updates share a persisted budget of
+three cumulative updates, each onto a different base commit, across polls,
+retries and restarts. After the first, a newer tip where every inherited job
+passes can permit another. A red, pending or unproven tip waits within the
+landing deadline, budget spent or not.
 
 Only a head already containing that passing tip that still fails earns candidate
 repair (one automatic repair, then requeue). These are verified merges of base
@@ -157,10 +161,12 @@ signature and missing evidence.
 
 CI retry evidence unreadable (plan authentication or log reads) for the same
 cycle count escalates: a same-check base pass sends a flaky failure to
-candidate repair (or requeue once spent). Candidate failures keep immediate
-requeue, inherited ones base update/wait; other classes stop naming the read
-failure. Read the effective activity input and recorded deadline; never extend
-or restart the wait by assumption.
+candidate repair (or requeue once spent).
+
+Candidate failures keep immediate requeue, inherited ones base update/wait
+(except approved held handoffs, which stop before reserving or sending a branch
+update); other classes stop naming the read failure. Read the effective activity
+input and recorded deadline; never extend or restart the wait by assumption.
 
 A conclusive candidate failure ends the claim and returns the task to `backlog`
 at once, keeping the candidate and failure evidence for its next run, subject to

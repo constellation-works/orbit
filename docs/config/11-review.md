@@ -354,12 +354,12 @@ The owner's landing merges the pull request only after that check reports an exp
 
 Landing recovers or stops as for any failed pull request check. The cases below are for a failure on a pull request the owner is landing.
 
-- **Failure inherited from the base.** Landing updates the branch. The owner waits within the landing deadline for a newer passing base, up to three updates per handoff.
+- **Failure inherited from the base.** For an approved held handoff, recovery stops before reserving or sending a branch update (store base-update admission also refuses it). Other handoffs update the branch and wait within the landing deadline for a newer passing base, up to three updates per handoff.
 - **Logged infrastructure or transient failure.** This uses the configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its exponential backoff. It applies when the complete authenticated failed-job set is eligible. A candidate failure in the set vetoes that shared action.
 - **Flaky failure, or a set transient solely because jobs concluded `cancelled` or `timed_out`.** It keeps one shared rerun.
 - **Untouched-path failure.** A successful same-check push run on the accepted base ancestry authorizes one rerun of the original `pull_request` run. This base run may predate the candidate failure. A base pass alone does not attribute the failure to the candidate.
 - **Set with no cause evidence.** It has no aggregate, no changed-file citation, and no transient, inherited, unknown or inconclusive job. An eligible set on a head with no prior rerun first gets one classification rerun on the unchanged head. A repeated candidate failure returns the task to the backlog.
-- **Other candidate failures and inherited failures.** Candidate failures keep their requeue route. Inherited failures keep their base update and wait route.
+- **Other candidate failures and inherited failures.** Candidate failures keep their requeue route. Inherited failures keep their base update and wait route, except an approved held handoff, which stops before reserving or sending a branch update.
 - **Other failure classes with unreadable retry evidence.** They stop in review naming the read failure.
 
 The changed-file comparison treats a rename as a deletion and an addition.
