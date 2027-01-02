@@ -192,6 +192,52 @@ fn owner_lands_after_approval() {
     }
 }
 
+/// A source repair can keep the prior hold as it was while the pull request
+/// moves to a new head. The hold then still equals the approved one, so only
+/// the head the approval names keeps it from landing the new one.
+fn an_old_answer_releases_no_new_head_under_a_kept_hold() {
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve", false).unwrap();
+        forge.set_head(&"b".repeat(40));
+        land(&f);
+        assert_eq!(forge.state().sends, 0, "{}", card(&f));
+        assert_status(&f, TaskStatus::Review, "kept hold, new head");
+        // The control: the same approval and hold land the approved head.
+        forge.set_head(&f.head);
+        squash_on_merge(&f, &forge, &f.head);
+        land(&f);
+        assert_eq!(forge.merges(), 1, "{} {:?}", card(&f), history(&f).last());
+    });
+    // `pr_promote` records a kept hold again, which voids the old approval and
+    // leaves a card shown for the old head unanswerable on the new one.
+    for approved in [true, false] {
+        with_fixture(false, false, |f, forge, v| {
+            if approved {
+                press(&f, &v, "approve", false).unwrap();
+            }
+            let kept = current_completion_hold(TaskStatus::Review, &history(&f))
+                .unwrap()
+                .clone();
+            let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
+                .with_decision(Some(TaskDecision::CompletionHeld(kept)));
+            orbit_core::test_support::EngineHost::new(&f.runtime)
+                .apply_task_automation_update(
+                    &f.task,
+                    TaskAutomationUpdate {
+                        append_history: vec![entry],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            forge.set_head(&"b".repeat(40));
+            assert!(press(&f, &v, "late", false).is_err());
+            land(&f);
+            assert_eq!(forge.state().sends, 0, "{}", card(&f));
+            assert_status(&f, TaskStatus::Review, "kept hold recorded again");
+        });
+    }
+}
+
 fn guards_withdraw_refusal_and_uncertain_send() {
     with_fixture(true, true, |f, forge, v| {
         press(&f, &v, "approve", false).unwrap();
@@ -793,52 +839,6 @@ fn refuses_agent_resident_managed_run_and_retry_reason() {
         assert_eq!((forge.merges(), forge.state().sends), (0, 0));
         assert!(card(&f)["approved"].is_null(), "no approval was recorded");
     });
-}
-
-/// A source repair can keep the prior hold as it was while the pull request
-/// moves to a new head. The hold then still equals the approved one, so only
-/// the head the approval names keeps it from landing the new one.
-fn an_old_answer_releases_no_new_head_under_a_kept_hold() {
-    with_fixture(false, false, |f, forge, v| {
-        press(&f, &v, "approve", false).unwrap();
-        forge.set_head(&"b".repeat(40));
-        land(&f);
-        assert_eq!(forge.state().sends, 0, "{}", card(&f));
-        assert_status(&f, TaskStatus::Review, "kept hold, new head");
-        // The control: the same approval and hold land the approved head.
-        forge.set_head(&f.head);
-        squash_on_merge(&f, &forge, &f.head);
-        land(&f);
-        assert_eq!(forge.merges(), 1, "{} {:?}", card(&f), history(&f).last());
-    });
-    // `pr_promote` records a kept hold again, which voids the old approval and
-    // leaves a card shown for the old head unanswerable on the new one.
-    for approved in [true, false] {
-        with_fixture(false, false, |f, forge, v| {
-            if approved {
-                press(&f, &v, "approve", false).unwrap();
-            }
-            let kept = current_completion_hold(TaskStatus::Review, &history(&f))
-                .unwrap()
-                .clone();
-            let entry = TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
-                .with_decision(Some(TaskDecision::CompletionHeld(kept)));
-            orbit_core::test_support::EngineHost::new(&f.runtime)
-                .apply_task_automation_update(
-                    &f.task,
-                    TaskAutomationUpdate {
-                        append_history: vec![entry],
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            forge.set_head(&"b".repeat(40));
-            assert!(press(&f, &v, "late", false).is_err());
-            land(&f);
-            assert_eq!(forge.state().sends, 0, "{}", card(&f));
-            assert_status(&f, TaskStatus::Review, "kept hold recorded again");
-        });
-    }
 }
 
 crate::scenario_table!(
