@@ -51,6 +51,8 @@ task_prefix = "ORB"
 |---|---|
 | `orbit config set` on `machine.id` or `machine.task_prefix` | Refuses the edit; changing either would orphan or renumber minted records |
 | `orbit init` after tasks exist under another prefix | Fails before writing anything; pre-init tasks used `ORB`, so run `orbit init` first |
+| `orbit workspace init` with no `[machine]` table | Registers the workspace, warns that the identity is missing and skips routine seeding |
+| Adding a task (command, tool, MCP or dashboard) with no `[machine]` table | Refuses the store's first task ID and points to `orbit init`. A store that already has task IDs keeps adding under its existing prefix |
 | Incomplete or conflicting `[machine]` hand edits | Fails closed; never falls back to the hostname |
 | Plain `orbit init` with an existing identity | Keeps the existing identity and merges missing shipped deny rules and modify exceptions into `~/.orbit/resources/policies/default.yaml` without dropping operator-added rules, profiles, labels or annotations |
 | `orbit init --force` | Resets shipped defaults (`config.toml` outside `[machine]`, and the shipped files in `skills/`, `resources/activities/`, `resources/jobs/`, `resources/executors/` and `resources/policies/`) atomically: shipped files you customized are replaced, and definitions you added to those directories are kept. Also preserves `bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db`, plugins, and `[machine]` identity |

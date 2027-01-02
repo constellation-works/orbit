@@ -24,6 +24,20 @@ impl Fixture {
         fs::create_dir_all(&home).expect("create home");
         crate::git_repo::init(&work);
         let fixture = Self { temp, home, work };
+        // A machine without an identity refuses its first task ID.
+        fixture
+            .orbit_operator()
+            .args([
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "blob-repair-host",
+                "--task-prefix",
+                "BLB",
+            ])
+            .assert()
+            .success();
         fixture
             .orbit_operator()
             .args(["workspace", "init", "--name", "blob-repair-fixture"])
@@ -1283,25 +1297,7 @@ fn replica_workspace_refuses_confirmed_blob_repair() {
     let replica = fixture.temp.path().join("replica-checkout");
     crate::git_repo::init(&replica);
 
-    // Initialize a local host identity and a genuine replica checkout owned by
-    // another host.
-    let host_init = fixture
-        .orbit_operator()
-        .args([
-            "init",
-            "--non-interactive",
-            "--machine-name",
-            "replica-host",
-            "--task-prefix",
-            "REP",
-        ])
-        .output()
-        .expect("orbit init");
-    assert!(
-        host_init.status.success(),
-        "orbit init failed: {}",
-        String::from_utf8_lossy(&host_init.stderr)
-    );
+    // A genuine replica checkout owned by another host.
     let replica_init = fixture
         .orbit_operator()
         .current_dir(&replica)

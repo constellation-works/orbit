@@ -120,7 +120,7 @@ These keys control worktree cleanup, local task numbering, shipped automation de
 
 ### Task ID floor
 
-Setting `tasks.id_start` lets separate machines hold disjoint task-ID ranges. For the first seed, prefer `orbit workspace init --task-id-start N`. See [task migration](../design/task-migration/1_overview.md).
+Setting `tasks.id_start` lets separate machines hold disjoint task-ID ranges. For the first seed, prefer `orbit workspace init --task-id-start N`. On a new machine, run `orbit init` first: without a machine identity the flag is refused and a configured floor waits. See [task migration](../design/task-migration/1_overview.md).
 
 ### Worktree reclamation rules
 
