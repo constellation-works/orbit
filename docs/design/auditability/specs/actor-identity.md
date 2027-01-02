@@ -2,7 +2,7 @@
 type: design
 summary: "Spec: Canonical Audit Actor Identity"
 tags: ["auditability"]
-last_validated: 2026-12-31
+last_validated: 2027-01-01
 created_date: 2026-08-16
 ---
 
@@ -43,8 +43,12 @@ Which callers count as authenticated is unchanged for every existing and future 
 
 ## The Canonical Actor
 
-`crates/orbit-types/src/telemetry/audit_actor.rs` owns the one mapping from a recorded
-label to a `CanonicalActor`:
+`crates/orbit-types/src/identity/actor.rs` owns the shared non-agent alias table
+(`NON_AGENT_ALIASES`), model-shorthand table (`MODEL_SHORTHAND_ALIASES`), and
+`human:` / `program:` prefix helpers. `crates/orbit-types/src/telemetry/audit_actor.rs`
+builds the canonical audit projection on top of those shared tables so audit attribution
+and task human-attribution checks (`is_automation_actor`, `is_unattributed_actor`,
+`is_human_attributed_task_actor`) stay in sync:
 
 | field | meaning |
 |---|---|
@@ -124,7 +128,7 @@ had recorded `human:<user>` and `dashboard` as agents.
 
 ### Whether a stored label is a person's
 
-One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: the label is not automation, not unattributed, not the bare fallback or incomplete labels `agent`, `workflow` or `human:` (including `human:` followed by blanks), not the precedent actor and not an `application` label. So `unidentified`, `unknown`, `agent`, `workflow` and bare `human:` are never a person, and `program:<name>` is automation. Old entries are not rewritten.
+One rule, `is_human_attributed_task_actor` (`crates/orbit-types/src/task/model/support.rs`), answers it: matching after trimming and ASCII case-folding, the label is not automation, not unattributed, not the bare fallback or incomplete labels `agent`, `workflow` or `human:` (including `human:` followed by blanks), not the precedent actor and not an `application` label. Because `is_automation_actor` and `is_unattributed_actor` share `NON_AGENT_ALIASES`, `MODEL_SHORTHAND_ALIASES`, and the `human:` / `program:` prefix helpers in `crates/orbit-types/src/identity/actor.rs` with `canonical_actor_for_role_label`, non-human aliases and shorthands — including `admin`, `system`, `hook`, `haiku`, and `program:<name>` — are automation/non-human and never a person, and `unidentified`, `unknown`, `unverified`, `agent`, `program`, bare `program:`, and bare `human:` are unattributed in both paths. Arbitrary names not matching those rules (such as `named-human` or a dashboard author) remain human-attributed task actors, while the audit path's fallback treats unrecognized `audit_events.role` strings as unknown-family agents. Old entries are not rewritten.
 
 - **Writes.** A pilot admission decision or a post-deploy result that would be stored under a label that names no person is refused, with the way to give a name, and nothing is stored. Operator authority still comes from the caller's capabilities; the label only decides whether the record can be read.
 - **Replay and triage.** Hold replay, pilot-warning triage and the post-deploy readers apply the same rule, so a stored decision either releases its hold everywhere or nowhere.
