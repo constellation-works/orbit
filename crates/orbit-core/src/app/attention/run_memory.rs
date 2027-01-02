@@ -150,14 +150,12 @@ impl RuntimeAttention<'_> {
             .map(quote_posix_arg_if_needed)
             .collect::<Vec<_>>()
             .join(" ");
-        AttentionNext {
-            summary: format!("Inspect the run on {}", run.host.name),
-            tool: Some("orbit.run".into()),
-            input: Some(json!({"action": "show", "id": run.run_id, "workspace": workspace})),
+        AttentionNext::tool_call(
+            format!("Inspect the run on {}", run.host.name),
+            "orbit.run",
+            json!({"action": "show", "id": run.run_id, "workspace": workspace}),
             command,
-            needs: Vec::new(),
-            also: Vec::new(),
-        }
+        )
     }
 
     /// The executing machine's report of a live claim's bound run, while it

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::subject::{self, Subject};
-use crate::app::attention::ATTENTION_AGE_BUMP_HOURS;
+use crate::app::attention::attention_age_bumps;
 use crate::app::attention::awaited_party::DECISION_AWAITS_OPERATOR;
 use crate::app::run::{ReviewHold, ReviewHoldKind};
 use crate::app::task;
@@ -110,13 +110,7 @@ pub(in crate::app::attention) fn finalize_attention_item(
     let stated_hold = (item.kind == AttentionKind::HeldReady
         && !item.detail["task_hold"].is_null())
         || (item.kind == AttentionKind::PilotWarning && item.detail["held"] == true);
-    let bumps = ATTENTION_AGE_BUMP_HOURS
-        .iter()
-        .filter(|hours| {
-            item.age_seconds
-                .is_some_and(|age| age >= u64::from(**hours) * 3600)
-        })
-        .count();
+    let bumps = attention_age_bumps(item.age_seconds);
     item.severity = if stated_hold {
         S::Low
     } else if high || base == S::High || bumps >= 2 || (base == S::Medium && bumps >= 1) {

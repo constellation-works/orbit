@@ -323,6 +323,39 @@ pub struct AttentionNext {
 }
 
 impl AttentionNext {
+    /// A copyable command with no tool call and nothing left for the operator
+    /// to fill in. Set `needs` or `also` with struct update syntax.
+    #[must_use]
+    pub fn command(summary: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            summary: summary.into(),
+            tool: None,
+            input: None,
+            command: command.into(),
+            needs: Vec::new(),
+            also: Vec::new(),
+        }
+    }
+
+    /// A tool call whose input is already known, with the copyable command for
+    /// the same action. Set `needs` or `also` with struct update syntax.
+    #[must_use]
+    pub fn tool_call(
+        summary: impl Into<String>,
+        tool: impl Into<String>,
+        input: Value,
+        command: impl Into<String>,
+    ) -> Self {
+        Self {
+            summary: summary.into(),
+            tool: Some(tool.into()),
+            input: Some(input),
+            command: command.into(),
+            needs: Vec::new(),
+            also: Vec::new(),
+        }
+    }
+
     /// Name a suggestion whose tool is a family operation by the family tool
     /// a caller invokes, with the operation's `action` in its input, here and
     /// in every alternative.
@@ -468,6 +501,62 @@ pub struct AttentionItem {
     pub next: AttentionNext,
     /// Material-state digest, excluding elapsed time.
     pub fingerprint: String,
+}
+
+impl AttentionItem {
+    /// A medium-severity item whose optional fields are empty.
+    ///
+    /// Callers name only what they set, through struct update syntax, and pass
+    /// a reason a source has already shortened. `workspace_and_host` is that
+    /// pair. [`Self::with_age`] sets onset and age together; a host item leaves
+    /// both unset. Compute [`Self::fingerprint`] after severity is final: the
+    /// digest covers it.
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        kind: AttentionKind,
+        workspace_and_host: (AttentionWorkspace, AttentionHost),
+        refs: Value,
+        reason: impl Into<String>,
+        detail: Value,
+        next: AttentionNext,
+    ) -> Self {
+        let (workspace, host) = workspace_and_host;
+        Self {
+            id: id.into(),
+            kind,
+            awaits: AttentionAwaits::default(),
+            severity: AttentionSeverity::Medium,
+            workspace,
+            host,
+            refs,
+            task: None,
+            since: None,
+            age_seconds: None,
+            expires_at: None,
+            reason: reason.into(),
+            reason_full: None,
+            detail,
+            cause: None,
+            answers: Vec::new(),
+            next,
+            fingerprint: String::new(),
+        }
+    }
+
+    /// Set onset and the age at `now` together.
+    ///
+    /// A `since` after `now` records an age of zero.
+    #[must_use]
+    pub fn with_age(
+        mut self,
+        since: chrono::DateTime<chrono::Utc>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Self {
+        self.since = Some(since);
+        self.age_seconds = Some((now - since).num_seconds().max(0) as u64);
+        self
+    }
 }
 
 /// Why a source could not supply complete candidates.

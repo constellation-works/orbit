@@ -171,35 +171,29 @@ fn format_reason(refusal: &MergeSettlementRefusal) -> String {
 }
 
 fn settle_merged_next(subject: &Subject<'_>, summary: &str) -> AttentionNext {
-    AttentionNext {
-        summary: summary.into(),
-        tool: None,
-        input: None,
-        command: format!(
+    AttentionNext::command(
+        summary,
+        format!(
             "orbit --workspace '{}' task settle-merged {}",
             subject.workspace.id, subject.task.id
         ),
-        needs: Vec::new(),
-        also: Vec::new(),
-    }
+    )
 }
 
 fn approve_without_also(subject: &Subject<'_>, summary: &str) -> AttentionNext {
-    AttentionNext {
-        summary: summary.into(),
-        tool: Some("orbit.task.update".into()),
-        input: Some(json!({
+    AttentionNext::tool_call(
+        summary,
+        "orbit.task.update",
+        json!({
             "id": subject.task.id,
             "workspace": subject.workspace.id,
             "status": "done",
-        })),
-        command: format!(
+        }),
+        format!(
             "orbit --workspace '{}' task update {} --approve",
             subject.workspace.id, subject.task.id
         ),
-        needs: Vec::new(),
-        also: Vec::new(),
-    }
+    )
 }
 
 fn relink_next(
@@ -208,15 +202,14 @@ fn relink_next(
     summary: String,
 ) -> AttentionNext {
     AttentionNext {
-        summary,
-        tool: None,
-        input: None,
-        command: format!(
-            "orbit --workspace '{}' task update {} --delivery-pr {} --delivery-head {}",
-            subject.workspace.id, subject.task.id, refusal.pull_request, refusal.head_sha
-        ),
-        needs: Vec::new(),
         also: vec![subject.show_next()],
+        ..AttentionNext::command(
+            summary,
+            format!(
+                "orbit --workspace '{}' task update {} --delivery-pr {} --delivery-head {}",
+                subject.workspace.id, subject.task.id, refusal.pull_request, refusal.head_sha
+            ),
+        )
     }
 }
 
@@ -246,16 +239,6 @@ fn open_decision_next(subject: &Subject<'_>, request: Option<&DecisionRequest>) 
 
 fn missing_review_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) -> AttentionNext {
     AttentionNext {
-        summary: format!(
-            "Inspect merged PR #{} at head {}: the required review does not cover that head, \
-             and linking again will not clear it",
-            refusal.pull_request,
-            short_sha(&refusal.head_sha),
-        ),
-        tool: None,
-        input: None,
-        command: task::inspect_pull_request_command(refusal.pull_request),
-        needs: Vec::new(),
         also: vec![
             approve_without_also(subject, "Approve the task directly (certifies no head)"),
             settle_merged_next(
@@ -264,6 +247,15 @@ fn missing_review_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) 
             ),
             subject.show_next(),
         ],
+        ..AttentionNext::command(
+            format!(
+                "Inspect merged PR #{} at head {}: the required review does not cover that head, \
+                 and linking again will not clear it",
+                refusal.pull_request,
+                short_sha(&refusal.head_sha),
+            ),
+            task::inspect_pull_request_command(refusal.pull_request),
+        )
     }
 }
 
@@ -376,15 +368,6 @@ fn standing_next(
 
 fn check_proof_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) -> AttentionNext {
     AttentionNext {
-        summary: format!(
-            "Inspect merged PR #{} checks on {} before approving or retrying settlement",
-            refusal.pull_request,
-            short_sha(&refusal.head_sha),
-        ),
-        tool: None,
-        input: None,
-        command: task::inspect_pull_request_command(refusal.pull_request),
-        needs: Vec::new(),
         also: vec![
             approve_without_also(
                 subject,
@@ -396,6 +379,14 @@ fn check_proof_next(subject: &Subject<'_>, refusal: &MergeSettlementRefusal) -> 
             ),
             subject.show_next(),
         ],
+        ..AttentionNext::command(
+            format!(
+                "Inspect merged PR #{} checks on {} before approving or retrying settlement",
+                refusal.pull_request,
+                short_sha(&refusal.head_sha),
+            ),
+            task::inspect_pull_request_command(refusal.pull_request),
+        )
     }
 }
 
@@ -558,36 +549,33 @@ fn next_action(
             if refusal.reason.contains("reconcile_review is required") =>
         {
             AttentionNext {
-                summary: concat!(
-                    "Inspect and reconcile the merged head on the owner ",
-                    "before completing the protected handoff",
-                )
-                .into(),
-                tool: None,
-                input: None,
-                command: format!(
-                    "orbit --workspace '{}' task reconcile-review inspect {}",
-                    subject.workspace.id, subject.task.id
-                ),
-                needs: Vec::new(),
                 also: vec![subject.show_next()],
+                ..AttentionNext::command(
+                    concat!(
+                        "Inspect and reconcile the merged head on the owner ",
+                        "before completing the protected handoff",
+                    ),
+                    format!(
+                        "orbit --workspace '{}' task reconcile-review inspect {}",
+                        subject.workspace.id, subject.task.id
+                    ),
+                )
             }
         }
         MergeSettlementRefusalCode::UnverifiedMergedHead => AttentionNext {
-            summary: format!(
-                "Review merged PR #{} at head {} before approving or settling",
-                refusal.pull_request,
-                short_sha(&refusal.head_sha),
-            ),
-            tool: None,
-            input: None,
-            command: task::inspect_pull_request_command(refusal.pull_request),
-            needs: Vec::new(),
             also: vec![
                 approve_without_also(subject, "Approve the task after verifying the merged head"),
                 settle_merged_next(subject, "Retry settlement after verifying the merged head"),
                 subject.show_next(),
             ],
+            ..AttentionNext::command(
+                format!(
+                    "Review merged PR #{} at head {} before approving or settling",
+                    refusal.pull_request,
+                    short_sha(&refusal.head_sha),
+                ),
+                task::inspect_pull_request_command(refusal.pull_request),
+            )
         },
         MergeSettlementRefusalCode::SettlementRefused
         | MergeSettlementRefusalCode::OpenOperatorDecision => {

@@ -211,13 +211,9 @@ fn parked_lock_next(subject: &Subject<'_>, status: TaskStatus) -> AttentionNext 
     } else {
         "Inspect the holder; finish it or send it back so its locks release".into()
     };
-    next.also = vec![AttentionNext {
-        summary: "See why the blocked tasks wait".into(),
-        tool: None,
-        input: None,
-        command: format!("orbit --workspace '{}' run readiness", subject.workspace.id),
-        needs: Vec::new(),
-        also: Vec::new(),
-    }];
+    next.also = vec![AttentionNext::command(
+        "See why the blocked tasks wait",
+        format!("orbit --workspace '{}' run readiness", subject.workspace.id),
+    )];
     next
 }

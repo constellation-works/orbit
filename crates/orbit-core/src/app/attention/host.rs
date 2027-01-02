@@ -90,50 +90,35 @@ fn doctor_item(
     let command = format!("orbit --workspace '{}' doctor", workspace.id);
     let next_summary = doctor_next_summary(&failing);
     let next = AttentionNext {
-        summary: next_summary,
-        tool: None,
-        input: None,
-        command,
-        needs: Vec::new(),
-        also: vec![AttentionNext {
-            summary: "Inspect this host's registered peers".into(),
-            tool: None,
-            input: None,
-            command: "orbit host list".into(),
-            needs: Vec::new(),
-            also: Vec::new(),
-        }],
+        also: vec![AttentionNext::command(
+            "Inspect this host's registered peers",
+            "orbit host list",
+        )],
+        ..AttentionNext::command(next_summary, command)
     };
     let mut item = AttentionItem {
-        id: cursor::attention_item_id(kind, &host.machine_id, &workspace.id, &json!("doctor")),
-        kind,
-        awaits: Default::default(),
         severity: doctor_severity(&failing, owner),
-        workspace: workspace.clone(),
-        host: host.clone(),
-        refs: json!({}),
-        task: None,
-        since: None,
-        age_seconds: None,
-        expires_at: None,
-        reason,
         reason_full,
-        detail: json!({
-            "cause": "doctor",
-            "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
-            "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
-            "sign_in_needed": !sign_in_checks.is_empty(),
-            "sign_in_work_stopped": sign_in_work_stopped,
-            "credential_config_needed": !credential_config_checks.is_empty(),
-            "work_stopped": !work_stopping_checks.is_empty(),
-            "sign_in_checks": sign_in_checks,
-            "credential_config_checks": credential_config_checks,
-            "work_stopping_checks": work_stopping_checks,
-        }),
-        next,
-        cause: None,
-        answers: Vec::new(),
-        fingerprint: String::new(),
+        ..AttentionItem::new(
+            cursor::attention_item_id(kind, &host.machine_id, &workspace.id, &json!("doctor")),
+            kind,
+            (workspace.clone(), host.clone()),
+            json!({}),
+            reason,
+            json!({
+                "cause": "doctor",
+                "checks": failing.iter().take(DETAIL_CHECK_CAP).collect::<Vec<_>>(),
+                "checks_truncated": failing.len() > DETAIL_CHECK_CAP,
+                "sign_in_needed": !sign_in_checks.is_empty(),
+                "sign_in_work_stopped": sign_in_work_stopped,
+                "credential_config_needed": !credential_config_checks.is_empty(),
+                "work_stopped": !work_stopping_checks.is_empty(),
+                "sign_in_checks": sign_in_checks,
+                "credential_config_checks": credential_config_checks,
+                "work_stopping_checks": work_stopping_checks,
+            }),
+            next,
+        )
     };
     item.fingerprint = cursor::attention_fingerprint(&item, json!(state));
     item

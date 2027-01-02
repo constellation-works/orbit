@@ -18,7 +18,7 @@ use crate::app::attention::source::{
     attention_task, pending_commit_message, workspace_degraded,
 };
 use crate::app::attention::stranded_repair::{StrandedRepair, stranded_repair};
-use crate::app::attention::{ATTENTION_AGE_BUMP_HOURS, ATTENTION_CI_CACHE_SECONDS};
+use crate::app::attention::{ATTENTION_CI_CACHE_SECONDS, attention_age_bumps};
 use crate::app::task;
 use crate::runtime::Base;
 use crate::runtime::Stored;
@@ -628,13 +628,6 @@ fn ci_red_item(
     } else {
         (parse_time(&run["created_at"])?, "created_at")
     };
-    let age = (context.now - since).num_seconds().max(0) as u64;
-    let critical = age >= u64::from(ATTENTION_AGE_BUMP_HOURS[1]) * 3600;
-    let severity = if critical {
-        AttentionSeverity::Critical
-    } else {
-        AttentionSeverity::High
-    };
     let workflow = workflow_label(run);
     let repair = repairs.find(&run_id, base_branch, &workflow);
     let stranded = repair.as_ref().and_then(|repair| repair.stranded.clone());
@@ -658,38 +651,38 @@ fn ci_red_item(
     };
     let (reason, reason_full) = attention_reason_parts(&reason);
     let mut item = AttentionItem {
-        id: cursor::attention_item_id(
-            AttentionKind::CiRed,
-            &host.machine_id,
-            &workspace.id,
-            &json!(workflow_key),
-        ),
-        kind: AttentionKind::CiRed,
-        awaits: Default::default(),
-        severity,
-        workspace: workspace.clone(),
-        host: host.clone(),
-        refs,
         task: repair.map(|repair| repair.meta),
-        since: Some(since),
-        age_seconds: Some(age),
-        expires_at: None,
-        reason,
         reason_full,
-        detail: json!({
-            "workflow": workflow,
-            "conclusion": conclusion,
-            "branch": base_branch,
-            "reported_head_sha": value_string(&run["reported_head_sha"]),
-            "base_head_sha": head_sha,
-            "url": run["url"],
-            "since_source": since_source,
-            "since_is_proxy": true,
-        }),
-        next,
-        cause: None,
-        answers: Vec::new(),
-        fingerprint: String::new(),
+        ..AttentionItem::new(
+            cursor::attention_item_id(
+                AttentionKind::CiRed,
+                &host.machine_id,
+                &workspace.id,
+                &json!(workflow_key),
+            ),
+            AttentionKind::CiRed,
+            (workspace.clone(), host.clone()),
+            refs,
+            reason,
+            json!({
+                "workflow": workflow,
+                "conclusion": conclusion,
+                "branch": base_branch,
+                "reported_head_sha": value_string(&run["reported_head_sha"]),
+                "base_head_sha": head_sha,
+                "url": run["url"],
+                "since_source": since_source,
+                "since_is_proxy": true,
+            }),
+            next,
+        )
+        .with_age(since, context.now)
+    };
+    // CI starts high and reaches critical once the age has passed both thresholds (72h).
+    item.severity = if attention_age_bumps(item.age_seconds) >= 2 {
+        AttentionSeverity::Critical
+    } else {
+        AttentionSeverity::High
     };
     freshness.apply(&mut item.detail);
     let mut fingerprint_state =
@@ -712,44 +705,42 @@ fn ci_red_next_step(
     repair: Option<&RepairTask>,
 ) -> AttentionNext {
     let Some(repair) = repair else {
-        return AttentionNext {
-            summary: "Inspect the failing run".into(),
-            tool: Some("github.run.view".into()),
-            input: Some(json!({"run": run_id})),
-            command: format!("orbit tool run github.run.view --input '{{\"run\":\"{run_id}\"}}'"),
-            needs: Vec::new(),
-            also: Vec::new(),
-        };
+        return AttentionNext::tool_call(
+            "Inspect the failing run",
+            "github.run.view",
+            json!({"run": run_id}),
+            format!("orbit tool run github.run.view --input '{{\"run\":\"{run_id}\"}}'"),
+        );
     };
     let task_id = &repair.id;
-    let show = AttentionNext {
-        summary: "Inspect the CI repair task".into(),
-        tool: Some("orbit.task.show".into()),
-        input: Some(json!({"id": task_id, "workspace": workspace_id})),
-        command: format!(
+    let show = AttentionNext::tool_call(
+        "Inspect the CI repair task",
+        "orbit.task.show",
+        json!({"id": task_id, "workspace": workspace_id}),
+        format!(
             "orbit --workspace '{}' task show {}",
             workspace_id.replace('\'', "'\\''"),
             task_id
         ),
-        needs: Vec::new(),
-        also: Vec::new(),
-    };
+    );
     match &repair.stranded {
         Some(stranded) => AttentionNext {
-            summary: format!(
-                "Start a drain on a {} host to run the stranded repair task {task_id}, or escalate it",
-                stranded.required_os_label()
-            ),
-            tool: Some("orbit.workflow".into()),
-            input: Some(json!({
-                "action": "auto",
-                "mode": "start",
-                "for_seconds": 86_400,
-                "workspace": workspace_id,
-            })),
-            command: "orbit run auto --for 24h".into(),
-            needs: Vec::new(),
             also: vec![show],
+            ..AttentionNext::tool_call(
+                format!(
+                    "Start a drain on a {} host to run the stranded repair \
+                     task {task_id}, or escalate it",
+                    stranded.required_os_label()
+                ),
+                "orbit.workflow",
+                json!({
+                    "action": "auto",
+                    "mode": "start",
+                    "for_seconds": 86_400,
+                    "workspace": workspace_id,
+                }),
+                "orbit run auto --for 24h",
+            )
         },
         None => show,
     }

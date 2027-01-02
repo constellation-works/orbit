@@ -77,29 +77,23 @@ impl RuntimeAttention<'_> {
         let task = refs["task_id"].as_str().and_then(|id| self.tasks.get(id));
         let (reason, reason_full) = attention_reason_parts(reason);
         AttentionItem {
-            id: cursor::attention_item_id(
-                kind,
-                &self.host.machine_id,
-                &self.workspace.id,
-                &subject,
-            ),
-            kind,
-            awaits: Default::default(),
-            severity: AttentionSeverity::Medium,
-            workspace: self.workspace.clone(),
-            host: self.host.clone(),
-            refs,
             task: task.map(attention_task),
-            since: Some(since),
-            age_seconds: Some((self.now - since).num_seconds().max(0) as u64),
-            expires_at: None,
-            reason,
             reason_full,
-            detail,
-            next,
-            cause: None,
-            answers: Vec::new(),
-            fingerprint: String::new(),
+            ..AttentionItem::new(
+                cursor::attention_item_id(
+                    kind,
+                    &self.host.machine_id,
+                    &self.workspace.id,
+                    &subject,
+                ),
+                kind,
+                (self.workspace.clone(), self.host.clone()),
+                refs,
+                reason,
+                detail,
+                next,
+            )
+            .with_age(since, self.now)
         }
     }
 
@@ -109,10 +103,7 @@ impl RuntimeAttention<'_> {
         state: Value,
         high: bool,
     ) -> AttentionItem {
-        let aged = super::ATTENTION_AGE_BUMP_HOURS.iter().any(|hours| {
-            item.age_seconds
-                .is_some_and(|age| age >= u64::from(*hours) * 3600)
-        });
+        let aged = super::attention_age_bumps(item.age_seconds) >= 1;
         if high || aged {
             item.severity = AttentionSeverity::High;
         }

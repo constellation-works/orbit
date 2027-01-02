@@ -28,7 +28,7 @@ use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScop
 /// Strictly increasing severity age thresholds, in hours.
 ///
 /// The former `attention.age_bump_hours` default, fixed when the key was removed [ORB-22808].
-pub(super) const ATTENTION_AGE_BUMP_HOURS: [u32; 2] = [24, 72];
+const ATTENTION_AGE_BUMP_HOURS: [u32; 2] = [24, 72];
 
 /// Failed-run lookback, in hours.
 ///
@@ -747,6 +747,21 @@ impl WorkspaceRead {
             reads_runtime,
         }
     }
+}
+
+/// How many severity age thresholds `age_seconds` has passed.
+///
+/// `None` has passed none. The thresholds are 24h, then 72h, so `1` is the
+/// first and `2` is both. Each kind keeps its own severity ladder over this
+/// count.
+pub(super) fn attention_age_bumps(age_seconds: Option<u64>) -> usize {
+    let Some(age_seconds) = age_seconds else {
+        return 0;
+    };
+    ATTENTION_AGE_BUMP_HOURS
+        .iter()
+        .filter(|&&hours| age_seconds >= u64::from(hours) * 3600)
+        .count()
 }
 
 /// Cut one workspace's ordered items to the cap, returning one degraded entry
