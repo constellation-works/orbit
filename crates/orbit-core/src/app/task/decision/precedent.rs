@@ -136,7 +136,10 @@ pub(crate) fn auto_answer_from_precedent(
             ..Default::default()
         },
     )?;
-    super::query::get_task_decision_requests(rt, &request.task_id)?
+    // The caller holds the task write lock, and an answered request derives
+    // nothing.
+    super::query::local_task_decision_requests(rt, &request.task_id)?
+        .requests
         .into_iter()
         .find(|candidate| candidate.id == request.id)
         .ok_or_else(|| {
