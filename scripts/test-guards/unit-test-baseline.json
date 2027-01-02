@@ -309,6 +309,7 @@
         "app/plugin/tests/required_tools.rs::filing_requires_plugin_tools_an_agent_can_call",
         "app/plugin/tests/seed.rs::non_colliding_plugin_auto_task_seeds_as_before",
         "app/plugin/tests/seed.rs::plugin_auto_task_colliding_with_shipped_default_is_refused",
+        "app/plugin/tests/seed.rs::plugin_routine_seeding_serializes_with_overlapping_toggle",
         "app/plugin/tests/skills.rs::disabling_preserves_links_that_resolve_outside_the_namespace",
         "app/resident/metric/tests/measure.rs::notice_actions_and_subjects_are_not_task_targets",
         "app/resident/tests/state_file.rs::a_missing_file_is_absent",

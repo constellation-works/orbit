@@ -21,7 +21,6 @@ use crate::app::auto_task::{
 };
 use crate::app::routine::RoutineSeedIdentity;
 use crate::app::routine::reconcile_default_routines_for_policy;
-use crate::app::routine::routines_lock_target;
 use crate::app::routine::seeded_defaults;
 use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{DEFAULT_SKILL_FILES, inject_skill_template_tokens};
@@ -30,7 +29,7 @@ use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{
     ManagedAssetAction, ManagedAssetCatalog, ManagedAssetLayout, ManagedAssetOutcome,
     ManagedAssetReconcileMode, ManagedAssetReconciliation, reconcile_managed_assets_in_mode,
-    reconcile_managed_assets_left_out,
+    reconcile_managed_assets_left_out, routines_lock_target,
 };
 use crate::unit::seeding_policy::workspace_seeding_policies;
 

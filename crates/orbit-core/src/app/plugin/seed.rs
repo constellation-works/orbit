@@ -16,7 +16,7 @@
 //! the operator's enable/crew/schedule settings for that name.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
+use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_common::security::release::sha256_hex;
 use orbit_tools::plugin::LoadedPlugin;
 use orbit_types::workflow::{AUTO_TASK_SCHEMA_VERSION, ROUTINE_SCHEMA_VERSION};
@@ -27,6 +27,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::runtime::plugin::definitions::{
     PluginDefinitionSet, provenance_header, seeded_definition_name,
 };
+use crate::unit::managed_asset::routines_lock_target;
 
 /// Default definitions embedded in the Orbit binary and materialized into a
 /// workspace on initialization. Defaults are deliberately inert: users must
@@ -173,22 +174,54 @@ struct PluginAssetRecord {
     digest: String,
 }
 
+#[cfg(test)]
+type SeedHook = Box<dyn FnMut(SeedHookPoint)>;
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SeedHookPoint {
+    AfterRead,
+}
+
+#[cfg(test)]
+pub(super) struct SeedHookGuard;
+
+#[cfg(test)]
+impl SeedHookGuard {
+    pub(super) fn install(hook: impl FnMut(SeedHookPoint) + 'static) -> Self {
+        SEED_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for SeedHookGuard {
+    fn drop(&mut self) {
+        SEED_HOOK.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SEED_HOOK: std::cell::RefCell<Option<SeedHook>> = std::cell::RefCell::new(None);
+}
+
 /// Seed every routine and auto-task `plugin` ships.
 ///
-/// `routines_dir` and `auto_tasks_dir` are the workspace directories the
-/// loaders read; the caller supplies them because the two live under different
-/// roots (routines are shared, auto-task writes are per checkout; linked
-/// checkout inspection falls back to the shared auto-task catalog).
+/// `routines_orbit_dir` is the shared `.orbit` root whose `routines` catalog
+/// receives seeded routines (and whose sibling `.routines.lock` serializes
+/// routine reads and writes with edits, sync and doctor retirement);
+/// `auto_tasks_dir` is the per-checkout auto-task catalog directory.
 pub fn seed_plugin_definitions(
     plugin: &LoadedPlugin,
     definitions: &PluginDefinitionSet,
-    routines_dir: &Path,
+    routines_orbit_dir: &Path,
     auto_tasks_dir: &Path,
     force: bool,
 ) -> Result<Vec<PluginSeedOutcome>, OrbitError> {
+    let routines_dir = routines_lock_target(routines_orbit_dir);
     let namespace = plugin.namespace().to_string();
     let version = plugin.manifest.metadata.version.clone();
-    let mut outcomes = Vec::new();
 
     let mut routines: Vec<(String, String)> = Vec::new();
     for routine in &definitions.routines {
@@ -236,32 +269,46 @@ pub fn seed_plugin_definitions(
         ));
     }
 
-    // Check every destination before writing either catalog. This includes
-    // dangling links (which Path::exists misses), manifest paths, and parent
-    // directories, so a refused auto-task cannot leave a seeded routine.
-    refuse_redirected_destinations(routines_dir, &routines)?;
+    // Check every destination before locking or writing either catalog. This
+    // includes dangling links (which Path::exists misses), manifest paths, and
+    // parent directories, so a refused auto-task cannot leave a seeded routine
+    // or materialize a lock file.
+    refuse_redirected_destinations(&routines_dir, &routines)?;
     refuse_redirected_destinations(auto_tasks_dir, &auto_tasks)?;
-    refuse_cross_plugin_ownership("routine", routines_dir, &routines, &namespace)?;
-    refuse_cross_plugin_ownership("auto_task", auto_tasks_dir, &auto_tasks, &namespace)?;
 
-    outcomes.extend(write_seeded_files(
-        "routine",
-        routines_dir,
-        &routines,
-        &namespace,
-        &version,
-        force,
-    )?);
-    outcomes.extend(write_seeded_files(
-        "auto_task",
-        auto_tasks_dir,
-        &auto_tasks,
-        &namespace,
-        &version,
-        force,
-    )?);
+    let seed_all = || -> Result<Vec<PluginSeedOutcome>, OrbitError> {
+        // Re-check redirected destinations inside the lock so the lock covers
+        // every read and write of the routines catalog and its plugin manifest.
+        refuse_redirected_destinations(&routines_dir, &routines)?;
+        refuse_redirected_destinations(auto_tasks_dir, &auto_tasks)?;
+        refuse_cross_plugin_ownership("routine", &routines_dir, &routines, &namespace)?;
+        refuse_cross_plugin_ownership("auto_task", auto_tasks_dir, &auto_tasks, &namespace)?;
 
-    Ok(outcomes)
+        let mut outcomes = Vec::new();
+        outcomes.extend(write_seeded_files(
+            "routine",
+            &routines_dir,
+            &routines,
+            &namespace,
+            &version,
+            force,
+        )?);
+        outcomes.extend(write_seeded_files(
+            "auto_task",
+            auto_tasks_dir,
+            &auto_tasks,
+            &namespace,
+            &version,
+            force,
+        )?);
+        Ok(outcomes)
+    };
+
+    if routines.is_empty() {
+        seed_all()
+    } else {
+        with_exclusive_file_lock(&routines_dir, "routines", seed_all)
+    }
 }
 
 fn refuse_redirected_destinations(
@@ -400,6 +447,10 @@ fn write_seeded_files(
             let existing = std::fs::read_to_string(&path).map_err(|error| {
                 OrbitError::Io(format!("read seeded {kind} '{}': {error}", path.display()))
             })?;
+            #[cfg(test)]
+            if kind == "routine" {
+                fire_seed_hook(SeedHookPoint::AfterRead);
+            }
             let existing_digest = sha256_hex(existing.as_bytes());
             let orbit_written = recorded.as_ref().is_some_and(|record| {
                 record.plugin == namespace && record.digest == existing_digest
@@ -535,4 +586,13 @@ pub(crate) fn plugin_seeded_definitions(
                 .map(|name| (name.to_string(), record.plugin))
         })
         .collect())
+}
+
+#[cfg(test)]
+fn fire_seed_hook(point: SeedHookPoint) {
+    SEED_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook(point);
+        }
+    });
 }

@@ -5,15 +5,14 @@
 //! Field-specific edits (toggle, trigger) supply only their own checks
 //! and rendering, so a new edit kind cannot skip any guard.
 
-use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_types::workflow::RoutineDefinition;
-use std::path::{Path, PathBuf};
 
 use super::edit_contract::{RoutineEditOutcome, RoutineEditRefusal};
 use super::loader::LoadedRoutine;
+use crate::unit::managed_asset::routines_lock_target;
 
 #[cfg(test)]
 type EditHook = Box<dyn FnMut(EditHookPoint)>;
@@ -45,16 +44,6 @@ impl Drop for EditHookGuard {
 #[cfg(test)]
 thread_local! {
     static EDIT_HOOK: std::cell::RefCell<Option<EditHook>> = std::cell::RefCell::new(None);
-}
-
-/// Target path for the per-workspace advisory file lock covering every
-/// routine definition edit and writing reconcile under `orbit_dir`.
-///
-/// [`with_exclusive_file_lock`] locks the sibling `<orbit_dir>/.routines.lock`,
-/// outside `.orbit/routines/`, so the lock file is never scanned as a routine
-/// definition and locking never follows a symlinked routines directory.
-pub(crate) fn routines_lock_target(orbit_dir: &Path) -> PathBuf {
-    orbit_dir.join(ROUTINES_DIR)
 }
 
 #[cfg(test)]

@@ -2,7 +2,6 @@
 //! contributes.
 
 use orbit_automation::auto_tasks::loader::AUTO_TASKS_DIR;
-use orbit_automation::routines::loader::ROUTINES_DIR;
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{load_activity_catalog_asset, validate_catalog_activity_tools};
 use orbit_tools::plugin::{
@@ -352,7 +351,7 @@ pub(in crate::app::plugin) fn apply_enabled_contributions(
     let seeded = seed_plugin_definitions(
         &plugin,
         &definitions,
-        &runtime.base().shared_root().join(ROUTINES_DIR),
+        &runtime.base().shared_root(),
         &runtime.base().paths().local_dir.join(AUTO_TASKS_DIR),
         force,
     )?;
