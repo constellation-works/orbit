@@ -135,28 +135,40 @@ pub fn land_handoff(rt: &Run, handoff_id: &str) -> Result<LandingDispatch, Orbit
         Some(_) => true,
         None => true,
     };
-    if open_new_attempt || existing.is_none() {
+    if open_new_attempt {
         attempt::open_landing_attempt(rt.host(), handoff_id)?;
     }
     let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
         .ok_or_else(|| missing_attempt(handoff_id))?;
-    let result = submit_automation_pipeline_run(
-        rt,
-        LANDING_JOB,
-        json!({ "handoff_id": handoff_id, "task_id": attempt.task_id }),
-        &format!("landing:{handoff_id}:{}", attempt.attempt),
-        orbit_types::workflow::JobRunTrigger::cli(),
-    )?;
-    if attempt.job_run_id.as_deref() != Some(result.run_id.as_str()) {
-        attempt::attach_landing_job(rt.host(), handoff_id, &result.run_id)?;
+    let run_id = submit_landing(rt, handoff_id, &attempt.task_id, attempt.attempt)?;
+    if attempt.job_run_id.as_deref() != Some(run_id.as_str()) {
+        attempt::attach_landing_job(rt.host(), handoff_id, &run_id)?;
     }
     Ok(LandingDispatch {
         handoff_id: handoff_id.to_string(),
         task_id: attempt.task_id,
         attempt: attempt.attempt,
-        run_id: result.run_id,
+        run_id,
         submitted: true,
     })
+}
+
+/// Submit the owner job of one attempt and return its run. The attempt's key
+/// makes a repeated submission resolve the run already created.
+pub(super) fn submit_landing(
+    rt: &Run,
+    handoff_id: &str,
+    task_id: &str,
+    attempt: u32,
+) -> Result<String, OrbitError> {
+    let result = submit_automation_pipeline_run(
+        rt,
+        LANDING_JOB,
+        json!({ "handoff_id": handoff_id, "task_id": task_id }),
+        &LandingAttempt::job_key(handoff_id, attempt),
+        orbit_types::workflow::JobRunTrigger::cli(),
+    )?;
+    Ok(result.run_id)
 }
 
 /// Whether the recorded owner job has not terminally ended. This lookup

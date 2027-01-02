@@ -34,13 +34,12 @@ pub(crate) mod retry_reservation_hook {
 
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_store::contract::{ClaimInvocation, ClaimMutation, ExecutionClaimPhase};
-use orbit_types::workflow::handoff::{LandingAttemptState, LandingRetryRequest};
+use orbit_types::workflow::handoff::{LandingAttempt, LandingAttemptState, LandingRetryRequest};
 
+use super::LandingDispatch;
 use super::attempt;
 use super::dispatch;
-use super::{LANDING_JOB, LandingDispatch};
 use crate::app::review::operator_input;
-use crate::app::run::submit_automation_pipeline_run;
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -84,7 +83,7 @@ pub(super) fn reserve_landing_retry(
                 "retry request key already records different input or actor".into(),
             ));
         }
-        let key = format!("landing:{}:{}", request.handoff_id, receipt.attempt);
+        let key = LandingAttempt::job_key(&request.handoff_id, receipt.attempt);
         if let Some(run_id) = rt.stored().stores().jobs().automation_job_for_key(&key)? {
             // Advisory replay is never new launch authority. A lost attach
             // is recovered by the normal pending outbox dispatch as well.
@@ -154,9 +153,9 @@ pub(super) fn reserve_landing_retry(
                 .stored()
                 .stores()
                 .jobs()
-                .automation_job_for_key(&format!(
-                    "landing:{}:{}",
-                    request.handoff_id, recorded.attempt
+                .automation_job_for_key(&LandingAttempt::job_key(
+                    &request.handoff_id,
+                    recorded.attempt,
                 ))?
                 .is_some()
         {
@@ -171,19 +170,18 @@ pub(super) fn reserve_landing_retry(
     // another request cannot turn this request into a later attempt.
     #[cfg(feature = "test-support")]
     retry_reservation_hook::notify();
-    let result = submit_automation_pipeline_run(
+    let run_id = dispatch::submit_landing(
         rt,
-        LANDING_JOB,
-        serde_json::json!({"handoff_id": request.handoff_id, "task_id": claim.claim.task_id}),
-        &format!("landing:{}:{}", request.handoff_id, receipt.attempt),
-        orbit_types::workflow::JobRunTrigger::cli(),
+        &request.handoff_id,
+        &claim.claim.task_id,
+        receipt.attempt,
     )?;
-    attach_retry_job(rt.host(), request, &result.run_id)?;
+    attach_retry_job(rt.host(), request, &run_id)?;
     Ok(LandingDispatch {
         handoff_id: request.handoff_id.clone(),
         task_id: claim.claim.task_id,
         attempt: receipt.attempt,
-        run_id: result.run_id,
+        run_id,
         submitted: true,
     })
 }
@@ -206,7 +204,7 @@ fn attach_retry_job(
     }
     task::mutate_execution_claim(
         rt,
-        Some(&attempt::landing_invocation(rt.base(), &claim)),
+        Some(&attempt::landing_invocation(&claim)),
         &format!("landing-retry-attach:{}:{run_id}", request.request_key),
         &ClaimMutation::AttachLandingRetry {
             handoff_id: request.handoff_id.clone(),

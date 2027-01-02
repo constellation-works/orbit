@@ -3,8 +3,8 @@
 
 use chrono::Utc;
 use orbit_common::{ClaimRefusalKind, OrbitError};
-use orbit_types::workflow::current_completion_hold;
 use orbit_types::workflow::handoff::*;
+use orbit_types::workflow::{TASK_LANDING_PIPELINE_JOB, current_completion_hold};
 
 use super::{LandingCommit, RETRY};
 use crate::claim::TaskCoordination;
@@ -187,7 +187,7 @@ impl TaskCoordination {
         if jobs
             .get_automation_key(
                 self.boundary.workspace_id(),
-                &format!("landing:{}:{}", attempt.handoff_id, attempt.attempt),
+                &LandingAttempt::job_key(&attempt.handoff_id, attempt.attempt),
             )?
             .as_deref()
             != Some(run_id)
@@ -197,7 +197,7 @@ impl TaskCoordination {
         let run = jobs
             .get(self.boundary.workspace_id(), run_id)?
             .ok_or_else(|| invalid("terminal owner landing job evidence missing"))?;
-        if run.job_id != "task_landing_pipeline"
+        if run.job_id != TASK_LANDING_PIPELINE_JOB
             || run
                 .input
                 .as_ref()

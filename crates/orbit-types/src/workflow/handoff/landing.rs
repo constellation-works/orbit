@@ -114,6 +114,12 @@ pub struct LandingAttempt {
 }
 
 impl LandingAttempt {
+    /// The key the owner job of one attempt is submitted under. The store
+    /// requires it before it lets a terminal job's attempt be succeeded.
+    pub fn job_key(handoff_id: &str, attempt: u32) -> String {
+        format!("landing:{handoff_id}:{attempt}")
+    }
+
     /// This attempt's number without the ones that only met the task's hold:
     /// waiting for a hold spends no retry.
     pub fn counted_attempt(&self) -> u32 {
