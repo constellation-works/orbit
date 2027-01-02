@@ -210,6 +210,7 @@
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::a_child_that_finishes_as_the_wait_expires_reports_its_own_outcome",
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::a_finished_ci_sweep_stores_child_summaries_and_no_resume_state",
         "adapter/engine_host/actions/pipeline_actions/tests/invoke.rs::an_expired_gate_wait_cancels_its_delivery_child_and_keeps_its_candidate",
+        "adapter/engine_host/actions/sandbox/tests/provider_state.rs::honors_grok_home_and_treats_empty_overrides_as_unset",
         "adapter/engine_host/actions/sandbox/tests/provider_state.rs::rejects_a_symlinked_root_that_resolves_into_the_home_directory",
         "adapter/engine_host/actions/sandbox/tests/provider_state.rs::rejects_relative_and_traversal_paths",
         "adapter/engine_host/actions/sandbox/tests/provider_state.rs::rejects_root_and_home_wide_targets",

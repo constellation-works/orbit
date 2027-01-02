@@ -7,6 +7,8 @@
 //! ([`default_credential_read_denies`]). Entries that only exist on one
 //! platform (`~/Library/Keychains`, `~/.mozilla/firefox`) are harmless on the
 //! other: a path that is absent is denied by SBPL and skipped by Bubblewrap.
+//! The same module resolves per-provider writable state roots
+//! ([`provider_state_roots`]) so Linux and macOS share one env-override table.
 //!
 //! Keep default browser locations even when the launcher sets an absolute
 //! XDG_CONFIG_HOME. Custom profile directories outside these roots remain
@@ -18,6 +20,7 @@
 //! handing its result back through step output.
 
 use orbit_types::policy::ResolvedFsProfile;
+use orbit_types::workflow::Provider;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
@@ -126,6 +129,51 @@ pub(crate) struct CredentialReadDeny {
     /// Also holds private Unix-domain listeners: Seatbelt must deny writes and
     /// outbound Unix-socket connections as well as reads.
     pub(crate) unix_sockets: bool,
+}
+
+/// One resolved provider state directory together with the environment setting
+/// that named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderStateRoot {
+    /// Environment variable name that supplied [`Self::path`] (`"HOME"` when
+    /// falling back to a default under `$HOME`).
+    pub setting: &'static str,
+    /// Resolved state directory path.
+    pub path: PathBuf,
+    /// Whether the active provider stores its state at [`Self::path`].
+    pub owned_by_provider: bool,
+}
+
+/// Environment variables consulted when resolving provider state directories.
+///
+/// Mirrors the accessors on [`orbit_common::Env`] while letting render-only
+/// profile callers supply an explicit snapshot without mutating process state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProviderStateEnv<'a> {
+    pub home: Option<&'a OsStr>,
+    pub codex_home: Option<&'a OsStr>,
+    pub claude_config_dir: Option<&'a OsStr>,
+    pub grok_home: Option<&'a OsStr>,
+    pub copilot_home: Option<&'a OsStr>,
+    pub xdg_cache_home: Option<&'a OsStr>,
+    pub xdg_config_home: Option<&'a OsStr>,
+    pub xdg_data_home: Option<&'a OsStr>,
+}
+
+impl<'a> ProviderStateEnv<'a> {
+    /// Capture provider state-root variables from `env`.
+    pub fn from_env(env: &'a orbit_common::Env) -> Self {
+        Self {
+            home: env.home(),
+            codex_home: env.codex_home(),
+            claude_config_dir: env.claude_config_dir(),
+            grok_home: env.grok_home(),
+            copilot_home: env.copilot_home(),
+            xdg_cache_home: env.xdg_cache_home(),
+            xdg_config_home: env.xdg_config_home(),
+            xdg_data_home: env.xdg_data_home(),
+        }
+    }
 }
 
 /// Whether a profile grants any write at all, including on sandbox hosts that
@@ -245,4 +293,164 @@ pub(crate) fn non_empty_env_path(value: Option<&OsStr>) -> Option<PathBuf> {
         return None;
     }
     Some(PathBuf::from(value))
+}
+
+/// Resolve `override_value` when non-empty, otherwise `$HOME/<home_relative_default>`.
+/// Empty values are treated as unset, matching macOS sandbox resolution and the
+/// XDG base-directory specification.
+pub(crate) fn env_or_home_default(
+    home: Option<&OsStr>,
+    setting: &'static str,
+    override_value: Option<&OsStr>,
+    home_relative_default: &[&str],
+) -> Option<(&'static str, PathBuf)> {
+    if let Some(path) = non_empty_env_path(override_value) {
+        return Some((setting, path));
+    }
+    let home = non_empty_env_path(home)?;
+    let path = home_relative_default
+        .iter()
+        .fold(home, |acc, segment| acc.join(segment));
+    Some(("HOME", path))
+}
+
+/// Resolve `<xdg base>/<app>`: the explicit XDG variable when non-empty,
+/// otherwise its default relative to `$HOME`.
+fn xdg_scoped_root(
+    home: Option<&OsStr>,
+    setting: &'static str,
+    xdg_base: Option<&OsStr>,
+    home_relative_default: &[&str],
+    app: &str,
+) -> Option<(&'static str, PathBuf)> {
+    let (setting, base) = env_or_home_default(home, setting, xdg_base, home_relative_default)?;
+    Some((setting, base.join(app)))
+}
+
+/// Baseline state directories for Codex, Claude, Gemini/Antigravity, and Grok.
+///
+/// Every entry honors its documented environment override (treating empty
+/// values as unset) before falling back to its `$HOME` default.
+pub(crate) fn baseline_provider_state_roots(
+    env: ProviderStateEnv<'_>,
+    provider: Option<Provider>,
+) -> Vec<ProviderStateRoot> {
+    let is = |owner| provider == Some(owner);
+    let mut roots = Vec::with_capacity(4);
+    if let Some((setting, path)) =
+        env_or_home_default(env.home, "CODEX_HOME", env.codex_home, &[".codex"])
+    {
+        roots.push(ProviderStateRoot {
+            setting,
+            path,
+            owned_by_provider: is(Provider::Codex),
+        });
+    }
+    if let Some((setting, path)) = env_or_home_default(
+        env.home,
+        "CLAUDE_CONFIG_DIR",
+        env.claude_config_dir,
+        &[".claude"],
+    ) {
+        roots.push(ProviderStateRoot {
+            setting,
+            path,
+            owned_by_provider: is(Provider::Claude),
+        });
+    }
+    // Antigravity keeps its state beside Gemini's; neither documents a stable env override.
+    if let Some(home) = non_empty_env_path(env.home) {
+        roots.push(ProviderStateRoot {
+            setting: "HOME",
+            path: home.join(".gemini"),
+            owned_by_provider: is(Provider::Gemini) || is(Provider::Antigravity),
+        });
+    }
+    if let Some((setting, path)) =
+        env_or_home_default(env.home, "GROK_HOME", env.grok_home, &[".grok"])
+    {
+        roots.push(ProviderStateRoot {
+            setting,
+            path,
+            owned_by_provider: is(Provider::Grok),
+        });
+    }
+    roots
+}
+
+/// Active-provider state directories for Copilot (`COPILOT_HOME` / `~/.copilot`
+/// and `XDG_CACHE_HOME/copilot` / `~/.cache/copilot`) and Muse
+/// (`XDG_CONFIG_HOME/muse` / `~/.config/muse` and `XDG_DATA_HOME/muse` /
+/// `~/.local/share/muse`). Empty for every other provider.
+pub(crate) fn gated_provider_state_roots(
+    env: ProviderStateEnv<'_>,
+    provider: Option<Provider>,
+) -> Vec<ProviderStateRoot> {
+    let mut roots = Vec::with_capacity(2);
+    match provider {
+        Some(Provider::Copilot) => {
+            if let Some((setting, path)) =
+                env_or_home_default(env.home, "COPILOT_HOME", env.copilot_home, &[".copilot"])
+            {
+                roots.push(ProviderStateRoot {
+                    setting,
+                    path,
+                    owned_by_provider: true,
+                });
+            }
+            if let Some((setting, path)) = xdg_scoped_root(
+                env.home,
+                "XDG_CACHE_HOME",
+                env.xdg_cache_home,
+                &[".cache"],
+                "copilot",
+            ) {
+                roots.push(ProviderStateRoot {
+                    setting,
+                    path,
+                    owned_by_provider: true,
+                });
+            }
+        }
+        Some(Provider::Muse) => {
+            if let Some((setting, path)) = xdg_scoped_root(
+                env.home,
+                "XDG_CONFIG_HOME",
+                env.xdg_config_home,
+                &[".config"],
+                "muse",
+            ) {
+                roots.push(ProviderStateRoot {
+                    setting,
+                    path,
+                    owned_by_provider: true,
+                });
+            }
+            if let Some((setting, path)) = xdg_scoped_root(
+                env.home,
+                "XDG_DATA_HOME",
+                env.xdg_data_home,
+                &[".local", "share"],
+                "muse",
+            ) {
+                roots.push(ProviderStateRoot {
+                    setting,
+                    path,
+                    owned_by_provider: true,
+                });
+            }
+        }
+        _ => {}
+    }
+    roots
+}
+
+/// Platform-neutral provider state roots for `provider`: the baseline Codex,
+/// Claude, Gemini/Antigravity, and Grok directories followed by any
+/// active-provider Copilot or Muse roots.
+pub fn provider_state_roots(env: ProviderStateEnv<'_>, provider: &str) -> Vec<ProviderStateRoot> {
+    let started = Provider::parse(provider).ok();
+    let mut roots = baseline_provider_state_roots(env, started);
+    roots.extend(gated_provider_state_roots(env, started));
+    roots
 }

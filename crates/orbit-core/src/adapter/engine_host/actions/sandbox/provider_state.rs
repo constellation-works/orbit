@@ -1,62 +1,35 @@
 use orbit_common::Env;
 use orbit_common::fs::physical::{canonicalize_existing_prefix_checked, refuse_unnameable_root};
 use orbit_engine::DispatchError;
+use orbit_exec::{ProviderStateEnv, provider_state_roots};
 use orbit_types::policy::ResolvedFsProfile;
-use orbit_types::workflow::Provider;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::resolve::append_unique_modify_root;
 use super::runtime_paths::linux_path_inspection_error;
 
-/// Grant the provider state folders. The run is refused when rules cannot name
-/// a folder of the program it starts. Another program's folder of that kind
-/// gets no rule instead, so its setting never stops this run.
+/// Grant the provider state folders resolved by [`orbit_exec::provider_state_roots`].
+/// The run is refused when rules cannot name a folder of the program it starts.
+/// Another program's folder of that kind gets no rule instead, so its setting
+/// never stops this run.
 pub(super) fn append_linux_provider_state_roots(
     env: &Env,
     provider: &str,
     resolved: &mut ResolvedFsProfile,
 ) -> Result<(), DispatchError> {
-    let home = env.home().map(PathBuf::from);
-    let started = Provider::parse(provider).ok();
-    let is = |owner| started == Some(owner);
-    // Whether the started program keeps its state there, the setting that
-    // names the folder, and the folder.
-    let mut directories = Vec::new();
-    if let Some(path) = env.codex_home().map(PathBuf::from) {
-        directories.push((is(Provider::Codex), "CODEX_HOME", path));
-    } else if let Some(home) = &home {
-        directories.push((is(Provider::Codex), "HOME", home.join(".codex")));
-    }
-    if let Some(path) = env.claude_config_dir().map(PathBuf::from) {
-        directories.push((is(Provider::Claude), "CLAUDE_CONFIG_DIR", path));
-    } else if let Some(home) = &home {
-        directories.push((is(Provider::Claude), "HOME", home.join(".claude")));
-    }
-    if let Some(home) = &home {
-        // Antigravity keeps its state beside Gemini's.
-        let gemini = is(Provider::Gemini) || is(Provider::Antigravity);
-        directories.push((gemini, "HOME", home.join(".gemini")));
-        directories.push((is(Provider::Grok), "HOME", home.join(".grok")));
-    }
-    // [ORB-10946] Copilot's roots are appended only when Copilot is the
-    // provider being dispatched. This mirrors the macOS gate, and it matters
-    // more here than on macOS: every entry in this list is *created* by the
-    // validated provider-root path below, so an unconditional entry would
-    // mkdir a `~/.copilot` on hosts that have never installed the CLI.
-    let gated = linux_copilot_state_roots(env, provider, home.as_deref())
-        .into_iter()
-        .chain(linux_muse_state_roots(env, provider, home.as_deref()));
-    directories.extend(gated.map(|(setting, path)| (true, setting, path)));
-    for (own, setting, directory) in directories {
-        let what = format!("{provider} state folder (from `{setting}`)");
-        if let Err(error) = refuse_unnameable_root(&what, &directory) {
-            if own {
+    let home = env
+        .home()
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    for root in provider_state_roots(ProviderStateEnv::from_env(env), provider) {
+        let what = format!("{provider} state folder (from `{}`)", root.setting);
+        if let Err(error) = refuse_unnameable_root(&what, &root.path) {
+            if root.owned_by_provider {
                 return Err(DispatchError::CliInvocationPermanent(error.to_string()));
             }
             continue;
         }
-        let canonical = ensure_linux_provider_directory(&directory, home.as_deref())?;
+        let canonical = ensure_linux_provider_directory(&root.path, home.as_deref())?;
         append_unique_modify_root(resolved, canonical.display().to_string());
     }
     Ok(())
@@ -178,121 +151,4 @@ fn ensure_linux_provider_directory(
             validated.display()
         ))
     })
-}
-
-/// `<xdg base>/<app>`: the explicit XDG variable when non-empty, otherwise its
-/// specified default relative to `$HOME`. XDG treats empty values as unset.
-/// The setting that names the root comes with it.
-fn xdg_scoped_root(
-    home: Option<&Path>,
-    setting: &'static str,
-    xdg_base: Option<PathBuf>,
-    home_relative_default: &[&str],
-    app: &str,
-) -> Option<(&'static str, PathBuf)> {
-    let (setting, base) = xdg_base
-        .filter(|base| !base.as_os_str().is_empty())
-        .map(|base| (setting, base))
-        .or_else(|| {
-            home.map(|home| {
-                let default = home_relative_default
-                    .iter()
-                    .fold(home.to_path_buf(), |path, segment| path.join(segment));
-                ("HOME", default)
-            })
-        })?;
-    Some((setting, base.join(app)))
-}
-
-/// Writable state roots for an active Muse Code executor on Linux.
-///
-/// Muse keeps `settings.json` and the `muse login` credential `auth.json` in
-/// `$XDG_CONFIG_HOME/muse` (default `$HOME/.config/muse`), and local tracing,
-/// plugins, and skills in `$XDG_DATA_HOME/muse` (default
-/// `$HOME/.local/share/muse`). Its login is that file, not a keyring, so no
-/// other carve-out is needed. No other provider receives this grant — every
-/// entry in the caller's list is *created* by `ensure_linux_provider_directory`,
-/// so an unconditional entry would mkdir a `~/.config/muse` on hosts that
-/// never installed Muse. [ORB-16577]
-fn linux_muse_state_roots(
-    env: &Env,
-    provider: &str,
-    home: Option<&Path>,
-) -> Vec<(&'static str, PathBuf)> {
-    if Provider::parse(provider).ok() != Some(Provider::Muse) {
-        return Vec::new();
-    }
-    // XDG treats an empty variable as unset.
-    let env_path =
-        |value: Option<&OsStr>| value.filter(|value| !value.is_empty()).map(PathBuf::from);
-    [
-        xdg_scoped_root(
-            home,
-            "XDG_CONFIG_HOME",
-            env_path(env.xdg_config_home()),
-            &[".config"],
-            "muse",
-        ),
-        xdg_scoped_root(
-            home,
-            "XDG_DATA_HOME",
-            env_path(env.xdg_data_home()),
-            &[".local", "share"],
-            "muse",
-        ),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// Captured-env wrapper around [`linux_copilot_state_roots_with`].
-fn linux_copilot_state_roots(
-    env: &Env,
-    provider: &str,
-    home: Option<&Path>,
-) -> Vec<(&'static str, PathBuf)> {
-    linux_copilot_state_roots_with(
-        provider,
-        home,
-        env.copilot_home().map(Path::new),
-        env.xdg_cache_home().map(Path::new),
-    )
-}
-
-/// Writable roots an active Copilot executor needs on Linux: its
-/// configuration/state directory (`$COPILOT_HOME`, else `$HOME/.copilot`) and
-/// the launcher's bundled-package extraction cache (`$XDG_CACHE_HOME/copilot`,
-/// else `$HOME/.cache/copilot`). Empty for every other provider. [ORB-10946]
-///
-/// The override values are parameters rather than direct env reads so the
-/// gate can be asserted without mutating process state from a test.
-// pub(super) widened for the sibling tests/ layout.
-fn linux_copilot_state_roots_with(
-    provider: &str,
-    home: Option<&Path>,
-    copilot_home: Option<&Path>,
-    xdg_cache_home: Option<&Path>,
-) -> Vec<(&'static str, PathBuf)> {
-    if Provider::parse(provider).ok() != Some(Provider::Copilot) {
-        return Vec::new();
-    }
-    let mut roots = Vec::with_capacity(2);
-    match copilot_home {
-        Some(path) => roots.push(("COPILOT_HOME", path.to_path_buf())),
-        None => {
-            if let Some(home) = home {
-                roots.push(("HOME", home.join(".copilot")));
-            }
-        }
-    }
-    match xdg_cache_home {
-        Some(path) => roots.push(("XDG_CACHE_HOME", path.join("copilot"))),
-        None => {
-            if let Some(home) = home {
-                roots.push(("HOME", home.join(".cache").join("copilot")));
-            }
-        }
-    }
-    roots
 }
