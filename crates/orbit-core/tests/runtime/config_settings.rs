@@ -193,6 +193,32 @@ fn settings_and_crew_writes_survive_a_fully_malformed_auto_task_listing() {
     );
 }
 
+#[test]
+fn settings_view_reports_a_crew_used_only_by_pilot_warning_triage() {
+    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    std::fs::create_dir_all(&global).unwrap();
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(
+        workspace.join("config.toml"),
+        "[workflow]\ndefault_crew = \"fallback\"\n\
+         [workflow.purpose_crews]\npilot_warning_triage = [\"triage\"]\n\
+         [crews.fallback]\nprovider = \"codex\"\nmodel = \"fallback-model\"\n\
+         [crews.triage]\nprovider = \"claude\"\nmodel = \"triage-model\"\n",
+    )
+    .unwrap();
+    let runtime = orbit_core::composition::from_roots(&global, &workspace).expect("build runtime");
+
+    let view = config::effective_view(&runtime).expect("the Settings view renders");
+    let crews = view["crews"].as_array().expect("crew rows");
+    assert_eq!(
+        crew_named(crews, "triage")["referenced_by"],
+        json!(["workflow.purpose_crews.pilot_warning_triage"]),
+        "the triage crew is named only by the pilot warning triage pool"
+    );
+}
+
 fn global_writes_that_break_the_workspace_layered_load_are_refused_unchanged() {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global = root.path().join("home/.orbit");
