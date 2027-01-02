@@ -1405,6 +1405,310 @@ fn routine_breaker_status_reports_server_computed_trial_phase_and_expected_time(
 }
 
 #[test]
+fn event_routine_breaker_trial_held_stays_open_until_bypass_or_reset() {
+    isolated(
+        "automation::event_routine_breaker_trial_held_stays_open_until_bypass_or_reset",
+        || {
+            struct TestWorkspace<'a>(&'a Fixture);
+
+            impl orbit_core::app::routine::RoutineWorkspaceProvider for TestWorkspace<'_> {
+                fn discover_workspaces(
+                    &self,
+                    _: &std::path::Path,
+                ) -> Result<orbit_core::app::routine::DiscoveredWorkspaces, orbit_common::OrbitError>
+                {
+                    let registry = orbit_registry::workspace_registry::load_registry_from(
+                        &orbit_registry::workspace_registry::registry_path_for(&self.0.global),
+                    )?;
+                    Ok(orbit_core::app::routine::DiscoveredWorkspaces {
+                        entries: vec![(registry.workspaces[0].clone(), self.0.runtime.clone())],
+                        ..Default::default()
+                    })
+                }
+            }
+
+            let fixture = Fixture::new();
+            fixture.job("cond_pipeline");
+            let routines = fixture.work.join("routines");
+            fs::create_dir_all(&routines).unwrap();
+            fs::write(
+                routines.join("cond_trial.yaml"),
+                "schemaVersion: 1\nname: cond_trial\nenabled: true\ntarget: job:cond_pipeline\ntrigger:\n  condition:\n    scope: task\n    when: \"task.status == 'done'\"\n",
+            )
+            .unwrap();
+
+            let store = orbit_core::test_support::fixture_store::Store::open(
+                &fixture.global.join("orbit.db"),
+            )
+            .unwrap();
+            let workspace_id = fixture.runtime.base().workspace_id().unwrap();
+            let provider = TestWorkspace(&fixture);
+            let machine = || orbit_core::app::routine::RoutineMachineIdentity {
+                machine_id: "fixture-machine".into(),
+                machine_name: "fixture-machine".into(),
+            };
+            let sweep = |now: DateTime<Utc>, dry_run: bool| {
+                let outcome = orbit_core::test_support::run_sweep_at(
+                    &fixture.global,
+                    orbit_core::app::routine::SweepOptions {
+                        dry_run,
+                        ..Default::default()
+                    },
+                    machine(),
+                    &provider,
+                    now,
+                )
+                .unwrap();
+                outcome
+                    .reports
+                    .into_iter()
+                    .find(|report| report.routine == "cond_trial")
+                    .unwrap_or_else(|| panic!("missing sweep report for cond_trial"))
+            };
+            let breaker = || {
+                store
+                    .read()
+                    .unwrap()
+                    .routine()
+                    .breaker("cond_trial")
+                    .unwrap()
+                    .unwrap()
+            };
+            let set_breaker = |record: RoutineBreakerRecord, event: &str, at: DateTime<Utc>| {
+                store
+                    .write(|tx| {
+                        tx.routine().put_breaker(&record)?;
+                        tx.routine().insert_breaker_event(&RoutineBreakerEvent {
+                            routine_name: record.routine_name.clone(),
+                            event: event.into(),
+                            actor: "sweep".into(),
+                            detail: record.trial_reason.clone(),
+                            run_id: None,
+                            at: at.to_rfc3339(),
+                        })
+                    })
+                    .unwrap();
+            };
+            let seed_event_run = |run_id: &str, state: JobRunState, created_at: DateTime<Utc>| {
+                let mut run = fixture.seed_run(run_id, "cond_pipeline", state);
+                run.created_at = created_at;
+                run.started_at = Some(created_at);
+                run.finished_at = Some(created_at + Duration::seconds(1));
+                let mut pipeline =
+                    PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
+                pipeline.trigger = Some(JobRunTrigger::condition_routine(
+                    "cond_trial",
+                    "consumer-cond",
+                    run_id,
+                ));
+                fixture
+                    .runtime
+                    .stored()
+                    .sqlite_store()
+                    .unwrap()
+                    .write(|tx| tx.job_run().put(&workspace_id, &run, Some(&pipeline)))
+                    .unwrap();
+            };
+
+            let server = fixture.server(false);
+            let row = || -> Value {
+                let payload = json_ok(server.get("/api/routines?workspace=ws_http_fixture"));
+                payload["routines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|entry| entry["name"] == "cond_trial")
+                    .unwrap_or_else(|| panic!("missing routine cond_trial: {payload}"))
+                    .clone()
+            };
+
+            // 1. A held event trial is not reported as succeeded, consumes its admission,
+            //    and leaves the breaker open across live and dry-run sweeps.
+            let t0 = Utc::now() - Duration::minutes(5);
+            let open_trial = RoutineBreakerRecord {
+                routine_name: "cond_trial".into(),
+                source_workspace: "fixture".into(),
+                state: RoutineBreakerState::Open,
+                error_class: Some("failed".into()),
+                last_run_id: Some("jrun-prev".into()),
+                tripped_at: Some((t0 - Duration::minutes(20)).to_rfc3339()),
+                trips: 1,
+                next_trial_at: Some((t0 + Duration::minutes(15)).to_rfc3339()),
+                orbit_build: None,
+                trial_started_at: Some(t0.to_rfc3339()),
+                trial_reason: Some("backoff".into()),
+                bypass_requested_at: None,
+                floor_at: None,
+                updated_at: t0.to_rfc3339(),
+            };
+            set_breaker(open_trial.clone(), "trial", t0);
+            seed_event_run(
+                "jrun-cond-held",
+                JobRunState::Held,
+                t0 + Duration::seconds(10),
+            );
+
+            let held_row = row();
+            assert_eq!(
+                held_row["last_fire"]["run_id"], "jrun-cond-held",
+                "{held_row}"
+            );
+            assert_eq!(held_row["last_fire"]["state"], "skipped", "{held_row}");
+            assert!(held_row["last_fire"]["ok"].is_null(), "{held_row}");
+            assert_eq!(held_row["last_fire"]["detail"], "run held", "{held_row}");
+            assert_eq!(held_row["breaker"]["tripped"], true, "{held_row}");
+            assert_eq!(held_row["breaker"]["trial_phase"], "none", "{held_row}");
+            assert!(
+                held_row["breaker"]["trial_expected_at"].is_null(),
+                "{held_row}"
+            );
+
+            let live_report = sweep(t0 + Duration::seconds(20), false);
+            assert_eq!(live_report.action, "skipped", "{live_report:?}");
+            assert_eq!(
+                live_report.reason.as_deref(),
+                Some("breaker_open"),
+                "{live_report:?}"
+            );
+            let after_held = breaker();
+            assert_eq!(after_held.state, RoutineBreakerState::Open);
+            assert_eq!(after_held.trial_started_at, Some(t0.to_rfc3339()));
+            assert!(after_held.bypass_requested_at.is_none());
+
+            let dry_report = sweep(t0 + Duration::seconds(25), true);
+            assert_eq!(dry_report.action, "skipped", "{dry_report:?}");
+            assert_eq!(
+                dry_report.reason.as_deref(),
+                Some("breaker_open"),
+                "{dry_report:?}"
+            );
+
+            // 2. Requesting a new bypass arms a fresh trial; a genuinely successful run closes it.
+            assert!(
+                orbit_core::app::routine::request_breaker_bypass(
+                    &store,
+                    "cond_trial",
+                    "human:test"
+                )
+                .unwrap()
+            );
+            let bypass_pending =
+                within_routine_freshness(row, |entry| entry["breaker"]["trial_phase"] == "armed");
+            assert_eq!(
+                bypass_pending["breaker"]["trial_phase"], "armed",
+                "{bypass_pending}"
+            );
+            assert!(
+                bypass_pending["breaker"]["trial_expected_at"].is_null(),
+                "{bypass_pending}"
+            );
+
+            let rearm_at = t0 + Duration::seconds(30);
+            let rearm_report = sweep(rearm_at, false);
+            assert_ne!(
+                rearm_report.reason.as_deref(),
+                Some("breaker_open"),
+                "{rearm_report:?}"
+            );
+            let rearmed = breaker();
+            assert_eq!(rearmed.state, RoutineBreakerState::Open);
+            assert_eq!(rearmed.trial_started_at, Some(rearm_at.to_rfc3339()));
+            assert_eq!(rearmed.trial_reason.as_deref(), Some("bypass"));
+            assert!(rearmed.bypass_requested_at.is_none());
+
+            seed_event_run(
+                "jrun-cond-ok",
+                JobRunState::Success,
+                rearm_at + Duration::seconds(10),
+            );
+            let ok_row = within_routine_freshness(row, |entry| {
+                entry["last_fire"]["run_id"] == "jrun-cond-ok"
+            });
+            assert_eq!(ok_row["last_fire"]["state"], "succeeded", "{ok_row}");
+            assert_eq!(ok_row["last_fire"]["ok"], true, "{ok_row}");
+
+            let close_report = sweep(rearm_at + Duration::seconds(20), false);
+            assert_ne!(
+                close_report.reason.as_deref(),
+                Some("breaker_open"),
+                "{close_report:?}"
+            );
+            let closed = breaker();
+            assert_eq!(closed.state, RoutineBreakerState::Closed);
+            assert_eq!(closed.trips, 0);
+            assert!(closed.trial_started_at.is_none());
+
+            let closed_row =
+                within_routine_freshness(row, |entry| entry["breaker"]["tripped"] == false);
+            assert_eq!(closed_row["breaker"]["state"], "closed", "{closed_row}");
+
+            // 3. After another held trial, an operator reset also closes the breaker.
+            let t1 = rearm_at + Duration::minutes(1);
+            set_breaker(
+                RoutineBreakerRecord {
+                    state: RoutineBreakerState::Open,
+                    trips: 1,
+                    next_trial_at: Some((t1 + Duration::minutes(15)).to_rfc3339()),
+                    trial_started_at: Some(t1.to_rfc3339()),
+                    trial_reason: Some("bypass".into()),
+                    bypass_requested_at: None,
+                    floor_at: None,
+                    updated_at: t1.to_rfc3339(),
+                    ..open_trial
+                },
+                "trial",
+                t1,
+            );
+            seed_event_run(
+                "jrun-cond-held-2",
+                JobRunState::Held,
+                t1 + Duration::seconds(10),
+            );
+            let held_again = sweep(t1 + Duration::seconds(20), false);
+            assert_eq!(held_again.action, "skipped", "{held_again:?}");
+            assert_eq!(
+                held_again.reason.as_deref(),
+                Some("breaker_open"),
+                "{held_again:?}"
+            );
+            assert_eq!(breaker().state, RoutineBreakerState::Open);
+
+            let env = orbit_common::Env::capture();
+            let scheduler = orbit_core::app::routine::RoutineStore {
+                env: &env,
+                opener: orbit_core::app::workspace::store_opener(),
+                global_root: &fixture.global,
+            };
+            let report = orbit_core::app::routine::routine_statuses_with_providers(
+                scheduler,
+                machine(),
+                &provider,
+                t1 + Duration::seconds(25),
+            )
+            .unwrap();
+            let reset = orbit_core::app::routine::control_listed_routine_breaker(
+                scheduler,
+                &report,
+                "cond_trial",
+                Some(("fixture", None)),
+                orbit_core::app::routine::RoutineBreakerAction::Reset,
+                "human:test",
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                reset,
+                orbit_core::app::routine::RoutineBreakerOutcome::Changed
+            );
+            assert_eq!(breaker().state, RoutineBreakerState::Closed);
+            let reset_row =
+                within_routine_freshness(row, |entry| entry["breaker"]["tripped"] == false);
+            assert_eq!(reset_row["breaker"]["state"], "closed", "{reset_row}");
+        },
+    );
+}
+
+#[test]
 fn accepted_evidence_rejects_blank_workspace() {
     isolated(
         "automation::accepted_evidence_rejects_blank_workspace",
