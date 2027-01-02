@@ -25,6 +25,8 @@ use super::mcp::McpBackend;
 use super::schema::{CompiledSchema, InputViolations};
 use crate::{Tool, ToolContext, ToolExecutionKind};
 
+/// The most a refusal shows, with the words [`OrbitError::InvalidInput`] puts
+/// before its text.
 const MAX_INPUT_ERROR_BYTES: usize = 2048;
 
 const MAX_DECLARED_ARG_NAMES: usize = 16;
@@ -338,8 +340,9 @@ fn format_input_refusal(
         "plugin tool '{}' input violates its input_schema: ",
         bounded(tool_name, 160)
     );
+    let shown_before = OrbitError::InvalidInput(String::new()).to_string().len();
     let body_budget = MAX_INPUT_ERROR_BYTES
-        .saturating_sub(prefix.len())
+        .saturating_sub(shown_before + prefix.len())
         .saturating_sub(1);
     let full_guidance = format_guidance(properties, forbids_additional, usize::MAX);
     let full_details = format_details(&violations.details, violations.omitted, usize::MAX);

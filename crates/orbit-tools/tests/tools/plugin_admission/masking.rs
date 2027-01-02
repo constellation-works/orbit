@@ -441,3 +441,52 @@ fn long_input_refusal_keeps_both_omission_counts_within_byte_limit() {
         "{message}"
     );
 }
+
+/// The cap covers the whole text a caller sees, its `invalid input: ` start
+/// included. The details grow by one byte a step, so some step fills it.
+#[test]
+fn a_refusal_that_fills_the_byte_limit_still_shows_its_omission_count() {
+    const LIMIT: usize = 2048;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut fixture = tool(
+        spec(
+            stub_backend(temp.path(), "#!/bin/sh\nexit 1\n"),
+            temp.path(),
+            PluginPermissions::default(),
+            &[PluginGrant::Unsandboxed],
+        ),
+        None,
+    );
+    let mut longest = 0;
+    for padding in 2100..2400 {
+        let mut properties = serde_json::Map::new();
+        let mut payload = serde_json::Map::new();
+        for index in 0..18 {
+            let name = format!("arg{index:02}");
+            let option = "v".repeat(padding / 10 + usize::from(index < padding % 10));
+            properties.insert(name.clone(), json!({"enum": [option]}));
+            payload.insert(name, json!("refused"));
+        }
+        fixture.compiled_input_schema = Some(
+            orbit_tools::plugin::CompiledSchema::compile(
+                json!({"type": "object", "properties": properties}),
+            )
+            .expect("schema"),
+        );
+        let message = fixture
+            .execute(&context(temp.path()), Value::Object(payload))
+            .expect_err("invalid")
+            .to_string();
+        assert!(
+            message.len() <= LIMIT,
+            "padding {padding}: {} bytes: {message}",
+            message.len()
+        );
+        assert!(
+            message.contains(" more errors. Declared arguments:"),
+            "padding {padding}: {message}"
+        );
+        longest = longest.max(message.len());
+    }
+    assert_eq!(longest, LIMIT, "no case fills the limit");
+}
