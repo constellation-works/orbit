@@ -83,15 +83,15 @@ pub enum McpToolset {
 
 impl McpToolset {
     /// The toolset ORB-20383 removed with `orbit.agent.invoke`. Selections
-    /// ignore it with a warning so stored `machine.mcp.toolsets` entries
-    /// keep resolving; no toolset replaces it.
+    /// refuse it, naming the removal, so a stored `machine.mcp.toolsets` entry
+    /// naming it must be deleted; no toolset replaces it.
     pub const RETIRED_AGENT_INVOKE: &str = "agent-invoke";
 
-    /// Every retired toolset name a selection ignores.
+    /// Every retired toolset name a selection refuses.
     pub const RETIRED_TOOLSETS: [&'static str; 1] = [Self::RETIRED_AGENT_INVOKE];
 
     /// Migration note for the retired toolset, shared by every surface that
-    /// still accepts it.
+    /// refuses it.
     pub const RETIRED_AGENT_INVOKE_NOTE: &str = "agent invocation (orbit.agent.invoke) was removed; remove 'agent-invoke' from the selection";
 
     /// The toolsets a selection can enable: [`Self::ALL`] without
@@ -103,7 +103,7 @@ impl McpToolset {
             .filter(|toolset| *toolset != Self::Local)
     }
 
-    /// Whether `name` is a retired toolset selections ignore (trimmed, exact).
+    /// Whether `name` is a retired toolset selections refuse (trimmed, exact).
     pub fn is_retired_toolset_name(name: &str) -> bool {
         Self::RETIRED_TOOLSETS.contains(&name.trim())
     }
@@ -460,8 +460,8 @@ impl McpToolsetSelection {
 
     /// This selection with the named toolsets added; `all` adds every
     /// toolset but `local`, and `default` the default tier. The role is kept.
-    /// A retired toolset name is ignored so stored selections keep loading;
-    /// callers warn naming the removal.
+    /// A retired toolset name is refused with its removal named, as the
+    /// `FromStr` parse refuses it.
     pub fn with_names<'a>(
         mut self,
         names: impl IntoIterator<Item = &'a str>,

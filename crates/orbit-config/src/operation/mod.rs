@@ -32,13 +32,13 @@
 //! for the paths its candidate changed ([`orbit_types::workflow::HostEvidenceRule`]); a layer that
 //! states the list replaces every rule an earlier layer stated.
 //!
-//! Deprecated spellings are translated when a document is read
-//! ([`crate::alias`]) and warned as deprecated
-//! (`registry::DEPRECATED_CONFIG_KEYS`): the `review.before_pr` and
-//! `review.before_landing` booleans and the retired `operation.review_policy`
-//! enum become `review.timing`, `operation.review_minutes` becomes
-//! `review.minutes`, and `operation.review_crew` becomes
-//! `workflow.purpose_crews.review`. The resolved
+//! Retired review spellings are not translated on read. An enabled
+//! `review.before_pr` or `review.before_landing` boolean, or an
+//! `operation.review_policy` of `before-pr`, fails config load unless the same
+//! file sets `review.timing` (`reject_boolean_containment_and_review_gates` in
+//! `resolved/compatibility.rs`). Any other retired review key, including a
+//! disabled boolean or one enabled beside a sufficient `review.timing`, is an
+//! unknown setting that load ignores with the unknown-key warning. The resolved
 //! [`OperationPolicy`] keeps its two timing booleans, which run records and
 //! claim contracts capture.
 

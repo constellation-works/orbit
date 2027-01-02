@@ -52,9 +52,15 @@ them names a crew. Both timings share `review.minutes`, and each candidate
 gets one review (§5).
 
 There is one review layer before landing, so `review.timing` selects at most
-one of them. A file still carrying the deprecated `review.before_pr` and
-`review.before_landing` booleans with both on fails config load, naming both
-keys. After-landing review is independent of either and may run beside them.
+one of them. The retired `review.before_pr` and `review.before_landing` booleans
+and `operation.review_policy` are not translated. An enabled one
+(`review.before_pr = true`, `review.before_landing = true`, or
+`operation.review_policy = "before-pr"`) fails config load unless the same file
+sets `review.timing`: to `before_pr` or `before_landing` for the before-PR
+spellings, and to `before_landing` for `review.before_landing = true`. A retired
+boolean set to `false`, or an enabled one that `review.timing` already
+satisfies, is an unknown setting that load ignores. After-landing review is
+independent of either and may run beside them.
 
 An owner can use `review.before_landing_hosts` to turn before-landing review
 on for claimed leaves from selected machines while leaving the owner's own
@@ -102,14 +108,21 @@ that does not — is an `error`, so `orbit doctor` exits nonzero. So is
 before-PR or before-landing review switched on without a resolvable
 `review_crew`, or on a workspace whose automatic delivery ships locally (§2).
 
-**Migration.** `operation.review_policy` and `operation.review_minutes` are
-deprecated: they are translated on load with a warning naming each key, and a
-later release makes them errors. `before-pr` sets `review.timing = "before_pr"`;
-`none` sets it `off`; `after-landing` turns neither on, because the consumer's
+**Migration.** `operation.review_policy`, `operation.review_minutes` and the
+`review.before_pr` and `review.before_landing` booleans are retired. Load does not
+translate them, so none of them sets `review.timing` or `review.minutes`. An
+enabled retired gate fails load as described above. Every other retired review
+spelling is an unknown setting that load ignores with the unknown-key warning:
+`operation.review_policy` set to `none` or `after-landing`, `operation.review_minutes`,
+`operation.review_crew`, and the booleans set to `false`. Set `review.timing` and
+`review.minutes` explicitly. `after-landing` turns no review on: the consumer's
 own `enabled` flag (`orbit auto-task enable|disable`) is the only switch. `orbit
 auto-task list`/`show` report that flag as `effective_enabled`, which now equals
-`enabled`. A `[review]` table in the same file wins over the deprecated spelling.
-`operation.review_minutes` becomes `review.minutes`. The budget keys
+`enabled`. `orbit doctor --fix-retired-config-keys` removes these review keys and writes
+no review replacement value. It refuses an enabled gate that has no
+`review.timing` in the same file. It also refuses `operation.review_policy =
+"after-landing"`: choose `orbit auto-task enable|disable delivery-code-review`,
+then delete that key by hand and rerun the repair. The budget keys
 `operation.review_reviewer_starts` and `operation.review_repair_cycles` are
 unknown settings [ORB-13989]: one review per candidate counts neither, so a
 file that still sets them loads and the generic unknown-key warning names
@@ -142,10 +155,12 @@ selective review in this stage; selective rules were the separate contract in §
   in configuration/CLI/tool metadata and any existing-value display; do not
   present it as a peer recommendation for new setups.
 - Compatibility readers and explicit legacy requests continue accepting
-  `before_pr` and `before-pr` during this stage, including the older boolean
-  and `operation.review_policy` spellings that resolve to it. Their resolved
-  behavior stays before-PR. Emit an actionable warning naming the deciding
-  key or run request, its physical config layer/source when applicable, and
+  `before_pr` and `before-pr` in `review.timing` during this stage, and its
+  resolved behavior stays before-PR. The older boolean and `operation.review_policy`
+  spellings no longer resolve to it: an enabled one fails load unless the same
+  file sets `review.timing`, and every other one is an ignored unknown setting.
+  Emit an actionable warning naming the deciding key or run request, its
+  physical config layer/source when applicable, and
   the before-landing replacement. Warnings belong in existing diagnostic
   channels and structured metadata, never as extra stdout that corrupts a
   CLI JSON or MCP response. Bound repeated warnings per load/request.

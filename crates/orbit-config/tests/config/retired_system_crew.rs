@@ -1,7 +1,7 @@
 //  The retired system lane through the public loader: `workflow.system_crew`
-//  still loads for one release, warns as deprecated naming its replacement,
-//  and no longer defines or aliases a `system` crew; system work routes
-//  through the complexity pools.
+//  is an ordinary unknown key, so load warns and ignores it, and it defines or
+//  aliases no `system` crew. System work routes through the complexity pools;
+//  a `[crews.system]` table is an ordinary crew.
 
 /// Load `body` as the workspace config, returning it with the warnings the
 /// load logged.

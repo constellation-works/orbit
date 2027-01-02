@@ -334,7 +334,7 @@ Do not run a repair merely to collect health evidence. Explicit repair flags ope
 | `fix-stale-artifacts` | `ok`, number of deprecated Orbit-written artifacts retired |
 | `fix-orphan-task-stores` | `ok`, empty and populated partition counts and deleted bundle count; requires `--confirm` |
 | `fix-automation-pins` | `ok`, reclaimed owned pins and retained in-flight, live-run, legacy and foreign pins; `warning` if ownership proof was refused or a pin survived ([below](#release-leaked-automation-attempt-pins)) |
-| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (without translating values), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
+| `fix-retired-config-keys` | `ok`, retired and unknown keys removed (a `workflow.lock_modes` table's exact shared paths move to `workflow.unlocked_context_paths`), backup paths beside edited `config.toml` files, and the retired `tasks.id_start` floor saved to the task registry (reported as saved, or as already passed by the registry) ([below](#remove-retired-config-keys)) |
 
 On `fix-retired-config-keys`, inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and other safe unknown keys are removed without rewriting values, and a clean config writes nothing.
 

@@ -4,7 +4,7 @@
 //! drives TOML extraction, defaulting/validation, `orbit config keys`
 //! metadata, the resolved snapshot, and JSON lookup used by `get`/`show`.
 //! Runtime consumers read the admitted snapshot instead of re-parsing raw
-//! section structs. Removed-key migration guards remain in `raw`/`runtime`.
+//! section structs. Retired-key checks run at load in `resolved/compatibility.rs`.
 //! Dynamically named crew tables are not fixed registry rows, but live
 //! `crews.<name>.<field>` keys are addressable by `orbit config set`/`get`
 //! through [`admit_config_key`].

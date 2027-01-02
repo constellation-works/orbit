@@ -1,7 +1,6 @@
-// [ORB-22711] The retired `agent-invoke` MCP toolset stays loadable: a
-// stored `machine.mcp.toolsets` entry naming it is ignored with a warning,
-// so hosts that opted in before ORB-20383 keep resolving config after the
-// toolset's removal.
+// [ORB-22711] The retired `agent-invoke` MCP toolset is refused at config
+// load, and the refusal names its removal. A stored `machine.mcp.toolsets`
+// entry naming it must be deleted; it is not silently ignored.
 
 fn mcp_toolsets_write_global(root: &Path, body: &str) {
     std::fs::create_dir_all(root).expect("global config directory");

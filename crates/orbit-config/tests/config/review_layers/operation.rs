@@ -1,5 +1,5 @@
-//! Review preferences and the translation of deprecated review keys
-//! [ORB-13992].
+//! Review preferences and the retired review keys, which load refuses or
+//! ignores [ORB-13992].
 
 use orbit_config::ConfigRoots;
 use orbit_config::OperationLayerSource;

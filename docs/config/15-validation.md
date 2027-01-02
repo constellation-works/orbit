@@ -55,7 +55,7 @@ Check the list before repairing a file shared with a newer binary. A setting unk
 
 ### What the repair does with unknown and retired keys
 
-Only `machine.worker_containment_strict` remains deprecated (translated on load with a deprecation warning). The [removed keys](#removed-keys) are ignored with a warning. `orbit doctor --fix-retired-config-keys` removes removed keys and unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches) without translating or rewriting values.
+Only `machine.worker_containment_strict` remains deprecated (translated on load with a deprecation warning). The [removed keys](#removed-keys) are ignored with a warning. `orbit doctor --fix-retired-config-keys` removes removed keys and unknown keys (including inert `crews.*.backend = "cli"`, empty `[runtime]`/`[operation]` tables, and fixed `workflow.validation_env.*` switches). Its one rewrite is [`[[workflow.lock_modes]]`](#a-file-contains-workflowlock_modes): the exact shared paths in it move to `workflow.unlocked_context_paths`.
 
 Each edited file keeps an original backup. A second successful run writes nothing.
 

@@ -228,7 +228,10 @@ pub(super) fn doctor_check_retired_scripts(runtime: &Base) -> Vec<WorkspaceDocto
     }
 }
 
-/// Back up and remove retired configuration keys, preserving translated settings.
+/// Back up and remove retired and unknown configuration keys. A file's
+/// `workflow.lock_modes` shared exact paths move to
+/// `workflow.unlocked_context_paths` (see `prepare_layer`). The `tasks.id_start`
+/// floor is saved to the task registry before either file changes.
 pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepair, OrbitError> {
     let layers = config_layers(runtime);
     with_config_locks(&layers, || {
@@ -366,9 +369,14 @@ fn save_retired_id_start(
     })
 }
 
-/// Plan one file's repair. `lower` is the global file as written when
-/// `layer` is the workspace file, so a replacement keeps what the workspace
-/// inherits there. Saving writes the replacement and drops the key at once.
+/// Plan one file's repair: refuse it when removing an enabled retired gate or
+/// containment key would change policy, or when the file holds
+/// `operation.review_policy = "after-landing"`. Otherwise delete the file's
+/// retired and unknown keys. The one value it writes is
+/// `workflow.unlocked_context_paths`, which takes over the exact `shared` paths
+/// of `workflow.lock_modes`. `lower` is the global file as written when `layer`
+/// is the workspace file, so the replacement keeps what the workspace inherits
+/// there. Saving writes the replacement and drops the key at once.
 fn prepare_layer<'a>(
     runtime: &Base,
     layer: &'a ConfigLayer,
