@@ -1208,6 +1208,126 @@ fn a_worktree_shared_by_two_runs_saves_its_put_aside_edits() {
     assert!(saved_edits(repo).contains(rebase.trim()), "{report:?}");
 }
 
+/// With no put-aside files, an entry whose directory is replaced or redirected
+/// while its `gitdir` record is read still prevents pruning in that pass.
+fn a_changed_gitdir_directory_without_put_aside_files_skips_prune() {
+    use orbit_engine::test_support::{StateReadBoundary, with_state_read_hook};
+
+    for swap in Swap::ALL {
+        let case = format!("{swap:?}");
+        let fixture = Fixture::new();
+        let host = LifecycleHost::new(&fixture.repo);
+        let (_, target_checkout) = setup_checkout(&host, "T-GITDIR-SWAP", "jrun-gitdir-swap");
+        let (_, dead_checkout) = setup_checkout(&host, "T-GITDIR-DEAD", "jrun-gitdir-dead");
+        let admin = worktree_admin_path(&target_checkout.path);
+        let dead_admin = worktree_admin_path(&dead_checkout.path);
+        fs::remove_dir_all(&target_checkout.path).unwrap();
+        fs::remove_dir_all(&dead_checkout.path).unwrap();
+
+        let scratch = fixture.repo.parent().unwrap().join("gitdir-swap");
+        fs::create_dir(&scratch).unwrap();
+        let target = admin.join("gitdir");
+        let aside = Rc::new(RefCell::new(None));
+        let moved = Rc::clone(&aside);
+        let run = job_run(
+            "jrun-gitdir-swap",
+            JobRunState::Failed,
+            setup_input(&["T-GITDIR-SWAP"], "jrun-gitdir-swap"),
+        );
+        let hook_scratch = scratch.clone();
+        let result = with_state_read_hook(
+            move |boundary, path| {
+                if boundary == StateReadBoundary::DirectoryHeld
+                    && path == target
+                    && moved.borrow().is_none()
+                {
+                    let original = swap.apply(path.parent().unwrap(), "gitdir", &hook_scratch);
+                    *moved.borrow_mut() = Some(original);
+                }
+            },
+            || {
+                orbit_engine::collect_worktrees(
+                    &fixture.repo,
+                    std::slice::from_ref(&run),
+                    &host,
+                    &orbit_engine::WorktreeGcOptions {
+                        delete: true,
+                        run_id: Some("jrun-gitdir-swap".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            },
+        );
+
+        let aside = aside.borrow().clone().expect(&case);
+        assert!(aside.join("gitdir").is_file(), "{case}");
+        assert!(
+            result.reports.iter().any(|report| {
+                report.path == admin
+                    && report.action == "skipped:autostash_unsaved"
+                    && report
+                        .detail
+                        .as_deref()
+                        .is_some_and(|detail| detail.contains("cannot read gitdir"))
+            }),
+            "{case}: {result:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&admin).is_ok(),
+            "{case}: the entry was pruned"
+        );
+        assert!(
+            dead_admin.is_dir(),
+            "{case}: another dead entry was pruned in the same pass"
+        );
+        assert!(
+            !scratch.join("stand-in/locked").exists(),
+            "{case}: wrote a locked file into the stand-in directory"
+        );
+
+        // Once the stand-in is removed and the original directory is restored,
+        // the pass prunes entries whose checkouts are really gone.
+        swap.undo(&admin, &scratch);
+        orbit_engine::prune_worktrees(&orbit_common::Env::capture(), &fixture.repo).unwrap();
+        assert!(!admin.exists(), "{case}: dead entry should be pruned");
+        assert!(
+            !dead_admin.exists(),
+            "{case}: other dead entry should be pruned"
+        );
+    }
+
+    // Calling `prune_worktrees` directly follows the same rule.
+    let fixture = Fixture::new();
+    let host = LifecycleHost::new(&fixture.repo);
+    let (_, target_checkout) = setup_checkout(&host, "T-GITDIR-DIRECT", "jrun-gitdir-direct");
+    let (_, dead_checkout) = setup_checkout(&host, "T-GITDIR-DIRECT-DEAD", "jrun-gitdir-dd");
+    let admin = worktree_admin_path(&target_checkout.path);
+    let dead_admin = worktree_admin_path(&dead_checkout.path);
+    fs::remove_dir_all(&target_checkout.path).unwrap();
+    fs::remove_dir_all(&dead_checkout.path).unwrap();
+    let scratch = fixture.repo.parent().unwrap().join("gitdir-direct");
+    fs::create_dir(&scratch).unwrap();
+    let target = admin.join("gitdir");
+    let moved = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&moved);
+    with_state_read_hook(
+        move |boundary, path| {
+            if boundary == StateReadBoundary::DirectoryHeld && path == target && !seen.get() {
+                Swap::Replaced.apply(path.parent().unwrap(), "gitdir", &scratch);
+                seen.set(true);
+            }
+        },
+        || orbit_engine::prune_worktrees(&orbit_common::Env::capture(), &fixture.repo).unwrap(),
+    );
+    assert!(moved.get());
+    assert!(admin.is_dir(), "direct prune deleted the entry");
+    assert!(
+        dead_admin.is_dir(),
+        "direct prune deleted another dead entry in the same pass"
+    );
+}
+
 #[test]
 fn autostash_gc_contracts() {
     isolated_in(module_path!(), "autostash_gc_contracts", || {
@@ -1289,6 +1409,10 @@ fn autostash_gc_contracts() {
             (
                 "a_changed_state_directory_survives_every_prune",
                 a_changed_state_directory_survives_every_prune,
+            ),
+            (
+                "a_changed_gitdir_directory_without_put_aside_files_skips_prune",
+                a_changed_gitdir_directory_without_put_aside_files_skips_prune,
             ),
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",
