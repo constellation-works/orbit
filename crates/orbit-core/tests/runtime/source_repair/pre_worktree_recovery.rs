@@ -30,6 +30,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use super::completion_hold_continuity::configure_completion_hold_rules;
 use super::failed_publication::escalated_completion_fixture;
 use super::inline_publication::{rework, supported_incident};
 use super::published_owner::{get_task, host, save_run};
@@ -429,17 +430,37 @@ fn stale_pilot_preflight_refuses_before_reservation_and_review_repilot_recovers(
 }
 
 fn pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stranding() {
-    assert_pre_worktree_stop_restores_review(JobRunState::Failed);
+    assert_pre_worktree_stop_restores_review(JobRunState::Failed, false);
 }
 
 /// An interrupted run whose task is coupled only by its source-repair link
 /// returns to review as a failed one does, and charges nothing more.
 fn interrupted_pre_worktree_run_returns_to_review_with_its_hold_and_budget() {
-    assert_pre_worktree_stop_restores_review(JobRunState::Interrupted);
+    assert_pre_worktree_stop_restores_review(JobRunState::Interrupted, false);
 }
 
-fn assert_pre_worktree_stop_restores_review(state: JobRunState) {
-    let (f, _, _) = supported_incident();
+/// A repair that stopped before its worktree resolved nothing, and nothing
+/// reads whether the pull request still shows the reserved head. A base that
+/// has moved so that the reserved head matches no rule keeps the prior hold.
+fn pre_worktree_stop_keeps_the_prior_hold_when_the_reserved_head_matches_no_rule() {
+    for state in [
+        JobRunState::Failed,
+        JobRunState::Timeout,
+        JobRunState::Cancelled,
+        JobRunState::Interrupted,
+    ] {
+        assert_pre_worktree_stop_restores_review(state, true);
+    }
+}
+
+fn assert_pre_worktree_stop_restores_review(state: JobRunState, base_moved: bool) {
+    let (mut f, _, _) = supported_incident();
+    if base_moved {
+        configure_completion_hold_rules(
+            &mut f,
+            "[[completion.hold]]\nname = \"canon-security-paths\"\npaths = [\"source.txt\"]\n",
+        );
+    }
     let hold = canon_security_hold(&f.source.run_id);
     seed_completion_hold_and_explicit_hold(&f, &hold);
 
@@ -467,6 +488,13 @@ fn assert_pre_worktree_stop_restores_review(state: JobRunState) {
             .unwrap()
             .len();
     assert_eq!(charged, 1);
+
+    if base_moved {
+        // The base now holds the reserved head, so its diff matches no rule.
+        for base in ["refs/heads/main", "refs/remotes/origin/main"] {
+            git(&f.repo, &["update-ref", base, &f.head]);
+        }
+    }
 
     // Simulate pre-worktree worktree_setup failure while live, then finalize the run.
     record_failed_pre_worktree_step(&f, &repair_run_id);
@@ -504,10 +532,7 @@ fn assert_pre_worktree_stop_restores_review(state: JobRunState) {
         .iter()
         .filter(|entry| entry.event == COMPLETION_HELD_EVENT)
         .count();
-    assert!(
-        held_count >= 2,
-        "original evidence + restored entry: {held_count}"
-    );
+    assert_eq!(held_count, 2, "original evidence + one restored entry");
 
     // Replaying finalization produces zero duplicate completion_held decisions.
     finalize_job_run_with_reservation_cleanup(
@@ -869,5 +894,6 @@ crate::scenario_table!(
     stale_pilot_preflight_refuses_before_reservation_and_review_repilot_recovers,
     pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stranding,
     interrupted_pre_worktree_run_returns_to_review_with_its_hold_and_budget,
+    pre_worktree_stop_keeps_the_prior_hold_when_the_reserved_head_matches_no_rule,
     recover_914_and_stranded_states_with_budget_and_post_worktree_guards,
 );

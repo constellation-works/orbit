@@ -93,7 +93,7 @@ use std::collections::BTreeMap;
 use crate::app::run::resume::{
     PreWorktreeStopRestoration, SOURCE_REPAIR_PRE_WORKTREE_FAILED_EVENT,
     SOURCE_REPAIR_PRE_WORKTREE_STOPPED_EVENT, is_source_repair_linked_coupling,
-    pre_worktree_failed_source_repair_from_status, reassess_unchanged_candidate_completion_hold,
+    pre_worktree_failed_source_repair_from_status,
 };
 use crate::app::task;
 use crate::app::task::EngineHostPort;
@@ -567,8 +567,10 @@ fn block_tasks_for_terminal_run(
             // A `source_repair` run that stopped conclusively before
             // `worktree_setup` created a checkout never touched the published
             // candidate or PR. Restore a task readmitted from `review` back to
-            // `review` with its standing `completion_hold` re-evaluated/preserved
-            // instead of stranding it `in-progress` or dropping its completion hold.
+            // `review` with its standing `completion_hold` instead of stranding it
+            // `in-progress`. The hold is kept as it was: the repair resolved
+            // nothing, and no read here shows the pull request still has the
+            // reserved head, so evaluating the rules on that head could drop it.
             if matches!(
                 state,
                 JobRunState::Failed
@@ -581,31 +583,19 @@ fn block_tasks_for_terminal_run(
                 && !footprint_unavailable
                 && let Some(PreWorktreeStopRestoration {
                     from_status: TaskStatus::Review,
-                    source_run_id,
-                    base_branch,
-                    head_sha,
                     prior_hold,
                 }) = pre_worktree_failed_source_repair_from_status(rt, &current, &run, &history)?
             {
                 let mut append_history = Vec::new();
-                if let Some(prior_hold) = prior_hold
-                    && let Some(preserved_hold) = reassess_unchanged_candidate_completion_hold(
-                        rt,
-                        &current,
-                        &base_branch,
-                        &head_sha,
-                        &source_run_id,
-                        &prior_hold,
-                    )?
-                {
+                if let Some(prior_hold) = prior_hold {
                     append_history.push(
                         TaskHistoryEntry::new(Utc::now(), "system", COMPLETION_HELD_EVENT)
                             .with_note(Some(format!(
                                 "preserved across pre-worktree source_repair {state} ({run_id}): \
                                  {}",
-                                preserved_hold.summary()
+                                prior_hold.summary()
                             )))
-                            .with_decision(Some(TaskDecision::CompletionHeld(preserved_hold))),
+                            .with_decision(Some(TaskDecision::CompletionHeld(prior_hold))),
                     );
                 }
                 let status_event =

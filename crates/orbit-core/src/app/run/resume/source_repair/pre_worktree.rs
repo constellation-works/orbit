@@ -60,7 +60,6 @@ pub(in crate::app::run::resume::source_repair) struct VerifiedPreWorktreeFailure
     pub(in crate::app::run::resume::source_repair) run_id: String,
     pub(in crate::app::run::resume::source_repair) source_run_id: String,
     pub(in crate::app::run::resume::source_repair) request_key: String,
-    pub(in crate::app::run::resume::source_repair) base_branch: String,
     pub(in crate::app::run::resume::source_repair) branch: String,
     pub(in crate::app::run::resume::source_repair) head_sha: String,
     pub(in crate::app::run::resume::source_repair) pull_request: String,
@@ -71,9 +70,6 @@ pub(in crate::app::run::resume::source_repair) struct VerifiedPreWorktreeFailure
 /// before `worktree_setup` creates a checkout.
 pub(crate) struct PreWorktreeStopRestoration {
     pub(crate) from_status: TaskStatus,
-    pub(crate) source_run_id: String,
-    pub(crate) base_branch: String,
-    pub(crate) head_sha: String,
     pub(crate) prior_hold: Option<CompletionHold>,
 }
 
@@ -324,7 +320,6 @@ fn authenticate_pre_worktree_source_repair_stop_inner(
         run_id: id.to_string(),
         source_run_id: admission.binding.source_run_id,
         request_key: admission.request_key,
-        base_branch: admission.binding.base_branch,
         branch: admission.binding.branch,
         head_sha: admission.binding.head_sha,
         pull_request: admission.binding.pull_request,
@@ -607,9 +602,6 @@ pub(crate) fn pre_worktree_failed_source_repair_from_status(
     };
     Ok(Some(PreWorktreeStopRestoration {
         from_status,
-        source_run_id: verified.source_run_id,
-        base_branch: verified.base_branch,
-        head_sha: verified.head_sha,
         prior_hold,
     }))
 }
