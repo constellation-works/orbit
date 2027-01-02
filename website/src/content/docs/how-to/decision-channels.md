@@ -174,7 +174,7 @@ described above, not on the host, unless the host sets
 `acts.council_runs = "host"`.
 
 A single recommended `free_form` act can also settle automatically under the
-operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
+operator's [`acts.allow` rules](/reference/config/#decisions-seeding-and-housekeeping)
 when no other option carries acts and all pre-approval conditions hold.
 A matching command alone is insufficient.
 

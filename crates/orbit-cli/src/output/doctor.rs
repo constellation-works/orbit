@@ -665,8 +665,8 @@ fn orphan_task_store_removal_message(removed: &OrphanTaskStoreRemoval) -> String
 }
 
 /// Render `--fix-retired-config-keys`: which replacement keys were written,
-/// which keys were removed, and the backup written beside each edited file.
-/// An empty repair changed nothing.
+/// which keys were removed, the backup written beside each edited file, and the
+/// task-id floor it saved. An empty repair changed nothing.
 fn retired_config_key_repair_message(repair: &RetiredConfigKeyRepair) -> String {
     if repair.removed.is_empty() && repair.written.is_empty() {
         return "No retired, deprecated or unknown config keys were present.".to_string();
@@ -699,10 +699,22 @@ fn retired_config_key_repair_message(repair: &RetiredConfigKeyRepair) -> String 
         .map(|entry| format!("{} in {}", entry.key, entry.config_path.display()))
         .collect::<Vec<_>>()
         .join(", ");
-    match (count, written.is_empty()) {
+    let message = match (count, written.is_empty()) {
         (_, true) => format!("{removed}."),
         (0, false) => format!("Rewrote deprecated config values: {written}."),
         (_, false) => format!("{removed}; wrote their replacements first: {written}."),
+    };
+    match repair.task_id_floor {
+        Some(floor) if floor.changed => format!(
+            "{message} Saved the task-id floor first: the next number is {}.",
+            floor.next
+        ),
+        Some(floor) => format!(
+            "{message} The task registry had already passed the task-id floor: the next number \
+             stays {}.",
+            floor.next
+        ),
+        None => message,
     }
 }
 

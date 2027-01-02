@@ -708,6 +708,32 @@ allocation_test!(task_ids_are_monotonic_across_workspaces_and_batches, {
     assert_eq!(got, "ORB-00007");
 });
 
+allocation_test!(raise_allocator_floor_advances_idempotently_and_never_lowers, {
+    let root = TempDir::new().unwrap();
+    let registry = registry_at(root.path());
+    let workspace = bind(&registry, root.path(), PARTITION_ID);
+
+    let raised = registry.raise_allocator_floor(10_000).unwrap();
+    assert_eq!(raised.previous, 0);
+    assert_eq!(raised.next, 10_000);
+    assert!(raised.changed);
+
+    let same = registry.raise_allocator_floor(10_000).unwrap();
+    assert_eq!(same.previous, 10_000);
+    assert_eq!(same.next, 10_000);
+    assert!(!same.changed);
+
+    let lower = registry.raise_allocator_floor(500).unwrap();
+    assert_eq!(lower.previous, 10_000);
+    assert_eq!(lower.next, 10_000);
+    assert!(!lower.changed);
+
+    assert_eq!(
+        registry.allocate_task_id(&workspace.partition_id).unwrap(),
+        "ORB-10000"
+    );
+});
+
 // The last id is minted once; later allocations stay exhausted, never wrap. A batch crossing the ceiling is refused whole.
 allocation_test!(
     task_id_allocation_exhausts_at_the_ceiling_without_wrapping,

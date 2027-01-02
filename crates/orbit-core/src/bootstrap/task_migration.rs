@@ -1,8 +1,8 @@
-//! Open-time task-id allocator seeding.
+//! Explicit task-id allocator seeding.
 //!
 //! The request-time export, import and reindex use cases live in
-//! [`crate::migrate::task_bundle`]; only the seeding that
-//! runs before or at runtime open stays here.
+//! [`crate::migrate::task_bundle`]; only the seeding that an operator asks for
+//! stays here. Opening a runtime never moves the allocator.
 
 use orbit_common::OrbitError;
 use orbit_store::maintenance::task_registry::{
@@ -11,9 +11,10 @@ use orbit_store::maintenance::task_registry::{
 use std::path::Path;
 
 /// Seed the task-id allocator so the next allocated id is `start`. Used by
-/// `orbit workspace init --task-id-start N` before a runtime exists. When a
-/// host identity supplies a prefix, adopt it before advancing the counter; the
-/// counter only moves forward, so a value below the current position is refused.
+/// `orbit init --task-id-start N` and `orbit workspace init --task-id-start N`
+/// before a runtime exists. When a host identity supplies a prefix, adopt it
+/// before advancing the counter; the counter only moves forward, so a value
+/// below the current position is refused.
 pub fn seed_task_id_start(
     global_root: &Path,
     task_prefix: Option<&str>,
@@ -28,19 +29,20 @@ pub fn seed_task_id_start(
     registry.seed_allocator_start(start)
 }
 
-/// Apply a configured `tasks.id_start` floor to the allocator. Unlike the
-/// explicit CLI flag this never errors on an already-advanced counter — it only
-/// raises the floor — so it is safe to call after every writable open, which
-/// has adopted the machine's prefix. Without an identity the floor waits until
-/// ids were issued, because raising the counter would settle the `ORB` prefix.
-pub fn apply_configured_id_start(
+/// Raise the allocator to a retired `tasks.id_start` floor, before the repair
+/// deletes the key that holds it. A counter already past `start` is left alone.
+/// `None` saves nothing: without an identity and before any id was issued, a
+/// raised counter would settle the historical `ORB` prefix.
+pub(crate) fn persist_retired_id_start_floor(
     global_root: &Path,
-    has_identity: bool,
+    task_prefix: Option<&str>,
     start: u32,
-) -> Result<(), OrbitError> {
+) -> Result<Option<AllocatorSeedOutcome>, OrbitError> {
     let registry = TaskRegistryStore::open(&task_registry_path(global_root))?;
-    if !has_identity && registry.allocated_task_prefix()?.is_none() {
-        return Ok(());
+    match task_prefix {
+        Some(task_prefix) => registry.set_task_prefix(task_prefix)?,
+        None if registry.allocated_task_prefix()?.is_none() => return Ok(None),
+        None => {}
     }
-    registry.bump_allocator_to_at_least(start)
+    registry.raise_allocator_floor(start).map(Some)
 }

@@ -106,11 +106,10 @@ Store retention avoids holding long SQLite write locks while pruning large histo
 
 ## Reclaim worktrees and set task IDs, seeding and decision notices
 
-These keys control worktree cleanup, local task numbering, shipped automation defaults and decision-channel notices.
+These keys control worktree cleanup, shipped automation defaults and decision-channel notices. Local task numbering is set by a command, not a key.
 
 | Key | Default | What it does |
 |---|---|---|
-| `tasks.id_start` | unset | Forward-only floor for this machine's task-ID allocator; raised on every runtime build and never lowered |
 | `worktree.reclaim` | `["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]` | **Advanced.** Relative rebuildable path globs reclaimed in kept terminal worktrees; `[]` disables |
 | `worktree.reclaim_below_free_mib` | unset | **Advanced.** Reclaim terminal worktrees during admission while free space under the state directory is below this MiB value |
 | `seeding.routines` | `"all"` | Shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems |
@@ -119,7 +118,7 @@ These keys control worktree cleanup, local task numbering, shipped automation de
 
 ### Task ID floor
 
-Setting `tasks.id_start` lets separate machines hold disjoint task-ID ranges. For the first seed, prefer `orbit workspace init --task-id-start N`. On a new machine, run `orbit init` first: without a machine identity the flag is refused and a configured floor waits. See [task migration](../design/task-migration/1_overview.md).
+`orbit init --task-id-start N` or `orbit workspace init --task-id-start N` lets separate machines hold disjoint task-ID ranges. On a new machine, run `orbit init` first: without a machine identity, `orbit workspace init` refuses the flag. Orbit keeps the number in the task registry, not in `config.toml`, and it only moves forward. See [task migration](../design/task-migration/1_overview.md).
 
 ### Worktree reclamation rules
 
