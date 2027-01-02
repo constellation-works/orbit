@@ -16,12 +16,13 @@ and authorized documentation checks for its files.
 "generated-config-keys.json" = "orbit config keys --json > generated-config-keys.json"
 ```
 
-The keys of `workflow.generated_paths` also match paths that take no context
-lock when the task has at least one other path that remains locked. The same
-admission rule applies to `workflow.unlocked_context_paths`, including its `!`
-exclusions: owner pull admission and claim checks compare the resulting lock
-surface. A claim whose entire footprint matches an unlocked path stays locked
-as a whole.
+The keys of `workflow.generated_paths` count as listed in
+`workflow.unlocked_context_paths`: they take no context lock when the task has
+at least one other path that remains locked. A leading `!` in that list keeps
+what it matches locked, generated keys included, wherever it stands. Owner pull
+admission and claim checks compare the resulting lock surface. A footprint made
+entirely of otherwise unlocked entries, whether documents, generated paths or
+both, keeps all its locks.
 
 Generated paths have a separate recovery use: during conflict
 recovery for a stopped rebase, the host takes each conflicting generated file
