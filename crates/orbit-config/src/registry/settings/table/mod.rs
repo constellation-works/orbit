@@ -16,7 +16,6 @@ mod key_tail;
 mod key_head;
 
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModeEntry;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::automation::members::{MaterialField, SourceSensitivity};
 use orbit_types::workflow::{
@@ -48,7 +47,6 @@ use super::snapshot::AdmissionScope;
 use super::snapshot::{AdmissionOptions, AutoConcurrencyMemoryThreshold};
 use crate::crew_auto_effort::AutoEffortBand;
 use crate::crew_task_type::TaskTypeDefinition;
-use crate::lock_modes::RawLockModeEntry;
 use crate::memory_limit::MemoryLimit;
 use crate::operation;
 use crate::registry::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};

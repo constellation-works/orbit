@@ -55,7 +55,6 @@ pub(super) fn read_parked_locks(
     };
     let workspace_root = runtime.base().paths().repo_root.as_path();
     let unlocked = runtime.base().unlocked_context_paths();
-    let lock_modes = runtime.base().footprint_lock_modes();
     // Only a parked task can be an item, so only its surface is expanded;
     // with none parked the listing costs nothing more.
     let holders = active_task_lock_holders(
@@ -83,16 +82,11 @@ pub(super) fn read_parked_locks(
             && dependencies.ready(task)
             && human_crew_exclusion(runtime.host(), task).is_none()
     }) {
-        let mut holders_of_candidate = task_lock_overlaps(
-            candidate,
-            &holder_index,
-            workspace_root,
-            unlocked,
-            lock_modes,
-        )
-        .into_iter()
-        .map(|overlap| overlap.locking_task_id)
-        .collect::<Vec<_>>();
+        let mut holders_of_candidate =
+            task_lock_overlaps(candidate, &holder_index, workspace_root, unlocked)
+                .into_iter()
+                .map(|overlap| overlap.locking_task_id)
+                .collect::<Vec<_>>();
         holders_of_candidate.sort();
         holders_of_candidate.dedup();
         for holder in holders_of_candidate {

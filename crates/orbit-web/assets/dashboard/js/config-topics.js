@@ -72,7 +72,7 @@ function tableLeaves(table, prefix = '') {
 function isTable(row) {
   return (row.value_type || '').startsWith('table<');
 }
-// A list of tables (completion.hold, workflow.task_types, workflow.lock_modes):
+// A list of tables (completion.hold, workflow.task_types):
 // edited as a JSON array, like a table is edited as a JSON object.
 function isTableList(row) {
   return (row.value_type || '').startsWith('array<table')

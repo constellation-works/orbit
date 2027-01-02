@@ -228,11 +228,9 @@ pub(super) fn backlog_snapshot_in_mode(
     };
     let reference_index = TaskReferenceIndex::from_status_index(&status_by_id);
     let workspace_root = runtime.base().paths().repo_root.as_path();
-    // Status-based holders omit `no-diff-expected` and apply the workspace's
-    // unlocked-path policy. Ordinary claims retain the surface their admission
-    // froze; known no-diff holders remain exempt from context locks.
+    // Status-based holders and claims omit `no-diff-expected` tasks and the
+    // workspace's unlocked paths.
     let unlocked = runtime.base().unlocked_context_paths();
-    let lock_modes = runtime.base().footprint_lock_modes();
     let mut lock_holders = active_task_lock_holders(task_lookup.values(), workspace_root, unlocked);
     // A follower has no local leaf run, and the task population need not show
     // its frozen surface. Reservation expiry does not release that surface.
@@ -244,7 +242,7 @@ pub(super) fn backlog_snapshot_in_mode(
         BacklogReadMode::Admission { .. } => ClaimHolders::read_for_admission(runtime.stored())
             .map_err(|error| PassError::store(action, "read execution claims", error))?,
     };
-    claims.extend_lock_holders(&mut lock_holders, &task_lookup);
+    claims.extend_lock_holders(&mut lock_holders, &task_lookup, unlocked);
     // `task_lookup` iterates in task-ID order rather than the store's
     // created-at order; `sort_tasks_for_automatic_dispatch` is a total order
     // ending in the task ID, so the dispatch sequence is unchanged.
@@ -783,8 +781,7 @@ pub(super) fn backlog_snapshot_in_mode(
             .iter()
             .filter(|task| !published_resumes.contains_key(&task.id))
             .filter_map(|task| {
-                let conflicts =
-                    task_lock_overlaps(task, &holder_index, workspace_root, unlocked, lock_modes);
+                let conflicts = task_lock_overlaps(task, &holder_index, workspace_root, unlocked);
                 (!conflicts.is_empty()).then(|| (task.id.clone(), conflicts))
             })
             .collect();
@@ -842,21 +839,20 @@ pub(super) fn backlog_snapshot_in_mode(
                 &SurfaceLockContext {
                     workspace_root,
                     unlocked,
-                    lock_modes,
                 },
                 &mut excluded,
             );
         }
     }
-    // [ORB-23894] The work-start guard compares a task's whole canonical
-    // context with every protecting claim's frozen footprint: unlocked paths
-    // count there, and a published resume is not exempt. No-diff tasks
+    // [ORB-23894] The work-start guard compares a task's context with every
+    // protecting claim's frozen footprint under the same unlocked paths, and a
+    // published resume is not exempt. No-diff tasks
     // neither request nor hold another task's context lock. A
     // task it would refuse waits here, naming the claim, instead of being
     // admitted, failed at worktree setup and readmitted every pass.
     backlog.retain(|task| {
         let Some((claim, overlapping)) =
-            claims.refusing_work_start(task, workspace_root, lock_modes, |holder| {
+            claims.refusing_work_start(task, workspace_root, unlocked, |holder| {
                 task_lookup
                     .get(holder)
                     .is_some_and(|holder| is_no_diff_expected(&holder.tags))
@@ -888,7 +884,7 @@ pub(super) fn backlog_snapshot_in_mode(
         runtime,
         &task_lookup,
         &mut excluded,
-        lock_modes,
+        unlocked,
         matches!(read_mode, BacklogReadMode::Admission { .. }),
     );
     excluded.sort_by(|a, b| a.id.cmp(&b.id));

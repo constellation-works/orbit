@@ -33,7 +33,7 @@ Open a file only when its condition holds; each stands alone.
 | Headless browser kit (`orbit config browser-kit`) so workers can render and screenshot UI changes | [browser-checks](references/browser-checks.md) |
 | Where config lives, how layers merge; `seeding.*`: which shipped routines and auto-tasks a workspace carries, reconciling a policy change, excluded defaults | [configuration-layers](references/configuration-layers.md) |
 | MCP role choice, global MCP roles and toolsets, server flag precedence, the advertised surface | [configuration-mcp-roles](references/configuration-mcp-roles.md) |
-| Workflow policy settings: base branch, default crew, crew pools, generated paths, lock modes, CI infrastructure retries, provider limits, task types | [configuration-settings-workflow](references/configuration-settings-workflow.md) |
+| Workflow policy settings: base branch, default crew, crew pools, generated paths, unlocked paths, CI infrastructure retries, provider limits, task types | [configuration-settings-workflow](references/configuration-settings-workflow.md) |
 | Host settings: pressure, forecast admission, GitHub quota, `execution.*`, `tasks.id_start`, fixed limits | [configuration-settings-host](references/configuration-settings-host.md) |
 | Operator acts (`[acts]`), act-council approval, `[[acts.allow]]` | [configuration-settings-host](references/configuration-settings-host.md#operator-acts-and-council-approval) |
 | `review.*` settings, review baseline commands and owed host evidence | [configuration-review](references/configuration-review.md) |

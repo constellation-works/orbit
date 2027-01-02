@@ -8,7 +8,7 @@ created_date: 2026-12-10
 
 # Workflow concurrency, throttling, and drains
 
-Control file overlap with `workflow.unlocked_context_paths`, `workflow.lock_modes`, and `workflow.generated_paths`, throttle admission under host pressure with `[workflow.resource_throttle]`, and let the clock start drains with `[workflow.standing_drain]`.
+Control file overlap with `workflow.unlocked_context_paths` and `workflow.generated_paths`, throttle admission under host pressure with `[workflow.resource_throttle]`, and let the clock start drains with `[workflow.standing_drain]`.
 
 Here a footprint is a task's declared `context_files`, a drain is an `orbit run auto` delivery run, and the owner is the host holding task records while followers pull work. See [Workflow configuration](03-workflow.md#terms-on-this-page) for core workflow terms.
 
@@ -25,18 +25,17 @@ Two tasks whose footprints overlap normally cannot run together. The second wait
 | Key | Default | What it does |
 |---|---|---|
 | `workflow.unlocked_context_paths` | `["**/*.md"]` | Path globs whose `context_files` entries take no context lock. |
-| `workflow.lock_modes` | `[]` | **Advanced.** Ordered `[[workflow.lock_modes]]` tables, each a `pattern` regex and a `mode`. A `shared` path does not block admission when two footprints overlap there. |
-| `workflow.generated_paths` | `{}` | Generated files, as path glob = regenerate command. Conflict recovery regenerates a matching conflict instead of merging it. |
+| `workflow.generated_paths` | `{}` | Generated files, as path glob = regenerate command. They take no context lock, and conflict recovery regenerates a matching conflict instead of merging it. |
 
 <a id="unlocked-context-paths"></a>
 
 ### Unlocked context paths
 
-`workflow.unlocked_context_paths` lists workspace-relative globs. `*` matches within one path component and `**` spans components. So `**/*.md` is every Markdown file, and `docs/**` is everything under `docs/`.
+`workflow.unlocked_context_paths` lists workspace-relative globs. `*` matches within one path component and `**` spans components. So `**/*.md` is every Markdown file, and `docs/**` is everything under `docs/`. A leading `!` keeps what it matches locked, wherever it stands in the list. A [generated path](#generated-paths-are-regenerated-not-merged) counts as listed unless a `!` pattern matches it.
 
 A `context_files` entry whose path matches stays in the task's context, and the agent still receives it. It takes no context lock.
 
-Local drain waves, readiness, backlog admission, `orbit task eligible`, lock contention and lock reservations skip it. So two tasks that share only a design doc, beside their own code, run together. Landing reconciles the text by merge and conflict recovery.
+Every check that admits or defers work on a footprint reads this one rule: local drain waves, readiness, backlog admission, `orbit task eligible`, lock reservations, owner pull admission, execution claims and the work-start guard. So two tasks that share only a design doc, beside their own code, run together. Landing reconciles the text by merge and conflict recovery.
 
 The value is read when an Orbit process opens the workspace.
 
@@ -46,19 +45,31 @@ A task whose every entry matches, such as a rewrite of one document, still locks
 
 A mixed task touching that file is not held back by the rewrite, since it does not request the file.
 
+The same holds for a task that lists only generated paths, or only one registration file such as `mod.rs`.
+
+#### Folders and selectors with no path
+
+- A `symbol:` selector follows its file.
+- A `dir:` selector takes no lock only when the folder itself matches. It still locks when a `!` pattern could match something inside it.
+- `module:` and `command:` selectors have no path, so they always lock.
+
 #### What to leave out of the list
 
 Leave build and CI definitions (`Makefile`, `.github/workflows/*.yml`) and code out of the list. They define the gates, so a bad merge there breaks every delivery.
 
-`[]` locks every entry, as before the setting existed.
+`[]` locks every entry except the generated paths. To lock one of those too, add it with a leading `!`.
 
-#### Where an unlocked path still holds
+Good candidates are files that merge cleanly, such as append-only `mod.rs` registration lists. An unlocked path trades prevention for repair: two tasks may both change it, and the second to land resolves the conflict through `base_conflict`, a rebase or a landing repair.
 
-- Owner pull admission still checks a remote claim's full declared footprint.
-- A live execution claim's frozen footprint holds unlocked entries too. A task cannot start work while any of its entries, unlocked ones included, overlaps such a claim.
-- Drain admission and readiness defer that task as `context_lock_conflict`, naming the claim's task and run, until the claim settles.
+The list also decides which repairs get the shorter `workflow.unlocked_path_validation_commands`, where generated paths do not count. See [revalidating an unlocked-path repair](05-workflow-validation.md#revalidating-an-unlocked-path-repair).
+
+#### Claims from another host
+
+- A follower's claim keeps its full declared footprint on record. The owner compares it under the same rule, so an unlocked path in it holds back nothing unless the whole claim is unlocked.
+- Drain admission and readiness defer a task the claim does hold back as `context_lock_conflict`, naming the claim's task and run, until the claim settles.
 - A claim on known `no-diff-expected` work holds only its own task. Drain admission and the work-start guard both apply this exemption.
 - A missing or unsettled holder is treated as ordinary.
+- The owner's setting decides. An owner on an older version compares the full declared footprints, so its tasks wait on unlocked paths too.
 
 #### Check what a drain admitted
 
@@ -68,62 +79,23 @@ A resumed publication can bypass that check. It is recorded as `skipped`. Audit-
 
 <a id="footprint-lock-modes"></a>
 
-### Footprint lock modes
+### Move `workflow.lock_modes` to unlocked paths
 
-`workflow.lock_modes` names paths where an overlap is allowed. Use it for files that merge cleanly or are regenerated, such as append-only `mod.rs` registration lists or a generated catalog.
+`[[workflow.lock_modes]]` was a second, regex-based list of paths tasks could share. It is removed: Orbit ignores the table with a warning, and `orbit config get` and `set` refuse it. Until you move them, its `shared` paths lock like any other path, so fewer tasks run in parallel.
 
-```toml
-[[workflow.lock_modes]]
-pattern = '(^|/)mod\.rs$'
-mode = "shared"
+`orbit doctor --fix-retired-config-keys` moves a workspace's `shared` entries to `workflow.unlocked_context_paths` in one write and backs up the file first. It adds to the list in force, so nothing that was unlocked becomes locked. Entries that are only `exclusive` are deleted, since every path locks by default.
 
-[[workflow.lock_modes]]
-pattern = '^crates/orbit-core/assets/auto_tasks/body-history\.json$'
-mode = "shared"
-```
+It moves only patterns that name exact paths, such as `^src/lib\.rs$` or `^scripts/(ci/)?check\.sh$`. In every other case it changes no file and says why:
 
-- Each `pattern` is a Rust [`regex`](https://docs.rs/regex/latest/regex/#syntax). It is searched for in the selector's normalized, workspace-relative anchor path. A `symbol:` selector uses its backing file.
-- Anchor patterns with `^` and `$` to match the whole path.
-- `mode` is `exclusive`, the default and the behaviour without the setting, or `shared`.
-
-#### Which entry wins
-
-The first matching entry wins, in config order. A path no entry matches is `exclusive`. So an earlier `exclusive` entry can carve an exception out of a later `shared` one.
-
-#### Where the mode applies
-
-The mode applies at the **overlap point**. That is the narrower selector's anchor, or the common anchor when the two anchors are equal.
-
-| Selectors | Result |
+| What it finds | What to do |
 |---|---|
-| `file:a/mod.rs` against `file:a/mod.rs`, with `mod.rs` shared | Waived. |
-| `dir:a` against `file:a/mod.rs` | Waived, because they meet at the shared file. |
-| `dir:a` against `file:a/lib.rs` | Blocks, because `lib.rs` is exclusive. |
+| A pattern that matches an open set of paths, such as `(^\|/)mod\.rs$` | List the glob yourself, here `**/mod.rs`. |
+| `shared` and `exclusive` entries together | List the shared paths, and each exception with a leading `!`. |
+| `workflow.unlocked_path_validation_commands` is set | Decide whether those paths may get the shorter validation too, then list them. |
+| A `!` pattern that covers one of the paths | Decide which of the two you want. |
+| The table is in the global `config.toml` | List the paths in each workspace that needs them. A workspace that sets its own list does not inherit the global one. |
 
-A task stays blocked while any of its overlaps is not waived. Admission diagnostics name only the overlaps that still block.
-
-`module:` and `command:` selectors have no path, so they always lock exclusively.
-
-#### Where lock modes are checked
-
-Every footprint check that admits or defers work applies the setting. That covers:
-
-- local drain waves, readiness, backlog admission and `orbit task eligible`;
-- lock reservations, owner pull admission and owner-wave admission;
-- execution-claim checks and the in-progress footprint guard.
-
-#### What a shared path costs
-
-A shared path trades prevention for repair. Two tasks may both change it. The second to land resolves the conflict through `base_conflict`, a rebase or a landing repair.
-
-Keep build and CI definitions and most code exclusive.
-
-#### Validation, scope and defaults
-
-- An invalid regex, an empty pattern or an unknown mode fails config validation. The error names the entry by position and pattern.
-- The setting belongs to the owner. A follower never sends it, and it is not part of the request fingerprint. An owner or follower that predates it treats every overlap as exclusive.
-- Orbit ships no shared patterns.
-- The value is read when an Orbit process opens the workspace.
+Then delete the table and rerun the command.
 
 <a id="generated-paths-are-regenerated-not-merged"></a>
 

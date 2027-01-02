@@ -46,8 +46,29 @@ impl PathFilter {
     /// Whether `path`, slash-separated and relative, passes the filter.
     #[must_use]
     pub fn matches(&self, path: &str) -> bool {
+        self.includes(path) && !self.excludes(path)
+    }
+
+    /// Whether an including pattern matches `path`, excluded or not.
+    #[must_use]
+    pub fn includes(&self, path: &str) -> bool {
         self.include.iter().any(|glob| glob.matches(path))
-            && !self.exclude.iter().any(|glob| glob.matches(path))
+    }
+
+    /// Whether an excluding pattern matches `path`.
+    #[must_use]
+    pub fn excludes(&self, path: &str) -> bool {
+        self.exclude.iter().any(|glob| glob.matches(path))
+    }
+
+    /// Whether an excluding pattern could match something below `path`. An
+    /// absolute path could hold any of them.
+    #[must_use]
+    pub fn may_exclude_below(&self, path: &str) -> bool {
+        let path = if path == "." { "" } else { path };
+        self.exclude
+            .iter()
+            .any(|glob| path.starts_with('/') || glob.may_match_descendant(path))
     }
 
     /// The paths among `paths` that do not pass, in their order.

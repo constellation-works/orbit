@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::selector::overlaps;
 use orbit_engine::DispatchError;
 use orbit_store::contract::{ExecutionClaim, OwnerWaveCandidate};
 use orbit_types::task::{
@@ -61,15 +62,12 @@ fn claim_lock_exclusion(
     footprint: &[String],
     claim: &ExecutionClaim,
 ) -> BacklogTaskExclusion {
+    let held_by_claim = runtime
+        .unlocked_context_paths()
+        .lock_surface(&claim.footprint);
     let conflicts = footprint
         .iter()
-        .filter(|requested| {
-            claim.footprint.iter().any(|held| {
-                runtime
-                    .footprint_lock_modes()
-                    .selectors_block(requested, held)
-            })
-        })
+        .filter(|requested| held_by_claim.iter().any(|held| overlaps(requested, held)))
         .map(|requested| BacklogTaskConflict {
             requested_file: requested.clone(),
             locking_task_id: claim.task_id.clone(),
@@ -470,7 +468,7 @@ fn list_backlog_tasks_impl(
             let Some((claim, overlapping)) = holders.refusing_work_start(
                 task,
                 workspace_root,
-                runtime.base().footprint_lock_modes(),
+                runtime.base().unlocked_context_paths(),
                 |holder| no_diff_holders.contains(holder),
             ) else {
                 return true;

@@ -26,22 +26,12 @@ enabled = true
 # Draw task crews by their pool weights alone.
 crew_selection = "static"
 # Context entries matching these globs take no context lock.
+# A leading ! keeps a path locked.
 unlocked_context_paths = ["**/*.json", "**/*.txt", "**/*.md", "**/mod.rs", "**/*.toml"]
 # Deliver operator comments written on a task while its run is in flight.
 mid_run_steering.enabled = true
 # Only a requirements edit makes a task-pilot assessment stale.
 task_pilot_freshness.material_fields = ["description", "criteria"]
-
-# Footprint lock modes. Any overlap between two tasks' context selectors keeps
-# the second task waiting. A path in `shared` mode lets overlapping tasks run
-# together, and a conflict between them is resolved when the second one lands.
-# Each `pattern` is a regex searched for in the workspace-relative path, so
-# anchor it with ^ and $. The first matching entry wins, and an unmatched path
-# is `exclusive`. Example: share every append-only `mod.rs`.
-#
-# [[workflow.lock_modes]]
-# pattern = '(^|/)mod\.rs$'
-# mode = "shared"
 
 # Review skips apply only to the minted auto-task carrying each provenance
 # tag, and only for documentation/CI paths. Keep finding tags such as

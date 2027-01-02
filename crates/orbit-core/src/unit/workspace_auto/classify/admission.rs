@@ -331,7 +331,6 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
         occupied: occupancy.occupied,
         workspace_root: runtime.base().paths().repo_root.as_path(),
         unlocked: runtime.base().unlocked_context_paths(),
-        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let pending = &wave.pending;
     let examined = &wave.examined;

@@ -42,7 +42,6 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `experiment_keys`: Workflow keys explicitly admitted for task-local experiment overrides; imports `orbit-common` and `serde_json` only.
 - `human_crew_seed`: Global `config.toml` seeding of the operator's human crew during `orbit init`; imports `crew_defaults`, `raw`, `resolved`, `store`, `orbit-common`, and `orbit-types`.
 - `layering`: Workspace-over-global configuration merging and source provenance; also defines the public `ResolvedConfig::load` convenience method in `crates/orbit-config/src/layering/load.rs`; imports lower config modules, `resolved`, `orbit-common`, and `orbit-types`.
-- `lock_modes`: Ordered per-path footprint lock modes (`workflow.lock_modes`); imports `orbit-common` and `serde` only.
 - `memory_limit`: Grammar and parser for worker memory limits (`machine.worker_memory_*`); imports `std` and `serde` only.
 - `operation`: Typed review timing and operation preferences; imports `document`, `orbit-common`, and `orbit-types`.
 - `pilot_note`: Admission of `[workflow.pilot_notes.<label>]` instruction-file mappings; imports `document`, `tag_instructions`, `orbit-common`, and `orbit-types`.

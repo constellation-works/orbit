@@ -1,4 +1,7 @@
 use orbit_common::OrbitError;
+use orbit_common::fs::unlocked_paths::{
+    DEFAULT_UNLOCKED_CONTEXT_PATHS, UNLOCKED_CONTEXT_PATHS_KEY,
+};
 use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::BTreeMap;
 
@@ -70,11 +73,15 @@ pub(in crate::registry::settings) fn resolve_reclaim(
 }
 
 /// `workflow.unlocked_context_paths`: unset is Markdown anywhere in the
-/// workspace; `[]` locks every declared entry.
+/// workspace; `[]` locks every declared entry but the generated paths.
 pub(in crate::registry::settings) fn resolve_unlocked_context_paths(
     raw: Option<Vec<String>>,
 ) -> Result<Vec<String>, OrbitError> {
-    resolve_relative_path_globs(raw, "workflow.unlocked_context_paths", &["**/*.md"])
+    resolve_path_filter_default(
+        UNLOCKED_CONTEXT_PATHS_KEY,
+        raw,
+        DEFAULT_UNLOCKED_CONTEXT_PATHS,
+    )
 }
 
 /// `workflow.light_delivery_paths`: unset is Orbit's documentation and CI

@@ -317,16 +317,8 @@ macro_rules! with_workflow_keys {
         key: "workflow.unlocked_context_paths", value_type: "array<string>",
         description: "Path globs whose context entries take no context lock.",
         section: ConfigSection::Delivery, order: 67,
-        allowed: format("path globs"),
+        allowed: format("path globs; a leading ! keeps a path locked"),
         resolve: resolve_unlocked_context_paths,
-    },
-    workflow_lock_modes: Vec<FootprintLockModeEntry> => Vec<RawLockModeEntry> {
-        key: "workflow.lock_modes", value_type: "array<table>",
-        description: "Ordered path regexes and their footprint lock mode; the first match wins.",
-        section: ConfigSection::Delivery, order: 67,
-        tier: ConfigKeyTier::Advanced,
-        allowed: format("ordered tables of a path regex and a mode, exclusive or shared"),
-        resolve: |raw: Option<Vec<RawLockModeEntry>>| crate::lock_modes::admit_lock_modes(raw),
     },
     workflow_approval_hold_tags: Vec<String> => Vec<String> {
         key: "workflow.approval_hold_tags", value_type: "array<string>",

@@ -4,22 +4,20 @@
 //! Two tasks that share only a Markdown file beside their own code are
 //! admitted together; the agent still receives the file as context. A task
 //! that declares only matching paths still locks them, the build and CI
-//! definitions keep locking, and `[]` restores the lock on every entry.
+//! definitions keep locking, and `[]` restores the lock on every entry but the
+//! generated paths. The doctor repair moves the removed `[[workflow.lock_modes]]`
+//! table there.
 
-use chrono::Utc;
-use orbit_common::fs::path_filter::PathFilter;
-use orbit_common::fs::path_glob::RelativePathGlob;
+use orbit_core::app::doctor::remove_retired_config_keys;
 use orbit_core::runtime::Run;
 use orbit_engine::{Dispatch, RunLifecycle};
-use orbit_store::contract::{
-    AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase, ExecutionLocation,
-};
 use orbit_tools::ToolContext;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+use super::follower_claims::seed_follower_claim_over;
 use super::{
     PressureProbe, Seed, admitted, list_backlog_tasks, readiness_task, reserve_locks, running_run,
     runtime, seed, write_files,
@@ -354,22 +352,21 @@ const DK_SERVER_2_GLOBAL_CONFIG: &str = r#"[workflow]
 unlocked_context_paths = ["**/*.txt", "**/*.md", "**/mod.rs", "**/*.toml"]
 "#;
 
-/// Exact 12 paths matched by the 8 anchored `[[workflow.lock_modes]]` regexes
-/// in the sole live fleet override (`dk-server-2` `ws_orbit/.orbit/config.toml`).
-/// The first 6 exist at `origin/agent-main`; the last 6 are pre-move spellings.
+/// The 12 paths the 8 anchored regexes of [`WS_ORBIT_LOCK_MODES`] match, in the
+/// order the repair writes them.
 const WS_ORBIT_TWELVE_PATHS: &[&str] = &[
     "crates/orbit-core/src/app/mod.rs",
     "crates/orbit-core/src/app/port.rs",
     "crates/orbit-core/src/lib.rs",
-    "scripts/architecture/check-dependency-direction.sh",
-    "scripts/architecture/test-check-dependency-direction.py",
-    "scripts/test-guards/unit-test-baseline.json",
     "crates/orbit-core/src/application/mod.rs",
     "scripts/architecture-ratchet-baseline.json",
     "scripts/architecture/architecture-ratchet-baseline.json",
     "scripts/check-dependency-direction.sh",
+    "scripts/architecture/check-dependency-direction.sh",
     "scripts/test-check-dependency-direction.py",
+    "scripts/architecture/test-check-dependency-direction.py",
     "scripts/unit-test-baseline.json",
+    "scripts/test-guards/unit-test-baseline.json",
 ];
 
 const WS_ORBIT_GENERATED_PATHS: &[&str] = &[
@@ -377,14 +374,14 @@ const WS_ORBIT_GENERATED_PATHS: &[&str] = &[
     "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json",
 ];
 
-const WS_ORBIT_GENERATED_PATHS_TOML: &str = r#"[workflow.generated_paths]
-"crates/orbit-core/assets/auto_tasks/body-history.json" = "if [ -f scripts/assets/update-auto-task-body-history.py ]; then python3 scripts/assets/update-auto-task-body-history.py; else python3 scripts/update-auto-task-body-history.py; fi"
-"crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json" = "if [ -f scripts/assets/update-auto-task-body-history.py ]; then python3 scripts/assets/update-auto-task-body-history.py; else python3 scripts/update-auto-task-body-history.py; fi"
+const WS_ORBIT_GENERATED_PATHS_TOML: &str = r#"
+[workflow.generated_paths]
+"crates/orbit-core/assets/auto_tasks/body-history.json" = "python3 update.py"
+"crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json" = "python3 update.py"
 "#;
 
-fn ws_orbit_before_lock_modes_config() -> String {
-    format!(
-        r#"[workflow]
+/// The one live `[[workflow.lock_modes]]` table, as its workspace wrote it.
+const WS_ORBIT_LOCK_MODES: &str = r#"[workflow]
 unlocked_context_paths = []
 
 [[workflow.lock_modes]]
@@ -418,601 +415,473 @@ mode = "shared"
 [[workflow.lock_modes]]
 pattern = '^scripts/(test-guards/)?unit-test-baseline\.json$'
 mode = "shared"
+"#;
 
-{WS_ORBIT_GENERATED_PATHS_TOML}"#
-    )
-}
-
-fn ws_orbit_after_unlocked_config() -> String {
-    let entries = WS_ORBIT_TWELVE_PATHS
-        .iter()
-        .map(|path| format!("    \"{path}\","))
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!(
-        "[workflow]\nunlocked_context_paths = [\n{entries}\n]\n\n{WS_ORBIT_GENERATED_PATHS_TOML}"
-    )
-}
-
-fn runtime_with_configs(
-    global_toml: Option<&str>,
-    workspace_toml: Option<&str>,
-) -> (TempDir, Run, PathBuf) {
+/// A runtime over one workspace whose two config files hold these bodies.
+fn runtime_with_configs(global_toml: &str, workspace_toml: &str) -> (TempDir, Run, PathBuf) {
     let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("home/.orbit");
+    for (dir, body) in [
+        ("home/.orbit", global_toml),
+        ("repo/.orbit", workspace_toml),
+    ] {
+        let dir = root.path().join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), body).unwrap();
+    }
+    let runtime = open(&root);
     let repo = root.path().join("repo");
-    let workspace = repo.join(".orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&workspace).unwrap();
-    if let Some(toml) = global_toml {
-        std::fs::write(global.join("config.toml"), toml).unwrap();
-    }
-    if let Some(toml) = workspace_toml {
-        std::fs::write(workspace.join("config.toml"), toml).unwrap();
-    }
-    let runtime = orbit_core::runtime::with_host_resource_probe(
-        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
-        PressureProbe::calm(),
-    );
     (root, runtime, repo)
 }
 
-fn seed_follower_claim_over(runtime: &Run, task_id: &str, footprint: &[&str]) -> ExecutionClaim {
-    let claim = ExecutionClaim {
-        claim_id: format!("fixture-follower-claim-{task_id}"),
-        task_id: task_id.to_string(),
-        request_id: "fixture-request".into(),
-        executed_on: ExecutionLocation {
-            machine_id: "fixture-follower".into(),
-            machine_name: Some("follower-host".into()),
-        },
-        run_context: AdmissionRunContext {
-            run_id: "fixture-follower-run".into(),
-            job_name: "task_pipeline".into(),
-            machine_name: Some("follower-host".into()),
-        },
-        footprint: footprint
-            .iter()
-            .map(|selector| selector.to_string())
-            .collect(),
-        reservation_id: "expired-follower-reservation".into(),
-        reservation_expires_at: (Utc::now() - chrono::Duration::minutes(1)).to_rfc3339(),
-        phase: ExecutionClaimPhase::Running,
-        repair: None,
-    };
-    let workspace_id = runtime.base().workspace_id().unwrap();
-    let connection =
-        rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
-    connection
-        .execute(
-            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
-             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
-            rusqlite::params![
-                workspace_id,
-                claim.claim_id,
-                serde_json::to_string(&claim).unwrap(),
-                Utc::now().to_rfc3339()
-            ],
-        )
-        .unwrap();
-    claim
+fn open(root: &TempDir) -> Run {
+    let global = root.path().join("home/.orbit");
+    let workspace = root.path().join("repo/.orbit");
+    orbit_core::runtime::with_host_resource_probe(
+        orbit_core::composition::from_roots(&global, &workspace).expect("build runtime"),
+        PressureProbe::calm(),
+    )
 }
 
-/// [ORB-44890] Migrating `dk-server-2` `ws_orbit` from `unlocked_context_paths = []`
-/// plus the 8 anchored `[[workflow.lock_modes]]` regexes to the 12 exact paths in
-/// `workflow.unlocked_context_paths` preserves concurrent mixed-task admission and
-/// reservation grants on all 12 paths while keeping unlisted global-pattern files
-/// locked. Dropping `unlocked_context_paths` from the workspace file instead of
-/// listing the 12 paths silently inherits the host global list and reverses locking.
-fn ws_orbit_before_and_after_mixed_tasks_match_across_all_twelve_paths() {
+/// The live workspace after the real repair ran on it, reopened.
+fn repaired_ws_orbit() -> (TempDir, Run, PathBuf) {
+    let before = format!("{WS_ORBIT_LOCK_MODES}{WS_ORBIT_GENERATED_PATHS_TOML}");
+    let (root, runtime, repo) = runtime_with_configs(DK_SERVER_2_GLOBAL_CONFIG, &before);
+    let repair = remove_retired_config_keys(runtime.base()).expect("repair");
+    let removed = repair.removed.iter().map(|entry| entry.key.as_str());
+    assert_eq!(removed.collect::<Vec<_>>(), ["workflow.lock_modes"]);
+    let after = std::fs::read_to_string(repo.join(".orbit/config.toml")).unwrap();
+    let after: toml::Value = toml::from_str(&after).unwrap();
+    assert!(after["workflow"].get("lock_modes").is_none(), "{after}");
+    assert_eq!(
+        after["workflow"]["unlocked_context_paths"],
+        toml::Value::from(WS_ORBIT_TWELVE_PATHS.to_vec()),
+    );
+    drop(runtime);
+    let runtime = open(&root);
+    (root, runtime, repo)
+}
+
+/// The repaired live workspace admits and reserves two mixed tasks on each of
+/// the 12 paths beside an active holder, as its lock modes did, and keeps the
+/// files that only the global list unlocks locked.
+fn the_repair_keeps_what_the_live_lock_modes_shared() {
+    let (_root, runtime, repo) = repaired_ws_orbit();
     let canaries = [
         "docs/notes.md",
         "Cargo.toml",
         "notes.txt",
         "crates/orbit-core/src/other/mod.rs",
     ];
-    let configs = [
+    let code = |role: &str, path: &str| format!("src/{role}_{}.rs", path.replace(['/', '.'], "_"));
+    let mut files = Vec::new();
+    for path in WS_ORBIT_TWELVE_PATHS.iter().chain(&canaries) {
+        files.push((*path).to_string());
+        files.extend(["held", "a", "b"].map(|role| code(role, path)));
+    }
+    write_files(&repo, &files.iter().map(String::as_str).collect::<Vec<_>>());
+    let seed = |path: &str, role: &str, status| {
+        let selectors = [format!("file:{path}"), format!("file:{}", code(role, path))];
+        task(
+            &runtime,
+            &format!("{role} {path}"),
+            status,
+            &[&selectors[0], &selectors[1]],
+        )
+    };
+    let candidates = WS_ORBIT_TWELVE_PATHS
+        .iter()
+        .map(|path| {
+            seed(path, "held", TaskStatus::InProgress);
+            let pair = ["a", "b"].map(|role| (role, seed(path, role, TaskStatus::Backlog)));
+            (path, pair)
+        })
+        .collect::<Vec<_>>();
+    let locked = canaries.map(|path| {
+        let holder = seed(path, "held", TaskStatus::InProgress);
+        (path, holder, seed(path, "a", TaskStatus::Backlog))
+    });
+
+    let output = list_backlog_tasks(&runtime, json!({}));
+    for (path, pair) in &candidates {
+        for (role, id) in pair {
+            assert!(admitted(&output).contains(id), "{path}: {output:#}");
+            let grant = reserve_locks(&runtime, id);
+            assert_eq!(grant["reserved"], true, "{path}: {grant}");
+            let own = format!("file:{}", code(role, path));
+            assert_eq!(grant["reserved_files"], json!([own]), "{grant}");
+        }
+    }
+    for (path, holder, candidate) in &locked {
+        assert_eq!(
+            conflicts_of(&output, candidate),
+            &json!([{"requested_file": format!("file:{path}"), "locking_task_id": holder}]),
+        );
+    }
+}
+
+/// The repair never guesses: a table it cannot express exactly stays, with both
+/// config files and no backup, and until it is moved its paths just lock.
+fn the_repair_refuses_lock_modes_it_cannot_express() {
+    let rule = |pattern: &str, mode: &str| {
+        format!("[[workflow.lock_modes]]\npattern = '{pattern}'\nmode = \"{mode}\"\n")
+    };
+    let shared = rule(r"^src/lib\.rs$", "shared");
+    let commands = "[workflow]\nunlocked_path_validation_commands = [\"make fast\"]\n";
+    let inexact = [
+        r"(^|/)mod\.rs$",
+        r"^src/lib.rs$",
+        r"^src/(a|b)\.rs$",
+        r"^src/(a)+\.rs$",
+        r"^src/ab?\.rs$",
+        r"^src/\w\.rs$",
+        r"^src/[ab]\.rs$",
+        r"^src/lib\.rs",
+        r"^src/\*\.rs$",
+    ]
+    .map(|pattern| (String::new(), rule(pattern, "shared"), "exact paths"));
+    let others = [
+        (shared.clone(), String::new(), "global file"),
         (
-            "before_lock_modes",
-            ws_orbit_before_lock_modes_config(),
-            false,
+            String::new(),
+            format!("{}{shared}", rule("^src/a$", "exclusive")),
+            "shared and exclusive",
+        ),
+        (commands.into(), shared.clone(), "shorter validation"),
+        (
+            String::new(),
+            format!("{commands}{shared}"),
+            "shorter validation",
         ),
         (
-            "after_unlocked_paths",
-            ws_orbit_after_unlocked_config(),
-            true,
+            String::new(),
+            format!("[workflow]\nunlocked_context_paths = [\"!src/**\"]\n{shared}"),
+            "keeps `src/lib.rs` locked",
         ),
+        (String::new(), rule("^src/a$", "sometimes"), "unknown mode"),
     ];
-
-    for (label, workspace_toml, strips_reserved_path) in configs {
-        let (_root, runtime, repo) =
-            runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(&workspace_toml));
-        let mut fixture_files: Vec<String> = WS_ORBIT_TWELVE_PATHS
-            .iter()
-            .chain(canaries.iter())
-            .map(|path| (*path).to_string())
-            .collect();
-        for index in 0..WS_ORBIT_TWELVE_PATHS.len() {
-            fixture_files.push(format!("src/held_{index}.rs"));
-            fixture_files.push(format!("src/a_{index}.rs"));
-            fixture_files.push(format!("src/b_{index}.rs"));
-        }
-        for index in 0..canaries.len() {
-            fixture_files.push(format!("src/canary_held_{index}.rs"));
-            fixture_files.push(format!("src/canary_a_{index}.rs"));
-        }
-        let fixture_refs: Vec<&str> = fixture_files.iter().map(String::as_str).collect();
-        write_files(&repo, &fixture_refs);
-
-        let mut migrated_pairs = Vec::new();
-        for (index, path) in WS_ORBIT_TWELVE_PATHS.iter().enumerate() {
-            let shared = format!("file:{path}");
-            let held_code = format!("file:src/held_{index}.rs");
-            let a_code = format!("file:src/a_{index}.rs");
-            let b_code = format!("file:src/b_{index}.rs");
-            task(
-                &runtime,
-                &format!("holder-{index}"),
-                TaskStatus::InProgress,
-                &[&shared, &held_code],
-            );
-            let a = task(
-                &runtime,
-                &format!("cand-a-{index}"),
-                TaskStatus::Backlog,
-                &[&shared, &a_code],
-            );
-            let b = task(
-                &runtime,
-                &format!("cand-b-{index}"),
-                TaskStatus::Backlog,
-                &[&shared, &b_code],
-            );
-            migrated_pairs.push((path, a, a_code, b, b_code));
-        }
-
-        let mut canary_cases = Vec::new();
-        for (index, path) in canaries.iter().enumerate() {
-            let locked = format!("file:{path}");
-            let held_code = format!("file:src/canary_held_{index}.rs");
-            let cand_code = format!("file:src/canary_a_{index}.rs");
-            let holder = task(
-                &runtime,
-                &format!("canary-holder-{index}"),
-                TaskStatus::InProgress,
-                &[&locked, &held_code],
-            );
-            let cand = task(
-                &runtime,
-                &format!("canary-cand-{index}"),
-                TaskStatus::Backlog,
-                &[&locked, &cand_code],
-            );
-            canary_cases.push((locked, holder, cand));
-        }
-
-        let output = list_backlog_tasks(&runtime, json!({}));
-        let admitted_ids = admitted(&output);
-        for (path, a, a_code, b, b_code) in &migrated_pairs {
-            assert!(
-                admitted_ids.contains(a) && admitted_ids.contains(b),
-                "{label}: {path} must admit both mixed tasks: {output:#}"
-            );
-            let grant_a = reserve_locks(&runtime, a);
-            let grant_b = reserve_locks(&runtime, b);
-            assert_eq!(grant_a["reserved"], true, "{label} {path} a: {grant_a}");
-            assert_eq!(grant_b["reserved"], true, "{label} {path} b: {grant_b}");
-            if strips_reserved_path {
-                assert_eq!(grant_a["reserved_files"], json!([a_code]), "{grant_a}");
-                assert_eq!(grant_b["reserved_files"], json!([b_code]), "{grant_b}");
-            }
-        }
-        for (locked, holder, cand) in &canary_cases {
-            assert!(
-                !admitted_ids.contains(cand),
-                "{label}: unlisted {locked} must stay locked: {output:#}"
-            );
-            assert_eq!(
-                conflicts_of(&output, cand),
-                &json!([{"requested_file": locked, "locking_task_id": holder}]),
-                "{label}: {locked} conflict"
-            );
+    for (global, workspace, reason) in inexact.into_iter().chain(others) {
+        let (root, runtime, _repo) = runtime_with_configs(&global, &workspace);
+        let files = ["home/.orbit", "repo/.orbit"].map(|dir| root.path().join(dir));
+        let read = || {
+            files
+                .each_ref()
+                .map(|dir| std::fs::read_to_string(dir.join("config.toml")).unwrap())
+        };
+        let before = read();
+        let error = remove_retired_config_keys(runtime.base()).expect_err(&workspace);
+        let error = error.to_string();
+        assert!(error.contains(reason), "{workspace}: {error}");
+        assert_eq!(read(), before);
+        for dir in &files {
+            assert!(!dir.join("config.toml.bak").exists(), "{workspace}");
         }
     }
 
-    // Hazard check: omitting `unlocked_context_paths` from `ws_orbit` inherits
-    // `dk-server-2` global defaults, unlocking docs/TOML/other `mod.rs` while
-    // leaving `crates/orbit-core/src/lib.rs` locked.
-    let (_root, runtime, repo) = runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(""));
+    // Exclusive entries alone never shared anything, so the key just goes.
+    let (_root, runtime, _repo) = runtime_with_configs("", &rule("^src/a$", "exclusive"));
+    let repair = remove_retired_config_keys(runtime.base()).unwrap();
+    assert!(repair.written.is_empty(), "{repair:?}");
+    assert_eq!(repair.removed.len(), 1, "{repair:?}");
+
+    // An unset list means the default, which the written one must keep.
+    let (_root, runtime, repo) = runtime_with_configs("", &shared);
+    write_files(&repo, &["src/lib.rs", "src/held.rs", "src/a.rs"]);
+    let lib = "file:src/lib.rs";
+    let held = [lib, "file:src/held.rs"];
+    task(&runtime, "holder", TaskStatus::InProgress, &held);
+    let waiting = task(&runtime, "a", TaskStatus::Backlog, &[lib, "file:src/a.rs"]);
+    let output = list_backlog_tasks(&runtime, json!({}));
+    assert!(!admitted(&output).contains(&waiting), "{output:#}");
+    remove_retired_config_keys(runtime.base()).unwrap();
+    let after = std::fs::read_to_string(repo.join(".orbit/config.toml")).unwrap();
+    let after: toml::Value = toml::from_str(&after).unwrap();
+    assert_eq!(
+        after["workflow"]["unlocked_context_paths"],
+        toml::Value::from(vec!["**/*.md", "src/lib.rs"]),
+    );
+}
+
+/// A task that declares only unlocked paths keeps its locks: it waits for
+/// another such task, but not for a mixed one, which took no lock there.
+fn tasks_of_only_unlocked_paths_wait_for_each_other() {
+    let app_mod = "file:crates/orbit-core/src/app/mod.rs";
+    let app_port = "file:crates/orbit-core/src/app/port.rs";
+    let (_root, runtime, repo) = repaired_ws_orbit();
     write_files(
         &repo,
         &[
-            "docs/notes.md",
-            "crates/orbit-core/src/lib.rs",
-            "src/held_md.rs",
-            "src/cand_md.rs",
-            "src/held_lib.rs",
-            "src/cand_lib.rs",
+            "crates/orbit-core/src/app/mod.rs",
+            "crates/orbit-core/src/app/port.rs",
+            "src/b.rs",
+            "src/held.rs",
         ],
     );
+
+    let shared_only_holder = task(
+        &runtime,
+        "shared-only-holder",
+        TaskStatus::InProgress,
+        &[app_mod],
+    );
+    let shared_only_cand = task(
+        &runtime,
+        "shared-only-cand",
+        TaskStatus::Backlog,
+        &[app_mod],
+    );
+    let mixed_beside_shared_only = task(
+        &runtime,
+        "mixed-beside-shared-only",
+        TaskStatus::Backlog,
+        &[app_mod, "file:src/b.rs"],
+    );
+
+    // Separate shared path for mixed holder vs all-shared-only candidate.
     task(
         &runtime,
-        "md-holder",
+        "mixed-holder",
         TaskStatus::InProgress,
-        &["file:docs/notes.md", "file:src/held_md.rs"],
+        &[app_port, "file:src/held.rs"],
     );
-    let md_cand = task(
+    let shared_only_beside_mixed = task(
         &runtime,
-        "md-cand",
+        "shared-only-beside-mixed",
         TaskStatus::Backlog,
-        &["file:docs/notes.md", "file:src/cand_md.rs"],
+        &[app_port],
     );
-    let lib_holder = task(
-        &runtime,
-        "lib-holder",
-        TaskStatus::InProgress,
-        &["file:crates/orbit-core/src/lib.rs", "file:src/held_lib.rs"],
-    );
-    let lib_cand = task(
-        &runtime,
-        "lib-cand",
-        TaskStatus::Backlog,
-        &["file:crates/orbit-core/src/lib.rs", "file:src/cand_lib.rs"],
-    );
+
     let output = list_backlog_tasks(&runtime, json!({}));
-    assert_eq!(admitted(&output), vec![md_cand], "{output:#}");
+    let admitted_ids = admitted(&output);
+    assert!(
+        admitted_ids.contains(&mixed_beside_shared_only),
+        "mixed candidate beside all-shared-only holder must admit: {output:#}"
+    );
+    assert!(
+        admitted_ids.contains(&shared_only_beside_mixed),
+        "all-shared-only candidate beside mixed holder must admit: {output:#}"
+    );
     assert_eq!(
-        conflicts_of(&output, &lib_cand),
-        &json!([{"requested_file": "file:crates/orbit-core/src/lib.rs", "locking_task_id": lib_holder}])
+        conflicts_of(&output, &shared_only_cand),
+        &json!([{"requested_file": app_mod, "locking_task_id": shared_only_holder}])
+    );
+    assert_eq!(
+        reserve_locks(&runtime, &shared_only_cand)["reserved"],
+        false
     );
 }
 
-/// [ORB-44890] Semantic delta between `lock_modes` and `unlocked_context_paths`:
-/// - All-shared-only vs all-shared-only admits under `lock_modes` but serializes
-///   under `unlocked_context_paths` (all-matching fallback).
-/// - All-shared-only holder vs mixed candidate, and mixed holder vs all-shared-only
-///   candidate, admit under both.
-fn all_shared_only_vs_mixed_lock_semantics_delta() {
-    let app_mod = "file:crates/orbit-core/src/app/mod.rs";
-    let app_port = "file:crates/orbit-core/src/app/port.rs";
-    let configs = [
-        (
-            "before_lock_modes",
-            ws_orbit_before_lock_modes_config(),
-            true,
-        ),
-        (
-            "after_unlocked_paths",
-            ws_orbit_after_unlocked_config(),
-            false,
-        ),
-    ];
-
-    for (label, workspace_toml, allows_all_shared_pair) in configs {
-        let (_root, runtime, repo) =
-            runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(&workspace_toml));
-        write_files(
-            &repo,
-            &[
-                "crates/orbit-core/src/app/mod.rs",
-                "crates/orbit-core/src/app/port.rs",
-                "src/b.rs",
-                "src/held.rs",
-            ],
-        );
-
-        let shared_only_holder = task(
-            &runtime,
-            "shared-only-holder",
-            TaskStatus::InProgress,
-            &[app_mod],
-        );
-        let shared_only_cand = task(
-            &runtime,
-            "shared-only-cand",
-            TaskStatus::Backlog,
-            &[app_mod],
-        );
-        let mixed_beside_shared_only = task(
-            &runtime,
-            "mixed-beside-shared-only",
-            TaskStatus::Backlog,
-            &[app_mod, "file:src/b.rs"],
-        );
-
-        // Separate shared path for mixed holder vs all-shared-only candidate.
-        task(
-            &runtime,
-            "mixed-holder",
-            TaskStatus::InProgress,
-            &[app_port, "file:src/held.rs"],
-        );
-        let shared_only_beside_mixed = task(
-            &runtime,
-            "shared-only-beside-mixed",
-            TaskStatus::Backlog,
-            &[app_port],
-        );
-
-        let output = list_backlog_tasks(&runtime, json!({}));
-        let admitted_ids = admitted(&output);
-        assert!(
-            admitted_ids.contains(&mixed_beside_shared_only),
-            "{label}: mixed candidate beside all-shared-only holder must admit: {output:#}"
-        );
-        assert!(
-            admitted_ids.contains(&shared_only_beside_mixed),
-            "{label}: all-shared-only candidate beside mixed holder must admit: {output:#}"
-        );
-        assert_eq!(
-            admitted_ids.contains(&shared_only_cand),
-            allows_all_shared_pair,
-            "{label}: all-shared-only pair admission mismatch: {output:#}"
-        );
-        assert_eq!(
-            reserve_locks(&runtime, &shared_only_cand)["reserved"],
-            json!(allows_all_shared_pair),
-            "{label}: reservation mismatch"
-        );
-        if !allows_all_shared_pair {
-            assert_eq!(
-                conflicts_of(&output, &shared_only_cand),
-                &json!([{"requested_file": app_mod, "locking_task_id": shared_only_holder}])
-            );
-        }
-    }
-}
-
-/// [ORB-44890] Ancestor/descendant (`dir:` vs `file:`/`symbol:`), anchorless
-/// (`module:`/`command:`), and the `PathFilter` `!`-exclusion descendant guard.
-fn ancestor_descendant_dir_symbol_anchorless_and_exclusion_guard() {
+/// A `dir:` holder still covers a task of only unlocked paths below it, symbol
+/// selectors follow their file, and selectors with no path always lock.
+fn directory_symbol_and_pathless_selectors_against_unlocked_paths() {
     let app_dir = "dir:crates/orbit-core/src/app";
     let app_mod = "file:crates/orbit-core/src/app/mod.rs";
     let app_other = "file:crates/orbit-core/src/app/other.rs";
     let app_mod_sym = "symbol:crates/orbit-core/src/app/mod.rs#boot:function";
-    let configs = [
-        (
-            "before_lock_modes",
-            ws_orbit_before_lock_modes_config(),
-            true,
-        ),
-        (
-            "after_unlocked_paths",
-            ws_orbit_after_unlocked_config(),
-            false,
-        ),
-    ];
+    let (_root, runtime, repo) = repaired_ws_orbit();
+    write_files(
+        &repo,
+        &[
+            "crates/orbit-core/src/app/mod.rs",
+            "crates/orbit-core/src/app/other.rs",
+            "src/b.rs",
+            "src/c.rs",
+            "src/sym_held.rs",
+            "src/sym_b.rs",
+            "src/mod_held.rs",
+            "src/mod_b.rs",
+            "src/cmd_held.rs",
+            "src/cmd_b.rs",
+        ],
+    );
 
-    for (label, workspace_toml, allows_dir_vs_shared_only) in configs {
-        let (_root, runtime, repo) =
-            runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(&workspace_toml));
+    let dir_holder = task(&runtime, "dir-holder", TaskStatus::InProgress, &[app_dir]);
+    let mixed_child = task(
+        &runtime,
+        "mixed-child",
+        TaskStatus::Backlog,
+        &[app_mod, "file:src/b.rs"],
+    );
+    let shared_only_child = task(
+        &runtime,
+        "shared-only-child",
+        TaskStatus::Backlog,
+        &[app_mod],
+    );
+    let exclusive_child = task(
+        &runtime,
+        "exclusive-child",
+        TaskStatus::Backlog,
+        &[app_other, "file:src/c.rs"],
+    );
+
+    // Symbol selectors anchor to their backing file path in both policies.
+    task(
+        &runtime,
+        "sym-holder",
+        TaskStatus::InProgress,
+        &[app_mod_sym, "file:src/sym_held.rs"],
+    );
+    let sym_cand = task(
+        &runtime,
+        "sym-cand",
+        TaskStatus::Backlog,
+        &[app_mod, "file:src/sym_b.rs"],
+    );
+
+    // Anchorless selectors always stay locked in both policies.
+    let mod_holder = task(
+        &runtime,
+        "mod-holder",
+        TaskStatus::InProgress,
+        &["module:orbit_core", "file:src/mod_held.rs"],
+    );
+    let mod_cand = task(
+        &runtime,
+        "mod-cand",
+        TaskStatus::Backlog,
+        &["module:orbit_core", "file:src/mod_b.rs"],
+    );
+    let cmd_holder = task(
+        &runtime,
+        "cmd-holder",
+        TaskStatus::InProgress,
+        &["command:cargo-test", "file:src/cmd_held.rs"],
+    );
+    let cmd_cand = task(
+        &runtime,
+        "cmd-cand",
+        TaskStatus::Backlog,
+        &["command:cargo-test", "file:src/cmd_b.rs"],
+    );
+
+    let output = list_backlog_tasks(&runtime, json!({}));
+    let admitted_ids = admitted(&output);
+    assert!(
+        admitted_ids.contains(&mixed_child),
+        "mixed child of dir: holder must admit: {output:#}"
+    );
+    assert!(
+        admitted_ids.contains(&sym_cand),
+        "symbol selector on shared file must admit: {output:#}"
+    );
+    assert_eq!(
+        conflicts_of(&output, &shared_only_child),
+        &json!([{"requested_file": app_mod, "locking_task_id": dir_holder}])
+    );
+    assert_eq!(
+        conflicts_of(&output, &exclusive_child),
+        &json!([{"requested_file": app_other, "locking_task_id": dir_holder}])
+    );
+    assert_eq!(
+        conflicts_of(&output, &mod_cand),
+        &json!([{"requested_file": "module:orbit_core", "locking_task_id": mod_holder}])
+    );
+    assert_eq!(
+        conflicts_of(&output, &cmd_cand),
+        &json!([{"requested_file": "command:cargo-test", "locking_task_id": cmd_holder}])
+    );
+}
+
+/// `docs/**` also matches `docs` itself, so a selector that contains a path a
+/// `!` pattern keeps locked must stay locked too.
+fn a_selector_over_an_excluded_path_keeps_its_lock() {
+    let critical = "file:docs/critical.md";
+    for list in [
+        r#"["docs/**", "!docs/critical.md"]"#,
+        r#"["docs/**", "!**/critical.md"]"#,
+    ] {
+        let config = format!("[workflow]\nunlocked_context_paths = {list}\n");
+        let (_root, runtime, repo) = runtime_with_configs("", &config);
         write_files(
             &repo,
             &[
-                "crates/orbit-core/src/app/mod.rs",
-                "crates/orbit-core/src/app/other.rs",
+                "docs/critical.md",
+                "docs/guide.md",
+                "src/a.rs",
                 "src/b.rs",
                 "src/c.rs",
-                "src/sym_held.rs",
-                "src/sym_b.rs",
-                "src/mod_held.rs",
-                "src/mod_b.rs",
-                "src/cmd_held.rs",
-                "src/cmd_b.rs",
             ],
         );
-
-        let dir_holder = task(&runtime, "dir-holder", TaskStatus::InProgress, &[app_dir]);
-        let mixed_child = task(
-            &runtime,
-            "mixed-child",
-            TaskStatus::Backlog,
-            &[app_mod, "file:src/b.rs"],
-        );
-        let shared_only_child = task(
-            &runtime,
-            "shared-only-child",
-            TaskStatus::Backlog,
-            &[app_mod],
-        );
-        let exclusive_child = task(
-            &runtime,
-            "exclusive-child",
-            TaskStatus::Backlog,
-            &[app_other, "file:src/c.rs"],
-        );
-
-        // Symbol selectors anchor to their backing file path in both policies.
-        task(
-            &runtime,
-            "sym-holder",
-            TaskStatus::InProgress,
-            &[app_mod_sym, "file:src/sym_held.rs"],
-        );
-        let sym_cand = task(
-            &runtime,
-            "sym-cand",
-            TaskStatus::Backlog,
-            &[app_mod, "file:src/sym_b.rs"],
-        );
-
-        // Anchorless selectors always stay locked in both policies.
-        let mod_holder = task(
-            &runtime,
-            "mod-holder",
-            TaskStatus::InProgress,
-            &["module:orbit_core", "file:src/mod_held.rs"],
-        );
-        let mod_cand = task(
-            &runtime,
-            "mod-cand",
-            TaskStatus::Backlog,
-            &["module:orbit_core", "file:src/mod_b.rs"],
-        );
-        let cmd_holder = task(
-            &runtime,
-            "cmd-holder",
-            TaskStatus::InProgress,
-            &["command:cargo-test", "file:src/cmd_held.rs"],
-        );
-        let cmd_cand = task(
-            &runtime,
-            "cmd-cand",
-            TaskStatus::Backlog,
-            &["command:cargo-test", "file:src/cmd_b.rs"],
-        );
-
+        let over = ["dir:docs", "file:src/a.rs"];
+        let holder = task(&runtime, "directory", TaskStatus::InProgress, &over);
+        let waits = [critical, "file:src/b.rs"];
+        let waits = task(&runtime, "critical", TaskStatus::Backlog, &waits);
+        let runs = [GUIDE, "file:src/c.rs"];
+        let runs = task(&runtime, "guide", TaskStatus::Backlog, &runs);
         let output = list_backlog_tasks(&runtime, json!({}));
-        let admitted_ids = admitted(&output);
-        assert!(
-            admitted_ids.contains(&mixed_child),
-            "{label}: mixed child of dir: holder must admit: {output:#}"
-        );
-        assert!(
-            admitted_ids.contains(&sym_cand),
-            "{label}: symbol selector on shared file must admit: {output:#}"
-        );
+        assert_eq!(admitted(&output), vec![runs], "{list}: {output:#}");
         assert_eq!(
-            admitted_ids.contains(&shared_only_child),
-            allows_dir_vs_shared_only,
-            "{label}: dir: vs all-shared-only child delta: {output:#}"
-        );
-        if !allows_dir_vs_shared_only {
-            assert_eq!(
-                conflicts_of(&output, &shared_only_child),
-                &json!([{"requested_file": app_mod, "locking_task_id": dir_holder}])
-            );
-        }
-        assert_eq!(
-            conflicts_of(&output, &exclusive_child),
-            &json!([{"requested_file": app_other, "locking_task_id": dir_holder}])
-        );
-        assert_eq!(
-            conflicts_of(&output, &mod_cand),
-            &json!([{"requested_file": "module:orbit_core", "locking_task_id": mod_holder}])
-        );
-        assert_eq!(
-            conflicts_of(&output, &cmd_cand),
-            &json!([{"requested_file": "command:cargo-test", "locking_task_id": cmd_holder}])
+            conflicts_of(&output, &waits),
+            &json!([{"requested_file": critical, "locking_task_id": holder}]),
+            "{list}"
         );
     }
-
-    // Critical ORB-44890 PathFilter invariant: `docs/**` matches the bare
-    // directory path `"docs"`, so `PathFilter(["docs/**", "!docs/critical.md"])`
-    // returns `true` for `"docs"` even though a descendant is carved out.
-    // Unlocking `dir:docs` therefore MUST check `may_match_descendant("docs")`
-    // against every `!` exclusion glob so a mixed `["dir:docs", "file:src/a.rs"]`
-    // task cannot strip `dir:docs` and race with `["file:docs/critical.md", ...]`.
-    let filter = PathFilter::new(
-        "workflow.unlocked_context_paths",
-        &["docs/**".into(), "!docs/critical.md".into()],
-    )
-    .unwrap();
-    assert!(filter.matches("docs/guide.md"));
-    assert!(!filter.matches("docs/critical.md"));
-    assert!(
-        filter.matches("docs"),
-        "RelativePathGlob('docs/**') matches bare 'docs'; dir: unlock must guard against excluded descendants"
-    );
-    let excluded = RelativePathGlob::new("docs/critical.md").unwrap();
-    assert!(excluded.may_match_descendant("docs"));
 }
 
-/// [ORB-44890] Baseline for `workflow.generated_paths` admission locking.
-/// Before `ORB-44890`, `generated_paths` only runs during conflict recovery and
-/// has zero effect at admission (both mixed tasks and all-generated-only tasks
-/// block). Once `ORB-44890` auto-unlocks `generated_paths` keys at admission
-/// (including when `unlocked_context_paths = []`, unless excluded by `!`), the
-/// mixed assertions below flip from blocked to admitted while the all-generated
-/// pair stays serialized by the all-matching fallback.
-fn generated_paths_admission_baseline_before_auto_unlock() {
-    let empty_with_generated =
-        format!("[workflow]\nunlocked_context_paths = []\n\n{WS_ORBIT_GENERATED_PATHS_TOML}");
-    let configs = [
-        (
-            "migrated_twelve_plus_generated",
-            ws_orbit_after_unlocked_config(),
-        ),
-        ("empty_unlocked_plus_generated", empty_with_generated),
-    ];
-
-    for (label, workspace_toml) in configs {
-        let (_root, runtime, repo) =
-            runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(&workspace_toml));
-        write_files(
-            &repo,
-            &[
-                WS_ORBIT_GENERATED_PATHS[0],
-                WS_ORBIT_GENERATED_PATHS[1],
-                "src/held_0.rs",
-                "src/b_0.rs",
-                "src/held_1.rs",
-                "src/b_1.rs",
-            ],
-        );
-
-        let mut mixed_cases = Vec::new();
-        for (index, path) in WS_ORBIT_GENERATED_PATHS.iter().enumerate() {
-            let gen_sel = format!("file:{path}");
-            let held_code = format!("file:src/held_{index}.rs");
-            let cand_code = format!("file:src/b_{index}.rs");
-            let holder = task(
+/// A generated path takes no lock beside other work, even under `[]`, because
+/// recovery regenerates it. A `!` pattern keeps it locked.
+fn generated_paths_take_no_lock_unless_excluded() {
+    let [first, second] = WS_ORBIT_GENERATED_PATHS else {
+        panic!("two generated paths");
+    };
+    for (list, locked) in [
+        ("[]".to_string(), None),
+        (format!("[\"!{first}\"]"), Some(first)),
+    ] {
+        let config =
+            format!("[workflow]\nunlocked_context_paths = {list}\n{WS_ORBIT_GENERATED_PATHS_TOML}");
+        let (_root, runtime, repo) = runtime_with_configs(DK_SERVER_2_GLOBAL_CONFIG, &config);
+        let code = ["src/held_0.rs", "src/b_0.rs", "src/held_1.rs", "src/b_1.rs"];
+        write_files(&repo, &[&code[..], &[*first, *second]].concat());
+        for (index, path) in [first, second].into_iter().enumerate() {
+            let generated = format!("file:{path}");
+            let held = format!("file:src/held_{index}.rs");
+            let other = format!("file:src/b_{index}.rs");
+            let title = format!("holder {index}");
+            task(
                 &runtime,
-                &format!("gen-holder-{index}"),
+                &title,
                 TaskStatus::InProgress,
-                &[&gen_sel, &held_code],
+                &[&generated, &held],
             );
-            let cand = task(
-                &runtime,
-                &format!("gen-cand-{index}"),
-                TaskStatus::Backlog,
-                &[&gen_sel, &cand_code],
-            );
-            mixed_cases.push((gen_sel, holder, cand));
-        }
-
-        let output = list_backlog_tasks(&runtime, json!({}));
-        for (gen_sel, holder, cand) in &mixed_cases {
-            // Pre-ORB-44890 baseline: generated_paths do NOT unlock at admission.
-            // Flip these to admitted once ORB-44890 auto-unlocks generated_paths.
-            assert!(
-                !admitted(&output).contains(cand),
-                "{label}: pre-ORB-44890 baseline expects {gen_sel} to block: {output:#}"
+            let title = format!("candidate {index}");
+            let candidate = task(&runtime, &title, TaskStatus::Backlog, &[&generated, &other]);
+            let output = list_backlog_tasks(&runtime, json!({}));
+            let waits = locked == Some(path);
+            assert_eq!(
+                admitted(&output).contains(&candidate),
+                !waits,
+                "{list}: {output:#}"
             );
             assert_eq!(
-                conflicts_of(&output, cand),
-                &json!([{"requested_file": gen_sel, "locking_task_id": holder}])
+                reserve_locks(&runtime, &candidate)["reserved"],
+                !waits,
+                "{list}"
             );
-            assert_eq!(reserve_locks(&runtime, cand)["reserved"], json!(false));
         }
     }
 }
 
-/// [ORB-44890] Distributed follower claim regression gap.
-/// Before `ORB-44890`, `orbit-store` and `ClaimHolders` honor `FootprintLockModes`,
-/// so a live follower `ExecutionClaim` over `[app/mod.rs, src/held.rs]` admits a
-/// mixed candidate `[app/mod.rs, src/b.rs]` in both drain admission and the
-/// work-start guard. Moving `app/mod.rs` to `unlocked_context_paths` without
-/// wiring the unified unlocked/generated policy into `orbit-store` causes BOTH
-/// drain admission and worktree setup to block on `app/mod.rs`.
-fn distributed_follower_claim_shared_vs_unlocked_migration_gap() {
+/// A follower's claim keeps its whole footprint, and the drain and the
+/// work-start guard read it under the same unlocked paths.
+fn follower_claims_take_no_lock_on_unlocked_paths() {
     let app_mod = "file:crates/orbit-core/src/app/mod.rs";
-    let configs = [
+    for (claimed, wanted, waits) in [
         (
-            "before_lock_modes",
-            ws_orbit_before_lock_modes_config(),
-            true,
-        ),
-        (
-            "pre_orb_44890_unlocked_only_without_store_wiring",
-            ws_orbit_after_unlocked_config(),
+            &[app_mod, "file:src/held.rs"][..],
+            &[app_mod, "file:src/b.rs"][..],
             false,
         ),
-    ];
-
-    for (label, workspace_toml, expected_admitted) in configs {
-        let (_root, runtime, repo) =
-            runtime_with_configs(Some(DK_SERVER_2_GLOBAL_CONFIG), Some(&workspace_toml));
+        (&[app_mod], &[app_mod, "file:src/b.rs"], false),
+        (&[app_mod, "file:src/held.rs"], &[app_mod], false),
+        (&[app_mod], &[app_mod], true),
+        (
+            &[app_mod, "file:src/held.rs"],
+            &[app_mod, "file:src/held.rs"],
+            true,
+        ),
+    ] {
+        let (_root, runtime, repo) = repaired_ws_orbit();
         write_files(
             &repo,
             &[
@@ -1021,50 +890,65 @@ fn distributed_follower_claim_shared_vs_unlocked_migration_gap() {
                 "src/b.rs",
             ],
         );
-        let holder = task(
-            &runtime,
-            "follower-holder",
-            TaskStatus::Backlog,
-            &[app_mod, "file:src/held.rs"],
-        );
-        let candidate = task(
-            &runtime,
-            "follower-candidate",
-            TaskStatus::Backlog,
-            &[app_mod, "file:src/b.rs"],
-        );
-        seed_follower_claim_over(&runtime, &holder, &[app_mod, "file:src/held.rs"]);
+        let holder = task(&runtime, "holder", TaskStatus::Backlog, claimed);
+        let candidate = task(&runtime, "candidate", TaskStatus::Backlog, wanted);
+        seed_follower_claim_over(&runtime, &holder, claimed);
 
         let listing = list_backlog_tasks(&runtime, json!({"task_ids": [&candidate]}));
-        let admitted_by_drain = admitted(&listing).contains(&candidate);
+        let case = format!("{claimed:?} then {wanted:?}: {listing:#}");
+        assert_eq!(admitted(&listing).contains(&candidate), !waits, "{case}");
         let start = RunLifecycle::admit_task_for_workflow(
             &orbit_core::test_support::EngineHost::new(&runtime),
             &candidate,
             "worktree_setup",
         );
-        // [ORB-23894] invariant: drain admission and work-start guard always agree.
-        assert_eq!(
-            admitted_by_drain,
-            start.is_ok(),
-            "{label}: listing={listing:#}, start={start:?}"
-        );
-        assert_eq!(
-            admitted_by_drain, expected_admitted,
-            "{label}: unexpected distributed follower admission outcome: {listing:#}"
-        );
-        if !expected_admitted {
-            assert_eq!(
-                conflicts_of(&listing, &candidate),
-                &json!([{"requested_file": app_mod, "locking_task_id": holder}])
-            );
-            assert!(
-                start
-                    .unwrap_err()
-                    .to_string()
-                    .contains("overlaps an execution claim")
-            );
-        }
+        assert_eq!(start.is_err(), waits, "{case}: {start:?}");
     }
+}
+
+/// Real follower pulls: a claim records its whole footprint but reserves only
+/// what it locks, so a second claim on the same unlocked file is granted, and a
+/// task of only that file waits for the one before it.
+fn follower_pulls_reserve_only_what_they_lock() {
+    use orbit_core::unit::distributed::{drain_probe, serve_task_pull};
+    use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
+    let app_mod = "file:crates/orbit-core/src/app/mod.rs";
+    let (_root, runtime, repo) = repaired_ws_orbit();
+    write_files(
+        &repo,
+        &["crates/orbit-core/src/app/mod.rs", "src/a.rs", "src/b.rs"],
+    );
+    let mixed = ["file:src/a.rs", "file:src/b.rs"]
+        .map(|code| task(&runtime, code, TaskStatus::Backlog, &[app_mod, code]));
+    let only = ["only, first", "only, second"]
+        .map(|title| task(&runtime, title, TaskStatus::Backlog, &[app_mod]));
+    let session = ToolSessionContext {
+        caller_machine_id: Some("hm_follower".into()),
+        process_machine_id: Some("hm_fixture".into()),
+        transport: Some(McpTransport::SshMcp),
+        effective_capabilities: [McpCapability::Agent].into(),
+        ..Default::default()
+    };
+    let pull = |index: usize| {
+        let probe = drain_probe(&runtime, &session, &Default::default()).unwrap();
+        let request = serde_json::from_value(json!({
+            "request_id": format!("pull-{index}"),
+            "caller_version": probe.binary_version,
+            "caller_schema": probe.protocol_schema,
+            "caller_fingerprint": probe.protocol_fingerprint,
+            "review_gate": true,
+            "ship": probe.ship,
+            "run_context": {"run_id": "follower-drain", "job_name": "workspace_pull_pipeline"}
+        }));
+        let response = serve_task_pull(&runtime, &session, &request.unwrap());
+        response.unwrap().receipt.claim
+    };
+    for (index, expected) in mixed.iter().chain(&only[..1]).enumerate() {
+        let claim = pull(index).unwrap_or_else(|| panic!("pull {index} is idle"));
+        assert_eq!(&claim.task_id, expected);
+        assert!(claim.footprint.contains(&app_mod.to_string()), "{claim:?}");
+    }
+    assert!(pull(3).is_none(), "{} must wait for {}", only[1], only[0]);
 }
 
 crate::scenario_table!(
@@ -1073,9 +957,12 @@ crate::scenario_table!(
     docs_only_tasks_and_build_ci_and_code_paths_keep_their_locks,
     an_empty_unlocked_list_restores_the_markdown_lock,
     docs_wave_serializes_both_identical_and_contained_files,
-    ws_orbit_before_and_after_mixed_tasks_match_across_all_twelve_paths,
-    all_shared_only_vs_mixed_lock_semantics_delta,
-    ancestor_descendant_dir_symbol_anchorless_and_exclusion_guard,
-    generated_paths_admission_baseline_before_auto_unlock,
-    distributed_follower_claim_shared_vs_unlocked_migration_gap
+    the_repair_keeps_what_the_live_lock_modes_shared,
+    the_repair_refuses_lock_modes_it_cannot_express,
+    tasks_of_only_unlocked_paths_wait_for_each_other,
+    directory_symbol_and_pathless_selectors_against_unlocked_paths,
+    a_selector_over_an_excluded_path_keeps_its_lock,
+    generated_paths_take_no_lock_unless_excluded,
+    follower_claims_take_no_lock_on_unlocked_paths,
+    follower_pulls_reserve_only_what_they_lock
 );

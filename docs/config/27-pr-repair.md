@@ -131,7 +131,7 @@ only as described in [Failures the base caused](#failures-the-base-caused).
    it resumes the leaf at the last completion round it reached, with `auto_fix` granted.
    That round pins the head the leaf last published.
 3. The watcher there admits the repair against the same attempt ledger and budget.
-4. The auto-fix crew takes the task's [footprint locks](22-workflow-concurrency.md#footprint-lock-modes)
+4. The auto-fix crew takes the task's [footprint locks](22-workflow-concurrency.md#let-tasks-overlap-on-a-file)
    before it edits, so no task whose `context_files` overlap runs at the same time.
 5. It pushes to the same branch and leaves completion to merge.
 

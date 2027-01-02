@@ -1,9 +1,9 @@
+use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
 use orbit_config::PersistenceConfig;
 use orbit_engine::PrConfig;
 use orbit_types::identity::Crew;
 
 use crate::base::actor::ActorIdentity;
-use crate::base::config::unlocked::UnlockedContextPaths;
 
 /// Minutes before a scheduled shutdown when new unattended admissions hold:
 /// long enough for work admitted now to finish, short enough that a reboot
@@ -70,10 +70,9 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
 
-/// Workspace path filters, context-lock modes and generated paths.
+/// Workspace path filters, unlocked context and generated paths.
 pub(crate) struct PathPolicySettings {
     pub(crate) unlocked_context_paths: UnlockedContextPaths,
-    pub(crate) footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
     pub(crate) unlocked_path_validation_commands: Vec<String>,
     pub(crate) post_sync_check_commands: Vec<String>,
     pub(crate) generated_paths: std::collections::BTreeMap<String, String>,
@@ -164,12 +163,9 @@ pub struct OrbitRuntimeSettings {
     review_skip_tags: orbit_config::ReviewSkipSettings,
     /// Additional host labels required by the workspace's task tags.
     tag_label_requirements: orbit_types::task::TagLabelRequirements,
-    /// `workflow.unlocked_context_paths`: declared context that takes no
-    /// context lock.
+    /// `workflow.unlocked_context_paths` and the generated paths: declared
+    /// context that takes no context lock.
     unlocked_context_paths: UnlockedContextPaths,
-    /// `workflow.lock_modes`: the paths where a footprint overlap is shared
-    /// rather than blocking.
-    footprint_lock_modes: orbit_common::fs::lock_mode::FootprintLockModes,
     /// `workflow.unlocked_path_validation_commands`: what a candidate that
     /// changed only unlocked paths since its run's last full validation runs.
     unlocked_path_validation_commands: Vec<String>,
@@ -260,7 +256,6 @@ impl OrbitRuntimeSettings {
             review_skip_tags: workflow.review_skip_tags,
             tag_label_requirements: workflow.tag_label_requirements,
             unlocked_context_paths: path_policy.unlocked_context_paths,
-            footprint_lock_modes: path_policy.footprint_lock_modes,
             unlocked_path_validation_commands: path_policy.unlocked_path_validation_commands,
             post_sync_check_commands: path_policy.post_sync_check_commands,
             generated_paths: path_policy.generated_paths,
@@ -337,10 +332,6 @@ impl OrbitRuntimeSettings {
 
     pub fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
         &self.unlocked_context_paths
-    }
-
-    pub fn footprint_lock_modes(&self) -> &orbit_common::fs::lock_mode::FootprintLockModes {
-        &self.footprint_lock_modes
     }
 
     pub fn unlocked_path_validation_commands(&self) -> &[String] {

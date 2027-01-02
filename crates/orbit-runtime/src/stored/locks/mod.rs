@@ -6,7 +6,6 @@ mod index;
 mod prepared;
 mod projection;
 
-pub use crate::base::config::unlocked::UnlockedContextPaths;
 pub use audit::{emit_expired_reservation_events, emit_task_lock_release_event};
 pub use command::{
     EmptyTaskSurfacePolicy, ReservationOutcome, list, parse_task_ids, prepare_reserve,

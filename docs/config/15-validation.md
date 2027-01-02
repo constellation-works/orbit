@@ -96,6 +96,10 @@ If **either file** contains it, even if another layer masks it, the repair refus
 
 Toggling the consumer alone does not make the legacy key safe for automatic removal.
 
+### A file contains `[[workflow.lock_modes]]`
+
+The repair moves `shared` entries that name exact paths to `workflow.unlocked_context_paths`. It refuses any other table that shares paths, and changes no file. See [which ones and what to do](22-workflow-concurrency.md#footprint-lock-modes).
+
 ### Removing keys would leave only `[plugin_enablement]`
 
 The repair also refuses, before any write, when removing a workspace file's retired keys would leave it holding only `[plugin_enablement]`. Such a file no longer overrides `execution.codex.approval_policy`, `execution.codex.sandbox` or `execution.env.pass`. They would start inheriting from the global file.
@@ -115,6 +119,7 @@ These keys load with a removed-key warning and have no effect. `orbit config get
 | `workflow.ci_sweep_resolution_runs` | 2 consecutive passing base runs |
 | `workflow.final_recovery_wait_hours` | 24 hours |
 | `decision_channel.notice_after` | 60 minutes; `"off"` has no replacement |
+| `workflow.lock_modes` | Every path locks unless `workflow.unlocked_context_paths` or `workflow.generated_paths` lists it. The repair moves `shared` paths there or refuses. See [moving lock modes](22-workflow-concurrency.md#footprint-lock-modes) |
 | `pr.publish_held_task_text` | Never published. See [keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request) |
 
 ## Deprecated keys

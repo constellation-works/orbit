@@ -1,7 +1,8 @@
 //! Lock surfaces, overlap lookup and conflict indexing.
 
-use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::overlap_index::OverlapIndex;
+use orbit_common::fs::selector::overlaps;
+use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_types::task::{
@@ -12,7 +13,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::base::config::unlocked::UnlockedContextPaths;
 use crate::base::path::declared_context::{DeclaredContextFiles, declared_context_files};
 use crate::stored::Stored;
 
@@ -36,10 +36,8 @@ pub struct TaskLockIndex {
     /// see a root's *descendants* — so the rule is answered once at load rather
     /// than re-read per reservation.
     inherited_only_epic_root_ids: BTreeSet<String>,
-    /// `workflow.unlocked_context_paths` as the runtime admitted it.
+    /// The unlocked paths as the runtime admitted them.
     unlocked: UnlockedContextPaths,
-    /// `workflow.lock_modes` as the runtime admitted it.
-    lock_modes: FootprintLockModes,
 }
 
 impl TaskLockIndex {
@@ -52,7 +50,6 @@ impl TaskLockIndex {
             envelopes,
             requested_task_ids,
             runtime.base().unlocked_context_paths().clone(),
-            runtime.base().footprint_lock_modes().clone(),
         ))
     }
 
@@ -60,7 +57,6 @@ impl TaskLockIndex {
         envelopes: Vec<TaskEnvelopeV2>,
         requested_task_ids: &[String],
         unlocked: UnlockedContextPaths,
-        lock_modes: FootprintLockModes,
     ) -> Self {
         let all_tasks = envelopes
             .into_iter()
@@ -103,7 +99,6 @@ impl TaskLockIndex {
             tasks,
             inherited_only_epic_root_ids,
             unlocked,
-            lock_modes,
         }
     }
 
@@ -248,13 +243,12 @@ pub(super) fn canonical_lock_surface(
     declarations: impl IntoIterator<Item = String>,
     unlocked: &UnlockedContextPaths,
 ) -> Vec<String> {
-    unlocked.lock_surface(
-        declarations
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-    )
+    let declarations = declarations
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    unlocked.lock_surface(&declarations)
 }
 
 /// Selector -> the `in-progress` / `review` tasks holding it.
@@ -297,21 +291,20 @@ pub fn lock_holder_index(lock_holders: &BTreeMap<String, Vec<String>>) -> Overla
 }
 
 /// Every (requested selector, holder) pair where `task`'s lock surface
-/// overlaps a held selector at a point `lock_modes` does not share, sorted
-/// and deduplicated. Empty means the task collides with no active work.
+/// overlaps a held selector, sorted and deduplicated. Empty means the task
+/// collides with no active work.
 pub fn task_lock_overlaps(
     task: &Task,
     holders: &OverlapIndex<&[String]>,
     workspace_root: &Path,
     unlocked: &UnlockedContextPaths,
-    lock_modes: &FootprintLockModes,
 ) -> Vec<TaskLockOverlap> {
     if context_lock_exempt(&task.tags) {
         return Vec::new();
     }
     let mut conflicts = Vec::new();
     for requested_file in lock_context_files_for_task(task, workspace_root, unlocked) {
-        for (_, locking_task_ids) in holders.overlapping(&requested_file, lock_modes) {
+        for (_, locking_task_ids) in holders.overlapping(&requested_file) {
             for locking_task_id in locking_task_ids.iter() {
                 conflicts.push(TaskLockOverlap {
                     requested_file: requested_file.clone(),
@@ -418,7 +411,7 @@ fn visit_task_lock_conflicts(
         for requested_file in &requested_files {
             if held_files
                 .iter()
-                .any(|held_file| index.lock_modes.selectors_block(requested_file, held_file))
+                .any(|held_file| overlaps(requested_file, held_file))
             {
                 visit(requested_file, &task.id);
             }

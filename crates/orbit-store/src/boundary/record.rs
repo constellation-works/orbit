@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::hold_step;
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
 use orbit_types::task::{ArtifactManifestV2, Task, TaskCommentRowV2, TaskEnvelopeV2, TaskRelation};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -180,8 +180,8 @@ impl TaskCommitBoundary {
             .inspect_active_task_reservations(workspace_orbit_dir, Some(&self.workspace_id))
     }
 
-    pub(crate) fn footprint_lock_modes(&self) -> &FootprintLockModes {
-        self.store.footprint_lock_modes()
+    pub(crate) fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
+        self.store.unlocked_context_paths()
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot<'_>, OrbitError> {

@@ -119,7 +119,7 @@ impl Stored {
                                 && surface.binary_search(requested).is_ok()
                         })
                         .flat_map(|requested| {
-                            contenders.overlapping(requested, self.base().footprint_lock_modes())
+                            contenders.overlapping(requested)
                         })
                         .filter(|(_, (id, _))| **id != task.id)
                         .map(|(_, (id, held))| json!({"id": id, "status": "in-progress", "selector": held}))

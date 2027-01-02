@@ -1,7 +1,6 @@
 //! Task classification, candidate ranking and the deterministic batch
 //! preparation pass, including the evidence-less hold payload.
 
-use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{Task, TaskType};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -296,7 +295,6 @@ pub(in crate::app::task::pilot) fn prepare_comment_hygiene_batch(
     }
 
     // Exclude open-task footprints and hold repeat skips.
-    let modes = FootprintLockModes::default();
     let mut open_task_excluded = Vec::new();
     let mut repeat_skip_held = Vec::new();
     let mut changed_candidates = Vec::new();
@@ -307,7 +305,7 @@ pub(in crate::app::task::pilot) fn prepare_comment_hygiene_batch(
             continue;
         }
         let file_selector = format!("file:{path}");
-        let overlaps = open_tasks.index.overlapping(&file_selector, &modes);
+        let overlaps = open_tasks.index.overlapping(&file_selector);
         if let Some((holding_selector, holding_task_id)) = overlaps.first() {
             open_task_excluded.push(OpenTaskExclusion {
                 path: path.clone(),

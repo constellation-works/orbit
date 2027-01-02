@@ -73,8 +73,8 @@ eligible task out of every drain. The holder is in `review`, or `in-progress` an
 
 A blocked task is a
 `backlog` task whose dependencies are `done`, that is not tagged `no-drain` or on a human crew,
-whose `not_before` has passed, and whose footprint overlaps the holder's at a point
-`workflow.lock_modes` does not share: the overlap admission defers as `conflict_deferred`. It is
+whose `not_before` has passed, and whose footprint overlaps the holder's where both
+take a lock: the overlap admission defers as `conflict_deferred`. It is
 derived only on the workspace owner.
 
 One item per holder: `task` is the holder, `since` is when it entered its state, and `reason` names

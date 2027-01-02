@@ -320,7 +320,6 @@ pub(super) fn readiness_snapshot_with_detail(
         occupied: shared_occupancy.occupied,
         workspace_root,
         unlocked: runtime.base().unlocked_context_paths(),
-        lock_modes: runtime.base().footprint_lock_modes(),
     });
     let selection = wave.select(None);
     let candidate_pool_truncated = wave.candidate_pool_truncated(selection.selected.len());

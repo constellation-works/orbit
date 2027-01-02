@@ -57,8 +57,6 @@
 //!   `document::io` and below policy admission.
 //! - `layering` — document reading, per-key merge, replace-only rules, and
 //!   source provenance.
-//! - `lock_modes` — the ordered `workflow.lock_modes` footprint lock-mode
-//!   entries owner admission applies to selector overlaps.
 //! - `memory_limit` — the typed worker memory limit ([`MemoryLimit`]) and
 //!   its one parser [ORB-12913].
 //! - `crew::task_types` — the ordered `workflow.task_types` list and the one
@@ -104,7 +102,6 @@ mod document;
 mod experiment_keys;
 mod human_crew_seed;
 mod layering;
-mod lock_modes;
 mod memory_limit;
 mod operation;
 mod persistence;

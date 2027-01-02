@@ -208,9 +208,8 @@ light delivery is in
 
 | Key | Type, default and purpose |
 |---|---|
-| `workflow.unlocked_context_paths` | array&lt;string&gt; · **Default:** `["**/*.md"]`<br>Path globs whose `context_files` entries take no context lock, though the agent still receives them as context. |
-| `workflow.lock_modes` | **Advanced.** array&lt;table&gt; · **Default:** `[]`<br>Ordered path patterns, each `exclusive` or `shared`, so tasks that overlap only at shared paths can run together. |
-| `workflow.generated_paths` | table&lt;string,string&gt; · **Default:** `{}`<br>Generated files, as path glob = regenerate command, which conflict recovery regenerates instead of merging. |
+| `workflow.unlocked_context_paths` | array&lt;string&gt; · **Default:** `["**/*.md"]`<br>Path globs whose `context_files` entries take no context lock, though the agent still receives them as context. A leading `!` keeps a path locked. |
+| `workflow.generated_paths` | table&lt;string,string&gt; · **Default:** `{}`<br>Generated files, as path glob = regenerate command. They take no context lock, and conflict recovery regenerates them instead of merging. |
 | `workflow.approval_hold_tags` | array&lt;string&gt; · **Default:** `["security", "security-review", "breaking-change"]`<br>Task tags whose proposals no drain, CI sweep, resident or act council approves. Holds proposals only; to hold a tag added during a run before merge, add a `[[completion.hold]]` rule with `tags = ["breaking-change"]`. |
 | `workflow.light_delivery_paths` | array&lt;string&gt; · **Default:** `["docs/**", "**/*.md", "!crates/**", "!plugin/**", ".github/**", "scripts/ci-*", "scripts/ci/ci-*", "scripts/**/test-*-workflow*.py"]`<br>Path globs a candidate must stay within for a `skip-review` or `skip-validation` tag to apply. |
 | `workflow.test_paths` | **Advanced.** array&lt;string&gt; · **Default:** test directories and test-file name patterns<br>Path globs whose changed lines count as tests in landed-delivery diff stats. |

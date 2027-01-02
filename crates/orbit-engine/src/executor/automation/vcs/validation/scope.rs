@@ -18,7 +18,8 @@
 //! rewritten head still runs its post-sync checks ahead of narrowed commands
 //! and an unre-based repair keeps matching the saved required list.
 
-use orbit_common::fs::path_glob::RelativePathGlob;
+use orbit_common::fs::path_filter::PathFilter;
+use orbit_common::fs::unlocked_paths::UNLOCKED_CONTEXT_PATHS_KEY;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -107,23 +108,15 @@ pub(in crate::executor::automation::vcs) fn validation_scope<
             return full_scope("tree_diff_unavailable", extra);
         }
     };
-    let globs = match unlocked
-        .paths
-        .iter()
-        .map(|pattern| RelativePathGlob::new(pattern))
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(globs) => globs,
+    let filter = match PathFilter::new(UNLOCKED_CONTEXT_PATHS_KEY, &unlocked.paths) {
+        Ok(filter) => filter,
         Err(error) => {
             let mut extra = compared;
             extra["detail"] = json!(error.to_string());
             return full_scope("unlocked_paths_invalid", extra);
         }
     };
-    let locked = changed
-        .iter()
-        .filter(|path| !globs.iter().any(|glob| glob.matches(path)))
-        .collect::<Vec<_>>();
+    let locked = filter.outside(&changed);
     let mut extra = compared;
     extra["changed_path_count"] = json!(changed.len());
     extra["changed_paths"] = json!(changed.iter().take(MAX_RECORDED_PATHS).collect::<Vec<_>>());

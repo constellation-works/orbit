@@ -1,5 +1,6 @@
 //! Footprint guards: the claim overlap checks that ordinary writes and admission both apply.
 
+use orbit_common::fs::selector::overlaps;
 use orbit_common::{ClaimRefusalKind, OrbitError};
 use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 
@@ -71,8 +72,8 @@ impl TaskCoordination {
                 protecting.push(claim);
             }
         }
-        if let Some(conflicting_claim) =
-            claim_refusing_work_start(protecting, &canonical, self.boundary.footprint_lock_modes())
+        let unlocked = self.boundary.unlocked_context_paths();
+        if let Some(conflicting_claim) = claim_refusing_work_start(protecting, &canonical, unlocked)
         {
             let kind = ClaimRefusalKind::FootprintOverlap;
             return Err(OrbitError::ClaimRefused {
@@ -88,22 +89,23 @@ impl TaskCoordination {
         Ok(())
     }
 
+    /// The live claims that lock one of `files`, which are the files to
+    /// reserve, already reduced to what each task locks.
     pub(crate) fn frozen_claim_conflicts(
         &self,
         files: &[String],
     ) -> Result<Vec<TaskLockConflict>, OrbitError> {
-        let lock_modes = self.boundary.footprint_lock_modes();
+        let unlocked = self.boundary.unlocked_context_paths();
         let mut conflicts = Vec::new();
         for claim in self.footprint_protecting_claims()? {
             if !claim.phase.protects_footprint() || self.is_no_diff_claim(&claim.task_id)? {
                 continue;
             }
+            let held = unlocked.lock_surface(&claim.footprint);
             conflicts.extend(
                 files
                     .iter()
-                    .filter(|file| {
-                        lock_modes.footprints_block(std::slice::from_ref(*file), &claim.footprint)
-                    })
+                    .filter(|file| held.iter().any(|held| overlaps(file, held)))
                     .map(|file| TaskLockConflict {
                         file: file.clone(),
                         held_by: TaskLockHolder::Task,

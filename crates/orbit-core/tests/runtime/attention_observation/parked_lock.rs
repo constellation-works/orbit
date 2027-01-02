@@ -154,20 +154,13 @@ fn in_progress_no_drain_holder_guidance_never_offers_tag_removal_as_release() {
     assert_eq!(holder_task.status, TaskStatus::InProgress);
     let workspace_root = runtime.base().paths().repo_root.as_path();
     let unlocked = runtime.base().unlocked_context_paths();
-    let lock_modes = runtime.base().footprint_lock_modes();
     let holders = active_task_lock_holders(tasks.iter(), workspace_root, unlocked);
     assert!(
         holders.values().any(|ids| ids.contains(&holder)),
         "the un-tagged in-progress holder still holds its surface: {holders:?}"
     );
     let holder_index = lock_holder_index(&holders);
-    let overlaps = task_lock_overlaps(
-        blocked_task,
-        &holder_index,
-        workspace_root,
-        unlocked,
-        lock_modes,
-    );
+    let overlaps = task_lock_overlaps(blocked_task, &holder_index, workspace_root, unlocked);
     assert!(
         overlaps
             .iter()

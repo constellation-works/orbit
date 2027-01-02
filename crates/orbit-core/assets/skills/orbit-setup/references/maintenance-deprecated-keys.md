@@ -24,6 +24,10 @@ them with a note naming the fixed value, and
 - `workflow.ci_infrastructure_retry.{max_attempts,backoff_seconds}`,
   `workflow.ci_sweep_resolution_runs`, `workflow.final_recovery_wait_hours`
 - `decision_channel.notice_after`, `pr.publish_held_task_text`
+- `workflow.lock_modes`: the repair first moves `shared` patterns that name exact
+  paths to `workflow.unlocked_context_paths`. For any other table it changes no
+  file and says why; list the paths there by hand and delete the table. Until
+  then those paths lock, so fewer tasks run in parallel
 
 All other earlier compatibility shims have been purged. These former keys are
 now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`

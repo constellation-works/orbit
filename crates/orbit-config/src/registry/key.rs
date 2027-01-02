@@ -7,6 +7,13 @@ use super::*;
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
 pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[
+    // compat-until: 2027-02-01 (ORB-44890)
+    (
+        "workflow.lock_modes",
+        "workflow.unlocked_context_paths lists the paths tasks may share. Until `orbit doctor \
+         --fix-retired-config-keys` moves the shared paths there, each one locks like any other \
+         path, so fewer tasks run in parallel",
+    ),
     // compat-until: 2027-02-01 (ORB-44895)
     (
         "machine.github_quota.agent_reserve_percent",
