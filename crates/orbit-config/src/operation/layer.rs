@@ -65,8 +65,8 @@ impl<T: Clone> OperationField<T> {
 /// an omitted field inherits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OperationLayer {
-    /// The before-PR half of an explicit `review.timing`, or of its
-    /// translation from the deprecated switches or a legacy policy.
+    /// The before-PR half of an explicit `review.timing`. The retired
+    /// booleans and `operation.review_policy` are never read into it.
     pub review_before_pr: Option<bool>,
     /// The before-landing half of an explicit `review.timing`.
     pub review_before_landing: Option<bool>,

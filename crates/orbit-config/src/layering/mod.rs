@@ -25,11 +25,11 @@
 //!   replace-only keys.
 //!
 //! The review keys are resolved per layer by [`crate::operation`] rather than
-//! from the merged document, so their provenance is exact. Each document's
-//! deprecated spellings are translated to their replacement keys before the
-//! merge ([`crate::alias`]), the workspace file against the global file
-//! beneath it, so the merge, the snapshot and `orbit config get` all see the
-//! translated value.
+//! from the merged document, so their provenance is exact. Retired review
+//! spellings are not translated: load refuses an enabled one or ignores it, and
+//! the merge, the snapshot and `orbit config get` see each document as written.
+//! The one deprecated spelling still translated, `machine.worker_containment_strict`,
+//! is translated per document before the merge ([`crate::alias`]).
 
 // `load` admits documents, `document` owns reading and merging, `provenance` attributes
 // values, and `types` defines the effective-config view.

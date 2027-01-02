@@ -310,9 +310,10 @@ pub(crate) fn crews_from_raw_filtered(
 
 /// The `[crews.<name>] kind = "human"` tables, admitted. A human crew sets
 /// only `kind`, `description` and `tags`; any agent property (`provider`,
-/// `model`, `effort`, `env`, `vision`, `backend` or `enabled`) fails the load
-/// naming the crew, so a half-converted agent crew is never silently dropped
-/// from dispatch.
+/// `model`, `effort`, `env`, `vision` or `enabled`) fails the load naming the
+/// crew, so a half-converted agent crew is never silently dropped from
+/// dispatch. A leftover `backend` key is not a fail-load property: it is an
+/// unknown setting that load ignores with the unknown-key warning.
 pub(crate) fn human_crews_from_raw(
     raw: Option<&BTreeMap<String, RawCrewEntry>>,
     config_path: &Path,

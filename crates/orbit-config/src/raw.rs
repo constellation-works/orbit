@@ -36,7 +36,8 @@ pub(crate) struct RawCrewEntry {
     /// `agent` (the default when absent) or `human`. A human crew names an
     /// operator: it sets no provider, model, effort, env or vision, and
     /// nothing dispatches it. A dedicated key rather than the retired
-    /// `backend`, whose migration guard stays as it was.
+    /// `backend`: a leftover `backend` is not read here, so load ignores it
+    /// with the unknown-key warning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
