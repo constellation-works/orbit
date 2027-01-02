@@ -408,11 +408,11 @@ complexity pools (`workflow.low_complexity_crews`, `workflow.medium_complexity_c
 `workflow.purpose_crews.task_pilot`, `workflow.purpose_crews.failure_recovery`,
 `workflow.purpose_crews.final_recovery`, `workflow.purpose_crews.auto_fix`,
 `workflow.purpose_crews.review`, `workflow.purpose_crews.pre_landing_review`,
-`workflow.purpose_crews.baseline_red_repair` and `workflow.purpose_crews.sweep_tasks`,
-every `workflow.type_complexity_crews.<type>.<tier>` pool, and enabled auto-tasks with an
-explicit crew whose plugin is active. `workflow.purpose_crews.pilot_warning_triage` is
-not included. If the auto-task listing fails, it leaves them out and logs a warning.
-Crew writes still work.
+`workflow.purpose_crews.baseline_red_repair`, `workflow.purpose_crews.sweep_tasks` and
+`workflow.purpose_crews.pilot_warning_triage`, every
+`workflow.type_complexity_crews.<type>.<tier>` pool, and enabled auto-tasks with an
+explicit crew whose plugin is active. If the auto-task listing fails, it leaves those
+auto-tasks out and logs a warning. Crew writes still work.
 
 <a id="repairing-a-config-that-already-names-a-crew-with-a-colon"></a>
 

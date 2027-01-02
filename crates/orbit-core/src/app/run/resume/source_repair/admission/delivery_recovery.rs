@@ -258,13 +258,14 @@ pub(in crate::app::run::resume::source_repair) fn source_rework_policy(
     provenance: &str,
 ) -> Result<String, OrbitError> {
     let mut definition = load_v2_job_asset_by_name(rt.host(), workflow::TASK_PR_PIPELINE_JOB)?.1;
-    orbit_engine::resolve_job_catalog_refs_for_execution(
-        &mut definition,
-        &rt.host()
-            .v2_activity_catalog()
-            .map_err(|e| refuse(e.to_string()))?,
-    )
-    .map_err(|e| refuse(e.to_string()))?;
+    // Match `source_repair_definition`: an unloadable catalog is an
+    // operational error, not a validation refusal.
+    let catalog = rt
+        .host()
+        .v2_activity_catalog()
+        .map_err(|error| OrbitError::Execution(format!("load the activity catalog: {error}")))?;
+    orbit_engine::resolve_job_catalog_refs_for_execution(&mut definition, &catalog)
+        .map_err(|e| refuse(e.to_string()))?;
     let mut fresh = json!({"task_ids":[]});
     JobReview(rt.stored()).install_review_admission(
         workflow::TASK_PR_PIPELINE_JOB,
