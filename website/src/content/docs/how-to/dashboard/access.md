@@ -98,3 +98,18 @@ A control you cannot use is disabled and shows the reason. A request reaching th
 When you [switch to another host](/how-to/dashboard/fleet/#switch-hosts), a write forwards only if the serving dashboard has operator capability. The remote host's own authorization still applies to each request.
 
 MCP is separate: `orbit mcp serve --operator` is its only operator path.
+
+## Find what happened to a request
+
+A refused action shows a trace ID, such as `tr_0123456789abcdef01234567`, with **Copy**. When no answer arrives, the page says that the outcome is unknown and shows the ID as well: the action may have taken effect, so check before you press again.
+
+The ID is in the log of every host the request reached and in the audit record of what it did. On that host, with [jq](https://jqlang.org) installed:
+
+```sh
+jq -c 'select(.trace_id=="tr_0123456789abcdef01234567")' ~/.orbit/state/logs/orbit.jsonl
+orbit audit list --since 1h --limit 1000 --json | jq '.[] | select(.trace_id=="tr_0123456789abcdef01234567")'
+```
+
+A log line's `host` names the machine that wrote it. A forwarded request has a line on the host you opened and one on the host it went to. `orbit log --target orbit.http` lists requests that changed something, were refused, or failed, and reads that took over 5 seconds. Lines hold no address, token, or text you typed.
+
+The ID grants no access, so you can share it in a report.

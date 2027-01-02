@@ -227,13 +227,14 @@ impl PageServing {
                 calls.flights.insert(key.clone(), receiver.clone());
                 let serving = Arc::clone(self);
                 tokio::spawn(async move {
-                    let result = match tokio::task::spawn_blocking(move || call.run()).await {
-                        Ok(Ok(value)) => Ok(Arc::new(value)),
-                        Ok(Err(error)) => Err(Arc::new(error)),
-                        Err(join) => Err(Arc::new(OrbitError::Execution(format!(
-                            "plugin page call panicked: {join}"
-                        )))),
-                    };
+                    let result =
+                        match crate::request_load::spawn_unlimited(move || call.run()).await {
+                            Ok(Ok(value)) => Ok(Arc::new(value)),
+                            Ok(Err(error)) => Err(Arc::new(error)),
+                            Err(join) => Err(Arc::new(OrbitError::Execution(format!(
+                                "plugin page call panicked: {join}"
+                            )))),
+                        };
                     serving.finish(&key, &bound);
                     // Every sharer holds a receiver; none left is not an error.
                     let _ = sender.send(Some(result));

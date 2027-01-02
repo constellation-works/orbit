@@ -20,7 +20,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::support::{Fixture, HOLD_PROJECTION, Server, isolated, json_ok};
+use super::support::{Fixture, HOLD_PROJECTION, Server, isolated, json_ok, refusal_body};
 
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 
@@ -372,7 +372,7 @@ fn get_task_artifact_serves_subdirectory_bytes_and_media_type() {
                 let response = request(&server, &uri);
                 assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
                 assert_eq!(
-                    body_json(response),
+                    refusal_body(response),
                     json!({ "error": format!("artifact not found: {missing}") }),
                     "{uri}"
                 );

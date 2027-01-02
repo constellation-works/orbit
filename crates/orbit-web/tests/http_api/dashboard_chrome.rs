@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::support::{Fixture, isolated, json_ok};
+use super::support::{Fixture, isolated, json_ok, refusal_body};
 
 #[test]
 fn combined_poll_chrome_retains_payloads_and_independent_refusals() {
@@ -49,7 +49,7 @@ fn combined_poll_chrome_retains_payloads_and_independent_refusals() {
                 assert_eq!(
                     serde_json::from_str::<Value>(refused[component]["body"].as_str().unwrap())
                         .unwrap(),
-                    direct.json::<Value>().unwrap(),
+                    refusal_body(direct),
                     "{component} changed its refusal",
                 );
             }

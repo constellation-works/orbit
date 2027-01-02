@@ -1,5 +1,6 @@
 use clap::Args;
 use orbit_common::Env;
+use orbit_common::observability::log_record::reader_form;
 use orbit_core::Core;
 use orbit_core::app::run::PipelineWorkerLogSnapshot;
 use orbit_core::app::run::RunCliInvocationProfile;
@@ -232,6 +233,7 @@ fn drain_provider_lines(
         let Ok(event) = serde_json::from_slice::<Value>(&raw) else {
             continue;
         };
+        let event = reader_form(event);
         let fields = &event["fields"];
         if fields["job_run_id"].as_str() != Some(run_id) {
             continue;

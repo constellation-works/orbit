@@ -196,4 +196,4 @@ For decisions that agents raise, see [Decision channels](/how-to/decision-channe
 
 - Recovery, next-step **Run**, and pilot-admission actions need operator capability. Without it, the server refuses with `403` and `code: authorization_denied`. See [Authorization](/how-to/dashboard/access/#authorization).
 - The same actions are disabled, with the reason on hover, in **All workspaces** unless the row names its owner, and on a host showing `Read-only on <host>:`. Select the task's workspace or host, then try again.
-- A refused action changes nothing. Its code and message show on the task.
+- A refused action changes nothing. Its code and message show on the task, with a [trace ID](/how-to/dashboard/access/#find-what-happened-to-a-request).

@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use orbit_cmd::log_format::{self, Filters, LevelFilter};
 use orbit_common::fs::reverse_lines::{REVERSE_READ_BLOCK, ReverseLines};
+use orbit_common::observability::log_record::reader_form;
 use serde::Deserialize;
 use serde_json::Value;
 use std::borrow::Cow;
@@ -318,7 +319,7 @@ fn scan_line(raw: &str, filters: &Filters) -> Scanned {
             return Scanned::BeforeWindow;
         }
         return if !log_format::is_agent_output_event(&value) && filters.matches(&value) {
-            Scanned::Match(value)
+            Scanned::Match(reader_form(value))
         } else {
             Scanned::Skip
         };
@@ -337,7 +338,7 @@ fn scan_line(raw: &str, filters: &Filters) -> Scanned {
         .flatten()
         .filter(|value| !log_format::is_agent_output_event(value))
     {
-        Some(value) => Scanned::Match(value),
+        Some(value) => Scanned::Match(reader_form(value)),
         None => Scanned::Skip,
     }
 }
@@ -488,7 +489,7 @@ fn read_tail_from<R: Read + Seek>(
         earlier_limit,
         block_size,
     )?;
-    events.extend(final_match);
+    events.extend(final_match.map(reader_form));
     Ok(LogTail {
         events,
         cursor,

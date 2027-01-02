@@ -81,6 +81,8 @@ export {
   wireWindowSelector,
 } from "./shared/window.js";
 
+export { TRACE_ID_HEADER, newTraceId, withTraceId } from "./shared/trace-id.js";
+
 export {
   AGGREGATE_PANEL_PLACEHOLDER,
   READ_RETRIES,

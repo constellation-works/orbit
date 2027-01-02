@@ -11,7 +11,7 @@ use orbit_types::workspace::{
 use std::path::{Path, PathBuf};
 
 use super::pagination::task_pages_match;
-use super::support::{HOLD_PROJECTION, isolated, json_ok, spawn_server};
+use super::support::{HOLD_PROJECTION, isolated, json_ok, refusal_body, spawn_server};
 
 fn seed_workspace(global_root: &Path, base: &Path, name: &str) -> (PathBuf, PathBuf) {
     let repo_root = base.join(name);
@@ -1462,10 +1462,10 @@ fn task_detail_under_all_resolves_the_owning_workspace() {
             // An id no workspace owns is the usual typed not-found.
             let missing = server.get("/api/tasks/ORB-99999?workspace=all");
             assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
-            let missing: serde_json::Value = missing.json().expect("json");
+            let missing = refusal_body(missing);
             let scoped = server.get("/api/tasks/ORB-99999?workspace=alpha");
             assert_eq!(scoped.status(), reqwest::StatusCode::NOT_FOUND);
-            assert_eq!(missing, scoped.json::<serde_json::Value>().expect("json"));
+            assert_eq!(missing, refusal_body(scoped));
 
             // A read scoped to one named workspace never reaches into another.
             let other = server.get(&format!("/api/tasks/{bravo_done}?workspace=alpha"));
@@ -1640,7 +1640,7 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
             // An id held only by the replica is the same 404 as an unknown id.
             let replica = server.get(&format!("/api/tasks/{replica_id}?workspace=all"));
             assert_eq!(replica.status(), reqwest::StatusCode::NOT_FOUND);
-            let replica: serde_json::Value = replica.json().expect("json");
+            let replica = refusal_body(replica);
             assert_eq!(
                 replica,
                 serde_json::json!({"error": format!("task not found: {replica_id}")}),
@@ -1648,7 +1648,7 @@ fn task_detail_under_all_never_resolves_replica_checkouts() {
             );
             let missing = server.get("/api/tasks/ORB-99999?workspace=all");
             assert_eq!(missing.status(), reqwest::StatusCode::NOT_FOUND);
-            let missing: serde_json::Value = missing.json().expect("json");
+            let missing = refusal_body(missing);
             assert_eq!(
                 missing,
                 serde_json::json!({"error": "task not found: ORB-99999"}),

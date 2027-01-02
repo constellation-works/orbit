@@ -28,6 +28,7 @@
 
 use axum::http::{HeaderName, header};
 use orbit_common::OrbitError;
+use orbit_common::observability::trace::carry_future;
 use orbit_core::Core;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -217,9 +218,9 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
                 );
                 let refresh = Arc::clone(&slot);
                 let label = self.label;
-                tokio::spawn(async move {
+                tokio::spawn(carry_future(async move {
                     let _gate = refresh.gate.lock().await;
-                    match tokio::task::spawn_blocking(compute).await {
+                    match crate::request_load::spawn_unlimited(compute).await {
                         Ok(Ok(value)) => {
                             refresh.store(None, ttl, Duration::ZERO, churn, Arc::new(value));
                         }
@@ -231,7 +232,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
                         }
                     }
                     refresh.refreshing.store(false, Ordering::Release);
-                });
+                }));
             }
             return Ok(hit);
         }
@@ -265,9 +266,9 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
                 let refresh = Arc::clone(&slot);
                 let owner = Arc::downgrade(runtime);
                 let label = self.label;
-                tokio::spawn(async move {
+                tokio::spawn(carry_future(async move {
                     let _gate = refresh.gate.lock().await;
-                    match tokio::task::spawn_blocking(compute).await {
+                    match crate::request_load::spawn_unlimited(compute).await {
                         Ok(Ok(value)) => {
                             refresh.store(Some(owner), ttl, stale_for, None, Arc::new(value));
                         }
@@ -279,7 +280,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
                         }
                     }
                     refresh.refreshing.store(false, Ordering::Release);
-                });
+                }));
             }
             return Ok(stale);
         }

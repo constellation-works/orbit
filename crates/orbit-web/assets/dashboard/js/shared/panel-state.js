@@ -3,6 +3,7 @@ import { el } from "./dom.js";
 import { READ_TIMEOUT_MS, boundedFetch, isRequestTimeout } from "./fetch.js";
 import { getWorkspaceRevision, onWorkspaceChange } from "./scope.js";
 import { formatDateTime } from "./time.js";
+import { setErrorMessage, withTraceId, withoutTraceId } from "./trace-id.js";
 
 // Inline text shown in place of a per-workspace panel's body while the aggregate
 // view is active, instead of erroring or holding stale content.
@@ -58,9 +59,11 @@ export function readFailureWords(error, { readAt = 0, next = READ_RETRIES } = {}
 }
 
 /// A write that got no answer, said one way everywhere. It may have arrived,
-/// so it is neither refused nor failed; `advice` is what to do on this page.
-export function writeUnknownWords(advice = "Look before you press again.") {
-  return ["Orbit could not be reached. It is not known whether this arrived.", advice].filter(Boolean).join(" ");
+/// so it is neither refused nor failed; `advice` is what to do on this page and
+/// `traceId` names the request.
+export function writeUnknownWords(advice = "Look before you press again.", traceId = "") {
+  const words = ["Orbit could not be reached. It is not known whether this arrived.", advice].filter(Boolean).join(" ");
+  return withTraceId(words, traceId);
 }
 
 /// On a phone a press's words can land outside the screen: above a scrolled
@@ -98,7 +101,7 @@ export function revealWords(words) {
 
 /// The words of a write that did not go through, brought into view once drawn.
 export function revealFailure(error) {
-  revealWords(error.unconfirmed ? "It is not known whether this arrived" : error.message);
+  revealWords(error.unconfirmed ? "It is not known whether this arrived" : withoutTraceId(error.message));
 }
 
 /// A failed write as a view shows it: `words` is what the view says of an
@@ -140,7 +143,7 @@ export function noteLostWrite(error) {
   if (!(error instanceof TypeError) && !isRequestTimeout(error)) return;
   error.networkFailure = true;
   error.unconfirmed = true;
-  error.message = writeUnknownWords();
+  setErrorMessage(error, writeUnknownWords());
   awaitReconnect();
 }
 

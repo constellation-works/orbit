@@ -1,5 +1,6 @@
 //! Friction submissions project committed records into the operational feed.
 
+use orbit_common::observability::log_record::reader_form;
 use serde_json::{Value, json};
 
 use crate::isolated_cli_fixture::Fixture;
@@ -102,12 +103,18 @@ fn friction_submissions_emit_once_after_persistence_without_body_or_secrets() {
         assert_eq!(event["level"], "WARN");
         let fields = &event["fields"];
         assert!(
-            fields["workspace_id"]
+            event["workspace_id"]
                 .as_str()
                 .is_some_and(|id| !id.is_empty())
         );
+        assert!(
+            event["host"].as_str().is_some_and(|host| !host.is_empty()),
+            "{event}"
+        );
+        // How a command line call entered is not told yet.
+        assert_eq!(event["source"], "unknown", "{event}");
         assert_eq!(
-            fields["task_id"],
+            reader_form((*event).clone())["fields"]["task_id"],
             record["during_task"].as_str().unwrap_or("")
         );
         assert_eq!(fields["agent"], agent);

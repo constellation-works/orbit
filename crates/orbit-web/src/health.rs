@@ -79,7 +79,7 @@ async fn detailed_response(state: &DashboardState, log_path: Result<PathBuf, Str
     // make the report probe or tag the wrong checkout. Registry IO belongs on
     // the blocking pool, not a tokio worker.
     let state_for_pin = state.clone();
-    let open = match tokio::task::spawn_blocking(move || {
+    let open = match crate::request_load::spawn_unlimited(move || {
         let pinned = state_for_pin.pin();
         pinned.open_runtimes()
     })
@@ -194,7 +194,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
 {
-    let bounded = tokio::time::timeout(CHECK_TIMEOUT, tokio::task::spawn_blocking(probe));
+    let bounded = tokio::time::timeout(CHECK_TIMEOUT, crate::request_load::spawn_unlimited(probe));
     match bounded.await {
         Ok(Ok(result)) => result,
         Ok(Err(join_error)) => Err(format!("check panicked: {join_error}")),

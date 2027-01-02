@@ -502,7 +502,7 @@ function autoDrainStartButton(payload, form) {
       await refreshDrainAfterAction();
     } catch (error) {
       if (visit.isCurrent()) feedback("auto-drain-operation-feedback", "error", error.unconfirmed
-        ? writeUnknownWords("Check the window and run history before starting again.")
+        ? writeUnknownWords("Check the window and run history before starting again.", error.traceId)
         : error.status
           ? `Auto-delivery window failed to start: ${error.message}`
           : `Submission outcome unknown: ${error.message}. Check the window and run history before starting again; this request was not retried.`);

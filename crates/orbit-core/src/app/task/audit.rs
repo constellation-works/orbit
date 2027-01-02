@@ -1,12 +1,14 @@
 //! The `task.mutation` row a session's task write is owed.
 
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::TaskWriteSurface;
 use orbit_types::telemetry::AuditEventStatus;
+use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::{DashboardWrite, Outcome};
+use super::{DashboardAction, DashboardWrite, Outcome};
 use crate::app::exec::SessionAudit;
 use crate::app::task;
 use crate::app::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
@@ -63,7 +65,11 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
     let caller = write.caller.clone();
     let role = write.role.clone();
     let model = write.model.clone();
-    let detail = write.detail.clone();
+    let mut detail = write.detail.clone();
+    let answer = match &write.action {
+        DashboardAction::AnswerDecision { answer, .. } => Some(answer.clone()),
+        _ => None,
+    };
     let target_scope = TargetScope::enter();
     let started = Instant::now();
     Box::new(move |core, result| {
@@ -88,7 +94,10 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             Err(error) => (
                 named_target.or(located_target),
                 audit_status_for_task_mutation_error(error),
-                Some(error.to_string()),
+                Some(match &answer {
+                    Some(answer) => without_unknown_answer(error, answer, &mut detail),
+                    None => error.to_string(),
+                }),
             ),
         };
         task::record_task_mutation_audit(
@@ -107,6 +116,26 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             },
         );
     })
+}
+
+/// The error text of a refused answer. Text that is no answer of a request is
+/// the sender's own words, so neither it nor the row's detail keeps it.
+fn without_unknown_answer(error: &OrbitError, answer: &str, detail: &mut Value) -> String {
+    let message = error.to_string();
+    let unknown = matches!(
+        error,
+        OrbitError::DecisionRefused {
+            code: DecisionRefusalCode::AnswerNotAllowed | DecisionRefusalCode::RequestNotFound,
+            ..
+        }
+    );
+    if !unknown {
+        return message;
+    }
+    if let Some(detail) = detail.as_object_mut() {
+        detail.shift_remove("answer");
+    }
+    message.replace(&format!("`{answer}`"), "the sent text")
 }
 
 /// The record `outcome` wrote, when the command could not name it.

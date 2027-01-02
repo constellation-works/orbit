@@ -16,7 +16,7 @@ use orbit_types::workflow::{JobRun, JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-use super::support::{Fixture, Server, error_code, isolated, json_ok};
+use super::support::{Fixture, Server, error_code, isolated, json_ok, refusal_body};
 
 macro_rules! wf_test {
     ($name:ident, $body:block) => {
@@ -796,7 +796,7 @@ wf_test!(
             json!({"queued_only": true, "force": true}),
         );
         assert_eq!(combined.status().as_u16(), 400, "queued_only refuses force");
-        let combined: Value = combined.json().unwrap();
+        let combined = refusal_body(combined);
         eq!(combined => json!({"error": "queued_only cannot be combined with force"}));
         assert_eq!(run_state(&fixture, &started.run_id), Running);
         assert!(
@@ -933,7 +933,10 @@ wf_test!(
         let path = format!("/api/runs/{}/replay?workspace={WS}", source.run_id);
         let before = run_ids(&fixture);
         ecode!(operator.send( "POST", &format!("/api/runs/{}/replay", source.run_id), json!({}), ) => 400, "workspace_required");
-        let denial = ecode!(agent.send("POST", &path, json!({})) => 403, "authorization_denied");
+        let denied = agent.send("POST", &path, json!({}));
+        assert_eq!(denied.status().as_u16(), 403);
+        let denial = refusal_body(denied);
+        assert_eq!(denial["code"], "authorization_denied");
         assert_eq!(denial["operation"], "job.run");
         // The session is refused before the run id is read or the workspace
         // that holds the run is discovered, with the same body.
@@ -941,11 +944,9 @@ wf_test!(
             format!("/api/runs/not.a.run/replay?workspace={WS}"),
             format!("/api/runs/{}/replay?workspace=ws_missing", source.run_id),
         ] {
-            assert_eq!(
-                ecode!(agent.send("POST", &early, json!({})) => 403, "authorization_denied"),
-                denial,
-                "{early}"
-            );
+            let refused = agent.send("POST", &early, json!({}));
+            assert_eq!(refused.status().as_u16(), 403, "{early}");
+            assert_eq!(refusal_body(refused), denial, "{early}");
         }
         assert_eq!(
             operator

@@ -2,6 +2,7 @@
 
 use axum::extract::Path;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::observability::trace::TraceContext;
 use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::task::{
@@ -145,6 +146,12 @@ pub(super) async fn task_mutation_response(
         let mut value = written.document.map_err(TaskMutationFailure::Render)?;
         // The client reads human-crew identity off the task itself, so a
         // write response keeps it as the list and detail reads do.
+        // A new task has its ID only now.
+        if let Some(action) = TraceContext::current()
+            && let Some(id) = value.get("id").and_then(serde_json::Value::as_str)
+        {
+            action.note_task(id);
+        }
         if let Some(object) = value.as_object_mut() {
             orbit_core::app::task::stamp_human_crew(object, written.human_crew.as_ref());
         }

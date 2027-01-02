@@ -1,4 +1,5 @@
 import { READ_TIMEOUT_MS, boundedFetch } from "./fetch.js";
+import { TRACE_ID_HEADER, newTraceId } from "./trace-id.js";
 
 // Press binding: an operator dashboard takes a write only from a browser the
 // operator enrolled. A ticket arrives once in the URL fragment and is traded
@@ -26,7 +27,7 @@ async function enrolPress(ticket) {
       "/api/session",
       {
         method: "POST",
-        headers: { accept: "application/json", "content-type": "application/json" },
+        headers: { accept: "application/json", "content-type": "application/json", [TRACE_ID_HEADER]: newTraceId() },
         body: JSON.stringify({ ticket }),
       },
       {

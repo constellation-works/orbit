@@ -85,7 +85,7 @@ async fn resolve_with_registry(
     state: DashboardState,
     resolve: impl FnOnce(&HostRegistry) -> Resolution + Send + 'static,
 ) -> Response {
-    let resolved = tokio::task::spawn_blocking(move || {
+    let resolved = crate::request_load::spawn_unlimited(move || {
         let pinned = state.hosts();
         match pinned.snapshot {
             Some(snapshot) => Ok(resolve(&snapshot.registry)),

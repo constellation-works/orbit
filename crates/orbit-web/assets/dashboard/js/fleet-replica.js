@@ -173,7 +173,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
       .catch(error => {
         if (state.attempt !== attempt) return;
-        if (pullOutcomeUnknown(error)) Object.assign(state, { phase: 'unknown', error: error.message || 'No response was received', unconfirmed: Boolean(error.unconfirmed) });
+        if (pullOutcomeUnknown(error)) Object.assign(state, { phase: 'unknown', error: error.message || 'No response was received', unconfirmed: Boolean(error.unconfirmed), traceId: error.traceId });
         else Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' });
       })
       .finally(() => { if (state.attempt === attempt) state.show(); });
@@ -218,7 +218,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
       const [history, button] = acknowledge();
       nodes.push(
         el('p', { class: 'fleet-membership-conflict', role: 'alert', text: state.unconfirmed
-          ? writeUnknownWords(`${target.name} may have started the pull.`)
+          ? writeUnknownWords(`${target.name} may have started the pull.`, state.traceId)
           : `Outcome unknown: ${state.error}. ${target.name} may have started the pull; this request was not retried.` }),
         el('p', {}, ['Check ', history, ' before starting again; a second start queues another window behind the first.']),
         button,

@@ -32,6 +32,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use futures_core::Stream;
+use orbit_common::observability::trace::carry;
 use orbit_core::Core;
 use orbit_core::app::drain;
 use orbit_core::app::run::Command as RunCommand;
@@ -394,12 +395,12 @@ pub(super) async fn stream_events(
     let (tx, rx) = mpsc::channel(EVENTS_STREAM_CHANNEL_DEPTH);
     let spawned = thread::Builder::new()
         .name("orbit-web-events".into())
-        .spawn(move || {
+        .spawn(carry(move || {
             // Released when the thread exits: within one sleep slice of the
             // client disconnecting or shutdown, or after a scan in progress.
             let _permit: OwnedSemaphorePermit = permit;
             stream_workspace_changes(&runtime, &state, resume, &tx);
-        });
+        }));
     if let Err(e) = spawned {
         return server_error(orbit_common::OrbitError::Execution(format!(
             "start change stream: {e}"

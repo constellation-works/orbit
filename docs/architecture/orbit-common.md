@@ -39,7 +39,7 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 - `migration`: Forward-only schema migrations for YAML artifacts; imports `error`.
 - `model`: Shared model pricing tables and cost-lookup helpers; imports `orbit-types` only.
 - `model_defaults`: Single source of truth for Orbit's default model names; imports `std` only.
-- `observability`: Tracing subscriber setup, log rotation, and audit execution IDs; imports `env`, `fs`, and `security`.
+- `observability`: Tracing subscriber setup, the form of a log line (`log_record`), the trace ID, source and IDs of the running action (`trace`), log rotation, and audit execution IDs; imports `env`, `fs`, and `security`.
 - `process`: Bounded child-process execution, process-group supervision, build-budget admission, signal helpers, and `process::cpu` for the CPU time of this process and its reaped children; imports `env`, `env_vars`, `error`, `fs`, `security`, `text`, and `orbit-types`.
 - `protocol`: Canonical JSON ordering, YAML codecs, and shared tool-input parsing; imports `error`, `text`, and `orbit-types`.
 - `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `env`, `env_vars`, `error`, `fs`, `process`, and `orbit-types`.

@@ -117,6 +117,9 @@ mod remote_access;
 mod replica_report;
 #[path = "http_api/request_load.rs"]
 mod request_load;
+#[path = "http_api/request_trace.rs"]
+#[cfg(unix)]
+mod request_trace;
 #[path = "http_api/residents.rs"]
 mod residents;
 #[path = "http_api/resource_profiles.rs"]

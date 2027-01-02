@@ -33,6 +33,7 @@ mod press_binding;
 mod press_open;
 mod projections;
 mod request_load;
+mod request_trace;
 mod runtime_memo;
 mod serve;
 mod shutdown;
