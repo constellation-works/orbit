@@ -36,6 +36,7 @@ fn audit_warning_survives_cli_field_and_artifact_put_projections() {
         .args(["workspace", "init", "--name", "audit-warning-fixture"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     crate::fixture_crew::configure_sol(&home.join(".orbit"));
     let routine_path = work.join(".orbit/routines/resident_cycle.yaml");
@@ -326,6 +327,18 @@ fn artifact_put_accepts_non_canonical_mandate_path_and_refuses_traversal() {
     std::fs::create_dir_all(&home).expect("fixture home");
     git_repo::init(&work);
     fixture_orbit(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "artifact-put-host",
+            "--task-prefix",
+            "ART",
+        ])
+        .assert()
+        .success();
+    fixture_orbit(&work, &home)
         .args(["workspace", "init", "--name", "artifact-put-fixture"])
         .assert()
         .success();
@@ -571,6 +584,7 @@ fn task_write_cli_fields_contract_matrix() {
         .args(["workspace", "init", "--name", "fields-contract-matrix"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let run_json = |args: &[&str]| -> Value {
         let stdout = fixture_orbit(&work, &home)

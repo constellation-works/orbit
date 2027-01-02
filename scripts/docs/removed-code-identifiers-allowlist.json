@@ -2303,5 +2303,35 @@
     "identifier": "review_table_wins_over_its_legacy_spelling_in_the_same_file",
     "doc": "docs/agents/records/reviews/unit-test-audit-orbit-config-delivery.md",
     "reason": "Historical test-audit record naming expired-shim test purged in ORB-44887."
+  },
+  {
+    "identifier": "ci_sweep_resolution_runs",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Lists the removed workflow.ci_sweep_resolution_runs config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "final_recovery_wait_hours",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Lists the removed workflow.final_recovery_wait_hours config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "ci_sweep_resolution_runs",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Lists the removed workflow.ci_sweep_resolution_runs config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "final_recovery_wait_hours",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Lists the removed workflow.final_recovery_wait_hours config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "ci_sweep_resolution_runs",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Lists the removed workflow.ci_sweep_resolution_runs config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "final_recovery_wait_hours",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Lists the removed workflow.final_recovery_wait_hours config key, which still loads with a removed-key warning."
   }
 ]

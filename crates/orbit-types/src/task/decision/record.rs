@@ -19,7 +19,7 @@ use crate::workflow::handoff::ExternalMergeSettlementEvidence;
 use crate::workflow::{
     BaselineHoldVerdict, BaselineRedHold, FlakyValidation, HeldCandidate, KnownRedValidation,
     MergeQuotaRecoveryRecord, PostDeployOwed, PostDeployResult, PrAutoFixAttempt,
-    PrAutoFixOutOfRunStart, PrBaseUpdateReservation, PrChecksRetrigger,
+    PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart, PrBaseUpdateReservation, PrChecksRetrigger,
     PrInfrastructureReservation, PreservedPublication, SourceRepairAdmission, SourceRepairLink,
     SourceRepairReconciliation, TransientInfraBlock, TransientInfraRequeue,
 };
@@ -504,6 +504,12 @@ pub enum TaskDecision {
     /// Read it through [`PrAutoFixAttempt::from_entry`], which decodes legacy
     /// notes only when no decision is recorded.
     PrAutoFixAdmitted(PrAutoFixAttempt),
+    /// One no-edit auto-fix check repair that triggers a single rerun on the
+    /// unchanged head, recorded on
+    /// [`PR_AUTO_FIX_NO_EDIT_RERUN_EVENT`](crate::workflow::PR_AUTO_FIX_NO_EDIT_RERUN_EVENT).
+    /// Read it through [`PrAutoFixNoEditRerun::from_ledger_entry`], which
+    /// decodes legacy notes only when no decision is recorded.
+    PrAutoFixNoEditRerun(PrAutoFixNoEditRerun),
     /// One check re-trigger requested for a pull request head, recorded on
     /// [`PR_CHECKS_RETRIGGER_EVENT`](crate::workflow::PR_CHECKS_RETRIGGER_EVENT).
     /// Read it through [`PrChecksRetrigger::from_ledger_entry`], which decodes

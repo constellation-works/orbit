@@ -123,7 +123,7 @@ orbit demo status --subject reader
 | execution_kind | `read_only` admits agents, operators and runners. `mutating` needs operator or runner capability by default. |
 | agent_callable | Requests agent access to a `mutating` tool. Default `false`. See below. |
 | mcp_scope | `workspace` (default); `global`, callable without a workspace; or `none`, reachable through `orbit tool run` but not advertised over MCP. |
-| input_schema, output_schema | A JSON Schema object, or a file in the plugin root such as `{ $ref: schemas/status-input.json }`. Output is checked against its schema. |
+| input_schema, output_schema | A JSON Schema object, or a file in the plugin root such as `{ $ref: schemas/status-input.json }`. A declared `input_schema` is checked before the backend starts; a tool without one receives its input unchecked. Output is checked against its schema. |
 | cli.verb | Renames the derived subcommand. |
 | cli.positional | Top-level input properties that also become positionals. A JSON-shaped property (an object, an array of anything but strings or numbers, or an untyped one) keeps only its `--<name>-json` flag. |
 

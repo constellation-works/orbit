@@ -23,7 +23,7 @@ WRAPPER = "scripts/rust-style/check-source-style-diff.py"
 # The vendored parser differs from its npm release in this one line. A refresh follows the
 # "Local patch" section of the README beside it.
 PARSER = "scripts/rust-style/source_style/vendor/web-tree-sitter.cjs"
-RELEASED_PARSER_SHA256 = "58137b1846fd25ab3b6ddd352e85301998887a6025439408ec784ea47e1399c4"
+RELEASED_PARSER_SHA256 = "8181c4725650e05890f13e4842a0da6922391da697f93186d324fb5dc49b9865"
 RELEASED_LINE = b'jsArgs.push(jsArg.replace("*", ""));'
 PATCHED_LINE = b'jsArgs.push(jsArg.replaceAll("*", ""));'
 IDENTITY = {

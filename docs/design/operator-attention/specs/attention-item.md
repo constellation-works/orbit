@@ -309,7 +309,7 @@ Neither field is part of the fingerprint.
 | `act_open` | `orbit.decision` action `show` (inspect Orbit's card for the act request); `also`: one `orbit decision answer` per allowed answer |
 | `act_failed` | `orbit.decision` action `show` (read what the pre-approved line ran); `also`: `orbit.task.show` |
 | `review_waiting` | merge the pull request and `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `completion_hold`; `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, or `accept_shortfall` for eligible partial holds) for `unmet_criteria_held`; for `delivery_hold`, an operator reader gets `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` and `input {action: "resume", id: <run>, workspace: <ws>}` only for `delivery_forge_observation_unavailable` or `delivery_merge_quota_unsent` on a run without explicit source-repair admission (`__source_repair`), and `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>` and `input {action: "show", id: <run>, workspace: <ws>}` for other delivery holds; a `delivery_task_held` item with a current hold offers `orbit.task.update` (`hold: {}`) only on an unclaimed task. Under an execution claim the operator runs `orbit --workspace '<ws>' task update <id> --release-hold` alone on the owner, with no `next.tool` or `next.input` even for operator MCP. Without a current hold, inspect the run and follow the applicable delivery path after restoring any failed task read. An eligible owner pass rechecks an authorized single-task PR or handoff. The held run cannot resume. For run actions, a reader without the operator capability omits `next.tool` and `next.input` (never receiving either action), receives the `"An operator should inspect run <run>. "` prefix in `next.summary` ahead of the hold's refusal/recovery guidance, and keeps the operator `next.command` (an explicit source-repair run held on one of those two codes refuses generic resume because operator source-repair authority covers one attempt only, so its operator `next` is action `show` and `next.summary` gives one-attempt recovery guidance instead; every other hold, on any run, keeps its refusal's own next step); `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage_key`, `reason`) for `review_budget`. For a `completion_hold` with an open `handed_off` claim, the pull-request item directs the operator to review and merge on GitHub, with `orbit.task.show` in `also`, and the local candidate item directs the operator to `recover_claim` after landing. While an open `handed_off` claim blocks ordinary approval for `unmet_criteria_held` or `approval`, `next` names `orbit --workspace '<ws>' task settle-merged <id>` on the owner (no MCP tool) with `orbit.task.recover` action `recover_claim` (`expected_phase: handed_off`, `status: done`, needs `reason`, `request_key`, CLI `orbit --workspace '<ws>' task recover-claim <claim-id> --phase handed_off --status done --reason '<reason>' --request '<key>'`) in `also`, or names that `recover_claim` action directly when the accepted handoff has no pull request (such as a local candidate). An `unmet_criteria_held` item whose held criteria a merge cannot discharge (an `unmet` criterion, or a `partial` with no `owed_to` or owed to `base_ci`) names that `recover_claim` action directly, with `next.summary` naming the unmet criteria and `orbit.task.show` in `also`, because `settle-merged` refuses that shortfall. A revoked `handed_off` claim observes no post-handoff evidence, so every `unmet_criteria_held` item on it names `recover_claim` directly, `orbit.task.show` in `also`. Otherwise `settle-merged` stays first, with `recover_claim` in `also`, when every held criterion is a `partial` owed to `required_checks`, `bubblewrap_tests` or `merged` (`UnmetCriterion::dischargeable_by`) |
-| `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green; for `delivery_cancelled`, inspect the PR with `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` to review it by hand (`orbit.task.show` in `also`), advising a merge only once required checks are green, the PR is reported mergeable and it is confirmed non-draft (else `detail.merge_blockers` names what is missing), because no Orbit resume step fits a cancelled delivery before review and `resume_delivery` starts an unnecessary source repair. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
+| `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green; for `delivery_cancelled`, inspect the PR with `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` to review it by hand (`orbit.task.show` in `also`), advising a merge only once required checks are green (including any that classic protection or a ruleset requires and the head has not reported, and never when GitHub does not say what the rulesets require or a required check concluded skipped or neutral, which landing does not accept), the PR is reported mergeable and it is confirmed non-draft (else `detail.merge_blockers` names what is missing), because no Orbit resume step fits a cancelled delivery before review and `resume_delivery` starts an unnecessary source repair. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
 | `merge_settlement_refused` | for `not_approved` (a session link written after merge), `orbit --workspace '<ws>' task update <id> --delivery-pr <pr_number> --delivery-head <head_sha>` to approve the merged head by linking it, with `orbit.task.show` under `also`; for `approval_insufficient`: a recorded completion hold offers claim recovery if an open `handed_off` claim is observed, or `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`) with `orbit.task.show` under `also` (or `orbit --workspace '<ws>' task settle-merged <id>` when the hold is no longer active); an open decision suggests `orbit.decision` action `show` (`orbit --workspace '<ws>' decision show <decision_id>`) with allowed `orbit decision answer` commands, `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also` (or `settle-merged` when the decision is no longer open); a matched `completion.hold` rule uses the observed delivery and claim state described below; a missing review certificate suggests `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` (noting that linking again does not clear it) with direct `orbit.task.update` (`--approve`, certifying no head), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; any other `approval_insufficient` refusal suggests `orbit.task.show` with `settle-merged` under `also`; for `unmet_criteria_held`, `orbit.task.update` (`status: done`, CLI `orbit --workspace '<ws>' task update <id> --approve`, naming partial shortfall acceptance when eligible) with `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also` (or `orbit.task.show` when the report is unreadable or a handed-off claim must be recovered); for `unverified_merged_head` on a protected stopped follower handoff, `orbit --workspace '<ws>' task reconcile-review inspect <id>` with `orbit.task.show` under `also` (no `--approve` or `settle-merged`); for an unclaimed `unverified_merged_head` task, `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` to review the merged head, with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`; for `settlement_refused`, required or hosted checks lacking passing proof suggest `gh pr view <pr_number> --json url,state,headRefOid,mergeStateStatus,statusCheckRollup` with `orbit.task.update` (`--approve`), `orbit --workspace '<ws>' task settle-merged <id>` and `orbit.task.show` under `also`, a missing review certificate uses the same actions as `approval_insufficient` above; a recorded completion hold or open decision uses its corresponding actions above when the refusal reason names that cause. If none of those causes applies and the refusal names `recover-claim` with an observed open `handed_off` claim, `next` offers claim recovery. Otherwise it suggests `orbit --workspace '<ws>' task settle-merged <id>` with `orbit.task.show` under `also` |
 | `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
 | `run_stuck` | `orbit.run` action `show`; `also`: `orbit.pipeline.cancel` (`confirm: true`, CLI `orbit run cancel`). For a claimed run on another machine, `orbit.run` action `show` with that machine's qualified `workspace`, and no `also` |
@@ -416,7 +416,7 @@ so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not
 
 ### Who a gap could miss
 
-Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+In the full envelope, every `degraded` entry carries `awaits` too: whose items could be missing from the read. The [short view](#short-view)'s `degraded` entries have no `awaits`. It is
 `agent` or `held` only when every item of the entry's kind waits for that party, taken from the
 same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
 value depends on the detail, a kind Orbit does not know, a host scope, a `response_truncated`
@@ -534,7 +534,7 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   counts the items that pass every other filter but wait for another party, and `incidents`
   holds the open incident notices among them as whole items. On such a read, `counts.cut_places`
   names the workspaces (or hosts) of asked-for items the public limit left out.
-- `degraded[].awaits` says whose items could be missing
+- `degraded[].awaits` (full envelope only) says whose items could be missing
   ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
@@ -551,14 +551,55 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   is instead `No items found; N sources could not be read` followed by that same scope, so an
   empty list is never read as all clear while a source was blind. An accepted cursor with
   nothing new uses `No new or changed items (N unchanged)` and the same scope.
-- Output follows the global `--format` / `--json` modes: `table` shows each item as a block
+- Output follows the global `--format` / `--json` modes. For the full envelope, `table` shows each item as a block
   headed by its severity, kind, workspace, reference and age, then `Reason:` and, when the item
   has one, `Next:` lines carrying `next.command`; `plain` (and piped output) emits one
   tab-separated record per item, `SEVERITY KIND [HOST] WORKSPACE REF AGE REASON`, with
   `next.command` as a final field present only when the item has one, and the global `--header`
   adds the labelled header row; `json` and `ndjson` emit the envelope (ndjson emits one
   item per line, then a final `{"summary": …}` line carrying `counts`, `cursor`, `degraded`, and
-  optional `acknowledged` and `wait`).
+  optional `acknowledged` and `wait`). The compact `view: "short"` output is in [Short view](#short-view).
+
+### Short view
+
+`view: "short"` returns a compact projection of the same read. The filters, item set, ordering
+and cursor are the full envelope's; only the shape changes. `view` is an MCP input, and the CLI
+`--short` flag sets it. The `wait` subcommand ignores `--short`. A candidate read between hosts
+(`candidate_read`) is never projected.
+
+The short envelope carries `counts` and `cursor` in their full shape, `degraded`, `items`, and
+`wait_grant` when `wait_grant: true` was also supplied. It omits `schema_version`,
+`generated_at`, `candidate_read`, `filters`, `hosts`, `acknowledged`, `others` and `message`.
+
+Each short `degraded` entry is `{scope, kind, code}` only: no `message`, `awaits` or `subject`.
+
+Each short item is `{severity, kind, awaits, workspace, host, ref, age_s, reason}`:
+
+- `workspace` is the workspace name, or its id when unnamed; `null` for a host-level item.
+- `host` is the host name, or its machine id; always present.
+- `ref` is the first of `task_id`, `notice_id`, `friction_id`, `run_id`, `claim_id`, `routine` and
+  `seat` found in `refs`; `act_open` and `act_failed` check `decision_id` first. `null` when none is found.
+- `age_s` is the whole seconds since `since`, and `null` when the onset is unknown.
+- `reason` is the full item's `reason` with whitespace runs collapsed to single spaces.
+  `reason_full` is not carried.
+
+Not carried: `id`, `fingerprint`, `since`, `refs`, `task`, `detail`, `cause`, `answers`,
+`expires_at`, `next` and `reason_full`, and the `{id, name}` and `{machine_id, name}` objects
+of the full item.
+
+`orbit attention --short` prints, by output mode:
+
+- `table`: one line per item, `SEVERITY KIND WORKSPACE REF [AGE] — REASON`. Workspace and ref are
+  omitted when empty, and `AGE` is whole hours (`5h`), omitted when `age_s` is `null`. Then one
+  summary line: `N items (critical: a, high: b, …); degraded: 0`, or `degraded: N (scope kind:code, …)`
+  when sources were unreadable. Only non-zero severities are listed. When the public limit cut
+  items, the count reads `returned/matching items` and the list ends with `truncated`.
+- `plain`: one tab-separated record per item, `SEVERITY KIND WORKSPACE REF AGE REASON`, with no
+  host and no `next` field. The global `--header` adds those six labels above the records when
+  there is at least one item. The same summary line follows as plain text.
+- `json`: the compact envelope object, as `view: "short"` returns it.
+- `ndjson`: one compact item per line, then a final `{"summary": …}` line carrying `counts`,
+  `cursor` and `degraded`, plus `wait_grant` when minted.
 
 ## Agent Signature
 

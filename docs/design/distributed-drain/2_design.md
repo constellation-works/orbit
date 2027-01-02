@@ -544,9 +544,9 @@ its transaction:
 `classify_workspace_auto_tasks` and the readiness diagnostic report `wrapper_leaf_runs` and
 `leaf_occupancy_by_pipeline`.
 
-**Leaf load-failure hold** ([ORB-22892], [ORB-44154]). A local drain excludes, for the rest
-of its own window, a task whose leaf of that drain failed deterministically before any activity
-step started, in two cases:
+**Leaf load-failure hold** ([ORB-22892], [ORB-44154], [ORB-45196]). A local drain excludes, for
+the rest of its own window, a task whose leaf of that drain failed deterministically before the
+task was admitted, in three cases:
 
 - *Job load failure (`failed`).* A failed v2 leaf persists activity rows only when it succeeds,
   and on failure — at load or after real work, including a worker exit — it keeps a single
@@ -569,24 +569,43 @@ step started, in two cases:
   error-message text. An `interrupted` leaf without that typed fact — a lost or signalled worker, stale-owner
   reconciliation, or an upgrade pause (`upgrade_quiesce`) — is not held and keeps ordinary
   re-admission.
+- *Setup refused before admission (`failed`).* `worktree_setup` raises
+  `OrbitError::PreAdmissionSetupFailed` when its own input decides the failure and no task of the
+  run has been admitted: a task or dependency bundle that is corrupt, a dependency its owner does
+  not know, an input value that does not parse, or a branch name Git does not take. The step then
+  records the code `pre_admission_setup_failed` on `step.finished`, with `unreadable_task_id` in
+  its diagnostic when a task record was the cause. The setup runs two dispatches below the leaf
+  (wrapper, gate, delivery), so the hold follows `child_dispatches` down and reads the code from
+  the newest finished step of each run. Failures that depend on anything else carry no code and
+  keep ordinary re-admission: a failed or timed-out fetch, an unavailable origin, a busy lock, the
+  state of the landing checkout or of existing refs, and admission's own refusals. So does any
+  failure after a task of the run, or of an earlier run for it, was admitted. A done dependency
+  missing from the base keeps its own wait.
 
-Neither failure changes anything on the task, so live-leaf exclusion alone would re-admit the
+None of these failures changes anything on the task, so live-leaf exclusion alone would re-admit the
 same tasks on every drain iteration (one bad manifest produced 88 failed leaves in 21 s; one
-invalid crew model produced 856 pre-claim startup failures across two tasks in under 8 minutes).
+invalid crew model produced 856 pre-claim startup failures across two tasks in under 8 minutes;
+one dependency with a missing artifact file produced 1,350 failed starts of the task behind it).
 The pass records each held task in its deferred list with reason `leaf_load_failed` and returns
-it in `leaf_load_failed_holds`, naming the leaf run and its load or startup error. Readiness
+it in `leaf_load_failed_holds`, naming the leaf run, its error and any `unreadable_task_id`. Readiness
 reports that same hold across different startup environments (`eligible: false`, reason
-`leaf_load_failed`, detail `leaf <run> failed at job load: <error>` or
-`leaf <run> failed at worker startup: <error>`), so a held task is not projected as ready
+`leaf_load_failed`, detail `leaf <run> failed at job load: <error>`,
+`leaf <run> failed at worker startup: <error>` or `leaf <run> failed at worktree setup before
+admission because task <id> cannot be read: <error>`), so a held task is not projected as ready
 and does not take a slot from work the drain will start.
 
-A task update after the failure (`task.updated_at > finished_at`) lifts either hold, and a new
-drain carries no hold from an earlier one. Admission and readiness compare the recorded
+A task update after the failed leaf ended (`task.updated_at > finished_at`) lifts a job-load or
+startup-configuration hold; for a setup hold, the comparison uses the delivery run's
+`step.finished` timestamp for the refusal so an edit made before the gate and wrapper finish
+unwinding still lifts it. A new drain carries no hold from an earlier one. A setup hold that names an unreadable
+task also lifts, without an edit, once that task can be read: each pass and each readiness read
+asks for it the way setup does. A setup hold with no such task, such as one for an unusable branch
+name, waits for the task update or a new drain even when configuration was the cause. Admission and readiness compare the recorded
 startup fingerprint with the current global and workspace `config.toml` layers. Changing
-either file lifts a startup configuration hold without editing the task. A leaf whose audit
-shows an activity started — a transient failure, a post-step failure, or a worker exit after
+either file lifts a startup configuration hold without editing the task. Any other leaf whose
+audit shows an activity started — a transient failure, a post-step failure, or a worker exit after
 real work — is not held and keeps ordinary re-admission, however long it ran and however its job record looks. The
-rule is generic over load and startup configuration failures, never keyed to error-message text
+rule is generic over load, startup configuration and setup failures, never keyed to error-message text
 or to the leaf's duration.
 
 **Pull review replacement credit.** Owner/local drains continue to count every occupied child
@@ -1327,10 +1346,12 @@ Only attributable readable log answers are cached; older cache entries that coul
 unattributable output are ignored.
 A failed pull request check, owed or not, is classified from its failed-step log with the CI sweep's
 error signature [ORB-15956]: `inherited` (the signature also fails on the candidate's base, or the
-same job passes on the moved landing tip) updates the pull request branch from the landing branch
-within the inherited-recovery budget below. Logged infrastructure/transient failures use the
-configured per-PR-head `workflow.ci_infrastructure_retry.max_attempts` budget (default 3) and its
-exponential backoff, when the complete authenticated failed-job set is eligible; a candidate
+same job passes on the moved landing tip) stops before reserving or sending a branch update when
+the handoff carries an approved completion hold (store base-update admission also refuses it),
+and otherwise updates the pull request branch from the landing branch within the
+inherited-recovery budget below. Logged infrastructure/transient failures use the
+fixed budget of 3 reruns per PR head and its exponential backoff, when the complete authenticated
+failed-job set is eligible; a candidate
 failure in the set vetoes that shared action. Flaky failures and sets transient solely because jobs
 concluded `cancelled` or `timed_out` retain one shared rerun. A job with either conclusion is in
 that single-rerun set even when its log cannot be read, as is a failure job whose log is only a
@@ -1353,7 +1374,8 @@ failing again while the same-check base run passes makes the failure `candidate`
 own evidence (plan authentication or a log it reads) stays unreadable for `max_base_ci_cycles`
 consecutive polls, a same-check base pass sends a flaky failure to repair (or requeue once spent).
 Candidate failures keep their backlog requeue route, and inherited failures keep their
-base update/wait route. Other failure classes whose rerun evidence stays unreadable stop in review
+base update/wait route (except approved held handoffs, which stop before reserving or sending
+a branch update). Other failure classes whose rerun evidence stays unreadable stop in review
 naming the read failure. A provider throttle keeps its paced hold. Without both
 results, `handoff_land` holds the candidate in review as
 `delivery_base_checks_pending` after
@@ -1474,7 +1496,9 @@ prompt names the failed check and its signature, records typed `TaskDecision::Ca
 the stopped one, and closes the stopped one once its own is open. After two requeues since the last
 `landing_repair_exhausted`, the next such stop settles the claim `failed`, still keeping the
 candidate, blocks the task with a comment carrying that stop and each counted requeue's note, and
-records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An inherited failure on a still-red or unproven base waits within the landing deadline
+records `landing_repair_exhausted` with `TaskDecision::LandingRepairExhausted`. Unknown optional fields stay absent rather than invented, repeated attempts stay separated by handoff/claim/attempt identity, pre-change history entries without `decision` remain readable without invented identifiers, and existing notes, workspace access checks, redaction and retry budgets remain unchanged. An approved held handoff stops before reserving or sending a branch update (store base-update
+admission also refuses it); for other handoffs, an inherited failure on a still-red or unproven
+base waits within the landing deadline
 [ORB-19393]. After the first update, the same job must pass on a newer base commit the
 head does not contain before another update is reserved; the cumulative limit is three
 inherited updates per handoff, each onto a distinct base. The wait records
@@ -2092,6 +2116,7 @@ this table retains its requirements without claiming the entire matrix was execu
 - [ORB-30082] — implemented the pilot-off waiver: admission without file locks, task warnings and drain history.
 - [ORB-21238] — made no-pilot an operator skip of ordinary pilot admission holds.
 - [ORB-21767] — kept current host-operational holds when no-pilot is added.
+- [ORB-45196] — held tasks whose worktree setup refused its own input before admission.
 - [ORB-40378] — reported running claimed leaves stalled on their memory limit for owner attention.
 - [ORB-42153] — repaired the interrupted-commit check and never-launched claim settlement retry.
 - [ORB-43641] — qualified owner landing retries when a persisted reservation has expired.

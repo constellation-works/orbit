@@ -546,10 +546,146 @@ fn a_failed_codeql_record_still_blocks_a_mac_before_landing_review() {
     assert!(refused.contains("review_gate_blocked"), "{refused}");
 }
 
+/// A macOS claim host's passing run of the required gate must not settle a
+/// Linux-declared `native_os` or `host_sandbox_test` requirement for that same
+/// command: settlement keeps the required record unrun and holds for Linux
+/// evidence. Matching Linux external evidence settles `accept`, while wrong-OS
+/// macOS external evidence leaves the hold in place.
+fn a_mac_host_gate_pass_does_not_settle_a_linux_platform_obligation() {
+    let head_tree = |leaf: &ReviewedLeaf| revision(&leaf.pair.follower_repo, "HEAD");
+    for kind in [
+        ReviewEvidenceKind::NativeOs,
+        ReviewEvidenceKind::HostSandboxTest,
+    ] {
+        let mut leaf = mac_landing_leaf("");
+        host_validated(&leaf, 0, None);
+        let admitted = leaf.admit_review();
+        let skipped = {
+            let mut skipped = claimed_owed_evidence::review_validation_record(
+                "V1",
+                CI_FAST,
+                ValidationOutcome::NotRun,
+            );
+            skipped.note = Some("requires a Linux host run".into());
+            skipped
+        };
+        let linux_req = ReviewEvidenceRequirement {
+            kind,
+            name: "ci-fast on Linux".into(),
+            command: CI_FAST.into(),
+            artifact: "evidence/ci-fast-linux.json".into(),
+            os: Some(EvidenceHostOs::Linux),
+            hosted_check: None,
+        };
+        let mut report = claimed_owed_evidence::claimed_review_report(
+            &admitted,
+            ReviewVerdict::Incomplete,
+            Vec::new(),
+            vec![skipped],
+            Some("ci-fast needs Linux evidence"),
+        );
+        report.external_evidence = vec![linux_req.clone()];
+        leaf.put_report(&report);
+
+        let refused = leaf
+            .settle()
+            .expect_err("macOS host gate must not settle a Linux obligation");
+        assert!(refused.contains("review_awaiting_evidence"), "{refused}");
+        let hold: ReviewEvidenceHold =
+            claimed_owed_evidence::leaf_owner_artifact(&leaf, REVIEW_EVIDENCE_HOLD_ARTIFACT)
+                .expect("Linux obligation holds for external evidence");
+        assert_eq!(hold.requirements, vec![linux_req.clone()]);
+        let cert: ReviewCertificate =
+            claimed_owed_evidence::leaf_owner_artifact(&leaf, REVIEW_GATE_ARTIFACT).unwrap();
+        assert_eq!(cert.verdict, ReviewVerdict::Incomplete);
+        assert!(
+            cert.host_validation.is_empty(),
+            "{:?}",
+            cert.host_validation
+        );
+        let gate = cert
+            .validation
+            .iter()
+            .find(|record| record.command == CI_FAST)
+            .unwrap();
+        assert_eq!(
+            (gate.role, gate.outcome),
+            (ValidationRole::Required, ValidationOutcome::NotRun),
+            "the macOS pass must not upgrade the Linux-bound record"
+        );
+
+        // Release the claim with the evidence hold so the operator can attach
+        // external evidence on the owner: wrong-OS (macOS) evidence must not
+        // satisfy the Linux hold, while matching Linux evidence satisfies it
+        // and requeues the task for fresh review.
+        leaf.leaf_holds(&hold);
+        leaf.pair.pass(&leaf.drain);
+        assert_eq!(leaf.pair.owner_status(&leaf.task), "in-progress");
+
+        let candidate = head_tree(&leaf);
+        let log_path = "evidence/ci-fast-linux.log.json";
+        let attach_evidence = |os: EvidenceHostOs| {
+            let evidence = orbit_types::workflow::ReviewExternalEvidence {
+                schema_version: 1,
+                attempt_id: admitted["attempt_id"].as_str().unwrap().into(),
+                candidate: candidate.clone(),
+                kind,
+                name: linux_req.name.clone(),
+                command: CI_FAST.into(),
+                outcome: ValidationOutcome::Passed,
+                log_artifact: log_path.into(),
+                os: Some(os),
+            };
+            orbit_core::app::task::update_task_with_identity(
+                &orbit_core::runtime::with_actor(
+                    leaf.pair.wire.owner.clone(),
+                    orbit_core::runtime::context::ActorIdentity::human("human:operator"),
+                ),
+                &leaf.task,
+                orbit_core::app::task::TaskUpdateParams {
+                    upsert_artifacts: vec![
+                        orbit_types::task::TaskArtifact {
+                            path: log_path.into(),
+                            content: b"ok\n".to_vec(),
+                            media_type: "text/plain".into(),
+                            created_by: None,
+                        },
+                        orbit_types::task::TaskArtifact {
+                            path: linux_req.artifact.clone(),
+                            content: serde_json::to_vec(&evidence).unwrap(),
+                            media_type: "application/json".into(),
+                            created_by: None,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .unwrap();
+        };
+
+        attach_evidence(EvidenceHostOs::Macos);
+        assert_eq!(
+            leaf.pair.owner_status(&leaf.task),
+            "in-progress",
+            "macOS external evidence must not satisfy a Linux hold"
+        );
+
+        attach_evidence(EvidenceHostOs::Linux);
+        assert_eq!(
+            leaf.pair.owner_status(&leaf.task),
+            "backlog",
+            "matching Linux external evidence satisfies the hold and queues review"
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_sandboxed_reviewers_gate_failure_settles_on_the_hosts_pass_scenarios,
     a_sandboxed_reviewers_gate_failure_settles_on_the_hosts_pass,
+    a_mac_host_gate_pass_does_not_settle_a_linux_platform_obligation,
     a_known_red_host_gate_settles_the_reviewers_failure_as_known_red,
     a_host_gate_failure_rejects_whatever_the_reviewer_reported,
     a_host_gate_pass_never_clears_an_open_finding,

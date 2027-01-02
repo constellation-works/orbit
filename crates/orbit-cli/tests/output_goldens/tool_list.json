@@ -11,7 +11,7 @@
   },
   {
     "name": "github.pr.delivery",
-    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, and the head branch's latest push.",
+    "description": "Read one pull request's delivery evidence: its state, head SHA and mergeability, the check rollups on its head and on its base branch with each check's required flag, the rules its base branch's rulesets apply, and the head branch's latest push.",
     "enabled": true,
     "active": true,
     "status": "active",

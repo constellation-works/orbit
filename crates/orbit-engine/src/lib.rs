@@ -89,7 +89,8 @@ pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
 pub use executor::automation::merge_clearance::{
-    MergeClearance, clear_merge, held_merge_refusal, unread_task_refusal,
+    MergeClearance, clear_merge, delivery_task_ids, held_merge_refusal, unread_delivery_refusal,
+    unread_task_refusal,
 };
 pub use executor::automation::review::normalize_review_decision;
 pub use executor::automation::vcs::candidate::claim::CandidateCheckout;

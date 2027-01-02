@@ -57,8 +57,12 @@ use crate::driver::file::yaml::parse_yaml_with;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ArtifactPayloadCheck<'a> {
     /// Canonical full-read: open each blob and verify size plus sha256, using
-    /// `task_id` to name the governed repair when a blob is missing.
-    Verify { task_id: &'a str },
+    /// `task_id` (and `owning_workspace` when reading a task owned by another
+    /// registered workspace) to name the governed repair when a blob is missing.
+    Verify {
+        task_id: &'a str,
+        owning_workspace: Option<(&'a str, &'a str)>,
+    },
     /// Listing/search materialization: parse the manifest, skip payload bytes.
     Defer,
 }
@@ -73,16 +77,39 @@ pub(crate) enum ManifestBlobReadFailure {
 }
 
 /// The reason a bundle read gives for `fault` in the blob at `blob_path`.
+///
+/// When `owning_workspace` is `Some((partition_id, selector))`, the missing-blob
+/// hint names the owning workspace and scopes the preview command with
+/// `--workspace <selector>` (POSIX-quoted when needed) because
+/// `orbit doctor artifact-blobs` only repairs tasks owned by its invoked
+/// workspace.
 pub(crate) fn manifest_payload_fault_message(
     fault: ArtifactPayloadFault,
     blob_path: &Path,
     task_id: &str,
+    owning_workspace: Option<(&str, &str)>,
 ) -> String {
     match fault {
-        ArtifactPayloadFault::Missing => format!(
-            "artifact manifest references missing file {}; preview recovery with `orbit doctor artifact-blobs --task {task_id}` (add `--source <path>` to restore or `--acknowledge-loss --reason <text>` where no source exists; pass `--confirm` to apply)",
-            blob_path.display()
-        ),
+        ArtifactPayloadFault::Missing => {
+            let preview_guidance = match owning_workspace {
+                Some((partition_id, selector)) => {
+                    let quoted_selector =
+                        orbit_common::process::shell::quote_posix_arg_if_needed(selector);
+                    format!(
+                        "task {task_id} belongs to workspace '{partition_id}'; preview recovery \
+                         with `orbit --workspace {quoted_selector} doctor artifact-blobs --task \
+                         {task_id}`"
+                    )
+                }
+                None => {
+                    format!("preview recovery with `orbit doctor artifact-blobs --task {task_id}`")
+                }
+            };
+            format!(
+                "artifact manifest references missing file {}; {preview_guidance} (add `--source <path>` to restore or `--acknowledge-loss --reason <text>` where no source exists; pass `--confirm` to apply)",
+                blob_path.display()
+            )
+        }
         ArtifactPayloadFault::SizeMismatch => {
             format!(
                 "artifact manifest size mismatch for {}",
@@ -121,8 +148,17 @@ pub(super) fn read_artifact_manifest(
                 ))
             })?;
             manifest.validate().map_err(OrbitError::from)?;
-            if let ArtifactPayloadCheck::Verify { task_id } = payloads {
-                validate_artifact_manifest_files(&artifact_dir, &manifest, task_id)?;
+            if let ArtifactPayloadCheck::Verify {
+                task_id,
+                owning_workspace,
+            } = payloads
+            {
+                validate_artifact_manifest_files(
+                    &artifact_dir,
+                    &manifest,
+                    task_id,
+                    owning_workspace,
+                )?;
             }
             Ok(Some(manifest))
         }
@@ -316,6 +352,7 @@ fn validate_artifact_manifest_files(
     artifact_dir: &Path,
     manifest: &ArtifactManifestV2,
     task_id: &str,
+    owning_workspace: Option<(&str, &str)>,
 ) -> Result<(), BlobReadError> {
     for file in &manifest.files {
         verify_manifest_blob_entry(artifact_dir, file).map_err(|failure| match failure {
@@ -325,6 +362,7 @@ fn validate_artifact_manifest_files(
                     fault,
                     &artifact_dir.join(&file.blob),
                     task_id,
+                    owning_workspace,
                 ),
             },
             ManifestBlobReadFailure::Error(error) => error,

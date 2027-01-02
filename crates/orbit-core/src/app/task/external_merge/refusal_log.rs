@@ -5,10 +5,12 @@
 //! to the task's history by `record_sweep_refusal`, and the full line is
 //! logged only when that write is new or the reason changed. Refusals history
 //! does not capture, and the time of the last hourly summary, live in the
-//! workspace's existing `state/auto-tasks.json`.
+//! workspace's existing `state/auto-tasks.json`. Every load-decide-merge-save
+//! runs atomically under the cursor file lock so overlapping passes keep newer
+//! keys, newer reasons, and monotonic summary timestamps.
 
 use chrono::{DateTime, Utc};
-use orbit_types::workflow::SettlementRefusalLog;
+use orbit_common::OrbitError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -33,19 +35,30 @@ const HOUR: chrono::Duration = chrono::Duration::hours(1);
 /// Characters kept of the hourly reason breakdown, including the ellipsis.
 const REASON_CHARS: usize = 160;
 
-/// One pass's view of the cursor file. Drop writes what this pass changed.
+enum NoticeError {
+    Read(OrbitError),
+    Write(OrbitError),
+}
+
+/// One pass's view of the cursor file. First-error decisions and completion
+/// updates serialize atomically under the cursor lock.
 pub(super) struct PassNotices {
     path: PathBuf,
     pass: &'static str,
-    /// `None` when the cursor file could not be read: log every refusal and
-    /// do not rewrite the file.
-    log: Option<SettlementRefusalLog>,
+    /// Open keys for `self.pass` when this pass opened (and keys this pass
+    /// itself persisted), used so completion only prunes unchanged keys that
+    /// already existed before this pass began.
+    initial_open: BTreeMap<String, String>,
+    /// False when opening the cursor file failed to read or parse it.
+    initial_known: bool,
+    /// Emit the read-error warning at most once per pass.
+    read_error_logged: bool,
     /// Task id → full reason, for the hourly summary. One entry per task.
     seen: BTreeMap<String, String>,
-    /// Open keys this pass still stands for. Absent keys of this pass are pruned.
+    /// Open keys this pass still stands for. Absent unchanged initial keys
+    /// of this pass are pruned on completion.
     kept: BTreeSet<String>,
     suppressed: u64,
-    dirty: bool,
     /// Set once the pass has judged every candidate, so a failure before that
     /// does not drop standing notices.
     completed: bool,
@@ -53,85 +66,115 @@ pub(super) struct PassNotices {
 }
 
 impl PassNotices {
-    /// Load this workspace's notices. A missing file is an empty record and
-    /// may be written. An unreadable file logs every current refusal and is
-    /// left untouched.
+    /// Snapshot this pass's existing keys under the cursor lock. A missing
+    /// file is an empty record and is left untouched until a refusal or
+    /// summary needs to be written. An unreadable file logs every current
+    /// refusal and is left untouched.
     pub(super) fn open(state_dir: &Path, pass: &'static str) -> Self {
         let path = orbit_store::cursor_state_path(state_dir);
-        let log = match orbit_store::AutoTaskStore::cursor_store(&path)
-            .read()
-            .auto_task()
-            .get()
-        {
-            Ok(state) => Some(state.settlement_refusals),
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.core.external_merge",
-                    pass,
-                    error = %error,
-                    "could not read settlement refusal notices; logging this pass in full"
-                );
-                None
-            }
-        };
-        Self {
+        let mut notices = Self {
             path,
             pass,
-            log,
+            initial_open: BTreeMap::new(),
+            initial_known: false,
+            read_error_logged: false,
             seen: BTreeMap::new(),
             kept: BTreeSet::new(),
             suppressed: 0,
-            dirty: false,
             completed: false,
             finished: false,
+        };
+        if matches!(
+            std::fs::symlink_metadata(&notices.path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            notices.initial_known = true;
+            return notices;
         }
-    }
-
-    fn save(&self, updated: &SettlementRefusalLog) {
-        let pass = self.pass;
-        let saved = orbit_store::AutoTaskStore::cursor_store(&self.path).write(|tx| {
-            let mut session = tx.auto_task()?;
-            let before = session.state.settlement_refusals.clone();
-            apply_pass(&mut session.state.settlement_refusals, pass, updated);
-            if session.state.settlement_refusals == before {
-                return Ok(());
-            }
-            session.put()?;
-            Ok(())
+        let prefix = format!("{pass}/");
+        let loaded = orbit_store::AutoTaskStore::cursor_store(&notices.path).write(|tx| {
+            let session = match tx.auto_task() {
+                Ok(session) => session,
+                Err(error) => return Ok(Err(NoticeError::Read(error))),
+            };
+            Ok(Ok(session
+                .state
+                .settlement_refusals
+                .open
+                .into_iter()
+                .filter(|(key, _)| key.starts_with(&prefix))
+                .collect::<BTreeMap<_, _>>()))
         });
-        if let Err(error) = saved {
-            tracing::warn!(
-                target: "orbit.core.external_merge",
-                pass,
-                error = %error,
-                "could not record settlement refusal notices"
-            );
+        match loaded {
+            Ok(Ok(open)) => {
+                notices.initial_open = open;
+                notices.initial_known = true;
+            }
+            Ok(Err(NoticeError::Read(error))) => notices.warn_read_error(&error),
+            Ok(Err(NoticeError::Write(error))) | Err(error) => warn_write_error(pass, &error),
         }
+        notices
     }
 
-    /// The pass finished judging. Standing notices this pass did not see are
-    /// dropped, and the hourly line is considered.
+    /// The pass finished judging. Unchanged initial notices this pass did not
+    /// see are dropped, and the hourly line is considered.
     pub(super) fn complete(&mut self) {
         self.completed = true;
     }
 
-    /// Count `task_id` as still waiting. Returns whether the full line should
-    /// be logged: the first time this reason is seen, and again when it changes.
+    /// Count `task_id` as still waiting. Atomically decides and persists under
+    /// the cursor lock whether the full line should be logged: the first time
+    /// this reason is seen, and again when it changes (without letting an
+    /// older overlapping pass overwrite a concurrent update).
     pub(super) fn admit(&mut self, kind: &str, task_id: &str, reason: &str) -> bool {
         self.seen.insert(task_id.to_string(), reason.to_string());
-        let Some(log) = self.log.as_mut() else {
-            return true;
-        };
         let key = open_key(self.pass, kind, task_id);
         self.kept.insert(key.clone());
-        match log.open.get(&key).map(String::as_str) {
-            Some(stored) if stored == reason => {
+        let initial_known = self.initial_known;
+        let initial_reason = self.initial_open.get(&key).map(String::as_str);
+        let outcome = orbit_store::AutoTaskStore::cursor_store(&self.path).write(|tx| {
+            let mut session = match tx.auto_task() {
+                Ok(session) => session,
+                Err(error) => return Ok(Err(NoticeError::Read(error))),
+            };
+            let stored = session.state.settlement_refusals.open.get(&key).cloned();
+            match stored.as_deref() {
+                Some(existing) if existing == reason => Ok(Ok(false)),
+                Some(existing) if initial_known && Some(existing) != initial_reason => {
+                    // Another pass changed this key after this pass opened.
+                    // Keep the newer value rather than rolling it back.
+                    Ok(Ok(false))
+                }
+                _ => {
+                    session
+                        .state
+                        .settlement_refusals
+                        .open
+                        .insert(key.clone(), reason.to_string());
+                    if let Err(error) = session.put() {
+                        return Ok(Err(NoticeError::Write(error)));
+                    }
+                    Ok(Ok(true))
+                }
+            }
+        });
+        match outcome {
+            Ok(Ok(true)) => {
+                if self.initial_known {
+                    self.initial_open.insert(key, reason.to_string());
+                }
+                true
+            }
+            Ok(Ok(false)) => {
                 self.suppressed += 1;
                 false
             }
-            _ => {
-                log.open.insert(key, reason.to_string());
-                self.dirty = true;
+            Ok(Err(NoticeError::Read(error))) => {
+                self.warn_read_error(&error);
+                true
+            }
+            Ok(Err(NoticeError::Write(error))) | Err(error) => {
+                warn_write_error(self.pass, &error);
                 true
             }
         }
@@ -147,62 +190,82 @@ impl PassNotices {
         }
     }
 
-    fn persist(&mut self) {
-        if self.finished {
+    fn warn_read_error(&mut self, error: &OrbitError) {
+        if self.read_error_logged {
             return;
         }
-        self.finished = true;
-        let Some(mut log) = self.log.take() else {
-            return;
-        };
-        if self.completed {
-            let prefix = format!("{}/", self.pass);
-            let before = log.open.len();
-            log.open
-                .retain(|key, _| !key.starts_with(&prefix) || self.kept.contains(key));
-            if log.open.len() != before {
-                self.dirty = true;
-            }
-            self.summarize(&mut log);
-        }
-        if self.dirty {
-            self.save(&log);
-        }
-    }
-
-    fn summarize(&mut self, log: &mut SettlementRefusalLog) {
-        if self.seen.is_empty() {
-            return;
-        }
-        let now = Utc::now();
-        let due = match log
-            .summary_at
-            .get(self.pass)
-            .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        {
-            None => {
-                log.summary_at
-                    .insert(self.pass.to_string(), now.to_rfc3339());
-                self.dirty = true;
-                false
-            }
-            Some(at) => now.signed_duration_since(at) >= HOUR,
-        };
-        if !due {
-            return;
-        }
-        log.summary_at
-            .insert(self.pass.to_string(), now.to_rfc3339());
-        self.dirty = true;
-        let reasons = reason_breakdown(&self.seen);
+        self.read_error_logged = true;
         tracing::warn!(
             target: "orbit.core.external_merge",
             pass = self.pass,
-            waiting_tasks = self.seen.len(),
-            suppressed_repeats = self.suppressed,
-            reasons = %reasons,
-            "settlement pass refusals still waiting"
+            error = %error,
+            "could not read settlement refusal notices; logging this pass in full"
         );
+    }
+
+    fn persist(&mut self) {
+        if self.finished || !self.completed {
+            return;
+        }
+        self.finished = true;
+        let can_prune = self.initial_known && !self.initial_open.is_empty();
+        let need_summary = !self.seen.is_empty();
+        if !can_prune && !need_summary {
+            return;
+        }
+        let pass = self.pass;
+        let prefix = format!("{pass}/");
+        let initial_known = self.initial_known;
+        let initial_open = &self.initial_open;
+        let kept = &self.kept;
+        let outcome = orbit_store::AutoTaskStore::cursor_store(&self.path).write(|tx| {
+            let mut session = match tx.auto_task() {
+                Ok(session) => session,
+                Err(error) => return Ok(Err(NoticeError::Read(error))),
+            };
+            let before = session.state.settlement_refusals.clone();
+            if initial_known {
+                // Prune only keys already present and unchanged when this pass
+                // opened so newer keys or updates from overlapping passes stay.
+                session
+                    .state
+                    .settlement_refusals
+                    .open
+                    .retain(|key, reason| {
+                        !key.starts_with(&prefix)
+                            || kept.contains(key)
+                            || initial_open.get(key) != Some(reason)
+                    });
+            }
+            let summary_due = need_summary
+                && advance_summary_at(
+                    &mut session.state.settlement_refusals.summary_at,
+                    pass,
+                    Utc::now(),
+                );
+            if session.state.settlement_refusals != before
+                && let Err(error) = session.put()
+            {
+                return Ok(Err(NoticeError::Write(error)));
+            }
+            Ok(Ok(summary_due))
+        });
+        match outcome {
+            Ok(Ok(true)) => {
+                let reasons = reason_breakdown(&self.seen);
+                tracing::warn!(
+                    target: "orbit.core.external_merge",
+                    pass = self.pass,
+                    waiting_tasks = self.seen.len(),
+                    suppressed_repeats = self.suppressed,
+                    reasons = %reasons,
+                    "settlement pass refusals still waiting"
+                );
+            }
+            Ok(Ok(false)) => {}
+            Ok(Err(NoticeError::Read(error))) => self.warn_read_error(&error),
+            Ok(Err(NoticeError::Write(error))) | Err(error) => warn_write_error(pass, &error),
+        }
     }
 }
 
@@ -216,19 +279,36 @@ fn open_key(pass: &str, kind: &str, task_id: &str) -> String {
     format!("{pass}/{kind}/{task_id}")
 }
 
-/// Replace only this pass's open keys and summary time. Another pass's
-/// entries, loaded under the cursor lock, stay as they are.
-fn apply_pass(state: &mut SettlementRefusalLog, pass: &str, updated: &SettlementRefusalLog) {
-    let prefix = format!("{pass}/");
-    state.open.retain(|key, _| !key.starts_with(&prefix));
-    for (key, reason) in &updated.open {
-        if key.starts_with(&prefix) {
-            state.open.insert(key.clone(), reason.clone());
+/// Anchor or advance `pass`'s hourly summary timestamp monotonically.
+/// Returns `true` when the caller should emit the hourly summary line.
+fn advance_summary_at(
+    summary_at: &mut BTreeMap<String, String>,
+    pass: &str,
+    now: DateTime<Utc>,
+) -> bool {
+    let existing = summary_at
+        .get(pass)
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok());
+    match existing {
+        None => {
+            summary_at.insert(pass.to_string(), now.to_rfc3339());
+            false
         }
+        Some(at) if now.signed_duration_since(at) >= HOUR => {
+            summary_at.insert(pass.to_string(), now.to_rfc3339());
+            true
+        }
+        Some(_) => false,
     }
-    if let Some(at) = updated.summary_at.get(pass) {
-        state.summary_at.insert(pass.to_string(), at.clone());
-    }
+}
+
+fn warn_write_error(pass: &str, error: &OrbitError) {
+    tracing::warn!(
+        target: "orbit.core.external_merge",
+        pass,
+        error = %error,
+        "could not record settlement refusal notices"
+    );
 }
 
 fn reason_breakdown(seen: &BTreeMap<String, String>) -> String {

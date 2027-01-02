@@ -1,6 +1,7 @@
 //! Persist repair intent and settle interrupted repairs inside the task write lock.
 
 use chrono::{DateTime, Utc};
+use orbit_common::security::release::sha256_hex;
 use orbit_common::{ArtifactPayloadFault, OrbitError};
 use orbit_types::task::{
     ArtifactPayloadLoss, TASK_ARTIFACT_SCHEMA_VERSION, TASK_ARTIFACTS_DIR_NAME, TaskEventRowV2,
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 use crate::driver::file::task_bundle::artifact_blob::journal as journal_io;
+use crate::driver::file::task_bundle::artifact_blob::restored_blob_receipt;
 use crate::driver::file::task_bundle::{
     ManifestBlobReadFailure, TaskBundleV2, read_verified_manifest_blob,
 };
@@ -50,6 +52,8 @@ pub(super) struct PendingRepairEntry {
 pub(super) struct PendingArtifactBlobRepair {
     pub(super) schema_version: u32,
     pub(super) operation_id: String,
+    #[serde(default)]
+    pub(super) publication_receipts: bool,
     pub(super) at: DateTime<Utc>,
     pub(super) by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,6 +121,7 @@ impl TaskV2Store {
                 && event.operation_id.as_deref() == Some(journal.operation_id.as_str())
         });
         if already_recorded {
+            cleanup_repair_receipts(&artifacts_root, &journal)?;
             remove_pending_repair_journal(&bundle_dir)?;
             return Ok(false);
         }
@@ -134,6 +139,16 @@ impl TaskV2Store {
                 }) else {
                     continue;
                 };
+                if !journal.publication_receipts
+                    || !restored_blob_receipt(
+                        &artifacts_root,
+                        &planned.blob,
+                        &receipt_name(&journal.operation_id, &planned.path),
+                        false,
+                    )?
+                {
+                    continue;
+                }
                 match read_verified_manifest_blob(&artifacts_root, file) {
                     Ok(_) => {
                         if file.payload_loss.is_some()
@@ -209,6 +224,7 @@ impl TaskV2Store {
             )?;
         }
 
+        cleanup_repair_receipts(&artifacts_root, &journal)?;
         remove_pending_repair_journal(&bundle_dir)?;
         Ok(true)
     }
@@ -303,4 +319,27 @@ pub(super) fn write_pending_repair_journal(
 pub(super) fn remove_pending_repair_journal(bundle_dir: &Path) -> Result<(), OrbitError> {
     journal_io::remove_contained_bundle_artifact_file(bundle_dir, PENDING_ARTIFACT_REPAIR_FILE_NAME)
         .map_err(Into::into)
+}
+
+/// Name the private staging link from the operation and original artifact path.
+pub(super) fn receipt_name(operation_id: &str, path: &str) -> String {
+    let identity = format!("{}:{}:{}", operation_id.len(), operation_id, path);
+    format!(".repair-{}", sha256_hex(identity.as_bytes()))
+}
+
+pub(super) fn cleanup_repair_receipts(
+    root: &Path,
+    journal: &PendingArtifactBlobRepair,
+) -> Result<(), OrbitError> {
+    if journal.publication_receipts {
+        for entry in &journal.restored_entries {
+            restored_blob_receipt(
+                root,
+                &entry.blob,
+                &receipt_name(&journal.operation_id, &entry.path),
+                true,
+            )?;
+        }
+    }
+    Ok(())
 }

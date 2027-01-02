@@ -51,6 +51,32 @@ pub enum SecretFileError {
     Unreadable(String),
 }
 
+/// Name-only state of `clock.env` under the global Orbit root. Never carries
+/// secret values or file contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClockEnvFileState {
+    /// No file exists at the expected path.
+    Missing,
+    /// The file is masked by the agent sandbox's `/dev/null` bind mount.
+    Hidden,
+    /// The file exists and passes owner-only checks, with no recognizable
+    /// non-empty variable assignments (blank lines, comments, or empty values only).
+    Empty,
+    /// The file exists and passes owner-only checks, with at least one
+    /// non-empty assignment. `matched_names` lists only the requested names
+    /// holding non-empty values.
+    Present {
+        /// Requested variable names that hold non-empty values in the file.
+        matched_names: Vec<String>,
+    },
+    /// The file exists but cannot be opened, read, or fails owner-only safety
+    /// checks. `reason` never holds file contents or secret values.
+    Unreadable {
+        /// Non-secret explanation of the refusal or I/O failure.
+        reason: String,
+    },
+}
+
 /// The clock environment file for a global Orbit root.
 pub fn clock_env_file_path(global_root: &Path) -> PathBuf {
     global_root.join(CLOCK_ENV_FILE_NAME)
@@ -259,25 +285,34 @@ fn require_owner_only(_path: &Path, _metadata: &std::fs::Metadata) -> Result<(),
 pub fn parse_env_text(text: &str, pass: &[String]) -> Vec<(String, String)> {
     let mut parsed: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
-        let Some((name, value)) = line.split_once('=') else {
+        let Some((name, value)) = parse_env_entry(line) else {
             continue;
         };
-        let name = name.trim();
-        if name.starts_with("ORBIT_") || !pass.iter().any(|allowed| allowed == name) {
+        if !pass.iter().any(|allowed| allowed == name) {
             continue;
         }
-        let value = unquote(value.trim());
         parsed.retain(|(existing, _)| existing != name);
         if !value.is_empty() {
             parsed.push((name.to_string(), value.to_string()));
         }
     }
     parsed
+}
+
+/// Extract one `(NAME, unquoted_value)` pair from a `clock.env` line, skipping
+/// blank lines, comments, lines without `=`, empty names, and `ORBIT_` names.
+fn parse_env_entry(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let line = line.strip_prefix("export ").unwrap_or(line).trim_start();
+    let (name, value) = line.split_once('=')?;
+    let name = name.trim();
+    if name.is_empty() || name.starts_with("ORBIT_") {
+        return None;
+    }
+    Some((name, unquote(value.trim())))
 }
 
 fn unquote(value: &str) -> &str {
@@ -319,4 +354,76 @@ pub fn clock_env_file_names(
 ) -> Result<Option<Vec<String>>, OrbitError> {
     Ok(read_env_file(&clock_env_file_path(global_root), pass)?
         .map(|entries| entries.into_iter().map(|(name, _)| name).collect()))
+}
+
+/// Inspect `clock.env` under `global_root` without returning secret values.
+///
+/// Uses the same `O_NOFOLLOW`, regular-file, owner-only, size-cap, and
+/// assignment-parsing rules as [`read_env_file`], while distinguishing a
+/// missing file, the sandbox `/dev/null` mask, an empty/comment-only file, a
+/// file with non-empty assignments, and a refused or unreadable file.
+pub fn inspect_clock_env_file(global_root: &Path, names: &[String]) -> ClockEnvFileState {
+    inspect_clock_env_file_at(&clock_env_file_path(global_root), names)
+}
+
+/// Inspect the env file at `path` without returning secret values.
+fn inspect_clock_env_file_at(path: &Path, names: &[String]) -> ClockEnvFileState {
+    if is_null_device_mask(path) {
+        return ClockEnvFileState::Hidden;
+    }
+    let file = match io::open_read_only_no_follow(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ClockEnvFileState::Missing;
+        }
+        Err(error) => {
+            return ClockEnvFileState::Unreadable {
+                reason: format!("cannot open {}: {error}", path.display()),
+            };
+        }
+    };
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return ClockEnvFileState::Unreadable {
+                reason: format!("cannot stat {}: {error}", path.display()),
+            };
+        }
+    };
+    if !metadata.is_file() {
+        return ClockEnvFileState::Unreadable {
+            reason: format!("{} must be a regular file", path.display()),
+        };
+    }
+    if let Err(error) = require_owner_only(path, &metadata) {
+        return ClockEnvFileState::Unreadable {
+            reason: error.to_string(),
+        };
+    }
+    let mut text = String::new();
+    if let Err(error) = file.take(MAX_ENV_FILE_BYTES).read_to_string(&mut text) {
+        return ClockEnvFileState::Unreadable {
+            reason: format!("cannot read {}: {error}", path.display()),
+        };
+    }
+    let mut active_names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        let Some((name, value)) = parse_env_entry(line) else {
+            continue;
+        };
+        if value.is_empty() {
+            active_names.remove(name);
+        } else {
+            active_names.insert(name);
+        }
+    }
+    if active_names.is_empty() {
+        return ClockEnvFileState::Empty;
+    }
+    let matched_names = active_names
+        .into_iter()
+        .filter(|name| names.iter().any(|wanted| wanted == name))
+        .map(str::to_string)
+        .collect();
+    ClockEnvFileState::Present { matched_names }
 }

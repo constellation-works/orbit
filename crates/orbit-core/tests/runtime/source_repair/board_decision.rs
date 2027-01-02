@@ -21,6 +21,7 @@ use orbit_types::task::{
     ACCEPT_FINDINGS_ANSWER_ID, DecisionRequest, DecisionRequestState, FINDING_ACCEPTANCE_EVENT,
     TaskHistoryEntry,
 };
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -40,16 +41,25 @@ const WHY_STUCK_BLOCKERS_READ: &str = "pullRequest(number:$pr){state body author
 /// Remote Git commands and forge launches, counted at the process boundary:
 /// `bin/git` and `bin/gh` wrap the real commands and append one line per
 /// attempt, whether it fails, retries or runs after a response.
-struct RemoteCalls {
+pub(super) struct RemoteCalls {
     log: PathBuf,
+    /// While this FIFO exists, every counted call waits to read a line from it.
+    gate: PathBuf,
+    /// The released FIFOs, kept open so a call that was waiting still reads.
+    released: std::cell::RefCell<Vec<std::fs::File>>,
     /// The fixture's forge stand-in, behind the counting wrapper.
     forge: PathBuf,
 }
 
 impl RemoteCalls {
-    fn install(f: &Fixture) -> Self {
+    pub(super) fn install(f: &Fixture) -> Self {
         let bin = f._root.path().join("bin");
         let log = f._root.path().join("remote-calls");
+        let gate = f._root.path().join("remote-gate");
+        let wait = format!(
+            "if [ -p '{gate}' ]; then {{ read -r _ < '{gate}'; }} 2>/dev/null; fi",
+            gate = gate.display()
+        );
         let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .filter(|dir| *dir != bin)
             .map(|dir| dir.join("git"))
@@ -60,7 +70,7 @@ impl RemoteCalls {
         write_script(
             &bin.join("gh"),
             &format!(
-                "#!/bin/sh\nprintf 'gh %s\\n' \"$*\" >> '{log}'\nexec '{forge}' \"$@\"\n",
+                "#!/bin/sh\nprintf 'gh %s\\n' \"$*\" >> '{log}'\n{wait}\nexec '{forge}' \"$@\"\n",
                 log = log.display(),
                 forge = forge.display(),
             ),
@@ -70,21 +80,61 @@ impl RemoteCalls {
         write_script(
             &bin.join("git"),
             &format!(
-                "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --get-url) break ;;\n    ls-remote|fetch|push|pull|clone) printf 'git %s\\n' \"$*\" >> '{log}'; break ;;\n  esac\ndone\nexec '{git}' \"$@\"\n",
+                "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --get-url) break ;;\n    ls-remote|fetch|push|pull|clone) printf 'git %s\\n' \"$*\" >> '{log}'; {wait}; break ;;\n  esac\ndone\nexec '{git}' \"$@\"\n",
                 log = log.display(),
                 git = real_git.display(),
             ),
         );
-        let calls = Self { log, forge };
+        let calls = Self {
+            log,
+            gate,
+            released: Default::default(),
+            forge,
+        };
         calls.reset();
         calls
     }
 
-    fn reset(&self) {
+    pub(super) fn reset(&self) {
         std::fs::write(&self.log, "").unwrap();
     }
 
-    fn calls(&self) -> Vec<String> {
+    /// Hold every remote call until [`Self::release`].
+    pub(super) fn hold(&self) {
+        self.reset();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&self.gate)
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo {}", self.gate.display());
+    }
+
+    pub(super) fn release(&self) {
+        // Opened for both ends, so neither this nor a waiting call blocks. One
+        // line frees one call, and more are written than a read can start.
+        let mut gate = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&self.gate)
+            .unwrap();
+        gate.write_all(&[b'\n'; 64]).unwrap();
+        std::fs::remove_file(&self.gate).unwrap();
+        self.released.borrow_mut().push(gate);
+    }
+
+    /// Wait until a held remote call has started.
+    pub(super) fn wait_for_call(&self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.calls().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the read makes no remote call"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    pub(super) fn calls(&self) -> Vec<String> {
         std::fs::read_to_string(&self.log)
             .unwrap_or_default()
             .lines()
@@ -94,7 +144,7 @@ impl RemoteCalls {
 
     /// The calls since the last reset, once work a read scheduled after its
     /// response had time to start.
-    fn settled(&self) -> Vec<String> {
+    pub(super) fn settled(&self) -> Vec<String> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         self.calls()
     }
@@ -111,6 +161,15 @@ impl RemoteCalls {
 
     fn restore_forge(&self) {
         std::fs::rename(self.forge.with_extension("saved"), &self.forge).unwrap();
+    }
+}
+
+/// A failed test leaves no stub waiting.
+impl Drop for RemoteCalls {
+    fn drop(&mut self) {
+        if self.gate.exists() {
+            self.release();
+        }
     }
 }
 

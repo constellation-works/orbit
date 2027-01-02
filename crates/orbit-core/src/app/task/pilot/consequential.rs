@@ -12,9 +12,10 @@
 mod markdown;
 
 use serde_json::{Value, json};
+use std::ops::Range;
 
 use self::markdown::{
-    blocks, mark_literal_underscores, normalize_whitespace, sentences, split_sentences,
+    blocks, normalize_whitespace, resolve_underscores, sentences, split_sentences,
 };
 use super::promotion::UNDECIDED_CONSEQUENTIAL_DECISION;
 
@@ -216,35 +217,62 @@ fn utility_warnings_mut(assessment: &mut Value) -> Option<&mut Vec<Value>> {
 /// but also ..." affirms the verb and does resolve the choice.
 fn ownership_name(description: &str) -> Option<&'static str> {
     let mut open = Vec::new();
-    let marked = blocks(description)
-        .into_iter()
-        .map(|block| mark_literal_underscores(&block));
-    for sentence in marked.flat_map(|block| split_sentences(&block)) {
-        let lower = sentence.to_ascii_lowercase();
-        // Split only to scope a negation. An ordinary comma can separate
-        // a choice from its open marker ("the retry policy, still unsettled").
-        let has_negation = ownership_negated(&lower);
-        let clauses = lower
-            .split(|character| has_negation && matches!(character, ',' | ';' | '—'))
-            .filter(|clause| !has_negation || !ownership_negated(clause));
-        let sentence_is_open = clauses.clone().any(sentence_has_open_marker);
-        for clause in clauses {
-            let Some(name) = ownership_choice_name(clause) else {
-                continue;
+    for block in blocks(description) {
+        let resolved = resolve_underscores(&block);
+        let text_sentences = split_sentences(&resolved.text);
+        let scan_sentences = split_sentences(&resolved.scan);
+        debug_assert_eq!(text_sentences.len(), scan_sentences.len());
+        for (text_sentence, scan_sentence) in text_sentences.into_iter().zip(scan_sentences) {
+            let text_lower = text_sentence.to_ascii_lowercase();
+            let scan_lower = scan_sentence.to_ascii_lowercase();
+            debug_assert_eq!(text_lower.len(), scan_lower.len());
+            // Split only to scope a negation. An ordinary comma can separate
+            // a choice from its open marker ("the retry policy, still unsettled").
+            let has_negation = ownership_negated(&scan_lower);
+            let ranges: Vec<_> = if has_negation {
+                clause_ranges(&scan_lower)
+                    .into_iter()
+                    .filter(|range| !ownership_negated(&scan_lower[range.clone()]))
+                    .collect()
+            } else {
+                std::iter::once(0..scan_lower.len()).collect()
             };
-            let choice = (name, ownership_choice_identity(clause, name));
-            if sentence_has_open_marker(clause) {
-                if !open.contains(&choice) {
-                    open.push(choice);
+            let sentence_is_open = ranges
+                .iter()
+                .any(|range| sentence_has_open_marker(&scan_lower[range.clone()]));
+            for range in ranges {
+                let scan_clause = &scan_lower[range.clone()];
+                let text_clause = &text_lower[range];
+                let Some(name) = ownership_choice_name(scan_clause) else {
+                    continue;
+                };
+                let choice = (name, ownership_choice_identity(text_clause, name));
+                if sentence_has_open_marker(scan_clause) {
+                    if !open.contains(&choice) {
+                        open.push(choice);
+                    }
+                } else if !sentence_is_open && ownership_resolution(scan_clause) {
+                    open.retain(|current| *current != choice);
                 }
-            } else if !sentence_is_open && ownership_resolution(clause) {
-                open.retain(|current| *current != choice);
             }
         }
     }
     open.into_iter()
         .max_by_key(|(name, _)| rank(name))
         .map(|(name, _)| name)
+}
+
+fn clause_ranges(lower: &str) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for (at, character) in lower.char_indices() {
+        if matches!(character, ',' | ';' | '—') {
+            ranges.push(start..at);
+            start = at + character.len_utf8();
+        }
+    }
+    ranges.push(start..lower.len());
+    ranges
 }
 
 fn ownership_negated(lower: &str) -> bool {
@@ -260,22 +288,38 @@ fn sentence_has_open_marker(lower: &str) -> bool {
 /// Retain the policy's modifiers independently from its user-facing label.
 /// An unqualified policy only resolves another unqualified policy; ambiguity
 /// should leave a hold in place rather than clear a potentially different one.
-/// Outside inline code, an underscore at a word's edge is Markdown emphasis and
-/// is trimmed, so `_retry policy_` is the same modifier as `retry policy`; an
-/// internal underscore stays, so a snake_case identifier is one modifier.
+/// An internal or literal edge underscore stays, so identifiers remain distinct
+/// from digits. Adjacent inline delimiters (such as a closing backtick and the
+/// following space) do not reset modifiers; clause punctuation still does.
 fn ownership_choice_identity(lower: &str, name: &str) -> String {
     if name == "the ownership choice" {
         return name.to_string();
     }
     let mut modifiers = Vec::new();
-    for word in lower.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
-        let word = word.trim_matches('_');
+    let mut start = 0;
+    let mut last_end = 0;
+    while start < lower.len() {
+        let Some(offset) =
+            lower[start..].find(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+        else {
+            break;
+        };
+        let word_start = start + offset;
+        if lower[last_end..word_start].contains([',', ';', ':', '—', '(', ')']) {
+            modifiers.clear();
+        }
+        let word_len = lower[word_start..]
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .unwrap_or(lower.len() - word_start);
+        let word = &lower[word_start..word_start + word_len];
+        start = word_start + word_len;
+        last_end = start;
         if matches!(word, "policy" | "policies") {
             break;
         }
         if matches!(
             word,
-            "" | "the"
+            "the"
                 | "a"
                 | "an"
                 | "current"
@@ -549,11 +593,9 @@ fn usable_subject(subject: &str) -> bool {
 
 /// Whether `term` occurs in `haystack` as whole words. An underscore joins a
 /// word only when a letter or digit lies beyond it, so a snake_case identifier
-/// is one word and its parts do not match alone [F2026-12-666]. An underscore
-/// with no word character beyond it is Markdown emphasis and bounds the term
-/// [ORB-45104]; [`mark_literal_underscores`] first takes the literal ones in
-/// inline code out of that reading. Punctuation, hyphens, quotes and backticks
-/// bound a term too.
+/// is one word and its parts do not match alone [F2026-12-666].
+/// [`resolve_underscores`] has already settled the ones at a word's edge.
+/// Punctuation, hyphens, quotes and backticks bound a term too.
 fn contains_term(haystack: &str, term: &str) -> bool {
     let bytes = haystack.as_bytes();
     haystack.match_indices(term).any(|(at, matched)| {

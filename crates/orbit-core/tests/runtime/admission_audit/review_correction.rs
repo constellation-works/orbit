@@ -2,18 +2,19 @@
 //! reviewer before settlement, and the corrected report settles in the same
 //! attempt.
 
+use chrono::Utc;
 use orbit_core::app::task::{self, TaskUpdateParams};
-use orbit_engine::ReviewReportCorrectionRequest;
+use orbit_engine::{ReviewReportCorrectionRequest, RunLifecycle};
 use orbit_types::task::TaskArtifact;
 use orbit_types::workflow::{
     REVIEW_REPORT_ARTIFACT, ReviewAttemptState, ReviewValidation, ReviewVerdict, ValidationOutcome,
     ValidationRole,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::review_support::review_report_correction;
 use super::review_support::{
-    BEFORE_PR, Gated, counterfactual, gated_fixture, report, write_report,
+    BEFORE_PR, Gated, counterfactual, gated_fixture, report, review_gate_admit, review_gate_settle,
+    review_report_correction, write_report,
 };
 
 const GOLDENS: &str = "make goldens";
@@ -59,6 +60,7 @@ fn correction(gated: &Gated, admission: &Value) -> Option<String> {
         &gated.fixture.runtime,
         &ReviewReportCorrectionRequest {
             run_id: gated.run_id.clone(),
+            job_run_id: Some(gated.run_id.clone()),
             lineage_key: admission["lineage_key"].as_str().expect("lineage").into(),
             attempt_id: admission["attempt_id"].as_str().expect("attempt").into(),
             task_ids: gated.bundle.clone(),
@@ -330,10 +332,155 @@ fn a_report_naming_another_attempt_is_refused_at_attach_and_the_correction_settl
     assert_eq!(settled["attempt_id"], attempt_id);
 }
 
+/// On an authenticated generic same-job resume whose task stays bound to the
+/// original checkpoint owner, `review_report_correction` recognizes the
+/// original `job_run_id` and returns the shape defect; an unrelated run or a
+/// request omitting the checkpoint owner is refused.
+fn a_generic_same_job_resume_retains_the_checkpoint_owner_during_correction() {
+    let gated = gated_fixture(BEFORE_PR);
+    let owner = gated.run_id.clone();
+    let host = orbit_core::test_support::EngineHost::new(&gated.fixture.runtime);
+    let input = host
+        .get_job_run(&owner)
+        .expect("read owner run")
+        .and_then(|run| run.input);
+    let resumed = RunLifecycle::insert_job_run(
+        &host,
+        "task_pr_pipeline",
+        2,
+        Utc::now(),
+        input.clone(),
+        Some(owner.clone()),
+    )
+    .expect("insert resumed run")
+    .run_id;
+    gated.start(&resumed, Utc::now());
+    let unrelated =
+        RunLifecycle::insert_job_run(&host, "task_pr_pipeline", 1, Utc::now(), input, None)
+            .expect("insert unrelated run")
+            .run_id;
+    gated.start(&unrelated, Utc::now());
+
+    // The task stays bound to `owner`; the resumed run admits and settles with
+    // `run_id = resumed` and `job_run_id = owner`.
+    let admission = review_gate_admit(
+        &gated.fixture.runtime,
+        "review_gate_admit",
+        &json!({
+            "run_id": resumed,
+            "job_run_id": owner,
+            "completed_task_ids": gated.bundle,
+            "workspace_path": gated.fixture.repo,
+            "base": "main",
+            "base_sync": "local",
+            "mode": "pr",
+            "skipped_no_diff_expected": false,
+            "allowed_crews": [],
+        }),
+    )
+    .expect("admit on resumed run");
+    let attempt_id = admission["attempt_id"].as_str().expect("attempt");
+    let lineage_key = admission["lineage_key"].as_str().expect("lineage");
+    let mut old_shape = report(attempt_id, ReviewVerdict::Accept, false);
+    old_shape
+        .validation
+        .push(counterfactual(&["src.txt", "README.md"], &[]));
+    write_report(&gated.fixture.runtime, &gated.task_id, &old_shape);
+
+    let defect = review_report_correction(
+        &gated.fixture.runtime,
+        &ReviewReportCorrectionRequest {
+            run_id: resumed.clone(),
+            job_run_id: Some(owner.clone()),
+            lineage_key: lineage_key.into(),
+            attempt_id: attempt_id.into(),
+            task_ids: gated.bundle.clone(),
+            workspace_path: gated.fixture.repo.clone(),
+        },
+    )
+    .expect("authenticated resume judges the report")
+    .expect("shape defect returned on resumed run");
+    assert!(defect.contains("mutation_target"), "{defect}");
+
+    let missing_owner = review_report_correction(
+        &gated.fixture.runtime,
+        &ReviewReportCorrectionRequest {
+            run_id: resumed.clone(),
+            job_run_id: None,
+            lineage_key: lineage_key.into(),
+            attempt_id: attempt_id.into(),
+            task_ids: gated.bundle.clone(),
+            workspace_path: gated.fixture.repo.clone(),
+        },
+    )
+    .expect_err("without the original checkpoint owner, the resumed run cannot bind the task");
+    assert!(
+        missing_owner
+            .to_string()
+            .contains("no longer belongs to run"),
+        "{missing_owner}"
+    );
+
+    let foreign = review_report_correction(
+        &gated.fixture.runtime,
+        &ReviewReportCorrectionRequest {
+            run_id: unrelated,
+            job_run_id: Some(owner.clone()),
+            lineage_key: lineage_key.into(),
+            attempt_id: attempt_id.into(),
+            task_ids: gated.bundle.clone(),
+            workspace_path: gated.fixture.repo.clone(),
+        },
+    )
+    .expect_err("an unrelated run cannot borrow the checkpoint owner");
+    assert!(
+        foreign.to_string().contains("no longer belongs to run"),
+        "{foreign}"
+    );
+
+    let mut corrected = report(attempt_id, ReviewVerdict::Accept, false);
+    corrected
+        .validation
+        .push(counterfactual(&["src.txt"], &["README.md"]));
+    write_report(&gated.fixture.runtime, &gated.task_id, &corrected);
+    assert_eq!(
+        review_report_correction(
+            &gated.fixture.runtime,
+            &ReviewReportCorrectionRequest {
+                run_id: resumed.clone(),
+                job_run_id: Some(owner.clone()),
+                lineage_key: lineage_key.into(),
+                attempt_id: attempt_id.into(),
+                task_ids: gated.bundle.clone(),
+                workspace_path: gated.fixture.repo.clone(),
+            },
+        )
+        .expect("corrected report checks cleanly"),
+        None
+    );
+
+    let settled = review_gate_settle(
+        &gated.fixture.runtime,
+        "review_gate_settle",
+        &json!({
+            "run_id": resumed,
+            "job_run_id": owner,
+            "completed_task_ids": gated.bundle,
+            "workspace_path": gated.fixture.repo,
+            "base": "main",
+            "base_sync": "local",
+            "admission": admission,
+        }),
+    )
+    .expect("resumed settlement accepts corrected report");
+    assert_eq!(settled["verdict"], "accept");
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     an_old_shape_counterfactual_is_corrected_and_settles_in_the_same_attempt_scenarios,
     an_old_shape_counterfactual_is_corrected_and_settles_in_the_same_attempt,
+    a_generic_same_job_resume_retains_the_checkpoint_owner_during_correction,
     an_absolute_mutation_target_is_returned_for_correction,
     a_defect_in_what_the_checks_observed_is_left_to_settlement,
     a_skipped_baseline_command_filed_as_diagnostic_is_returned_and_settles_excluded,

@@ -181,9 +181,9 @@ notice id. Each has `id`, `title`, `workspace` (home workspace `id` and `name`),
 
 Only readable, effective-open `warn` notices in this workspace or global
 qualify, excluding operator-authored and resident status-line notices, and only
-after open for `notice_after` (default 60 minutes), whether or not the transport
-already notified the human. Omitted when none qualify, when `notice_after` is
-`off`, or when the channel is disabled.
+after open for 60 minutes, whether or not the transport
+already notified the human. Omitted when none qualify or when the
+channel is disabled.
 
 The tool form takes the same
 `channel` field. Mail rendering, batching, quiet hours and parsing a

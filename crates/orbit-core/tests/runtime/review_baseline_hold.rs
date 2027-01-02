@@ -1828,10 +1828,88 @@ sys.stdout.write(json.dumps({
 }))
 "#;
 
+/// When a review accepts a verified known-red required check alongside a
+/// failed out-of-scope diagnostic, the certificate retains the failed
+/// required record and the PR body's `## Review validation limits` section
+/// states the known-red exception and diagnostic limitation accurately
+/// instead of claiming every required check passed.
+fn known_red_with_failed_diagnostic_describes_exception_and_limitation_in_pr_body() {
+    let mut fx = fixture(RED, "after\n");
+    fx.admit();
+    fx.put_report(&json!({
+        "schema_version": 1,
+        "attempt_id": fx.input["admission"]["attempt_id"],
+        "verdict": "reject",
+        "summary": "Known-red required check plus unrelated diagnostic failure.",
+        "findings": [],
+        "validation": [
+            {
+                "id": "V1",
+                "command": CHECK,
+                "outcome": "failed",
+                "role": "required",
+                "sources": ["check.sh"],
+                "baseline": {
+                    "base_commit": fx.input["admission"]["base_sha"],
+                    "outcome": "failed",
+                    "failures": ["suite::broken"],
+                },
+            },
+            {
+                "id": "V2",
+                "command": "sh unrelated-diag.sh",
+                "outcome": "failed",
+                "role": "diagnostic",
+                "note": "unrelated pre-existing workspace check outside task scope",
+                "sources": ["check.sh"],
+            },
+        ],
+        "escalation": "The required check fails on the pinned base.",
+    }));
+    let settled = fx
+        .settle()
+        .expect("known-red required check with out-of-scope diagnostic settles accept");
+    assert_eq!(settled["verdict"], "accept", "{settled}");
+
+    let cert = certificate(&fx);
+    assert_eq!(cert.verdict, ReviewVerdict::Accept);
+    assert!(cert.validation_complete);
+    assert_eq!(cert.known_red.len(), 1, "{:?}", cert.known_red);
+    let required = cert
+        .validation
+        .iter()
+        .find(|record| record.command == CHECK)
+        .expect("required record retained");
+    assert_eq!(
+        required.outcome,
+        ValidationOutcome::Failed,
+        "known-red required record keeps its failed outcome"
+    );
+
+    let pr_body = settled["review_fixes"]
+        .as_str()
+        .expect("PR body review sections forwarded");
+    assert!(
+        pr_body.contains("## Review validation limits"),
+        "PR body includes diagnostic limitations section: {pr_body}"
+    );
+    assert!(
+        !pr_body.contains("Every required check passed on the reviewed head."),
+        "PR body must not claim every required check passed under known red: {pr_body}"
+    );
+    assert!(
+        pr_body.contains("known-red")
+            && pr_body.contains(CHECK)
+            && pr_body.contains("sh unrelated-diag.sh"),
+        "PR body states both the known-red exception and the diagnostic limitation: {pr_body}"
+    );
+}
+
 crate::scenario_table!(
     a_host_pass_without_tests_or_under_an_open_finding_never_accepts_scenarios,
     a_host_pass_without_tests_or_under_an_open_finding_never_accepts,
     a_check_failing_only_tests_the_base_fails_continues_as_known_red,
+    known_red_with_failed_diagnostic_describes_exception_and_limitation_in_pr_body,
     an_env_prefixed_claim_on_a_registered_check_is_that_check,
     a_known_red_shaped_failure_the_host_cannot_vouch_for_still_refuses
 );

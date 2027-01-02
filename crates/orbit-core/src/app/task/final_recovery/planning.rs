@@ -22,6 +22,9 @@ use crate::app::port::TaskJob;
 use crate::app::task::{self, PipelineWaitPublication, TaskPublicationPort};
 use crate::runtime::Run;
 
+/// Built-in expiry (in hours) for a final-recovery requeue wait condition.
+const FINAL_RECOVERY_WAIT_HOURS: u32 = 24;
+
 pub(super) fn plan(
     rt: &Run,
     task: &Task,
@@ -265,7 +268,7 @@ pub(super) fn plan(
                     super::wait::record(
                         request,
                         rt.base().workspace_base_branch(),
-                        rt.base().final_recovery_wait_hours(),
+                        FINAL_RECOVERY_WAIT_HOURS,
                         after,
                         reason,
                         &mut plan,

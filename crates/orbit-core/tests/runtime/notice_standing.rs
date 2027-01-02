@@ -436,11 +436,6 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
     let fx = fixture_with("[decision_channel]\nenabled = true\n");
     fx.register_channel();
     assert!(fx.digest(&fx.runtime).get("notices").is_none());
-    assert_eq!(
-        fx.runtime.base().decision_channel_notice_after(),
-        Some(3600),
-        "unset notice_after is 60 minutes"
-    );
     let task = fx.task();
     let standing = post_at(
         &fx,
@@ -997,60 +992,6 @@ fn a_member_settles_when_the_notice_expires() {
     );
 }
 
-fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
-    let fx = fixture_with("[decision_channel]\nenabled = true\n");
-    fx.register_channel();
-    let standing = post_at(
-        &fx,
-        &orchestrator(),
-        Posted {
-            kind: NoticeKind::Warn,
-            title: "Disk almost full",
-            key: "standing-plain",
-            scope: None,
-            linked_task: None,
-            opened_minutes_ago: 90,
-        },
-    );
-    let now = Utc::now();
-    evaluate_routine(&fx.automation_runtime(), &notice_routine(), false, now).unwrap();
-    assert!(fx.members().pending.contains_key(&standing.id));
-    std::fs::write(
-        fx.repo.join(".orbit/config.toml"),
-        format!("{CONFIG}[decision_channel]\nenabled = true\nnotice_after = \"off\"\n"),
-    )
-    .unwrap();
-    let runtime = fx.automation_runtime();
-    assert_eq!(runtime.base().decision_channel_notice_after(), None);
-    assert!(fx.digest(&runtime).get("notices").is_none());
-    // The due member is refused at admission, so no batch fires: a dry run
-    // reports `work_withheld` and leaves the store unchanged, and a real pass
-    // reports the same and retires the pending member.
-    let dry = evaluate_routine(
-        &runtime,
-        &notice_routine(),
-        true,
-        now + Duration::minutes(2),
-    )
-    .unwrap();
-    assert_eq!(dry.reason, "work_withheld", "{dry:?}");
-    assert!(fx.members().pending.contains_key(&standing.id));
-    let due = evaluate_routine(
-        &runtime,
-        &notice_routine(),
-        false,
-        now + Duration::minutes(2),
-    )
-    .unwrap();
-    assert_eq!(due.reason, "work_withheld", "{due:?}");
-    assert!(due.batch.is_empty(), "{due:?}");
-    assert!(
-        !fx.members().pending.contains_key(&standing.id),
-        "{:?}",
-        fx.members()
-    );
-}
-
 fn member_state_from_before_the_variant_still_loads_and_runs() {
     let fx = fixture();
     fx.install_job();
@@ -1217,31 +1158,6 @@ fn a_notification_run_that_does_not_complete_leaves_its_member_to_retry() {
     assert!(members.failed.contains_key(&standing.id), "{members:?}");
 }
 
-fn notice_after_rejects_a_duration_outside_its_bounds() {
-    let root = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
-    let global = root.path().join("global");
-    let orbit = root.path().join("repo/.orbit");
-    std::fs::create_dir_all(&global).unwrap();
-    std::fs::create_dir_all(&orbit).unwrap();
-    std::fs::write(
-        orbit.join("config.toml"),
-        format!("{CONFIG}[decision_channel]\nnotice_after = \"5s\"\n"),
-    )
-    .unwrap();
-    let error = match orbit_core::composition::from_roots(&global, &orbit) {
-        Ok(_) => panic!("a wait under one minute is refused"),
-        Err(error) => error.to_string(),
-    };
-    assert!(error.contains("decision_channel.notice_after"), "{error}");
-    std::fs::write(
-        orbit.join("config.toml"),
-        format!("{CONFIG}[decision_channel]\nnotice_after = \"OFF\"\n"),
-    )
-    .unwrap();
-    let runtime = orbit_core::composition::from_roots(&global, &orbit).unwrap();
-    assert_eq!(runtime.base().decision_channel_notice_after(), None);
-}
-
 crate::scenario_table!(
     mutable_scenarios,
     a_standing_warn_is_one_member_and_other_notices_are_not,
@@ -1251,8 +1167,6 @@ crate::scenario_table!(
     a_repost_or_corroboration_after_notify_does_not_mint_a_member,
     a_member_settles_when_the_notice_closes,
     a_member_settles_when_the_notice_expires,
-    notice_after_off_observes_nothing_and_retires_a_pending_member,
     member_state_from_before_the_variant_still_loads_and_runs,
     a_notification_run_that_does_not_complete_leaves_its_member_to_retry,
-    notice_after_rejects_a_duration_outside_its_bounds,
 );

@@ -372,6 +372,21 @@ fn awaited_approval_and_merged_past_hold_follow_approval_state() {
         forge.set_head(&old_head);
         assert_eq!(awaited(&f), None);
     });
+    // Another base branch name asks a person about the approved head again; a
+    // newer commit on the approved base branch does not.
+    with_fixture(false, false, |f, forge, v| {
+        let asked = Some(task::AwaitedApproval {
+            pull_request: 17,
+            head: f.head.clone(),
+        });
+        press(&f, &v, "approve-then-retarget", false).unwrap();
+        set_base(&forge, "c".repeat(40));
+        assert_eq!(awaited(&f), None);
+        forge.state().pull.as_mut().unwrap().base_branch = "release".into();
+        assert_eq!(awaited(&f), asked);
+        forge.state().pull.as_mut().unwrap().base_branch = "main".into();
+        assert_eq!(awaited(&f), None);
+    });
     // A merge made outside Orbit past an unapproved hold records merged_past_hold.
     with_fixture(false, false, |f, forge, _v| {
         git(&f.repo, &["fetch", "-q", "origin"]);

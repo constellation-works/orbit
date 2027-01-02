@@ -154,6 +154,7 @@ where
             &bundle.envelope.id,
             ArtifactPayloadCheck::Verify {
                 task_id: &bundle.envelope.id,
+                owning_workspace: None,
             },
         )?;
         sync_staged_bundle_dirs(&staging_dir)?;

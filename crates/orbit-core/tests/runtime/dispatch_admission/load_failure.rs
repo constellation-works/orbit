@@ -1,6 +1,6 @@
-//! A drain does not re-admit a task whose own leaf failed at job load or
-//! exited before claiming its run because the effective configuration is
-//! invalid.
+//! A drain does not re-admit a task whose own leaf failed at job load, exited
+//! before claiming its run because the effective configuration is invalid, or
+//! failed in `worktree_setup` on input it refused before admitting the task.
 
 use chrono::{Duration, Utc};
 #[cfg(unix)]
@@ -11,14 +11,22 @@ use orbit_core::runtime::Run;
 use orbit_core::test_support::install_substitute_pipeline_worker;
 use orbit_store::V2AuditEventInsertParams;
 use orbit_store::contract::JobRunStepParams;
+#[cfg(unix)]
+use orbit_types::task::{ExternalRef, TaskArtifact, TaskStatus};
 use orbit_types::workflow::{
     ChildDispatch, ChildDispatchPhase, JobRunState, JobTargetType, PipelineState,
 };
 use serde_json::json;
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 
 use super::{
     Seed, TaskPriority, classify, isolated, last_pass, readiness_task, running_run, runtime, seed,
 };
+#[cfg(unix)]
+use super::{Value, configured_runtime, readiness_is};
+#[cfg(unix)]
+use crate::origin_fetch_hold::{git, prepare_repository, write_upload_pack};
 
 const LOAD_ERROR: &str = "invalid input: script manifest .orbit/resources/scripts/fixture.yaml: entry 'scripts/missing.mjs' does not resolve to a regular file inside the workspace";
 
@@ -65,6 +73,53 @@ spec:
         action: sleep
         config: {}
 "#;
+
+#[cfg(unix)]
+const SETUP_JOB: &str = "setup_hold_fixture";
+
+/// The code `step.finished` carries for a setup that refused its own input.
+#[cfg(unix)]
+const SETUP_REFUSED: &str = "pre_admission_setup_failed";
+
+/// A delivery job with the real `worktree_setup` and one later step, which
+/// fails when the run asks for it.
+#[cfg(unix)]
+const SETUP_JOB_YAML: &str = r#"schemaVersion: 2
+kind: Job
+metadata:
+  name: setup_hold_fixture
+spec:
+  state: enabled
+  max_active_runs: 0
+  default_input:
+    fail_after_setup: false
+  steps:
+    - id: worktree
+      spec:
+        type: deterministic
+        action: worktree_setup
+        config: {}
+      default_input:
+        task_ids: "{{ input.task_ids }}"
+        base: agent-main
+        base_sync: remote
+    - id: later
+      when: "{{ input.fail_after_setup }} == true"
+      spec:
+        type: deterministic
+        action: pipeline_success_guard
+        config: {}
+      default_input:
+        result:
+          status: failed
+"#;
+
+/// The leaf and delivery run of one start of a task.
+#[cfg(unix)]
+struct SetupLeaf {
+    leaf: String,
+    delivery: String,
+}
 
 fn jobs(runtime: &Run) -> std::sync::Arc<JobRuns> {
     orbit_core::runtime::JobRuns::shared(
@@ -802,4 +857,510 @@ fn lost_worker_and_upgrade_pause_interrupted_leaves_are_readmitted() {
         assert_eq!(entry["eligible"], true, "{readiness}");
         assert_eq!(entry["reason"], "ready", "{readiness}");
     }
+}
+
+/// Give `runtime` a repository with an `origin` whose `upload-pack` answers as
+/// the returned mode file says, and install [`SETUP_JOB_YAML`].
+#[cfg(unix)]
+fn install_setup_job(root: &Path, runtime: &Run) -> PathBuf {
+    let repo = runtime.base().paths().repo_root.clone();
+    prepare_repository(&repo, root);
+    let mode = root.join("upload-pack-mode");
+    std::fs::write(&mode, "available").unwrap();
+    let upload_pack = root.join("upload-pack");
+    write_upload_pack(&upload_pack, &mode, &root.join("origin.git"));
+    git(
+        &repo,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            upload_pack.to_str().unwrap(),
+        ],
+    );
+    let jobs = runtime.base().global_root().join("resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    std::fs::write(jobs.join(format!("{SETUP_JOB}.yaml")), SETUP_JOB_YAML).unwrap();
+    mode
+}
+
+/// Start `task_id` as the drain does, wrapper then gate then delivery, and run
+/// the delivery for real. The two parents end as their success guards leave
+/// them: `failed` under a failed delivery, `success` otherwise.
+#[cfg(unix)]
+fn run_setup_leaf(runtime: &Run, drain: &str, task_id: &str, fail_after: bool) -> SetupLeaf {
+    run_setup_leaf_with_unwind(runtime, drain, task_id, fail_after, |_| {})
+}
+
+/// Like [`run_setup_leaf`], but runs `before_finalize` after the delivery run
+/// finishes and before the gate and outer wrapper finalize.
+#[cfg(unix)]
+fn run_setup_leaf_with_unwind(
+    runtime: &Run,
+    drain: &str,
+    task_id: &str,
+    fail_after: bool,
+    before_finalize: impl FnOnce(&str),
+) -> SetupLeaf {
+    let input = json!({ "task_ids": [task_id], "fail_after_setup": fail_after });
+    let leaf = running_run(runtime, "task_auto_pipeline", input.clone());
+    record_started_step(runtime, &leaf, "list_backlog");
+    let gate = running_run(runtime, "task_gate_pipeline", input.clone());
+    record_started_step(runtime, &gate, "delivery");
+    let jobs = jobs(runtime);
+    let delivery = jobs
+        .insert_job_run(SETUP_JOB, 1, Utc::now(), Some(input.clone()), None)
+        .unwrap();
+    orbit_core::app::run::write_run_state(
+        runtime.stored(),
+        &delivery.run_id,
+        &PipelineState::new(delivery.run_id.clone(), delivery.job_id.clone(), input),
+    )
+    .unwrap();
+    for (parent, child, job) in [
+        (drain, &leaf, "task_auto_pipeline"),
+        (&leaf, &gate, "task_gate_pipeline"),
+        (&gate, &delivery.run_id, SETUP_JOB),
+    ] {
+        let mut state = orbit_core::app::run::read_run_state(runtime.stored(), parent)
+            .unwrap()
+            .unwrap();
+        state.record_child_dispatch(ChildDispatch::submitted(
+            child.clone(),
+            job.into(),
+            "invoke_detached".into(),
+            false,
+            false,
+            Utc::now(),
+        ));
+        orbit_core::app::run::write_run_state(runtime.stored(), parent, &state).unwrap();
+    }
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, &delivery.run_id);
+    before_finalize(&delivery.run_id);
+    let parents = match run_state(runtime, &delivery.run_id) {
+        JobRunState::Failed => JobRunState::Failed,
+        _ => JobRunState::Success,
+    };
+    for run_id in [&gate, &leaf] {
+        jobs.finalize_job_run(run_id, parents, Utc::now(), Some(10))
+            .unwrap();
+    }
+    SetupLeaf {
+        leaf,
+        delivery: delivery.run_id,
+    }
+}
+
+#[cfg(unix)]
+fn run_state(runtime: &Run, run_id: &str) -> JobRunState {
+    jobs(runtime).get_job_run(run_id).unwrap().unwrap().state
+}
+
+/// The newest `step.finished` payload of `run_id`.
+#[cfg(unix)]
+fn finished_step(runtime: &Run, run_id: &str) -> Value {
+    let rows = orbit_core::runtime::list_v2_audit_events(
+        runtime.stored(),
+        orbit_store::V2AuditEventFilter {
+            run_id: Some(run_id.to_string()),
+            event_type: Some("step.finished".to_string()),
+            limit: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    serde_json::from_str(&rows.first().expect("a finished step").payload_json).unwrap()
+}
+
+/// The pass starts nothing and shows `task` held by `leaf`, in its output, in
+/// its durable record and in readiness, with every fragment in the detail.
+#[cfg(unix)]
+fn assert_setup_held(runtime: &Run, drain: &str, task: &str, leaf: &str, fragments: &[&str]) {
+    let pass = classify(runtime, drain);
+    assert_eq!(pass["loose_task_ids"], json!([]), "{pass}");
+    let holds = pass["leaf_load_failed_holds"].as_array().unwrap();
+    assert_eq!(holds.len(), 1, "{pass}");
+    assert_eq!(holds[0]["task_id"], task, "{pass}");
+    assert_eq!(holds[0]["leaf_run_id"], leaf, "{pass}");
+
+    let recorded = last_pass(runtime, drain);
+    let recorded = recorded
+        .deferred
+        .iter()
+        .find(|entry| entry.task_id == task)
+        .unwrap_or_else(|| panic!("recorded hold: {recorded:?}"));
+    assert_eq!(recorded.reason.as_deref(), Some("leaf_load_failed"));
+    let readiness = readiness_is(runtime, task, "leaf_load_failed");
+    assert_eq!(readiness["eligible"], false, "{readiness}");
+    for detail in [
+        recorded.detail.as_deref().unwrap(),
+        readiness["detail"].as_str().unwrap(),
+    ] {
+        assert!(
+            detail.contains(&format!(
+                "leaf {leaf} failed at worktree setup before admission"
+            )),
+            "{detail}"
+        );
+        for fragment in fragments {
+            assert!(detail.contains(fragment), "'{fragment}' in: {detail}");
+        }
+    }
+}
+
+/// The pass and readiness both offer `task` again.
+#[cfg(unix)]
+fn assert_readmitted(runtime: &Run, drain: &str, task: &str) {
+    let pass = classify(runtime, drain);
+    assert_eq!(pass["loose_task_ids"], json!([task]), "{pass}");
+    assert_eq!(pass["leaf_load_failed_holds"], json!([]), "{pass}");
+    readiness_is(runtime, task, "ready");
+}
+
+#[cfg(unix)]
+fn retitle(runtime: &Run, task: &str) {
+    task::update_task_as_human(
+        runtime,
+        task,
+        orbit_core::app::task::TaskUpdateParams {
+            title: Some("edited after the failure".to_string()),
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
+}
+
+/// A done dependency with one artifact, and the stored payload to damage.
+#[cfg(unix)]
+fn dependency_with_artifact(runtime: &Run) -> (String, PathBuf) {
+    let dependency = seed(
+        runtime,
+        Seed::named("finished dependency").status(TaskStatus::Done),
+    );
+    task::update_task_as_human(
+        runtime,
+        &dependency.id,
+        orbit_core::app::task::TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact {
+                path: "evidence.log".into(),
+                media_type: "text/plain".into(),
+                content: b"evidence\n".to_vec(),
+                created_by: None,
+            }],
+            ..Default::default()
+        },
+        "fixture operator".into(),
+    )
+    .unwrap();
+    let blob = crate::artifact_tools::find_artifact_blob(
+        &runtime.base().global_root(),
+        &dependency.id,
+        "evidence.log",
+    );
+    (dependency.id.to_string(), blob)
+}
+
+/// The incident shape: a done dependency whose bundle names a payload that is
+/// not stored. The waiting task starts once, then again only after it is
+/// edited or after the payload is back.
+#[cfg(unix)]
+#[test]
+fn a_corrupt_dependency_holds_the_waiting_task_until_either_changes() {
+    const TEST: &str = concat!(
+        "dispatch_admission::load_failure::",
+        "a_corrupt_dependency_holds_the_waiting_task_until_either_changes",
+    );
+    if !isolated(TEST) {
+        return;
+    }
+    let (root, runtime, _repo) = runtime();
+    install_setup_job(root.path(), &runtime);
+    let (dependency, blob) = dependency_with_artifact(&runtime);
+    let task = seed(
+        &runtime,
+        Seed::named("waits on the dependency").depends(vec![dependency.clone()]),
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    let payload = std::fs::read(&blob).unwrap();
+    std::fs::remove_file(&blob).unwrap();
+    assert_readmitted(&runtime, &drain, &task.id);
+
+    let first = run_setup_leaf(&runtime, &drain, &task.id, false);
+    assert_eq!(run_state(&runtime, &first.delivery), JobRunState::Failed);
+    let step = finished_step(&runtime, &first.delivery);
+    assert_eq!(step["error_code"], SETUP_REFUSED, "{step}");
+    assert_eq!(
+        step["error_diagnostic"]["unreadable_task_id"], dependency,
+        "{step}"
+    );
+    let waiting = task::get_task(runtime.stored(), &task.id).unwrap();
+    assert_eq!(waiting.status, TaskStatus::Backlog);
+    assert_eq!(waiting.updated_at, task.updated_at);
+    let cannot_read = format!("task {dependency} cannot be read");
+    let shown = [cannot_read.as_str(), "references missing file"];
+    for _ in 0..3 {
+        assert_setup_held(&runtime, &drain, &task.id, &first.leaf, &shown);
+    }
+
+    // An edit of the waiting task earns one more start, and no more.
+    retitle(&runtime, &task.id);
+    assert_readmitted(&runtime, &drain, &task.id);
+    let second = run_setup_leaf(&runtime, &drain, &task.id, false);
+    assert_setup_held(&runtime, &drain, &task.id, &second.leaf, &shown);
+
+    // The dependency can be read again: no edit is needed, and setup passes.
+    std::fs::write(&blob, payload).unwrap();
+    assert_readmitted(&runtime, &drain, &task.id);
+    let third = run_setup_leaf(&runtime, &drain, &task.id, false);
+    assert_eq!(run_state(&runtime, &third.delivery), JobRunState::Success);
+    assert_eq!(
+        task::get_task(runtime.stored(), &task.id).unwrap().status,
+        TaskStatus::InProgress
+    );
+}
+
+/// A refusal with no unreadable record behind it: the task's external ref
+/// renders a branch name Git does not take.
+#[cfg(unix)]
+#[test]
+fn an_unusable_branch_name_holds_the_task_until_it_is_updated() {
+    const TEST: &str = concat!(
+        "dispatch_admission::load_failure::",
+        "an_unusable_branch_name_holds_the_task_until_it_is_updated",
+    );
+    if !isolated(TEST) {
+        return;
+    }
+    let (root, runtime, _probe) = configured_runtime(
+        "[branch]\nname_template = '{{prefix}}/{{ext.jira}}-{{task_id}}-{{hash}}'\n",
+        &["fixture.txt"],
+    );
+    install_setup_job(root.path(), &runtime);
+    let task = task::add_task(
+        &runtime,
+        orbit_core::app::task::TaskAddParams {
+            title: "unusable branch name".into(),
+            description: "Its external ref cannot be part of a branch name.".into(),
+            acceptance_criteria: vec!["Fixture task is observable.".into()],
+            plan: "Fixture plan.".into(),
+            context_files: vec!["file:fixture.txt".into()],
+            status: Some(TaskStatus::Backlog),
+            external_refs: vec![ExternalRef {
+                system: "jira".into(),
+                id: "KEY..1".into(),
+                url: None,
+            }],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    assert_readmitted(&runtime, &drain, &task.id);
+
+    let failed = run_setup_leaf(&runtime, &drain, &task.id, false);
+    let step = finished_step(&runtime, &failed.delivery);
+    assert_eq!(step["error_code"], SETUP_REFUSED, "{step}");
+    for _ in 0..2 {
+        assert_setup_held(
+            &runtime,
+            &drain,
+            &task.id,
+            &failed.leaf,
+            &["branch.name_template renders", "must not contain '..'"],
+        );
+    }
+
+    retitle(&runtime, &task.id);
+    assert_readmitted(&runtime, &drain, &task.id);
+}
+
+/// An edit made after `worktree_setup` records its refusal and before the
+/// outer wrapper finishes still lifts the hold, while an unedited sibling
+/// stays held by the same drain.
+#[cfg(unix)]
+#[test]
+fn an_edit_before_the_wrapper_ends_lifts_the_setup_hold() {
+    const TEST: &str = concat!(
+        "dispatch_admission::load_failure::",
+        "an_edit_before_the_wrapper_ends_lifts_the_setup_hold",
+    );
+    if !isolated(TEST) {
+        return;
+    }
+    let (root, runtime, _probe) = configured_runtime(
+        "[branch]\nname_template = '{{prefix}}/{{ext.jira}}-{{task_id}}-{{hash}}'\n",
+        &["fixture.txt"],
+    );
+    install_setup_job(root.path(), &runtime);
+    let add_bad_ref = |title: &str, key: &str| {
+        task::add_task(
+            &runtime,
+            orbit_core::app::task::TaskAddParams {
+                title: title.into(),
+                description: "Its external ref cannot be part of a branch name.".into(),
+                acceptance_criteria: vec!["Fixture task is observable.".into()],
+                plan: "Fixture plan.".into(),
+                context_files: vec!["file:fixture.txt".into()],
+                status: Some(TaskStatus::Backlog),
+                external_refs: vec![ExternalRef {
+                    system: "jira".into(),
+                    id: key.into(),
+                    url: None,
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let edited = add_bad_ref("edited before wrapper ends", "KEY..1");
+    let unchanged = add_bad_ref("stays unedited", "KEY..2");
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    let mut setup_ts = None;
+    let failed_edited =
+        run_setup_leaf_with_unwind(&runtime, &drain, &edited.id, false, |delivery_id| {
+            assert_eq!(run_state(&runtime, delivery_id), JobRunState::Failed);
+            let rows = orbit_core::runtime::list_v2_audit_events(
+                runtime.stored(),
+                orbit_store::V2AuditEventFilter {
+                    run_id: Some(delivery_id.to_string()),
+                    event_type: Some("step.finished".to_string()),
+                    limit: Some(1),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let row = rows.first().expect("delivery step.finished");
+            let payload: Value = serde_json::from_str(&row.payload_json).unwrap();
+            assert_eq!(payload["error_code"], SETUP_REFUSED, "{payload}");
+            setup_ts = Some(row.ts);
+            retitle(&runtime, &edited.id);
+        });
+    let setup_ts = setup_ts.expect("setup failure timestamp captured");
+    let after_edit = task::get_task(runtime.stored(), &edited.id).unwrap();
+    let wrapper_end = jobs(&runtime)
+        .get_job_run(&failed_edited.leaf)
+        .unwrap()
+        .unwrap()
+        .finished_at
+        .expect("wrapper finalized");
+    assert!(
+        setup_ts < after_edit.updated_at && after_edit.updated_at <= wrapper_end,
+        "expected edit between setup refusal ({setup_ts}) and wrapper end ({wrapper_end}), got {}",
+        after_edit.updated_at
+    );
+
+    let failed_unchanged = run_setup_leaf(&runtime, &drain, &unchanged.id, false);
+    for _ in 0..2 {
+        let pass = classify(&runtime, &drain);
+        assert_eq!(pass["loose_task_ids"], json!([edited.id]), "{pass}");
+        let holds = pass["leaf_load_failed_holds"].as_array().unwrap();
+        assert_eq!(holds.len(), 1, "{pass}");
+        assert_eq!(holds[0]["task_id"], unchanged.id, "{pass}");
+        assert_eq!(holds[0]["leaf_run_id"], failed_unchanged.leaf, "{pass}");
+    }
+    readiness_is(&runtime, &edited.id, "ready");
+    readiness_is(&runtime, &unchanged.id, "leaf_load_failed");
+}
+
+/// Failures that the same input may pass later record no refusal, so the same
+/// drain starts the task again after each.
+#[cfg(unix)]
+#[test]
+fn transient_setup_failures_are_readmitted_by_the_same_drain() {
+    const TEST: &str = concat!(
+        "dispatch_admission::load_failure::",
+        "transient_setup_failures_are_readmitted_by_the_same_drain",
+    );
+    if !isolated(TEST) {
+        return;
+    }
+    let (root, runtime, repo) = runtime();
+    let mode = install_setup_job(root.path(), &runtime);
+    let task = seed(&runtime, Seed::named("meets transient failures"));
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+    let start = || {
+        orbit_engine::test_support::with_worktree_setup_fetch_limits(
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(200),
+            || run_setup_leaf(&runtime, &drain, &task.id, false),
+        )
+    };
+    let assert_retried = |leaf: &SetupLeaf, state: JobRunState, fragment: &str| {
+        assert_eq!(run_state(&runtime, &leaf.delivery), state);
+        let step = finished_step(&runtime, &leaf.delivery);
+        assert_ne!(step["error_code"], SETUP_REFUSED, "{step}");
+        let message = step["error_message"].as_str().unwrap();
+        assert!(message.contains(fragment), "'{fragment}' in: {message}");
+        assert_readmitted(&runtime, &drain, &task.id);
+    };
+
+    std::fs::write(&mode, "offline").unwrap();
+    assert_retried(&start(), JobRunState::Held, "Could not resolve host");
+
+    std::fs::write(&mode, "auth").unwrap();
+    assert_retried(&start(), JobRunState::Failed, "failed to fetch remote base");
+
+    std::fs::write(&mode, "available").unwrap();
+    let common =
+        orbit_common::fs::git::git_common_dir(&Env::capture(), &repo).expect("git common dir");
+    let lock = orbit_common::fs::git::git_fetch_lock_target(&common)
+        .with_file_name(".orbit-git-fetch.lock");
+    let held = orbit_common::fs::io::try_acquire_exclusive_file_lock(&lock, "fixture holder")
+        .unwrap()
+        .expect("the fetch lock is free");
+    assert_retried(&start(), JobRunState::Failed, "acquiring git fetch lock");
+    drop(held);
+
+    // `exec` leaves one process for the fetch timeout to end.
+    let upload_pack = root.path().join("upload-pack");
+    let answering = std::fs::read(&upload_pack).unwrap();
+    std::fs::write(&upload_pack, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    assert_retried(&start(), JobRunState::Held, "timed out");
+    std::fs::write(&upload_pack, answering).unwrap();
+
+    let passed = start();
+    assert_eq!(run_state(&runtime, &passed.delivery), JobRunState::Success);
+}
+
+/// Once a task has been admitted its run fails as before, for the same corrupt
+/// dependency too. A run that fails past setup blocks its task; one that fails
+/// in setup before linking itself leaves the task with the earlier run.
+#[cfg(unix)]
+#[test]
+fn a_failure_after_admission_is_not_held() {
+    const TEST: &str = "dispatch_admission::load_failure::a_failure_after_admission_is_not_held";
+    if !isolated(TEST) {
+        return;
+    }
+    let (root, runtime, _repo) = runtime();
+    install_setup_job(root.path(), &runtime);
+    let (dependency, blob) = dependency_with_artifact(&runtime);
+    let later = seed(&runtime, Seed::named("fails after setup"));
+    let resumed = seed(
+        &runtime,
+        Seed::named("admitted by an earlier run").depends(vec![dependency]),
+    );
+    let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
+
+    let after_setup = run_setup_leaf(&runtime, &drain, &later.id, true);
+    let earlier = run_setup_leaf(&runtime, &drain, &resumed.id, false);
+    assert_eq!(run_state(&runtime, &earlier.delivery), JobRunState::Success);
+    std::fs::remove_file(&blob).unwrap();
+    let again = run_setup_leaf(&runtime, &drain, &resumed.id, false);
+
+    for (task, failed, status) in [
+        (&later, &after_setup, TaskStatus::Blocked),
+        (&resumed, &again, TaskStatus::InProgress),
+    ] {
+        assert_eq!(run_state(&runtime, &failed.delivery), JobRunState::Failed);
+        let step = finished_step(&runtime, &failed.delivery);
+        assert_ne!(step["error_code"], SETUP_REFUSED, "{step}");
+        assert_eq!(
+            task::get_task(runtime.stored(), &task.id).unwrap().status,
+            status
+        );
+    }
+    let pass = classify(&runtime, &drain);
+    assert_eq!(pass["leaf_load_failed_holds"], json!([]), "{pass}");
 }

@@ -15,14 +15,31 @@ fail closed). `orbit config get`/`set` refuse it, and
 `orbit doctor --fix-retired-config-keys` refuses blind deletion of `true` unless
 `machine.worker_containment = "strict"` is set in the same file.
 
+These keys are removed and ignored with a warning. `orbit config get`/`set` refuse
+them with a note naming the fixed value, and
+`orbit doctor --fix-retired-config-keys` deletes them:
+
+- `machine.github_quota.*`, `machine.script_timeout_max_seconds`,
+  `machine.script_scratch_max_bytes`
+- `workflow.ci_infrastructure_retry.{max_attempts,backoff_seconds}`,
+  `workflow.ci_sweep_resolution_runs`, `workflow.final_recovery_wait_hours`
+- `decision_channel.notice_after`, `pr.publish_held_task_text`
+
 All other earlier compatibility shims have been purged. These former keys are
 now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`
-removes (backing up edited files first):
+removes (backing up edited files first), except for the enabled review-gate
+values noted below:
 
-- `operation.review_policy`, `operation.review_minutes`, `operation.review_crew`
+- `operation.review_policy`, `review.before_pr`, `review.before_landing`
+  (disabled or other values are removable, except enabled values refuse both
+  load and repair until the same file sets canonical `review.timing`:
+  `operation.review_policy = "before-pr"` / `"before_pr"` and
+  `review.before_pr = true` require `review.timing = "before_landing"` or
+  `"before_pr"`; `review.before_landing = true` requires
+  `review.timing = "before_landing"`)
+- `operation.review_minutes`, `operation.review_crew`
 - `workflow.system_crew`, `workflow.final_recovery_crews`,
   `workflow.purpose_crews.{ci_failure_sweep,dependabot,merged_head_repair}`
-- `review.before_pr`, `review.before_landing`
 - `[consensus]`, `[runtime]` (incl. `runtime.backend`), empty `[operation]`,
   and inert `crews.*.backend = "cli"`
 

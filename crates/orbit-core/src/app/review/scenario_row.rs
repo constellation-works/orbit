@@ -469,24 +469,73 @@ fn scenario_tables_from_tokens(tokens: &[Tok<'_>]) -> Vec<(String, Vec<String>)>
 }
 
 fn parse_table_args<'a>(tokens: &'a [Tok<'a>], start: usize, close: char) -> (Vec<&'a str>, usize) {
-    let mut args = Vec::new();
     let mut cursor = start;
+    if matches!(
+        (tokens.get(cursor), tokens.get(cursor + 1)),
+        (Some(Tok::Ident("seatbelt")), Some(Tok::Punct(':')))
+    ) {
+        cursor += 2;
+    }
+    let Some(Tok::Ident(table)) = tokens.get(cursor) else {
+        return (Vec::new(), cursor);
+    };
+    let mut args = vec![*table];
+    cursor += 1;
+    match tokens.get(cursor) {
+        Some(Tok::Punct(',')) => cursor += 1,
+        Some(Tok::Punct(ch)) if *ch == close => return (args, cursor + 1),
+        _ => return (Vec::new(), cursor),
+    }
     while cursor < tokens.len() {
+        if matches!(tokens.get(cursor), Some(Tok::Punct(ch)) if *ch == close) {
+            return (args, cursor + 1);
+        }
+        while matches!(tokens.get(cursor), Some(Tok::Punct('#'))) {
+            let Some(after_attr) = skip_outer_attribute(tokens, cursor) else {
+                return (Vec::new(), cursor + 1);
+            };
+            cursor = after_attr;
+        }
+        let Some(Tok::Ident(row)) = tokens.get(cursor) else {
+            return (Vec::new(), cursor + 1);
+        };
+        args.push(*row);
+        cursor += 1;
         match tokens.get(cursor) {
             Some(Tok::Punct(ch)) if *ch == close => return (args, cursor + 1),
-            Some(Tok::Ident(name)) => {
-                args.push(*name);
-                cursor += 1;
-                match tokens.get(cursor) {
-                    Some(Tok::Punct(ch)) if *ch == close => return (args, cursor + 1),
-                    Some(Tok::Punct(',')) => cursor += 1,
-                    _ => return (Vec::new(), cursor),
-                }
-            }
-            _ => return (Vec::new(), cursor + 1),
+            Some(Tok::Punct(',')) => cursor += 1,
+            _ => return (Vec::new(), cursor),
         }
     }
     (Vec::new(), cursor)
+}
+
+/// Skip one outer attribute `#[...]` starting at `#`, returning the token index
+/// right after the matching `]`. Returns `None` on inner attributes or unclosed
+/// brackets so malformed macro calls are rejected.
+fn skip_outer_attribute(tokens: &[Tok<'_>], start: usize) -> Option<usize> {
+    if !matches!(
+        (tokens.get(start), tokens.get(start + 1)),
+        (Some(Tok::Punct('#')), Some(Tok::Punct('[')))
+    ) {
+        return None;
+    }
+    let mut depth = 1_usize;
+    let mut cursor = start + 2;
+    while cursor < tokens.len() {
+        match tokens.get(cursor) {
+            Some(Tok::Punct('[')) => depth += 1,
+            Some(Tok::Punct(']')) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(cursor + 1);
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
 }
 
 /// Splits Rust source into lexical tokens, dropping comments and character

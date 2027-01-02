@@ -59,6 +59,22 @@ pub(crate) fn attach_inherited_fds(
     Ok(())
 }
 
+/// Refuse `fds`: this platform cannot hand a child a descriptor at a fixed
+/// number, and a child started without them would lack what it was promised.
+#[cfg(not(unix))]
+pub(crate) fn attach_inherited_fds(
+    _command: &mut Command,
+    fds: &[InheritedFd<'_>],
+) -> Result<(), OrbitError> {
+    if fds.is_empty() {
+        return Ok(());
+    }
+    Err(OrbitError::PolicyDenied(format!(
+        "a child cannot inherit descriptors on {}; the program was not started",
+        std::env::consts::OS
+    )))
+}
+
 /// Build the child process description shared by every spawn path, so a
 /// sandbox that confines the child cannot drift from the unconfined one.
 pub(crate) fn command(req: &ExecRequest) -> Command {

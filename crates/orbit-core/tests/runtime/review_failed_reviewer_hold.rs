@@ -8,9 +8,9 @@
 //! names no evidence and one with a gap beyond it are refused, so the
 //! reviewer step keeps its failure.
 
+use chrono::Utc;
 use orbit_core::app::task;
-use orbit_engine::ReviewGate;
-use orbit_engine::{DispatchError, ReviewReportCorrectionRequest};
+use orbit_engine::{DispatchError, ReviewGate, ReviewReportCorrectionRequest, RunLifecycle};
 use orbit_types::workflow::{REVIEW_CONTRACT_VERSION, REVIEW_EVIDENCE_HOLD_ARTIFACT};
 use serde_json::{Value, json};
 
@@ -30,10 +30,12 @@ fn admitted(required: &[&str]) -> Fixture {
 }
 
 fn ask(fixture: &Fixture) -> Option<String> {
+    let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
     ReviewGate::review_report_evidence_hold(
         &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &ReviewReportCorrectionRequest {
-            run_id: fixture.input["job_run_id"].as_str().unwrap().into(),
+            run_id: run_id.clone(),
+            job_run_id: Some(run_id),
             lineage_key: fixture.input["admission"]["lineage_key"]
                 .as_str()
                 .unwrap()
@@ -196,8 +198,95 @@ fn anything_but_an_evidence_only_report_keeps_the_reviewer_failed() {
     );
 }
 
+/// On an authenticated generic same-job resume carrying the original
+/// checkpoint owner, `review_report_evidence_hold` admits an evidence-only
+/// failed-reviewer report to settlement, while an unrelated run is refused.
+fn a_generic_same_job_resume_admits_evidence_hold_probing_with_original_owner() {
+    let mut fixture = Fixture::new_with_required_commands(&[CODEQL]);
+    let owner = fixture.input["job_run_id"].as_str().unwrap().to_string();
+    let (resumed, unrelated) = {
+        let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+        let record = host.get_job_run(&owner).unwrap().unwrap();
+        let resumed = host
+            .insert_job_run(
+                &record.job_id,
+                2,
+                Utc::now(),
+                record.input.clone(),
+                Some(owner.clone()),
+            )
+            .unwrap()
+            .run_id;
+        host.mark_job_run_running(&resumed, Utc::now(), std::process::id())
+            .unwrap();
+        let unrelated = host
+            .insert_job_run(&record.job_id, 1, Utc::now(), record.input, None)
+            .unwrap()
+            .run_id;
+        host.mark_job_run_running(&unrelated, Utc::now(), std::process::id())
+            .unwrap();
+        (resumed, unrelated)
+    };
+
+    // Admit with executing `run_id = resumed` and original `job_run_id = owner`.
+    fixture.input["run_id"] = json!(resumed);
+    fixture.admit();
+    fixture.put_report(&denied_check_report(&fixture, json!([]), denied_only()));
+
+    let host = orbit_core::test_support::EngineHost::new(&fixture.runtime);
+
+    let lineage_key = fixture.input["admission"]["lineage_key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let attempt_id = fixture.input["admission"]["attempt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let named = ReviewGate::review_report_evidence_hold(
+        &host,
+        &ReviewReportCorrectionRequest {
+            run_id: resumed.clone(),
+            job_run_id: Some(owner.clone()),
+            lineage_key: lineage_key.clone(),
+            attempt_id: attempt_id.clone(),
+            task_ids: vec![fixture.task_id.clone()],
+            workspace_path: fixture.repo.clone(),
+        },
+    )
+    .expect("authenticated resume probes evidence hold")
+    .expect("evidence-only report is admitted on resume");
+    assert!(named.contains(CODEQL), "{named}");
+
+    let foreign = ReviewGate::review_report_evidence_hold(
+        &host,
+        &ReviewReportCorrectionRequest {
+            run_id: unrelated,
+            job_run_id: Some(owner),
+            lineage_key,
+            attempt_id,
+            task_ids: vec![fixture.task_id.clone()],
+            workspace_path: fixture.repo.clone(),
+        },
+    )
+    .expect_err("unrelated run cannot probe evidence hold under the checkpoint owner");
+    assert!(
+        foreign.to_string().contains("no longer belongs to run"),
+        "{foreign}"
+    );
+
+    match fixture.settle() {
+        Err(DispatchError::ReviewEvidenceHold(hold)) => {
+            assert_eq!(hold.requirements.len(), 1);
+            assert_eq!(hold.requirements[0].command, CODEQL);
+        }
+        other => panic!("resumed settlement holds for named evidence: {other:?}"),
+    }
+}
+
 crate::scenario_table!(
     a_failed_reviewer_report_is_held_only_when_evidence_only_scenarios,
     a_denied_check_report_is_admitted_and_settles_into_its_evidence_hold,
-    anything_but_an_evidence_only_report_keeps_the_reviewer_failed
+    anything_but_an_evidence_only_report_keeps_the_reviewer_failed,
+    a_generic_same_job_resume_admits_evidence_hold_probing_with_original_owner
 );

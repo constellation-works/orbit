@@ -111,6 +111,8 @@ impl Fixture {
     }
 
     fn task_with(&self, title: &str, crew: &str, relations: Vec<TaskRelation>) -> String {
+        // Scenarios rewrite the whole global config before they add a task.
+        orbit_core::composition::seed_identity(&self.global).unwrap();
         task::add_task(
             &self.runtime,
             TaskAddParams {

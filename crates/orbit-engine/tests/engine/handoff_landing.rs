@@ -3529,6 +3529,38 @@ fn a_check_failure_inherited_from_the_base_updates_the_branch_and_lands() {
     );
 }
 
+/// An approved held pull request never reserves a base update or updates its
+/// branch on an inherited check failure against an advanced base tip.
+fn an_approved_held_pull_request_stops_on_an_inherited_failure_without_updating() {
+    use orbit_types::workflow::{CompletionHold, CompletionHoldField};
+
+    let (_sb, mut forge, cand, base) = forge_fixture(true, false);
+    let fixed = fix_base(&forge.repo);
+    inherited_jobs(&forge, &cand, &base, &fixed, passed(3, 31));
+    forge.set_after_update(passed(4, 41));
+    forge.context.approved_hold = Some(CompletionHold {
+        rule: "sensitive".into(),
+        field: CompletionHoldField::Tags,
+        pattern: "security".into(),
+        matched: "security".into(),
+        matched_task_id: None,
+        run_id: "previous".into(),
+    });
+    assert!(land_now(&forge).is_err(), "approved hold must stop");
+    forge.assert_none(NO_RERUN_UPDATE_OR_MERGE, "approved hold inherited failure");
+    assert_eq!(
+        forge.history_count(PR_BASE_UPDATE_RESERVED_EVENT),
+        0,
+        "approved hold must not reserve a base update"
+    );
+    assert_eq!(head_of(&forge), cand, "approved head remains unchanged");
+    forge.assert_step(STOP, "approved hold stops cleanly");
+    forge.assert_reason(
+        "approved hold inherited failure",
+        &["inherited", "approved hold", "never updates"],
+    );
+}
+
 fn inherited_landing_waits_for_a_later_passing_base_and_updates_again() {
     let (_sb, forge, cand, base) = forge_fixture(true, false);
     let forge = Rc::new(forge);
@@ -4816,6 +4848,7 @@ scenario_family! {
 scenario_family! {
     handoff_landing_contracts_7:
         a_check_failure_inherited_from_the_base_updates_the_branch_and_lands,
+        an_approved_held_pull_request_stops_on_an_inherited_failure_without_updating,
         inherited_landing_waits_for_a_later_passing_base_and_updates_again,
         landing_accepts_two_clean_operator_base_merges_and_refuses_a_dirty_hop,
         an_inherited_failure_that_survives_the_branch_update_gets_one_repair,

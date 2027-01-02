@@ -232,6 +232,16 @@ impl Fixture {
             &["workspace", "init", "--name", "output-goldens"],
             &[("PATH", empty_path.as_str())],
         );
+        // Append the historical `ORB` machine identity after `workspace init`
+        // seeds the empty-PATH config so golden snapshots keep both their
+        // crew-unassigned output and their `ORB-0000x` IDs without relaxing
+        // the pre-init `task add` guard.
+        let global_config = fixture.home.join(".orbit/config.toml");
+        let mut config = std::fs::read_to_string(&global_config).unwrap_or_default();
+        config.push_str(
+            "\n[machine]\nid = \"hm_0000000000000001\"\nname = \"output-goldens-host\"\ntask_prefix = \"ORB\"\n",
+        );
+        std::fs::write(&global_config, config).expect("append fixture machine identity");
         for (title, description, priority, task_type) in SEED_TASKS {
             fixture.run(
                 &[

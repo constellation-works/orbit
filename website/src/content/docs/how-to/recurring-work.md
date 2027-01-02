@@ -452,7 +452,7 @@ never copied into the unit file.
 
    ```bash
    orbit clock tick --json   # a real tick; clock_env_loaded lists the loaded names
-   orbit doctor              # env-pass row, and claude-worker-token on macOS
+   orbit doctor --all        # env-pass row, and claude-worker-token on macOS
    ```
 
 A drain or ship command started from a shell uses that process as its base,

@@ -442,8 +442,7 @@ The drain watches each pull request it opened:
 
 - Pending checks wait.
 - Infrastructure and transient failures are rerun, up to
-  `workflow.ci_infrastructure_retry.max_attempts` times per PR head
-  (default 3).
+  3 times per PR head.
 - A failed required check or a conflict goes to a repair agent, drawn from
   `workflow.purpose_crews.auto_fix`, else `workflow.low_complexity_crews`, and
   narrowed by `--allow-crew`. The repair must pass your required validation

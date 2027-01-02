@@ -157,12 +157,18 @@ both guide lines at their `path:line`
 cfg gate, and apply confirms both in the pinned source before admitting
 `os: linux`.
 
-In this repository that validation is a `security`-tagged task's
-local CodeQL run, where the guide line names the trigger tag in backticks after
-`tagged` and other words on that line trigger nothing. The pilot makes no such finding when the task or a workspace
-rule explicitly routes that check to owner/external evidence after handoff,
-and a platform mention, cross-compilation target or mocked check is never
-such a finding.
+This is a workspace-specific rule: the pilot checks the cited guide instead
+of treating any particular task tag as a CodeQL trigger. The cited line must
+name CodeQL and a backtick-quoted tag after `tagged` that the task carries;
+another cited line in the same `AGENTS.md` or `CLAUDE.md` must say that only
+Linux can produce the required run. Apply confirms those lines in the pinned
+source before admitting `os: linux`.
+
+Other words on the trigger line, such as `docs` or `github`, are not trigger
+tags. The pilot makes no such finding when
+the task or a workspace rule routes that check to owner or external evidence
+after handoff, and a platform mention, cross-compilation target or mocked
+check is never such a finding.
 
 When every
 finding names one OS and the task carries no `os:` tag, the same atomic write

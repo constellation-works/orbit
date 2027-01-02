@@ -197,6 +197,11 @@ impl ExecutionEnvPolicy {
         &self.pass
     }
 
+    /// Providers authenticated by their CLI's own login (`execution.env.login_auth`).
+    pub fn login_auth_providers(&self) -> &[String] {
+        &self.login_auth
+    }
+
     /// Every name a runtime default may supply: the `pass` names and the
     /// crews' `env` sources.
     pub fn default_names(&self) -> Vec<String> {

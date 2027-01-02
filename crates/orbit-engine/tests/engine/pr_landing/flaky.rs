@@ -160,6 +160,54 @@ fn pr_open_keeps_latest_matching_flaky_history() {
     );
 }
 
+/// The replay's raw output can repeat task text. A task whose text stays off
+/// the forge publishes only the command, test names, exit code and count.
+#[test]
+fn pr_open_withholds_the_flaky_replay_output_of_a_held_task() {
+    isolated(
+        "flaky::pr_open_withholds_the_flaky_replay_output_of_a_held_task",
+        |sandbox| {
+            for (case, tag, withheld) in [
+                ("ordinary task", "ordinary", false),
+                ("held task", "owner-hold", true),
+            ] {
+                let (fx, host) = fx_host(sandbox);
+                locked(&host.tasks).get_mut(TASK_ID).unwrap().tags = vec![tag.to_string()];
+                host.set_conventions(orbit_types::workflow::DeliveryConventions {
+                    withheld_text_tags: vec!["owner-hold".into()],
+                    ..Default::default()
+                });
+                let mut input = fx.open_input(&fx.candidate, &fx.base_sha);
+                input["claim_validation"] = json!({"flaky": [FlakyValidation {
+                    command: COMMAND.into(),
+                    base_sha: fx.base_sha.clone(),
+                    tested_head: fx.candidate.clone(),
+                    run_id: RUN_ID.into(),
+                    failures: BTreeSet::from(["test suite::flaky".to_string()]),
+                    selection: json!({"failing_tests": ["suite::flaky"]}),
+                    original_exit_code: 7,
+                    original_output: "original failure".into(),
+                    base_output: "base passed".into(),
+                    rerun_output: "synthetic protected detail".into(),
+                    rerun_tests_run: 1,
+                    validation_env: json!({}),
+                }]});
+                action_ok(&host, "pr_open", &input);
+                let body = fx.forge_state("pr-body").unwrap();
+                assert!(body.contains("## Flaky-test validation"), "{case}: {body}");
+                for fact in [COMMAND, "`suite::flaky`", "(exit 7)", "(1 executed tests)"] {
+                    assert!(body.contains(fact), "{case}: missing {fact}: {body}");
+                }
+                assert_eq!(
+                    body.contains("synthetic protected detail"),
+                    !withheld,
+                    "{case}: {body}"
+                );
+            }
+        },
+    );
+}
+
 fn candidate_replay_rows(test: &str, route: &str, selected: &[&str]) {
     isolated(test, |sandbox| {
         for route in [route] {

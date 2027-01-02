@@ -397,6 +397,7 @@ fn review_report_request(
     };
     Some(crate::context::ReviewReportCorrectionRequest {
         run_id: ctx.run_id.clone(),
+        job_run_id: field("job_run_id"),
         lineage_key: field("lineage_key")?,
         attempt_id: field("attempt_id")?,
         task_ids: input

@@ -10,7 +10,7 @@ related_features: [activity-job, auditability]
 related_artifacts: [ORB-10070, ORB-17179]
 last_validated: 2026-12-29
 created_date: 2026-12-10
-updated_date: 2026-12-30
+updated_date: 2027-01-01
 ---
 
 # Resume or replay a stopped run
@@ -353,7 +353,7 @@ The same hold ends a run in these cases:
 
 #### Quota refusal during `pr_open`
 
-This covers local quota guard refusals of `gh pr list`, `gh repo view`, `gh pr view`, `gh pr create`, `gh pr ready` or `gh api`, and GitHub rate-limit refusals whose reset is known. The task stays `in-progress`, and the clock resumes the held run once automatically after its recorded reset, or you can resume it manually after the reset.
+This covers local quota guard refusals of `gh pr list`, `gh repo view`, `gh pr view`, `gh pr create`, `gh pr ready` or `gh api`, and GitHub rate-limit refusals whose reset is known. The task stays `in-progress`, and the clock resumes the held run once automatically after its recorded reset once its worker is confirmed to have exited. If the worker's liveness cannot be determined, the clock leaves the run held; you can resume it manually after the reset.
 
 Non-quota failures, quota refusals with no known reset (including local cooldowns and legacy holds without established provider-reset provenance), claimed runs, explicit source-repair runs and other holds are not resumed by this path. If the typed hold record could not be stored, the clock cannot resume the run and only manual resume applies.
 
@@ -404,7 +404,7 @@ A requeue refuses a run held as `delivery_forge_observation_unavailable`, becaus
 
 It offers a single **Keep blocked — resume the held run** answer (`dismiss`), which applies nothing. The decision's human action names the next step in plain words: once GitHub answers again, press **Run** next to **Resume** on the task. The run then reads the pull request again and goes on with the same change.
 
-The exact `orbit job resume <run>` command lives in the decision request's `operator_detail` and in the recovery comment's `route:` line. That command reads the pull request again at its published head and readmits the task on the same candidate.
+The exact `orbit job resume <run>` command lives in the decision request's `operator_detail`. That command reads the pull request again at its published head and readmits the task on the same candidate.
 
 The task readout's `resume_command` names the same command. It appears only while all of these hold:
 

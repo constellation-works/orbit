@@ -492,7 +492,7 @@ fn bound_runtime(fixture: &Fixture) -> (Run, String) {
         id: id.to_string(),
         name: name.to_string(),
         retired_names: Vec::new(),
-        owner_machine_id: None,
+        owner_machine_id: Some("hm_00000000000000f1".to_string()),
         git_remote: None,
         ship_mode: None,
         base_branch: "main".to_string(),

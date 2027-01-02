@@ -12,6 +12,7 @@ type PathHookFn = Box<dyn FnOnce(&Path)>;
 
 thread_local! {
     static AFTER_MANIFEST_FAULT: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+    static AFTER_EVENT_FAULT: RefCell<bool> = const { RefCell::new(false) };
     static BEFORE_TASK_LOCK: RefCell<Option<HookFn>> = const { RefCell::new(None) };
     #[cfg(unix)]
     static READDIR_ERRNO: RefCell<Option<(usize, libc::c_int)>> = const { RefCell::new(None) };
@@ -95,4 +96,20 @@ pub(super) fn run_before_source_file_open(path: &Path) {
     if let Some(hook) = hook {
         hook(path);
     }
+}
+
+pub(crate) fn arm_after_event_fault() {
+    AFTER_EVENT_FAULT.with(|slot| *slot.borrow_mut() = true);
+}
+
+pub(super) fn take_after_event_fault() -> Option<OrbitError> {
+    AFTER_EVENT_FAULT.with(|slot| {
+        if std::mem::take(&mut *slot.borrow_mut()) {
+            Some(OrbitError::Store(
+                "injected interruption after repair event".into(),
+            ))
+        } else {
+            None
+        }
+    })
 }

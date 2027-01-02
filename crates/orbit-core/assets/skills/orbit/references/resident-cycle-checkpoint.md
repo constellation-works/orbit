@@ -150,13 +150,12 @@ a successor gains no new manual close authority.
 Today a `warn` is read on the dashboard, in `orbit attention`, and in the
 decision digest's `notices` list. The operator reads that list with
 `orbit decision digest --channel <name>` on an enabled decision channel, and it
-holds only warns that have stood `notice_after`. None of these is a delivery: a
+holds only warns that have stood 60 minutes. None of these is a delivery: a
 person has to open one.
 
 Automatic delivery needs a standing-notice transport, which is not built, so a
 registered decision channel does not send one. Once a transport exists, a
-channel sends a `warn` to the human after it has stood `notice_after`;
-`notice_after = "off"` selects none, so none is sent and the digest lists none.
+channel sends a `warn` to the human after it has stood 60 minutes.
 
 The brief lists the notices in scope, your own included, open ones first,
 at most 20, each body cut to 600 characters. While `notices_omitted` is above

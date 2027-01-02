@@ -34,7 +34,6 @@ A delivery is how Orbit gets one task's change into the repository: a branch, co
 | `pr.delivery_authors` | `[]` | Forge logins, case-insensitive, whose PRs count as Orbit-authored. See [Name the logins that author Orbit's PRs](#name-the-logins-that-author-orbits-prs) |
 | `pr.title_template` | unset | Template for a single-task PR title. Unset: the task title. See [Placeholders](#placeholders) |
 | `pr.body_template` | unset | `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. See [Body template lookup](#body-template-lookup) |
-| `pr.publish_held_task_text` | `false` | **Advanced.** Publish the description, the criteria and the reviewer's findings of a task [held for a person](04-workflow-tags.md#hold-proposals-for-a-person). See [Keep a held task's text off the pull request](#keep-a-held-tasks-text-off-the-pull-request) |
 | `pr.agent_sections` | `[]` | Body headings the implementer may fill through the `pr-sections.json` task artifact. See [Require sections in the pull request body](#require-sections-in-the-pull-request-body) |
 | `pr.required_sections` | `[]` | Body headings the implementer must fill. A gap follows `pr.missing_required_section` |
 | `pr.missing_required_section` | `draft` | `draft`: open the PR as a draft (with a note under any unfilled heading). `refuse`: open no PR and fail `pr_open`. Both record a `pr_section_gap` history event |
@@ -54,11 +53,17 @@ A follower is another machine that pulls work from this one, the owner. When a f
 - `pr.title_template`, `pr.body_template` and `pr.task_url_template`
 - `pr.agent_sections`, `pr.required_sections`, `pr.missing_required_section` and `pr.required_fields`
 - `pr.labels`, `pr.task_tag_labels`, `pr.task_type_labels` and `pr.reviewers`
-- `pr.publish_held_task_text`, with the owner's `workflow.approval_hold_tags` deciding which tasks are held
+- The owner's `workflow.approval_hold_tags`, which decides which tasks' text stays off the PR
 
 The follower's own values for them are ignored, and a key the owner leaves unset stays unset. `pr.body_template` travels as its configured value; the template is still read at the delivery's base revision. `pr.delivery_authors` and every other `pr.*` and `commit.*` key stay each host's own.
 
-A claim from an owner on an older build carries no settings, so the follower uses its own. A held task's text is then published only if the follower's own `pr.publish_held_task_text` allows it. A follower on an older build ignores the owner's settings and uses its own.
+A follower publishes a task's protected text only when it knows the owner's tag list. It withholds the text of every task in the delivery when:
+
+- the owner's build is too old to send these settings
+- the follower cannot read the claim that holds them
+- an older owner still sets the removed `pr.publish_held_task_text = true`, which sends no tag list
+
+In the first two cases the follower's own keys still set the PR's title, body template, labels and the rest. A follower on an older build ignores the owner's settings and uses its own.
 
 On a follower, the `pull-gates` row of `orbit doctor` names each of these keys whose local value differs from the owner's.
 
@@ -70,9 +75,9 @@ An authenticated same-PR continuation may link its verified target when this key
 
 ### Keep a held task's text off the pull request
 
-A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security`, `security-review` or `breaking-change`. Its PR carries the title, the execution summary, the validation results and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it.
+A task can carry a tag that [`workflow.approval_hold_tags`](04-workflow-tags.md#hold-proposals-for-a-person) lists, by default `security`, `security-review` or `breaking-change`. Its PR carries the title, the execution summary, the validation results without a flaky test's raw rerun output, and a note of how many review findings were fixed and in which commit. The description, the acceptance criteria and what the reviewer wrote on each finding and check stay on the task, and the reviewer's commit has a generic subject. In a PR or commit template, `{{description}}` and `{{acceptance_criteria}}` render empty for it. If a failed run opens a `[BLOCKED]` PR, its body names the failed step, the error code and the `orbit run show` command that prints the failure message, not the message itself.
 
-Set `pr.publish_held_task_text = true` to publish them like any other task's. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. On a follower the owner's setting applies; see [Which host's settings apply](#which-hosts-settings-apply).
+No setting publishes them. The title and the execution summary are always published in the PR, and the commit may use the execution summary as its body. Agent-filled PR sections and a body supplied to the run are published too. Name the change made in the execution summary and agent-filled sections; keep details of the gap and its evidence on the task. On a follower the owner's tag list applies, and without that list every task's text is withheld; see [Which host's settings apply](#which-hosts-settings-apply).
 
 ### Name the logins that author Orbit's PRs
 
@@ -197,11 +202,11 @@ awaiting_approval_label = "awaiting approval"
 
 Unset, the default, Orbit sends no such label request. The owner's setting applies, also to pull requests a follower opens. The owner's scheduler pass always refreshes the same cached state for the dashboard's **Waiting for you** pill, whether or not this label is set; reading a task list sends no request to GitHub. When that cached observation is missing, null, or unreadable, the pill stays hidden. A matching recorded completion hold still shows while its stopped landing is held, as **Held for a person** in Delivery. After that approval is withdrawn, Delivery shows the withdrawal instead, and the hold's facts stay visible on the task's Overview while the task remains in review. When the label is set, the scheduler pass adds the label while all of these hold for the pull request's current head:
 
-1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet. An operator's `--delivery-pr` link approves the head it names; it does not end a hold.
+1. A person must approve the landing: a [`completion.hold`](11-review.md#completionhold--keep-risky-completions-in-review) rule holds the delivery, or `workflow.distributed_completion` is `review`, and nobody has approved yet. A dashboard approval of a held pull request counts only while the head commit and base branch name are the ones it approved. An operator's `--delivery-pr` link approves the head it names; it does not end a hold.
 2. Someone other than the author accepted exactly this head. That is Orbit's own review certificate, or an accepted review verdict recorded through `orbit.task.update`. A comment never counts. A later verdict on the same head that requests changes cancels it.
 3. The required checks passed and the branch has no conflict.
 
-Orbit takes the label off after an approval, a new head, a merge or a close. It reads a pull request's head and checks at most every five minutes while the task's records stay the same, so a new head can keep the label that long. It sends a label request only when the state changes. It logs a failed request and tries again after 5 minutes, then waits twice as long each time, up to 2 hours. The delivery does not wait for it. The name must not be `.` or `..`, start with `-` or contain a control character. Changing it moves the label. After you remove the setting, take remaining labels off by hand.
+Orbit takes the label off after an approval, a new head, a merge or a close. It reads a pull request's head and checks at most every five minutes while the task's records stay the same, so a new head can keep the label that long, and a new base branch name can stay unlabelled that long after an approval. It sends a label request only when the state changes. It logs a failed request and tries again after 5 minutes, then waits twice as long each time, up to 2 hours. The delivery does not wait for it. The name must not be `.` or `..`, start with `-` or contain a control character. Changing it moves the label. After you remove the setting, take remaining labels off by hand.
 
 The label is a sign. Orbit never reads it as an approval or a hold, so adding or removing it by hand changes nothing about the delivery. It has these limits:
 

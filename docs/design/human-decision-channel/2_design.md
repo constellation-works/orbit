@@ -32,7 +32,7 @@ creates a new record of this gate (§12.10);
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
 numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
 standing `warn` notices through the channel: the `NoticeStanding` trigger and
-`notice_after` are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the
+its 60-minute wait are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the
 resident wording is built ([ORB-30000]); the transport is not. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
@@ -91,7 +91,6 @@ confirmation mail, transport-down behaviour).
 | Key | Default | Meaning |
 |---|---|---|
 | `[decision_channel] enabled` | `false` | Master opt-in, per workspace; nothing is raised or sent while off |
-| `[decision_channel] notice_after` | `"60m"` | How long a non-operator `warn` notice stands before `notice_standing` observes it (`1m`..`30d`, or `"off"`) |
 | Channel registrations (state, not config) | — | Registered channel name → human identity mapping in `<global_root>/state/decision-channels/channels.json`, written by `orbit decision channel register`; there is no `[decision_channel] channel` key |
 | Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model.rs`; there is no `[decision_channel] request_ttl_hours` key |
 | `[plugins.decision-mail] …` | — | SMTP/IMAP endpoints, mailbox, sender allowlist (plugin config schema; secrets via `orbit plugin secret set`) |
@@ -337,9 +336,12 @@ per request:
   Final recovery's `summary` and `human_action` say in plain words what
   happened and what the reader can press. They name no command, run id or
   internal check. The exact finding and route, with the commands, are in the
-  request's `operator_detail`; the recovery comment repeats the route after its
-  `decision:` line, as `route:`. An escalation the recovery agent wrote keeps
-  its full diagnosis there.
+  request's `operator_detail`; the recovery comment carries only the header and
+  one line with the summary and next step (`Next step: <human_action>`, or
+  `decision: <id>` only when no human action is set). The typed
+  `final_recovery_decided` history entry keeps the full diagnosis at
+  `decision.outcome.escalation.diagnosis`, and the request keeps it in
+  `operator_detail`.
 - **Pilot admission:** the `PilotAdmissionVerdict` spellings
   (`approve_anyway`, `clear`, `evaluated`; `rescope` is excluded — it edits
   criteria, which is a free-form edit). A duplicate or already-landed hold
@@ -416,6 +418,28 @@ request are read live, regardless of task status. Changed stamps, a different
 projection context (tool registry, typed-decision boundary or native OS), or a
 clock earlier than the observation invalidate the proof. Corrupt bundles never
 produce a proof, so warning-tolerant listings keep reporting them.
+
+**Which reads use Git or the forge.** Only an open request has answers to derive or
+recommendations to check against candidate, review and forge evidence. These reads do so:
+`show`, `list` in the `full` and `summary` projections, the open scan behind
+`decision_requested` and the digest, and a task show with its `open_decisions`. A `board`
+list, `orbit.search`, request discovery and the locked step of an answer fold local records
+only. Search therefore matches the stored question, answers and resolution, not wording that
+is derived for an open request.
+
+None of these reads uses Git or the forge under a task commit lock. The bundle read, its
+payload checks and the local fold share one read section; the answers are derived after it
+closes. They count only for the bundle they were derived from: when its stamp moved, the
+task is read again and, if its records differ, derived again, at most three times. A task
+that changes during every one of them is served from local records, without derived answers
+and with its recommendations unchecked. A request answered by **Approve and land** keeps that
+answer in every read, because local records alone decide it.
+
+Other callers still make the full read while they hold a task's write lock: the digest's
+raise of an approval request, the approval guard for an open decision, the raises of
+resident and script grant requests, and the admission of a resident delivery recovery. Such
+a read checks an open act request or block-triage request that the task also holds, which
+can use Git or the forge. This follows from the code and no test shows it.
 
 A derived request-owner index resolves an observed opaque request id to its task;
 showing or answering it reads that task and rechecks its effective state. A
@@ -935,7 +959,7 @@ the digest raises nothing, writes nothing and returns no requests. The optional
 effective-open `warn` notices from non-operators, excluding resident
 status-line notices, ordered oldest first, with their `id`, `title`,
 `workspace`, optional `linked_task` and elapsed `age_seconds`; ties use notice
-id. The field is omitted when no notice qualifies, `notice_after` is `off`, or
+id. The field is omitted when no notice qualifies or
 the decision channel is disabled (§13.5). Rendering, batching, quiet hours and
 multi-answer parsing stay the plugin's (§6, §8).
 
@@ -950,7 +974,7 @@ multi-answer parsing stay the plugin's (§6, §8).
   sibling.
 - **Batching mode (not built).** Digest mail rendering is §12.11 slice 5 and no
   `[decision_channel] digest` key ships — `orbit-config` defines only
-  `[decision_channel] enabled` and `[decision_channel] notice_after`. The intended
+  `[decision_channel] enabled`. The intended
   modes were `immediate | daily | off`: `immediate` mails each request as raised;
   `daily` holds non-blocked gates for the digest and sends blocked-task requests
   immediately (a blocked task is stopped work; a proposed task is unstarted work).
@@ -1684,7 +1708,7 @@ is separate and does not implement this gate.
 
 ## 13. Standing notices: a message that owes no answer
 
-Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, `notice_after`,
+Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, its wait,
 and digest listing. The resident wording is built ([ORB-30000]). Transport is not built, so
 no channel sends a warn yet. The resident wording names the reads that are live today and
 marks automatic delivery as not yet live. The selection rule was approved with [ORB-29992].
@@ -1713,16 +1737,16 @@ The channel delivers a notice when all of these hold:
 - it is effective-open and its kind is `warn`;
 - its author class is not `operator`, since the channel's human is the operator and wrote
   those;
-- it has been open for `notice_after` (default 60 minutes), counted from
+- it has been open for 60 minutes (fixed in code), counted from
   `opened_at`. A re-post or a corroboration does not restart the count.
 
-The 60-minute `notice_after` default is elapsed wall-clock time, not a resident
+The 60-minute wait is elapsed wall-clock time, not a resident
 cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
 form default is separate from the `heartbeat_minutes` each saved mandate configures. The
 mandate's value makes it due for a heartbeat check after that interval. When heartbeat is
 the only due reason and the watched baseline is unchanged, the resident can record an
 unchanged checkpoint without starting a model cycle. The heartbeat is therefore not a
-maximum interval without a model cycle. `notice_after` stays independent of resident
+maximum interval without a model cycle. The wait stays independent of resident
 cadence: if it elapses between heartbeat checks, the notice can be delivered before the
 next check, without adding a resident cycle.
 
@@ -1787,9 +1811,8 @@ Orbit has not verified it.
 
 ### 13.6 Configuration
 
-| Key | Default | Meaning |
-|---|---|---|
-| `[decision_channel] notice_after` | `"60m"` | Elapsed time from `opened_at` before an eligible `warn` notice produces a member; independent of resident cadence. `"off"` selects no members |
+The wait is fixed at 60 minutes from `opened_at` and has no key. `[decision_channel] enabled`
+turns the whole channel on or off.
 
 With no channel registered nothing is sent, as for decision requests.
 
@@ -1801,12 +1824,12 @@ notice and this route delivers it. Condition triggers need no second record and 
 transport ([The channel's notice is the fleet notice](./4_decisions.md#the-channels-notice-is-the-fleet-notice)).
 That phase still owns two things this section does not settle: a system author for a notice
 no agent or operator posted ([notice-authority](../fleet-notices/specs/notice-authority.md)),
-and whether such a notice waits `notice_after` or is sent at once.
+and whether such a notice waits 60 minutes or is sent at once.
 
 ### 13.8 Implementation slices
 
 1. **Core trigger — done** ([ORB-29998]). `NoticeStanding`, its observation over the
-   effective-open notice read, its settlement rule, and `[decision_channel] notice_after`.
+   effective-open notice read, its settlement rule, and the wait.
    A routine targets `job:notice_standing_pipeline`; that job is not shipped in this slice.
 2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
 3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
@@ -1841,7 +1864,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 [ORB-32134] specifies the approved [decision read and apply contract](./specs/board-decision-eligibility.md) for the task board. Board reads derive pending requests from local records. Opening a decision resolves its eligible answers. Submission checks the selected answer on the owner before applying it. The spec records the baseline and the dependencies among remote reads.
 
-Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers`, `options` or `operator_detail`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan and records no closed-history projection. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
+Built ([ORB-32136]): board reads fold each request from local records only. Task list rows, grouped and paginated pages, selected-task detail embedded in a list, the panel refresh and the aggregate list carry each open request as a summary (`id`, `gate`, `binding`, `category`, `expires_at`, `summary`, `human_action`, `topic`) with `options_state: "deferred"` and no `answers`, `options` or `operator_detail`. `GET /api/decisions?projection=board` serves the "Waiting on you" chip from the same local scan. Like every local scan it records the closed-history projection of a task whose requests are all closed, which reads the same with or without derived answers. `GET /api/decisions/{id}?task_id=<owner>` resolves one request at its owner, including closed and older records, and derives its eligible answers there; a misdirected `task_id` falls back to the request index. When the owner's evidence cannot be read, the dashboard, `orbit decision show` and `orbit.decision` action `show` return the request with its stored answers and `derived_answers: {"state": "unavailable", "reason": …}`; answering an answer that needs that evidence is still refused. Every answer surface evaluates a chosen answer that is not stored (`accept-findings`, `land`) from fresh owner evidence before taking the task's write lock; under the lock the request is folded again from local records and the answer is admitted only while a digest of the task, its history and its artifact manifest is unchanged, otherwise it is refused as not applicable and nothing is written. A handoff landing applies the same check at its pre-merge fence. The admitted answer's effect keeps its existing candidate, review, protection and identity checks.
 
 ## Task References
 
@@ -1849,13 +1872,14 @@ Built ([ORB-32136]): board reads fold each request from local records only. Task
 - [ORB-32134] — specifies local board decision summaries and fresh detail and apply eligibility.
 - [ORB-32136] — builds local board decision summaries, owner-resolved detail and the apply-time recheck.
 
+- [ORB-45205] — derives answers after the task read section closes, and keeps search to stored text.
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30030] — builds the `decision` kind of `orbit.search`.
 - [ORB-29999] — builds the standing-notice digest listing.
 - [ORB-30000] — builds resident wording for standing notices.
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
 - [ORB-30029] — builds the Knowledge › Decisions dashboard view.
-- [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
+- [ORB-29998] — implements `NoticeStanding` and its wait (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-35477] — skips cached decision projections while an act apply remains pending.

@@ -51,7 +51,9 @@ Severity starts medium, rising on age thresholds. The item names PR, head, and b
 
 For `delivery_cancelled`, which awaits `operator`, the action instead inspects the PR to review it by hand: no Orbit resume step fits a cancelled delivery before review, and `resume_delivery` starts an unnecessary source repair.
 
-`next` advises merging only when required checks are green (none pending or unreported), GitHub reports the PR mergeable and confirms it is not a draft; otherwise it says not to merge yet and `detail.merge_blockers` lists what is missing. It clears when a delivery, review or repair starts, the head receives a review, the PR closes/merges, or the task leaves `review`.
+`next` advises merging only when required checks are green (none pending or unreported, whether classic protection or a ruleset requires it), GitHub reports the PR mergeable and confirms it is not a draft. Otherwise it says not to merge yet and `detail.merge_blockers` lists what is missing.
+
+That includes a skipped or neutral required check, which `orbit.workflow` `land` refuses too, and a GitHub answer that does not say what the rulesets require, such as when a ruleset requires a workflow. The item clears when a delivery, review or repair starts, the head receives a review, the PR closes/merges, or the task leaves `review`.
 
 `merge_settlement_refused` lists a `review` task whose delivery PR has merged but the external-merge sweep refused to settle. Within an episode, consecutive same-reason/same-head refusals dedupe; an intervening different refusal re-arms a seen one (A → B → A: three entries; an immediate repeated A: none).
 

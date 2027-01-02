@@ -265,7 +265,16 @@ fn submit(
             },
         )
     })?;
-    if record.runs_settled() || live_run(runtime.stored(), &record)?.is_some() {
+    if live_run(runtime.stored(), &record)?.is_some() {
+        audit(runtime.stored(), operator, &record, "replayed", None)?;
+        return view(runtime.stored(), task_id, &record, true);
+    }
+    if record.runs_settled() {
+        let settled_run_id = record
+            .current_attempt()
+            .and_then(|attempt| attempt.run_id.as_deref())
+            .unwrap_or(&record.reconciliation_id);
+        super::run::conclude(runtime, &record, settled_run_id)?;
         audit(runtime.stored(), operator, &record, "replayed", None)?;
         return view(runtime.stored(), task_id, &record, true);
     }
@@ -492,26 +501,32 @@ fn accept_baseline(
     // The provider must still report the delivery this record bound before a
     // command runs on its behalf.
     ensure_binding_current(runtime, task_id, &reconciliation_id, &binding_digest)?;
-    let existing_check = record
+    let matches_remediation = |check: &&BaselineRemediationCheck| {
+        check.command == command
+            && check.head_commit == head
+            && check.remediation_commit == remediation_commit
+            && check.landed_commit.as_deref() == Some(landed.as_str())
+    };
+    let existing_passed = record
         .remediation_checks
         .iter()
-        .find(|check| {
-            check.command == command
-                && check.head_commit == head
-                && check.remediation_commit == remediation_commit
-                && check.landed_commit.as_deref() == Some(landed.as_str())
-        })
+        .find(|check| matches_remediation(check) && check.run.conclusively_passed())
         .cloned();
-    let check = match existing_check {
-        Some(check) if check.run.passed => check.clone(),
-        Some(check) => {
+    let existing_candidate_failed = record
+        .remediation_checks
+        .iter()
+        .find(|check| matches_remediation(check) && check.run.candidate_failed())
+        .cloned();
+    let check = match (existing_passed, existing_candidate_failed) {
+        (Some(check), _) => check,
+        (None, Some(check)) => {
             return Err(refused(format!(
                 "`{command_display}` failed at remediation {remediation_commit}; no disposition was \
                  recorded (see {})",
                 check.run.log.path
             )));
         }
-        None => {
+        (None, None) => {
             let run = run_remediation_command(
                 runtime,
                 &record,
@@ -531,19 +546,27 @@ fn accept_baseline(
                 provenance: operator.provenance.clone(),
                 checked_at: Utc::now(),
             };
+            let recorded_log = check.run.log.path.clone();
             record = record_remediation_check(runtime.stored(), &record, &check)?;
             let check = record
                 .remediation_checks
                 .iter()
                 .find(|recorded| {
-                    recorded.command == command
-                        && recorded.head_commit == head
-                        && recorded.remediation_commit == remediation_commit
-                        && recorded.landed_commit.as_deref() == Some(landed.as_str())
+                    matches_remediation(recorded) && recorded.run.conclusively_passed()
+                })
+                .or_else(|| {
+                    record.remediation_checks.iter().find(|recorded| {
+                        matches_remediation(recorded) && recorded.run.candidate_failed()
+                    })
+                })
+                .or_else(|| {
+                    record.remediation_checks.iter().rev().find(|recorded| {
+                        matches_remediation(recorded) && recorded.run.log.path == recorded_log
+                    })
                 })
                 .cloned()
                 .ok_or_else(|| refused("remediation check was not retained".into()))?;
-            if !check.run.passed {
+            if !check.run.conclusively_passed() {
                 return Err(refused(format!(
                     "`{command_display}` did not pass at remediation {remediation_commit}; no \
                      disposition was recorded (see {})",
@@ -688,6 +711,7 @@ fn run_remediation_command(
     let cleanup = task::remove_recovery_checkout(runtime.base(), &checkout_id);
     let run: RequiredValidationRun = run?;
     cleanup?;
+    let passed = run.passed && run.exit_code == 0 && run.failure_kind.is_none();
     let mut value = json!({
         "schema_version": 1,
         "reconciliation_id": record.reconciliation_id,
@@ -695,7 +719,7 @@ fn run_remediation_command(
         "command": command,
         "tested_head": head,
         "tested_commit": remediation_commit,
-        "passed": run.passed,
+        "passed": passed,
         "exit_code": run.exit_code,
         "timed_out": run.timed_out,
         "failure_kind": run.failure_kind,
@@ -727,7 +751,7 @@ fn run_remediation_command(
     )?;
     Ok(ReconciledCommandRun {
         commit: remediation_commit.to_string(),
-        passed: run.passed,
+        passed,
         exit_code: Some(run.exit_code),
         failure_kind: run.failure_kind,
         log,
@@ -756,11 +780,15 @@ fn record_remediation_check(
                     record.reconciliation_id
                 ))
             })?;
+        // Preserve earlier inconclusive environment/deferred attempts as
+        // evidence and allow retrying the same remediation commit until a
+        // conclusive pass or candidate failure is recorded.
         if current.remediation_checks.iter().any(|existing| {
             existing.command == check.command
                 && existing.head_commit == check.head_commit
                 && existing.remediation_commit == check.remediation_commit
                 && existing.landed_commit == check.landed_commit
+                && (existing.run.conclusively_passed() || existing.run.candidate_failed())
         }) {
             return Ok(current);
         }

@@ -173,7 +173,7 @@ impl AdmittedHandoffLanding<'_> {
         let fresh = confirm_forge_merge_base(forge, repo, number, &pull.blockers)
             .map_err(handoff_answer_refused)?;
         check_handoff_landing_blockers(&fresh, &head_sha, &branch)?;
-        let clearance = clear_delivery_merge(rt, &task.id).map_err(handoff_answer_refused)?;
+        let clearance = clear_delivery_merge(rt, &task.id, Some(&run_id))?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,
@@ -333,9 +333,11 @@ impl AdmittedHandoffLanding<'_> {
     }
 }
 
-/// Never offer a stored land option around the effective review policy: only
-/// [`add_handoff_landing_answers_with`] derives one, from current evidence.
-pub(in crate::app::task) fn strip_stored_landing_answers(requests: &mut [DecisionRequest]) {
+/// Fold the landing answers local records decide: a stored land option is never
+/// offered around the effective review policy, since only
+/// [`add_handoff_landing_answers_with`] derives an open one from current
+/// evidence, and a request answered by landing keeps the answer it was given.
+pub(in crate::app::task) fn fold_landing_answers(requests: &mut [DecisionRequest]) {
     for request in requests
         .iter_mut()
         .filter(|request| request.gate == DecisionGate::BlockTriage)
@@ -346,10 +348,58 @@ pub(in crate::app::task) fn strip_stored_landing_answers(requests: &mut [Decisio
                 .as_ref()
                 .is_some_and(|o| o.action == Some(DecisionAction::Land))
         });
+        if request
+            .resolution
+            .as_ref()
+            .is_some_and(|resolution| resolution.answer_id == "land")
+            && let Some(approval) = landing_approval(request)
+        {
+            push_landing_answer(request, &approval);
+        }
     }
 }
 
-/// Derive the answer without changing old stored requests. Eligibility is
+/// The plain requeue a landing answer stands beside, or `None` when the
+/// request offers none or already has a landing answer.
+fn landing_approval(request: &DecisionRequest) -> Option<DecisionAnswer> {
+    if request.answers.iter().any(|answer| answer.id == "land") {
+        return None;
+    }
+    request
+        .answers
+        .iter()
+        .find(|answer| {
+            answer.option.as_ref().is_some_and(|option| {
+                option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
+            })
+        })
+        .cloned()
+}
+
+fn push_landing_answer(request: &mut DecisionRequest, approval: &DecisionAnswer) {
+    let signoff = approval
+        .option
+        .as_ref()
+        .map_or(approval.label.as_str(), |o| o.summary.as_str());
+    request.answers.push(DecisionAnswer {
+        id: "land".into(),
+        label: "Approve and land".into(),
+        consequence: format!(
+            "{signoff}. Merge the green handoff pull request and complete the task."
+        ),
+        risk_tier: DecisionRiskTier::Irreversible,
+        option: Some(DecisionOption {
+            summary: signoff.to_string(),
+            rewrite: None,
+            action: Some(DecisionAction::Land),
+        }),
+        acts: Vec::new(),
+    });
+    request.risk_tier = request.risk_tier.max(DecisionRiskTier::Irreversible);
+}
+
+/// Derive the answer of each open request without changing old stored
+/// requests, over requests [`fold_landing_answers`] folded. Eligibility is
 /// rechecked under the task lock when the human applies it.
 pub(in crate::app::task) fn add_handoff_landing_answers_with(
     rt: &Run,
@@ -357,67 +407,24 @@ pub(in crate::app::task) fn add_handoff_landing_answers_with(
     requests: &mut [DecisionRequest],
     manifest: Option<&[ArtifactManifestFileV2]>,
 ) -> Result<(), OrbitError> {
-    strip_stored_landing_answers(requests);
-    for request in requests {
-        if request.gate != DecisionGate::BlockTriage {
-            continue;
-        }
-        let accepted = request
-            .resolution
-            .as_ref()
-            .is_some_and(|r| r.answer_id == "land");
-        if !accepted && request.state != DecisionRequestState::Open {
-            continue;
-        }
-        let Some(approval) = request
-            .answers
-            .iter()
-            .find(|answer| {
-                answer.option.as_ref().is_some_and(|option| {
-                    option.action == Some(DecisionAction::Requeue) && option.rewrite.is_none()
-                })
-            })
-            .cloned()
-        else {
+    for request in requests.iter_mut().filter(|request| {
+        request.gate == DecisionGate::BlockTriage && request.state == DecisionRequestState::Open
+    }) {
+        let Some(approval) = landing_approval(request) else {
             continue;
         };
-        if request.answers.iter().any(|answer| answer.id == "land") {
+        // Landing merges a published failure handoff; without its receipt
+        // there is no candidate to land, so no `land` answer is derived.
+        let Some(receipt) = task::handoff_receipt(rt, task)? else {
             continue;
+        };
+        if TaskReview(rt).handoff_landing_review_ready(
+            task,
+            Some(receipt.head_sha.as_str()),
+            manifest,
+        )? {
+            push_landing_answer(request, &approval);
         }
-        if !accepted {
-            // Landing merges a published failure handoff; without its receipt
-            // there is no candidate to land, so no `land` answer is derived.
-            let Some(receipt) = task::handoff_receipt(rt, task)? else {
-                continue;
-            };
-            let review_ready = TaskReview(rt).handoff_landing_review_ready(
-                task,
-                Some(receipt.head_sha.as_str()),
-                manifest,
-            )?;
-            if !review_ready {
-                continue;
-            }
-        }
-        let signoff = approval
-            .option
-            .as_ref()
-            .map_or(approval.label.as_str(), |o| o.summary.as_str());
-        request.answers.push(DecisionAnswer {
-            id: "land".into(),
-            label: "Approve and land".into(),
-            consequence: format!(
-                "{signoff}. Merge the green handoff pull request and complete the task."
-            ),
-            risk_tier: DecisionRiskTier::Irreversible,
-            option: Some(DecisionOption {
-                summary: signoff.to_string(),
-                rewrite: None,
-                action: Some(DecisionAction::Land),
-            }),
-            acts: Vec::new(),
-        });
-        request.risk_tier = request.risk_tier.max(DecisionRiskTier::Irreversible);
     }
     Ok(())
 }

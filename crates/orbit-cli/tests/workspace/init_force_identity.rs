@@ -419,6 +419,21 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
     fs::remove_dir(&customized[3]).expect("clear shipped path");
     fs::rename(root.join("claude-aside.yaml"), &customized[3]).expect("restore executor");
 
+    // So may a directory at a retired executor's path, which the reset would
+    // otherwise remove.
+    let retired_executor = root.join("resources/executors/cursor.yaml");
+    fs::create_dir(&retired_executor).expect("directory at a retired path");
+    fs::write(retired_executor.join("notes.md"), b"operator notes").expect("operator file");
+    let before = snapshot(&root);
+    let refused = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!refused.status.success(), "retired path: {refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("cursor.yaml"), "{stderr}");
+    assert!(snapshot(&root) == before, "a refusal must change nothing");
+    fs::remove_dir_all(&retired_executor).expect("clear retired path");
+    // A retired executor stored as a file is stale and leaves with the reset.
+    fs::write(&retired_executor, b"stale").expect("retired executor file");
+
     let output = fixture.run(&["--force", "--non-interactive"]);
     assert!(output.status.success(), "defaults reset: {output:?}");
     for (index, path) in added.iter().enumerate() {
@@ -449,6 +464,7 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
 
     // Files an earlier release shipped are not operator-added: they leave the
     // catalog, and an edited one is set aside.
+    assert!(!retired_executor.exists());
     let jobs = root.join("resources/jobs");
     assert!(!jobs.join("retired-clean.yaml").exists());
     assert!(!jobs.join("retired-edited.yaml").exists());
@@ -466,6 +482,41 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
                 .to_string_lossy()
                 .starts_with(".reset-")),
         "a committed reset leaves no staging or backup directory"
+    );
+}
+
+/// A regular file where Orbit ships the executors directory is operator state
+/// the reset cannot replace, so it refuses before it changes anything.
+fn force_refuses_a_file_where_the_executors_directory_belongs() {
+    let fixture = Fixture::initialized();
+    let root = fixture.root();
+    let executors = root.join("resources/executors");
+    let shipped_aside = fixture.home.join("executors-aside");
+    fs::rename(&executors, &shipped_aside).expect("move executors aside");
+    fs::write(&executors, b"operator file").expect("file at executors path");
+    let before = snapshot(&root);
+
+    let refused = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!refused.status.success(), "file at executors: {refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("invalid input: cannot reset defaults:"),
+        "refusal must be an input error: {stderr}"
+    );
+    assert!(
+        stderr.contains(&executors.display().to_string())
+            && stderr.contains("is a file where Orbit ships a directory")
+            && stderr.contains("Nothing was modified"),
+        "refusal must name the executors path and the file mismatch: {stderr}"
+    );
+    assert!(
+        !stderr.contains("cursor.yaml"),
+        "refusal must not blame a retired executor: {stderr}"
+    );
+    assert!(snapshot(&root) == before, "a refusal must change nothing");
+    assert_eq!(
+        fs::read(&executors).expect("operator file kept"),
+        b"operator file"
     );
 }
 
@@ -857,6 +908,10 @@ fn init_identity_contracts() {
         (
             "force_keeps_operator_added_definitions_and_restores_shipped_ones",
             force_keeps_operator_added_definitions_and_restores_shipped_ones as fn(),
+        ),
+        (
+            "force_refuses_a_file_where_the_executors_directory_belongs",
+            force_refuses_a_file_where_the_executors_directory_belongs as fn(),
         ),
         #[cfg(unix)]
         (
