@@ -184,6 +184,155 @@ fn read_file_bytes(path: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn acknowledged_lost_pilot_assessment_degrades_decision_reads() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{
+        DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict,
+    };
+
+    let fixture = Fixture::new();
+    let assessment = br#"{"assessment":{"blocked_by":[]}}"#;
+    let path = "pilot/assessment.json";
+    let id = fixture.add_task_with_artifacts("Lost pilot evidence", &[(path, assessment)]);
+    let backlog = fixture
+        .orbit_operator()
+        .args([
+            "task", "update", &id, "--status", "backlog", "--tag", "fixture",
+        ])
+        .output()
+        .expect("set backlog");
+    assert!(
+        backlog.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backlog.stderr)
+    );
+    let shown = fixture
+        .orbit_operator()
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("workspace show");
+    let workspace = parse_json_stdout(&shown);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        Path::new(workspace["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    let operation_id = "a".repeat(64);
+    let decision = DecisionRequest::new(
+        id.clone(),
+        DecisionGate::PilotAdmission,
+        PilotAdmissionVerdict::decision_answers(),
+        DecisionBinding::PilotOperation {
+            operation_id: operation_id.clone(),
+        },
+        "task_pilot".into(),
+        chrono::Utc::now(),
+    );
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![decision.history_entry("task-pilot")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let receipt = format!(
+        "operation_id={operation_id}\n{}",
+        serde_json::json!({
+            "summary": "assessment",
+            "assessment_artifact": path,
+            "assessment_sha256": sha256_hex(assessment),
+            "operation_id": operation_id,
+        })
+    );
+    let comment = fixture
+        .orbit_operator()
+        .env("ORBIT_ACTOR", "task-pilot")
+        .args(["task", "update", &id, "--comment", &receipt])
+        .output()
+        .expect("pilot receipt");
+    assert!(
+        comment.status.success(),
+        "{}",
+        String::from_utf8_lossy(&comment.stderr)
+    );
+    fs::remove_file(fixture.blob_path(&id, path)).expect("remove assessment blob");
+    let repair = fixture
+        .orbit_operator()
+        .args([
+            "doctor",
+            "artifact-blobs",
+            "--task",
+            &id,
+            "--acknowledge-loss",
+            "--reason",
+            "fixture loss",
+            "--confirm",
+            "--json",
+        ])
+        .output()
+        .expect("acknowledge loss");
+    assert!(
+        repair.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repair.stderr)
+    );
+    let strict = orbit_core::app::task::get_task_decision_requests(&runtime, &id)
+        .expect_err("strict decision read must fail on lost evidence");
+    assert!(matches!(
+        strict,
+        orbit_common::OrbitError::ArtifactPayloadAcknowledgedLost(_)
+    ));
+    let decisions = fixture
+        .orbit_operator()
+        .args(["decision", "list", "--json"])
+        .output()
+        .expect("decision list");
+    assert!(
+        decisions.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decisions.stderr)
+    );
+    let list = parse_json_stdout(&decisions);
+    let warnings = list["warnings"].to_string();
+    assert!(
+        warnings.contains(&id) && warnings.contains("operator-acknowledged loss"),
+        "{list}"
+    );
+    assert!(!list["requests"].to_string().contains(&id), "{list}");
+    let shown = fixture
+        .orbit_operator()
+        .args(["task", "show", &id, "--json"])
+        .output()
+        .expect("task show");
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    let shown = parse_json_stdout(&shown);
+    assert!(
+        shown["open_decisions_error"]
+            .as_str()
+            .is_some_and(|error| error.contains("operator-acknowledged loss")),
+        "{shown}"
+    );
+    let get = fixture
+        .orbit_operator()
+        .args(["task", "artifact", "get", &id, path])
+        .output()
+        .expect("artifact get");
+    assert!(!get.status.success());
+    assert!(String::from_utf8_lossy(&get.stderr).contains("operator-acknowledged loss"));
+}
+
+#[test]
 fn dry_run_preview_reports_exact_missing_entries_and_writes_nothing() {
     let fixture = Fixture::new();
     let recoverable_bytes = b"recoverable build log payload\nline 2\n";
