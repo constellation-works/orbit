@@ -245,35 +245,17 @@ class TarPipeStream:
             pass
 
 
-def recode(zstd, sources, output, options):
-    """Decode the concatenated sources into one encoder writing `output`."""
-    direct_source = sources[0].open("rb") if len(sources) == 1 else None
+def recode(zstd, source, output, options):
+    """Decode `source` into one encoder writing `output`."""
     decoder = None
     encoder = None
     try:
-        decoder = subprocess.Popen(
-            [zstd, "-q", "-dc", "-M512MB"],
-            stdin=direct_source if direct_source is not None else subprocess.PIPE,
-            stdout=subprocess.PIPE,
-        )
-        if direct_source is not None:
-            direct_source.close()
-            direct_source = None
-        else:
-            enlarge_pipe(decoder.stdin.fileno())
+        with source.open("rb") as compressed:
+            decoder = subprocess.Popen([zstd, "-q", "-dc", "-M512MB"], stdin=compressed,
+                                       stdout=subprocess.PIPE)
         enlarge_pipe(decoder.stdout.fileno())
         encoder = subprocess.Popen([zstd, "-q", "-c", *options], stdin=decoder.stdout, stdout=output)
         decoder.stdout.close()
-        if decoder.stdin is not None:
-            try:
-                feed_sources_to_fd(sources, decoder.stdin.fileno())
-            except BrokenPipeError:
-                pass  # The decoder exited early; its status below reports why.
-            finally:
-                try:
-                    decoder.stdin.close()
-                except BrokenPipeError:
-                    pass
         # Both stages must succeed. In particular, a truncated input must not
         # publish an apparently valid encoding of its partial tar.
         decoded = decoder.wait()
@@ -281,8 +263,6 @@ def recode(zstd, sources, output, options):
         if decoded or encoded:
             raise RuntimeError(f"zstd failed: decoder={decoded} encoder={encoded}")
     finally:
-        if direct_source is not None:
-            direct_source.close()
         for child in (decoder, encoder):
             if child is not None and child.poll() is None:
                 child.kill()
@@ -457,7 +437,7 @@ def main():
         whole = temporary_in(destinations[0].parent)
         temporaries.append(whole)
         with whole.open("wb") as output:
-            recode(zstd, sources, output, options)
+            recode(zstd, args.source, output, options)
         copied_bytes = split_transfer_in_place(whole, destinations, temporaries)
         staged = temporaries
         # link publishes without overwriting a destination created since the

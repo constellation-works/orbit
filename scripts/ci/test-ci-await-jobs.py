@@ -29,9 +29,6 @@ def job(name, status="completed", conclusion="success", steps=()):
                       for step, step_status, step_conclusion in steps]}
 
 
-UPLOAD = "Upload nextest archive"
-
-
 class AwaitJobsTests(unittest.TestCase):
     def test_paginated_inventory_requires_all_consistent_pages(self):
         spec = importlib.util.spec_from_file_location("await_jobs", SCRIPTS.parent / "ci-await-jobs.py")
@@ -55,16 +52,6 @@ class AwaitJobsTests(unittest.TestCase):
         poller.paginated = True
         module.request_job_listing = lambda *args, **kwargs: (0, page([first], 2, True) + page([second], 2, False))
         self.assertEqual(set(poller.read_job_listing(10)), {"Test build", "Other"})
-
-    def test_killed_artifact_listing_reports_failure_history(self):
-        self.env["CI_AWAIT_BLOCK_PID_FILE"] = str(self.root / "blocked")
-        self.env["CI_AWAIT_ANSWERED_LISTINGS"] = "1"
-        result = self.wait([job("Test build")], timeout="2", jobs=["Test build"],
-                           artifact_names=["archive"])
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("artifact listing has been unavailable", result.stderr)
-        self.assertIn("1 consecutive failure", result.stderr)
-        self.assertIn("request killed at deadline", result.stderr)
 
     def test_nonfinite_durations_fail_before_network(self):
         for option in ("--poll-seconds", "--timeout-seconds", "--absent-grace-seconds"):
@@ -97,11 +84,8 @@ class AwaitJobsTests(unittest.TestCase):
         self.timed_response = None
         self.response_headers = {}
         self.pages = None
-        self.artifacts = None
         # Raw HTTP 200 job-listing body, when set, replaces the jobs JSON.
         self.raw_job_body = None
-        # Optional (page, elapsed) -> (status, headers, JSON payload or None).
-        self.artifact_reply = None
         # Optional (elapsed) -> (status, headers, jobs list or None).
         self.job_reply = None
         fixture = self
@@ -110,26 +94,6 @@ class AwaitJobsTests(unittest.TestCase):
             def do_GET(self):
                 fixture.requests.append(self.path)
                 fixture.request_headers.append(dict(self.headers))
-                if "/artifacts" in self.path:
-                    elapsed = float(self.headers.get("X-Fixture-Time", "0"))
-                    if fixture.artifact_reply:
-                        page = 2 if "&page=2" in self.path else 1
-                        status, headers, payload = fixture.artifact_reply(page, elapsed)
-                    else:
-                        produced = fixture.artifacts
-                        if callable(produced):
-                            produced = produced(elapsed)
-                        status, headers = (503, {}) if produced is None else (200, {})
-                        payload = None if produced is None else {"total_count": len(produced),
-                                                                 "artifacts": produced}
-                    body = b"" if payload is None else json.dumps(payload).encode()
-                    self.send_response(status)
-                    self.send_header("Content-Type", "application/json")
-                    for name, value in headers.items():
-                        self.send_header(name, value)
-                    self.end_headers()
-                    self.wfile.write(body)
-                    return
                 if fixture.job_reply is not None:
                     elapsed = float(self.headers.get("X-Fixture-Time", "0"))
                     status, headers, payload = fixture.job_reply(elapsed)
@@ -253,11 +217,11 @@ globals_dict["time"] = types.SimpleNamespace(
 delays = [float(item) for item in os.environ.get("CI_AWAIT_REQUEST_DELAYS", "").split(",") if item]
 original_request = globals_dict["request_job_listing"]
 
-def controlled_request(arguments, remaining, kind="job listing"):
+def controlled_request(arguments, remaining):
     # Virtual time decides whether this answered listing meets the deadline;
     # keep real scheduling out of that result with a separate hang ceiling.
     real_timeout = float(os.environ["CI_AWAIT_REAL_LISTING_TIMEOUT"])
-    result = original_request(arguments, real_timeout, kind=kind)
+    result = original_request(arguments, real_timeout)
     if delays:
         sleep(delays.pop(0))
     return result
@@ -269,16 +233,11 @@ finally:
     Path(os.environ["CI_AWAIT_CLOCK_OUTPUT"]).write_text(str(elapsed))
 ''')
 
-    def wait(self, *responses, timeout="10", jobs=EXPECTED, step=None, poll="0.01", virtual=False,
-             artifact_names=(), grace=None):
+    def wait(self, *responses, timeout="10", jobs=EXPECTED, poll="0.01", virtual=False, grace=None):
         self.responses[:] = responses
         arguments = [argument for name in jobs for argument in ("--job", name)]
         if grace is not None:
             arguments += ["--absent-grace-seconds", grace]
-        if step is not None:
-            arguments += ["--step", step]
-        for name in artifact_names:
-            arguments += ["--artifact", name]
         launcher = [str(self.clock_launcher)] if virtual else []
         self.env["CI_AWAIT_CLOCK_OUTPUT"] = str(self.root / "elapsed")
         if virtual:
@@ -290,16 +249,6 @@ finally:
              "--poll-seconds", poll, "--timeout-seconds", timeout],
             step="ci-await-jobs",
             env=self.env, text=True, capture_output=True)
-
-    def test_nameless_step_cannot_override_whole_job(self):
-        for status, conclusion in (("completed", "failure"), ("in_progress", None)):
-            with self.subTest(status=status):
-                row = job("Test build", status, conclusion)
-                row["steps"] = [{"status": "completed", "conclusion": "success"}]
-                result = self.wait([row], jobs=["Test build"], timeout="1", virtual=True)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertNotIn("step 'None' succeeded", result.stdout)
-                self.assertIn("concluded failure" if status == "completed" else "timed out", result.stderr)
 
     def test_dependency_record_is_bound_to_the_actual_failed_dependency(self):
         self.env.update(GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
@@ -324,6 +273,7 @@ finally:
         self.assertEqual(record["source"]["step_number"], 3)
         self.assertEqual(record["dependencies"][0]["job_id"], 43)
         self.assertEqual(record["dependencies"][0]["conclusion"], "failure")
+        self.assertIsNone(record["dependencies"][0]["step"])
 
     def test_no_dependency_authority_for_api_timeout_own_or_unknown_failures(self):
         self.env.update(GITHUB_RUN_ATTEMPT="1", GITHUB_SHA="a" * 40,
@@ -353,44 +303,29 @@ finally:
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn("orbit-dependency-evidence:", result.stdout)
 
-    def test_unchanged_jobs_do_not_add_a_full_poll_interval_to_either_handoff(self):
-        for step in (None, UPLOAD):
-            with self.subTest(step=step):
-                self.requests.clear()
-                self.request_headers.clear()
-                def response(elapsed):
-                    if step:
-                        return [job("Test build", "in_progress", steps=[
-                            (step, "completed" if elapsed >= 16 else "in_progress",
-                             "success" if elapsed >= 16 else None)])]
-                    return [job("Test build", "completed" if elapsed >= 16 else "in_progress")]
-                self.timed_response = response
-                result = self.wait(timeout="60", jobs=["Test build"], step=step,
-                                   poll="15", virtual=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertLessEqual(float((self.root / "elapsed").read_text()), 19,
-                                     "the observed chained CI handoffs must not each add a 15 s poll")
-                self.assertTrue(any("If-None-Match" in headers for headers in self.request_headers),
-                                "unchanged polls must use conditional requests, preserving API budget")
-                self.assertEqual(result.stdout.count("ci-await: Test build"), 1, result.stdout)
+    def test_unchanged_jobs_do_not_add_a_full_poll_interval_to_the_handoff(self):
+        def response(elapsed):
+            return [job("Test build", "completed" if elapsed >= 16 else "in_progress")]
+        self.timed_response = response
+        result = self.wait(timeout="60", jobs=["Test build"], poll="15", virtual=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLessEqual(float((self.root / "elapsed").read_text()), 19,
+                             "the observed chained CI handoffs must not each add a 15 s poll")
+        self.assertTrue(any("If-None-Match" in headers for headers in self.request_headers),
+                        "unchanged polls must use conditional requests, preserving API budget")
+        self.assertEqual(result.stdout.count("ci-await: Test build"), 1, result.stdout)
 
         # A cached in-progress listing must never hide a later negative
-        # conclusion at either of the same handoff boundaries.
-        for step in (None, UPLOAD):
-            for conclusion in ("failure", "skipped", "cancelled"):
-                with self.subTest(step=step, conclusion=conclusion):
-                    def response(elapsed):
-                        if step:
-                            return [job("Test build", "in_progress", steps=[
-                                (step, "completed" if elapsed >= 16 else "in_progress",
-                                 conclusion if elapsed >= 16 else None)])]
-                        return [job("Test build", "completed" if elapsed >= 16 else "in_progress",
-                                    conclusion=conclusion)]
-                    self.timed_response = response
-                    result = self.wait(timeout="60", jobs=["Test build"], step=step,
-                                       poll="15", virtual=True)
-                    self.assertEqual(result.returncode, 1, result.stdout)
-                    self.assertIn(f"concluded {conclusion}", result.stderr)
+        # conclusion at the same handoff boundary.
+        for conclusion in ("failure", "skipped", "cancelled"):
+            with self.subTest(conclusion=conclusion):
+                def response(elapsed):
+                    return [job("Test build", "completed" if elapsed >= 16 else "in_progress",
+                                conclusion=conclusion)]
+                self.timed_response = response
+                result = self.wait(timeout="60", jobs=["Test build"], poll="15", virtual=True)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"concluded {conclusion}", result.stderr)
 
     def test_conditional_polling_honors_server_limits_and_the_absolute_deadline(self):
         self.timed_response = lambda elapsed: [job("Test build", "in_progress")]
@@ -476,18 +411,6 @@ finally:
         self.assertTrue(all(path.startswith("/repos/fixture/orbit/actions/runs/4242/jobs?")
                             and "filter=latest" in path for path in self.requests), self.requests)
 
-        # A shard starts once the build's upload step succeeds, while the
-        # build's partition guard still runs.
-        self.requests.clear()
-        uploading = [job("Test build", "in_progress", steps=[("Build", "completed", "success"),
-                                                            (UPLOAD, "in_progress", None)])]
-        uploaded = [job("Test build", "in_progress", steps=[("Build", "completed", "success"),
-                                                           (UPLOAD, "completed", "success")])]
-        result = self.wait(uploading, uploaded, jobs=["Test build"], step=UPLOAD)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"ci-await: Test build step '{UPLOAD}' succeeded", result.stdout)
-        self.assertEqual(len(self.requests), 2)
-
     def test_a_failed_or_skipped_job_fails_without_waiting_for_the_rest(self):
         for conclusion in ("failure", "skipped", "cancelled"):
             with self.subTest(conclusion=conclusion):
@@ -497,18 +420,6 @@ finally:
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(f"Test shard 1/2 concluded {conclusion}", result.stderr)
                 self.assertEqual(len(self.requests), 1)
-        # A shard must not run against a build that failed or skipped its
-        # upload, nor wait out its timeout for an upload that never comes.
-        for build in (job("Test build", "in_progress", steps=[(UPLOAD, "completed", "skipped")]),
-                      job("Test build", conclusion="failure", steps=[(UPLOAD, "completed", "skipped")]),
-                      job("Test build", conclusion="failure", steps=[(UPLOAD, "queued", None)])):
-            with self.subTest(build=build):
-                self.requests.clear()
-                result = self.wait([build], jobs=["Test build"], step=UPLOAD)
-                self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("Test build", result.stderr)
-                self.assertIn("concluded", result.stderr)
-                self.assertEqual(len(self.requests), 1)
 
     def test_an_absent_job_fails_without_waiting_out_the_timeout(self):
         # Run 42670994582 attempt 1 listed no Test build job. The old wait
@@ -516,22 +427,12 @@ finally:
         # Every listed job has completed, so the omission fails once the
         # grace period for creating a dependent job has passed.
         result = self.wait([job("Test build"), job("Test shard 1/2")], timeout="2400", poll="15",
-                           virtual=True, artifact_names=["nextest-archive-1"])
+                           virtual=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("Test shard 2/2 is absent from the run", result.stderr)
         self.assertNotIn("timed out", result.stderr)
         self.assertEqual(len(self.requests), 9, self.requests)
-        self.assertFalse(any("/artifacts" in path for path in self.requests), self.requests)
         self.assertEqual(float((self.root / "elapsed").read_text()), 120)
-
-        self.requests.clear()
-        failed = job("Test build", conclusion="failure", steps=[(UPLOAD, "completed", "failure")])
-        result = self.wait([failed], jobs=["Test build"], step=UPLOAD, virtual=True, timeout="30",
-                           artifact_names=["nextest-archive-1"])
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("concluded failure", result.stderr)
-        self.assertFalse(any("/artifacts" in path for path in self.requests), self.requests)
-        self.assertEqual(float((self.root / "elapsed").read_text()), 0)
 
     def test_jobs_created_after_their_need_completes_are_awaited_not_absent(self):
         # Run 43630477699: the shards `needs:` Test build, so GitHub listed
@@ -598,27 +499,13 @@ finally:
 
     def test_a_listing_after_the_deadline_is_not_a_success(self):
         everything = [job("Test build"), job("Test shard 1/2"), job("Test shard 2/2")]
-        uploaded = [job("Test build", "in_progress", steps=[(UPLOAD, "completed", "success")])]
-        self.artifacts = [{"name": "nextest-archive-1", "expired": False, "size_in_bytes": 8}]
-        cases = (
-            (everything, {}, "2", 1),
-            (uploaded, {"jobs": ["Test build"], "step": UPLOAD}, "2", 1),
-            (uploaded, {"jobs": ["Test build"], "step": UPLOAD,
-                        "artifact_names": ["nextest-archive-1"]}, "0.5,1", 2),
-        )
-        for responses, kwargs, delays, expected_requests in cases:
-            with self.subTest(kwargs=kwargs, delays=delays):
-                self.requests.clear()
-                self.env["CI_AWAIT_REQUEST_DELAYS"] = delays
-                try:
-                    result = self.wait(responses, timeout="1", virtual=True, **kwargs)
-                finally:
-                    self.env.pop("CI_AWAIT_REQUEST_DELAYS", None)
-                self.assertEqual(len(self.requests), expected_requests, self.requests)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("timed out after 1 s", result.stderr)
-                self.assertIn("successful only after the deadline", result.stderr)
-                self.assertNotIn("awaited jobs succeeded", result.stdout)
+        self.env["CI_AWAIT_REQUEST_DELAYS"] = "2"
+        result = self.wait(everything, timeout="1", virtual=True)
+        self.assertEqual(len(self.requests), 1, self.requests)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("timed out after 1 s", result.stderr)
+        self.assertIn("successful only after the deadline", result.stderr)
+        self.assertNotIn("awaited jobs succeeded", result.stdout)
 
     def test_late_listing_reports_the_latest_pending_job(self):
         self.env["CI_AWAIT_REQUEST_DELAYS"] = "2"
@@ -636,189 +523,6 @@ finally:
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("timed out after 3 s waiting for Test build (in_progress)", result.stderr)
-
-    def test_archive_parts_must_be_listed_before_the_wait_returns(self):
-        uploaded = [job("Test build", "in_progress", steps=[(UPLOAD, "completed", "success")])]
-        names = ["nextest-archive-1", "nextest-archive-2"]
-
-        def not_ready(elapsed):
-            if elapsed < 0.01:
-                return [{"name": "nextest-archive-1", "expired": False, "size_in_bytes": 0},
-                        {"name": "nextest-archive-2", "expired": True, "size_in_bytes": 8}]
-            return [{"name": "nextest-archive-1", "expired": False, "size_in_bytes": 8},
-                    {"name": "nextest-archive-2", "expired": False, "size_in_bytes": 8}]
-
-        self.artifacts = not_ready
-        result = self.wait(uploaded, jobs=["Test build"], step=UPLOAD, virtual=True,
-                           poll="0.01", timeout="10", artifact_names=names)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(float((self.root / "elapsed").read_text()), 0,
-                           "a zero-size or expired part must keep the wait open")
-        self.assertIn("with archive parts nextest-archive-1, nextest-archive-2", result.stdout)
-        self.assertIn("awaited jobs succeeded", result.stdout)
-
-        def never(_elapsed):
-            return [{"name": "nextest-archive-1", "expired": False, "size_in_bytes": 8}]
-
-        self.artifacts = never
-        self.requests.clear()
-        result = self.wait(uploaded, jobs=["Test build"], step=UPLOAD, virtual=True,
-                           poll="1", timeout="5", artifact_names=names)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("timed out after 5 s waiting for archive parts nextest-archive-2", result.stderr)
-        self.assertNotIn("awaited jobs succeeded", result.stdout)
-
-        calls = {"n": 0}
-
-        def flaky(_elapsed):
-            calls["n"] += 1
-            if calls["n"] == 1:
-                return None
-            return [{"name": name, "expired": False, "size_in_bytes": 8} for name in names]
-
-        self.artifacts = flaky
-        result = self.wait(uploaded, jobs=["Test build"], step=UPLOAD, virtual=True,
-                           poll="0.01", timeout="10", artifact_names=names)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(float((self.root / "elapsed").read_text()), 0)
-        self.assertIn("artifact listing failed", result.stderr)
-        self.assertIn("with archive parts nextest-archive-1, nextest-archive-2", result.stdout)
-
-    def artifact_request_times(self):
-        return [float(headers["X-Fixture-Time"]) for path, headers in zip(self.requests, self.request_headers)
-                if "/artifacts" in path]
-
-    def test_artifact_listing_backoff_is_honored_before_the_next_poll(self):
-        # Completed job with an ETag, then an artifact listing throttled by
-        # the server. The next artifact poll must wait out the server minimum;
-        # the 7 s absolute deadline still ends the wait.
-        self.timed_response = lambda elapsed: [job("Test build")]
-        cases = (({"Retry-After": "60", "X-RateLimit-Remaining": "0"}, 429),
-                 ({"Retry-After": "60"}, 200),
-                 ({"X-Poll-Interval": "30"}, 200),
-                 ({}, 403),
-                 ({}, 429),
-                 ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": str(int(time.time()) + 120)}, 403))
-        for headers, status in cases:
-            with self.subTest(headers=headers, status=status):
-                self.requests.clear()
-                self.request_headers.clear()
-                self.artifact_reply = lambda page, elapsed, headers=headers, status=status: (
-                    status, headers, {"total_count": 0, "artifacts": []})
-                result = self.wait(timeout="7", jobs=["Test build"], poll="15", virtual=True,
-                                   artifact_names=["nextest-archive-1"])
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                explicit = status in (403, 429) and ("Retry-After" in headers or
-                                                     "X-RateLimit-Reset" in headers)
-                if explicit:
-                    self.assertIn("ci-await: rate limit:", result.stderr)
-                    self.assertIn("artifact listing has been unavailable", result.stderr)
-                    self.assertNotIn("timed out", result.stderr)
-                    self.assertEqual(float((self.root / "elapsed").read_text()), 0)
-                else:
-                    self.assertIn("timed out after 7 s waiting for archive parts", result.stderr)
-                    if status in (403, 429):
-                        self.assertIn("artifact listing has been unavailable", result.stderr)
-                        self.assertIn(f"HTTP {status}", result.stderr)
-                        self.assertIn("consecutive failure", result.stderr)
-                    self.assertEqual(float((self.root / "elapsed").read_text()), 7,
-                                     "the backoff minimum cannot extend the absolute deadline")
-                self.assertEqual(self.artifact_request_times(), [0], self.requests)
-
-    def test_paginated_artifact_listing_folds_backoff_from_every_page(self):
-        self.timed_response = lambda elapsed: [job("Test build")]
-
-        def page(names):
-            return [{"name": name, "expired": False, "size_in_bytes": 8} for name in names]
-
-        other = [f"other-{number}" for number in range(100)]
-        cases = (({"Retry-After": "60"}, 200, {}, 200),
-                 ({}, 200, {"Retry-After": "60"}, 429))
-        for first_headers, first_status, second_headers, second_status in cases:
-            with self.subTest(first=first_headers, second=second_headers, second_status=second_status):
-                self.requests.clear()
-                self.request_headers.clear()
-
-                def reply(number, elapsed):
-                    if number == 1:
-                        return first_status, first_headers, {"total_count": 101, "artifacts": page(other)}
-                    return second_status, second_headers, {"total_count": 101,
-                                                           "artifacts": page(["other-100"])}
-
-                self.artifact_reply = reply
-                result = self.wait(timeout="7", jobs=["Test build"], poll="15", virtual=True,
-                                   artifact_names=["nextest-archive-1"])
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                explicit = second_status in (403, 429) and ("Retry-After" in second_headers or
-                                                            "X-RateLimit-Reset" in second_headers)
-                if explicit:
-                    self.assertIn("ci-await: rate limit:", result.stderr)
-                    self.assertNotIn("timed out", result.stderr)
-                    self.assertEqual(float((self.root / "elapsed").read_text()), 0)
-                else:
-                    self.assertIn("timed out after 7 s", result.stderr)
-                    self.assertEqual(float((self.root / "elapsed").read_text()), 7)
-                self.assertTrue(any("&page=2" in path for path in self.requests), self.requests)
-                self.assertEqual(self.artifact_request_times(), [0, 0], self.requests)
-
-    def test_artifact_polling_uses_fallback_interval(self):
-        # Completed jobs carry an ETag, so the job listing drops to a 3 s
-        # fast path. Artifact requests are unconditional primary-quota GETs
-        # with no ETag fast path, so an API error, a still-missing part, a
-        # paginated listing, or fewer than 100 remaining primary requests must
-        # wait out --poll-seconds (15 s) before the next artifact cycle; a
-        # shorter deadline still ends the wait there (ORB-23867).
-        self.timed_response = lambda elapsed: [job("Test build")]
-
-        def available(names):
-            return [{"name": name, "expired": False, "size_in_bytes": 8} for name in names]
-
-        other100 = [f"other-{number}" for number in range(100)]
-
-        def error_reply(_page, _elapsed):
-            return 503, {}, None
-
-        def missing_reply(_page, _elapsed):
-            return 200, {}, {"total_count": 1, "artifacts": available(["other"])}
-
-        def low_quota_reply(_page, _elapsed):
-            return 200, {"X-RateLimit-Remaining": "5"}, {
-                "total_count": 1, "artifacts": available(["other"])}
-
-        def paginated_reply(number, _elapsed):
-            if number == 1:
-                return 200, {}, {"total_count": 101, "artifacts": available(other100)}
-            return 200, {}, {"total_count": 101, "artifacts": available(["other-100"])}
-
-        cases = (("error", error_reply, [0, 15]),
-                 ("missing", missing_reply, [0, 15]),
-                 ("low-quota", low_quota_reply, [0, 15]),
-                 ("paginated", paginated_reply, [0, 0, 15, 15]))
-        for name, reply, expected in cases:
-            with self.subTest(case=name):
-                self.requests.clear()
-                self.request_headers.clear()
-                self.artifact_reply = reply
-                result = self.wait(timeout="20", jobs=["Test build"], poll="15", virtual=True,
-                                   artifact_names=["nextest-archive-1"])
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("timed out after 20 s waiting for archive parts", result.stderr)
-                self.assertEqual(float((self.root / "elapsed").read_text()), 20,
-                                 "a shorter overall timeout still exits at its deadline")
-                self.assertEqual(self.artifact_request_times(), expected, self.requests)
-
-        # A shorter deadline still ends the wait there instead of waiting out
-        # the fallback.
-        with self.subTest(case="short-timeout"):
-            self.requests.clear()
-            self.request_headers.clear()
-            self.artifact_reply = error_reply
-            result = self.wait(timeout="7", jobs=["Test build"], poll="15", virtual=True,
-                               artifact_names=["nextest-archive-1"])
-            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            self.assertIn("timed out after 7 s waiting for archive parts", result.stderr)
-            self.assertEqual(float((self.root / "elapsed").read_text()), 7)
-            self.assertEqual(self.artifact_request_times(), [0], self.requests)
 
     def test_listing_unavailable_after_success_is_not_reported_as_in_progress(self):
         def reply(elapsed):
@@ -851,25 +555,6 @@ finally:
                 self.assertIn("rate limit exceeded (HTTP 403)", result.stderr)
                 self.assertNotIn("timed out", result.stderr)
                 self.assertEqual(float((self.root / "elapsed").read_text()), 0)
-
-    def test_rate_limit_beyond_remaining_budget_fails_promptly_for_artifacts(self):
-        self.timed_response = lambda elapsed: [job("Test build")]
-        for status, headers in ((403, {"X-RateLimit-Remaining": "0",
-                                       "X-RateLimit-Reset": str(int(time.time()) + 120)}),
-                                (429, {"Retry-After": "60"})):
-            with self.subTest(status=status, headers=headers):
-                self.requests.clear()
-                self.request_headers.clear()
-                self.artifact_reply = lambda page, elapsed, status=status, headers=headers: (
-                    status, headers, None)
-                result = self.wait(timeout="7", jobs=["Test build"], poll="15", virtual=True,
-                                   artifact_names=["nextest-archive-1"])
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("ci-await: rate limit:", result.stderr)
-                self.assertIn("artifact listing has been unavailable", result.stderr)
-                self.assertNotIn("timed out", result.stderr)
-                self.assertEqual(float((self.root / "elapsed").read_text()), 0)
-        self.artifact_reply = None
 
     def test_a_listing_killed_after_an_earlier_success_is_not_reported_as_current(self):
         pid_file = self.root / "gh.pid"
