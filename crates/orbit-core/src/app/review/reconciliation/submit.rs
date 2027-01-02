@@ -4,7 +4,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::required_string;
-use orbit_common::security::redaction::redact_all_and_home_error;
+use orbit_common::security::redaction::{redact_all_and_home_error, redact_all_and_home_json};
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::review_gate::{self, RequiredValidationRun, ScratchHostTarget};
 use orbit_types::task::TaskArtifact;
@@ -712,7 +712,7 @@ fn run_remediation_command(
     let run: RequiredValidationRun = run?;
     cleanup?;
     let passed = run.passed && run.exit_code == 0 && run.failure_kind.is_none();
-    let mut value = json!({
+    let value = redact_all_and_home_json(json!({
         "schema_version": 1,
         "reconciliation_id": record.reconciliation_id,
         "task_id": record.binding.task_id,
@@ -727,8 +727,7 @@ fn run_remediation_command(
         "actor": operator.actor,
         "provenance": operator.provenance,
         "output": run.output,
-    });
-    super::redact_reconciliation_report(&mut value);
+    }));
     let content = serde_json::to_vec_pretty(&value)
         .map_err(|error| OrbitError::Execution(format!("encode {path}: {error}")))?;
     let log = ReconciliationLog {

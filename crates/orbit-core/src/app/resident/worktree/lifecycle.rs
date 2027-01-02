@@ -1,9 +1,10 @@
 //! Creating, removing and discarding the managed worktree of a resident cycle.
 
-use orbit_common::OrbitError;
 use orbit_common::fs::git::{
     GIT_CHECKOUT_TIMEOUT, GitCommandOutput, git_stderr_detail, run_git_within,
 };
+use orbit_common::security::redaction::redact_home_dir;
+use orbit_common::{Env, OrbitError};
 use std::path::{Path, PathBuf};
 
 use super::ownership::{
@@ -57,7 +58,7 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
     // A resumed run re-enters its live cycle: keep the worktree it
     // already holds, scratch included, rather than replacing it.
     if path.join(".git").exists() {
-        let registered = worktree_is_registered(&rt.paths().repo_root, &path)?;
+        let registered = worktree_is_registered(rt.env(), &rt.paths().repo_root, &path)?;
         if registered
             && matches!(
                 ownership(&rt.paths().state_dir, run_id, &path),
@@ -96,7 +97,7 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         orbit_common::fs::io::create_private_dir_all(parent).map_err(|error| {
             OrbitError::Execution(format!(
                 "create worktree directory {}: {error}",
-                parent.display()
+                path_text(parent)
             ))
         })?;
     }
@@ -111,7 +112,7 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         Err(error) => {
             return Err(OrbitError::Execution(format!(
                 "create cycle worktree directory {}: {error}",
-                path.display()
+                path_text(&path)
             )));
         }
     }
@@ -120,28 +121,29 @@ fn create_resident_cycle_worktree_inner(rt: &Base, run_id: &str) -> Result<PathB
         return Err(error);
     }
     let target = utf8_path(&path)?;
+    let shown = path_text(&path);
     let workers = format!(
         "checkout.workers={}",
         std::thread::available_parallelism().map_or(1, |count| count.get().clamp(1, 16))
     );
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &[
             "-c", &workers, "worktree", "add", "--detach", "--quiet", &target, &head,
         ],
         GIT_CHECKOUT_TIMEOUT,
     )
-    .map_err(|error| OrbitError::Execution(error.to_string()))?;
+    .map_err(|error| OrbitError::Execution(redact_home_dir(&error.to_string())))?;
     if !output.success {
         return Err(OrbitError::Execution(format!(
-            "create cycle worktree {target} at {head}: {}",
-            output.stderr.trim()
+            "create cycle worktree {shown} at {head}: {}",
+            redact_home_dir(output.stderr.trim())
         )));
     }
     record_checkout_owner(&rt.paths().state_dir, run_id, &path)?;
     path.canonicalize()
-        .map_err(|error| OrbitError::Execution(format!("resolve worktree {target}: {error}")))
+        .map_err(|error| OrbitError::Execution(format!("resolve worktree {shown}: {error}")))
 }
 
 /// Remove `run_id`'s cycle worktree, if it exists and this run may.
@@ -167,15 +169,12 @@ pub(crate) fn remove_resident_cycle_worktree(rt: &Base, run_id: &str) -> Result<
         }
         WorktreePathKind::Directory => {}
     }
-    let state_dir = &rt.paths().state_dir;
     let repo_root = &rt.paths().repo_root;
-    match registered_worktree_state(repo_root, &path)? {
+    match registered_worktree_state(rt.env(), repo_root, &path)? {
         RegisteredWorktree::Registered { locked } => {
             remove_registered_worktree(rt, run_id, &path, &target, locked)
         }
-        RegisteredWorktree::NotRegistered => {
-            remove_if_owned(repo_root, state_dir, run_id, &path, &target)
-        }
+        RegisteredWorktree::NotRegistered => remove_if_owned(rt, run_id, &path, &target),
     }
 }
 
@@ -198,16 +197,16 @@ fn remove_registered_worktree(
     }
     let path_arg = utf8_path(path)?;
     let output = run_git_within(
-        &orbit_common::Env::capture(),
+        rt.env(),
         &rt.paths().repo_root,
         &["worktree", "remove", "--force", &path_arg],
         GIT_CHECKOUT_TIMEOUT,
     )
-    .map_err(|error| OrbitError::Execution(error.to_string()))?;
+    .map_err(|error| OrbitError::Execution(redact_home_dir(&error.to_string())))?;
     if output.success {
         return clear_owner_record(&rt.paths().state_dir, run_id);
     }
-    let detail = git_failure_detail(&output);
+    let detail = redact_home_dir(&git_failure_detail(&output));
     Err(OrbitError::Execution(format!(
         "refused to remove registered resident cycle worktree {target}: {detail}"
     )))
@@ -269,13 +268,9 @@ fn refuse_if_symlink(path: &Path) -> Result<(), OrbitError> {
     }
 }
 
-fn remove_if_owned(
-    repo_root: &Path,
-    state_dir: &Path,
-    run_id: &str,
-    path: &Path,
-    target: &str,
-) -> Result<(), OrbitError> {
+fn remove_if_owned(rt: &Base, run_id: &str, path: &Path, target: &str) -> Result<(), OrbitError> {
+    let state_dir = &rt.paths().state_dir;
+    let repo_root = &rt.paths().repo_root;
     let denied = match ownership(state_dir, run_id, path) {
         Ownership::Proven => None,
         Ownership::Denied(reason) => Some(reason),
@@ -284,7 +279,7 @@ fn remove_if_owned(
         return Err(preserved(target, &reason));
     }
     // A registration that appeared after the first check is Git's to keep.
-    if worktree_is_registered(repo_root, path)? {
+    if worktree_is_registered(rt.env(), repo_root, path)? {
         return Err(preserved(
             target,
             "it became a registered worktree before fallback deletion",
@@ -300,12 +295,12 @@ fn remove_if_owned(
         OrbitError::Execution(format!("remove cycle worktree {target}: {error}"))
     })?;
     clear_owner_record(state_dir, run_id)?;
-    warn_if_prune_fails(repo_root, target);
+    warn_if_prune_fails(rt.env(), repo_root, target);
     Ok(())
 }
 
-fn warn_if_prune_fails(repo_root: &Path, target: &str) {
-    if let Err(error) = orbit_engine::prune_worktrees(&orbit_common::Env::capture(), repo_root) {
+fn warn_if_prune_fails(env: &Env, repo_root: &Path, target: &str) {
+    if let Err(error) = orbit_engine::prune_worktrees(env, repo_root) {
         tracing::warn!(
             target,
             %error,
@@ -438,7 +433,7 @@ pub(super) fn preserved(target: &str, reason: &str) -> OrbitError {
 }
 
 pub(super) fn path_text(path: &Path) -> String {
-    path.display().to_string()
+    redact_home_dir(&path.display().to_string())
 }
 
 fn utf8_path(path: &Path) -> Result<String, OrbitError> {

@@ -231,6 +231,8 @@ pub(in crate::app::task) fn update(
         && !optional_bool_alias(input, &["repilot"])?.unwrap_or(false)
     {
         let id = required_string(input, &["id"], "id")?;
+        let resolved_commit =
+            ticket.resolve_archive_commit(runtime.base(), archive_superseded.as_deref());
         return task::with_task_write_locked(runtime.stored(), &id, || {
             let current = task::get_task(runtime.stored(), &id)?;
             // The locked audit verifies the evidence and returns the archive
@@ -240,6 +242,7 @@ pub(in crate::app::task) fn update(
                 &current,
                 archive_superseded.as_deref(),
                 optional_string(input, "note")?.as_deref(),
+                resolved_commit,
             )?;
             let response_fields = write_response_fields(input)?;
             let params = assemble_task_update_from_input(

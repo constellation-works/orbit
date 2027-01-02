@@ -68,9 +68,7 @@ impl ArchiveRequest {
                      `note`"
                 )
             })?;
-        let hexadecimal =
-            (7..=40).contains(&evidence.len()) && evidence.chars().all(|c| c.is_ascii_hexdigit());
-        let evidence = if hexadecimal {
+        let evidence = if is_commit_revision(evidence) {
             Superseding::Commit(evidence.to_string())
         } else {
             Superseding::DoneTask(evidence.to_string())
@@ -94,16 +92,38 @@ impl ArchiveRequest {
     }
 }
 
+/// Pre-resolve `archive_superseded` commit evidence against the workspace's
+/// base branch before acquiring the task write lock, so no `git` subprocess
+/// executes while the lock is held.
+pub(super) fn resolve_archive_commit(
+    rt: &Base,
+    evidence: Option<&str>,
+) -> Option<Result<String, String>> {
+    let revision = evidence
+        .map(str::trim)
+        .filter(|evidence| !evidence.is_empty())?;
+    if !is_commit_revision(revision) {
+        return None;
+    }
+    Some(commit_on_base_branch(
+        rt,
+        revision,
+        rt.workspace_base_branch(),
+    ))
+}
+
 /// Check a resident's move of the locked `task` to `archived`, on the
-/// call's `evidence` and `reason`, and return the archive note: the verified
-/// evidence, the reason and the cycle's action key. Every refusal is
-/// `resident_right_refused` naming the failed condition.
+/// call's `evidence` and `reason` (with commit evidence pre-resolved outside
+/// the task write lock via [`resolve_archive_commit`]), and return the archive
+/// note: the verified evidence, the reason and the cycle's action key. Every
+/// refusal is `resident_right_refused` naming the failed condition.
 pub(super) fn resident_task_archive_audit(
     ticket: &ResidentActionTicket,
     rt: &Host,
     task: &Task,
     evidence: Option<&str>,
     reason: Option<&str>,
+    resolved_commit: Option<Result<String, String>>,
 ) -> Result<String, OrbitError> {
     let grant = ticket.update_grant().ok_or_else(|| {
         OrbitError::Execution("resident task update is missing its admission grant".into())
@@ -202,7 +222,15 @@ pub(super) fn resident_task_archive_audit(
     let evidence = match &request.evidence {
         Superseding::Commit(revision) => {
             let branch = rt.base().workspace_base_branch();
-            let commit = commit_on_base_branch(rt.base(), revision, branch).map_err(&refuse)?;
+            let commit = match resolved_commit {
+                Some(Ok(commit)) => commit,
+                Some(Err(reason)) => return Err(refuse(reason)),
+                None => {
+                    return Err(OrbitError::Execution(format!(
+                        "archive commit `{revision}` was not resolved before locking task `{id}`"
+                    )));
+                }
+            };
             format!("commit `{commit}` on `{branch}`")
         }
         Superseding::DoneTask(done) => {
@@ -233,6 +261,10 @@ pub(super) fn resident_task_archive_audit(
         request.reason,
         ticket.resident_action_key()
     ))
+}
+
+fn is_commit_revision(evidence: &str) -> bool {
+    (7..=40).contains(&evidence.len()) && evidence.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// The full commit `revision` (hexadecimal) names, when the workspace's base

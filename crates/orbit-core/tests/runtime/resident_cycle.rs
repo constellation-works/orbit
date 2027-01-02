@@ -1185,6 +1185,19 @@ fn managed_worktree_launch_scenarios() {
     let (run, brief) = fx.start_cycle(&mandate, "resident-cycle-worktree", Utc::now());
 
     let wt = fx.worktree_path(&brief, "worktree-launch");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let owner_record = fx
+            .repo
+            .join(format!(".orbit/state/resident-cycle-worktree-owners/{run}"));
+        let mode = std::fs::metadata(&owner_record)
+            .expect("owner record metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "owner record must be owner-only");
+    }
     let expected_wt = fx
         .repo
         .join(format!(".orbit/state/worktrees/resident-{run}"))

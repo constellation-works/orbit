@@ -3,7 +3,7 @@
 use orbit_common::OrbitError;
 use orbit_types::task::{DecisionRequest, Task, TaskStatus};
 
-use super::archive::resident_task_archive_audit;
+use super::archive::{resident_task_archive_audit, resolve_archive_commit};
 use super::assignment::finish_resident_mandate_attachment;
 use super::comment::{ensure_resident_comment_redaction_safe, validate_resident_comment_write};
 use super::grant::apply_resident_grant_answer;
@@ -14,7 +14,7 @@ use crate::app::task::{
     ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
 };
 use crate::runtime::Run;
-use crate::runtime::{Host, Stored};
+use crate::runtime::{Base, Host, Stored};
 use crate::unit::sweep_filing::landed_task_commit;
 
 /// Binds task's resident policy to the current workspace runtime.
@@ -121,13 +121,22 @@ impl TaskResidentTicket for ResidentActionTicket {
         resident_task_done_audit(self, rt, task, accept_shortfall, landed_commit)
     }
 
+    fn resolve_archive_commit(
+        &self,
+        rt: &Base,
+        evidence: Option<&str>,
+    ) -> Option<Result<String, String>> {
+        resolve_archive_commit(rt, evidence)
+    }
+
     fn task_archive_audit(
         &self,
         rt: &Host,
         task: &Task,
         evidence: Option<&str>,
         reason: Option<&str>,
+        resolved_commit: Option<Result<String, String>>,
     ) -> Result<String, OrbitError> {
-        resident_task_archive_audit(self, rt, task, evidence, reason)
+        resident_task_archive_audit(self, rt, task, evidence, reason, resolved_commit)
     }
 }

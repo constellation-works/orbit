@@ -17,6 +17,15 @@ pub fn redact_all_json(value: Value) -> Value {
     redact_json_with(value, redact_all)
 }
 
+/// [`redact_all_json`] that also replaces `$HOME` / `$USERPROFILE` with `~`
+/// in JSON string values while preserving credential-key masking.
+///
+/// Object keys and non-string values retain their types, so stored reports
+/// remain usable as structured JSON after redaction.
+pub fn redact_all_and_home_json(value: Value) -> Value {
+    redact_json_with(value, redact_all_and_home)
+}
+
 /// Replace `$HOME` / `$USERPROFILE` with `~` in the given string. Prevents
 /// user-identifiable paths from leaking into logs. Addresses CodeQL
 /// `rust/cleartext-logging`.

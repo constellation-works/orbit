@@ -7,6 +7,7 @@ cd "$repo_root"
 targets=(
   "crates/orbit-core/src/adapter/tool_host/dispatch.rs"
   "crates/orbit-core/src/app/friction"
+  "crates/orbit-core/src/app/review"
   "crates/orbit-core/src/app/task"
   "crates/orbit-tools/src/builtin/orbit/task"
   "crates/orbit-tools/src/builtin/orbit/operation.rs"

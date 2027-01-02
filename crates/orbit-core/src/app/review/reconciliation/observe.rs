@@ -140,7 +140,7 @@ pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, Orbit
     readable(merge_commit)?;
     let landed = review_gate::revision(runtime.base().env(), repo, merge_commit)?;
     let landed_on = format!("{}^1", landed.commit);
-    let base_commit = merge_base(repo, &merged_head.commit, &landed_on)?;
+    let base_commit = merge_base(runtime.base().env(), repo, &merged_head.commit, &landed_on)?;
     let base = review_gate::revision(runtime.base().env(), repo, &base_commit)?;
     let binding = ReconciliationBinding {
         workspace_id: runtime.base().workspace_id()?,
@@ -171,9 +171,14 @@ pub(super) fn observe(runtime: &Run, task_id: &str) -> Result<Observation, Orbit
     })
 }
 
-fn merge_base(repo: &std::path::Path, head: &str, landed_on: &str) -> Result<String, OrbitError> {
+fn merge_base(
+    env: &orbit_common::Env,
+    repo: &std::path::Path,
+    head: &str,
+    landed_on: &str,
+) -> Result<String, OrbitError> {
     let output = run_git(
-        &orbit_common::Env::capture(),
+        env,
         repo,
         &["merge-base", "--end-of-options", head, landed_on],
     )?;

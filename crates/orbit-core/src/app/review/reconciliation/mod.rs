@@ -35,7 +35,6 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all_and_home;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use orbit_types::workflow::{ReconciliationOutcome, ReviewReconciliation};
-use serde_json::Value;
 
 use crate::app::review::ledger;
 use crate::app::task::HandoffPullRequest;
@@ -90,25 +89,6 @@ fn update_reconciliation(
         }
     }
     Err(last_error.unwrap_or_else(|| OrbitError::Store("reconciliation update failed".into())))
-}
-
-/// Redact strings in reconciliation reports while keeping the stored command
-/// identity available to the evidence-bound disposition checks.
-pub(super) fn redact_reconciliation_report(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = safe_reconciliation_text(text),
-        Value::Array(values) => {
-            for value in values {
-                redact_reconciliation_report(value);
-            }
-        }
-        Value::Object(fields) => {
-            for value in fields.values_mut() {
-                redact_reconciliation_report(value);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
-    }
 }
 
 /// A display form for command selectors and other reconciliation prose.

@@ -3,8 +3,9 @@
 //! first, line-delimited `--porcelain` as the fallback on Git versions
 //! without `-z`.
 
-use orbit_common::OrbitError;
 use orbit_common::fs::git::{GitWorktreePorcelainRecord, list_worktrees};
+use orbit_common::security::redaction::redact_home_dir;
+use orbit_common::{Env, OrbitError};
 use std::path::Path;
 
 use super::lifecycle::{path_text, preserved};
@@ -15,14 +16,19 @@ pub(super) enum RegisteredWorktree {
     Registered { locked: bool },
 }
 
-pub(super) fn worktree_is_registered(repo_root: &Path, path: &Path) -> Result<bool, OrbitError> {
+pub(super) fn worktree_is_registered(
+    env: &Env,
+    repo_root: &Path,
+    path: &Path,
+) -> Result<bool, OrbitError> {
     Ok(matches!(
-        registered_worktree_state(repo_root, path)?,
+        registered_worktree_state(env, repo_root, path)?,
         RegisteredWorktree::Registered { .. }
     ))
 }
 
 pub(super) fn registered_worktree_state(
+    env: &Env,
     repo_root: &Path,
     path: &Path,
 ) -> Result<RegisteredWorktree, OrbitError> {
@@ -31,11 +37,10 @@ pub(super) fn registered_worktree_state(
     // without `-z` (pre-2.36) it falls back to line-delimited `--porcelain`
     // and refuses ambiguous legacy listings. Every failure to list or
     // decode therefore stays a `preserved(...)` refusal for this path.
-    let records =
-        list_worktrees(&orbit_common::Env::capture(), repo_root).map_err(|error| match error {
-            OrbitError::Execution(reason) => preserved(&path_text(path), &reason),
-            other => preserved(&path_text(path), &other.to_string()),
-        })?;
+    let records = list_worktrees(env, repo_root).map_err(|error| match error {
+        OrbitError::Execution(reason) => preserved(&path_text(path), &redact_home_dir(&reason)),
+        other => preserved(&path_text(path), &redact_home_dir(&other.to_string())),
+    })?;
     select_registered_worktree(&records, path)
 }
 
