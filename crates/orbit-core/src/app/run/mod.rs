@@ -246,7 +246,9 @@ pub(crate) use record::{SENDER_CGROUP_MAX_BYTES, SENDER_COMM_MAX_BYTES};
 pub(crate) use record::{
     SIGNAL_SENDER_MARKER, STOP_EVIDENCE_HEADER, StopEvidenceHeader, stop_evidence_path,
 };
-pub(crate) use record::{refusal_sentence, run_stop_sentence};
+pub(crate) use record::{
+    refusal_sentence, released_task_hold_sentence, run_stop_sentence, unread_delivery_stop_sentence,
+};
 pub(crate) use resume::auto_resume_forge_held_runs;
 pub(crate) use resume::submit_drain_resume;
 #[cfg(not(feature = "test-support"))]

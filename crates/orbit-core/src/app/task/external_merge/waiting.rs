@@ -10,7 +10,7 @@ use orbit_engine::CompletionPollWait;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
     DecisionRequestState, GITHUB_PR_EXTERNAL_REF_SYSTEM, Task, TaskHistoryEntry, TaskStatus,
-    decision_requests_from_history,
+    decision_requests_from_history, is_valid_orb_task_id,
 };
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobRunState, PR_COMPLETION_MUTATION_STARTED_EVENT, RunCompletion,
@@ -111,7 +111,8 @@ pub(super) fn wait_path(rt: &Run, run_id: &str) -> PathBuf {
 
 /// Only the single-task native run bound to this owner workspace can offer
 /// a wait. Claimed, foreign, multi-task and competing deliveries keep the
-/// usual writer guard.
+/// usual writer guard. A recorded string that is not a task id is malformed
+/// membership, not a second task, so the merge classifier can still name it.
 pub(super) fn native_completion(rt: &Run, task: &Task) -> Result<Option<JobRun>, OrbitError> {
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
@@ -138,7 +139,10 @@ pub(super) fn native_completion(rt: &Run, task: &Task) -> Result<Option<JobRun>,
                 && run.input.as_ref().is_some_and(|input| {
                     run_completion(input) == Some(RunCompletion::Done)
                         && !is_claimed_run(input)
-                        && carried_task_ids(input).into_iter().eq([task.id.clone()])
+                        && carried_task_ids(input)
+                            .into_iter()
+                            .filter(|id| is_valid_orb_task_id(id))
+                            .eq([task.id.clone()])
                 })
         });
     if run.is_some()

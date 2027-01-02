@@ -639,6 +639,18 @@ fn completion_outcome(
         "{case}"
     );
     if case == "task_held" {
+        let shown = orbit_core::app::run::job_run_to_json(&stored, None);
+        let sentence = shown["error_sentence"].as_str().unwrap_or_default();
+        assert!(
+            sentence.contains("waits until the task's hold is released")
+                && !sentence.contains("could not be read"),
+            "ORB-45662: a recorded hold stays actionable and is not described as unread: {sentence}"
+        );
+        assert_eq!(
+            shown["error_code"],
+            json!(DeliveryRefusal::TaskHeld.error_code()),
+            "ORB-45662: the shared refusal code stays in force"
+        );
         assert!(
             !std::fs::read_to_string(&calls).unwrap().contains("merge"),
             "a held delivery sends no merge"
@@ -720,6 +732,172 @@ fn completion_outcome(
                 .lines()
                 .all(|line| line == "pr view" || line == "api graphql"),
             "the resumed completion only reads the forge: {calls}"
+        );
+    }
+}
+
+/// An unread stop and a recorded hold share `delivery_task_held`. The public
+/// run sentence and the review-waiting reason tell them apart, and a hold that
+/// no longer stands is not described as still waiting. [ORB-45662]
+#[test]
+fn unread_and_held_stops_read_differently() {
+    const HOLD_CONFIG: &str = concat!(
+        "[workflow]\n",
+        "default_crew = \"fixture\"\n\n",
+        "[crews.fixture]\n",
+        "provider = \"codex\"\n",
+        "model = \"fixture\"\n",
+    );
+    if !super::dispatch_admission::isolated(
+        "delivery_holds::unread_and_held_stops_read_differently",
+    ) {
+        return;
+    }
+    let unread = orbit_engine::unread_task_refusal(
+        "not-a-task",
+        &orbit_common::OrbitError::Execution("the task bundle could not be read".into()),
+    );
+    let held_fx = fixture(HOLD_CONFIG);
+    let held_task = held_fx.task("fixture");
+    orbit_core::test_support::EngineHost::new(&held_fx.runtime)
+        .apply_task_automation_update(
+            &held_task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    orbit_core::adapter::tool_execution::run_tool(
+        &held_fx.runtime,
+        "orbit.task.update",
+        json!({
+            "id": held_task,
+            "hold": {"reason": "Wait for the vendor", "until": "the vendor replies"}
+        }),
+    )
+    .expect("record a hold");
+    let held = task::get_task(held_fx.runtime.stored(), &held_task).unwrap();
+    let held_message = orbit_engine::held_merge_refusal(&held)
+        .expect("a recorded hold refuses the merge")
+        .to_string();
+    record_held_delivery(&held_fx, &held_task, &held_message);
+    assert_stop(
+        &held_fx,
+        &held_task,
+        "waits until the task's hold is released",
+        "Wait for the vendor",
+        false,
+    );
+
+    let unread_fx = fixture(HOLD_CONFIG);
+    let unread_task = unread_fx.task("fixture");
+    orbit_core::test_support::EngineHost::new(&unread_fx.runtime)
+        .apply_task_automation_update(
+            &unread_task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    record_held_delivery(&unread_fx, &unread_task, &unread.to_string());
+    assert_stop(
+        &unread_fx,
+        &unread_task,
+        "could not be read, so nothing was merged",
+        "could not be read",
+        true,
+    );
+}
+
+fn record_held_delivery(fx: &Fixture, task: &str, message: &str) {
+    let jobs = fx.runtime.stored().stores().jobs();
+    let now = Utc::now();
+    let run = jobs
+        .insert_job_run(
+            orbit_types::workflow::TASK_PR_PIPELINE_JOB,
+            1,
+            now,
+            Some(json!({"task_id": task, "task_ids": [task]})),
+            None,
+        )
+        .unwrap();
+    // Hold is legal only after Start. A pending run rejects it.
+    jobs.mark_job_run_running(&run.run_id, now, std::process::id())
+        .unwrap();
+    jobs.complete_job_run_step(
+        &run.run_id,
+        &orbit_store::contract::JobRunStepParams {
+            lock_wait_ms: None,
+            step_index: 0,
+            target_type: orbit_types::workflow::JobTargetType::Activity,
+            target_id: "complete".into(),
+            started_at: now,
+            finished_at: now,
+            duration_ms: Some(1),
+            exit_code: None,
+            agent_response_json: None,
+            state: JobRunState::Held,
+            error_code: Some(DeliveryRefusal::TaskHeld.error_code().into()),
+            error_message: Some(message.to_string()),
+        },
+    )
+    .unwrap();
+    jobs.finalize_job_run(&run.run_id, JobRunState::Held, now, None)
+        .unwrap();
+}
+
+fn assert_stop(fx: &Fixture, task: &str, sentence_part: &str, reason_part: &str, unread: bool) {
+    let runs =
+        orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
+    let run = runs
+        .iter()
+        .find(|run| run.job_id == "task_pr_pipeline")
+        .unwrap();
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
+    let shown = orbit_core::app::run::job_run_to_json(&stored, None);
+    let sentence = shown["error_sentence"].as_str().unwrap_or_default();
+    assert!(
+        sentence.contains(sentence_part),
+        "ORB-45662: run sentence for {task}: {sentence}"
+    );
+    assert_eq!(shown["error_code"], json!("delivery_task_held"), "{shown}");
+    if unread {
+        assert!(
+            !sentence.contains("hold is released") && !sentence.contains("waits until"),
+            "ORB-45662: an unread stop must not claim a hold exists: {sentence}"
+        );
+    }
+    let attention =
+        orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+            &fx.runtime,
+            "orbit.attention",
+            json!({"kind": "review_waiting", "task": task}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            orbit_types::tool::ToolSessionContext {
+                effective_capabilities: [orbit_types::tool::McpCapability::Operator].into(),
+                ..Default::default()
+            },
+        )
+        .expect("attention")
+        .value;
+    let items = attention["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{attention}");
+    let reason = items[0]["reason_full"]
+        .as_str()
+        .or_else(|| items[0]["reason"].as_str())
+        .unwrap_or_default();
+    assert!(
+        reason.contains(reason_part),
+        "ORB-45662: readiness reason: {reason}"
+    );
+    if unread {
+        assert!(
+            !reason.contains("hold is released") && !reason.contains("waits until"),
+            "ORB-45662: readiness must not claim a hold exists: {reason}"
         );
     }
 }

@@ -79,6 +79,7 @@ use crate::app::task::{
 };
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::runtime::run_input::carried_task_ids;
 
 /// History event recorded when the owner leaves a review task's pull request
 /// unmerged and names why and who acts next. The note is a
@@ -635,14 +636,39 @@ fn task_held_not_sent(
         return format!("The merge was not sent because {cause} ({run_id}). {by_hand}");
     }
     match orbit_engine::unread_merge_refusal(refusal) {
-        Some(unread) => format!(
-            "The merge was not sent because {unread}. Orbit will try again. If the read keeps \
-             failing: {by_hand}"
-        ),
+        Some(unread) => {
+            if let Some(members) = malformed_recorded_members(rt, run_id) {
+                format!(
+                    "The merge was not sent because the delivery records a task id that is not a \
+                     task ({members}). Correct the recorded membership. To land pull request \
+                     #{number} on GitHub instead, merge it and run `orbit task settle-merged \
+                     <task-id>` for each real task."
+                )
+            } else {
+                format!(
+                    "The merge was not sent because {unread}. Orbit will try again. If the read \
+                     keeps failing: {by_hand}"
+                )
+            }
+        }
         None => "The merge was not sent because the task is held. Release the hold so Orbit can \
                  try again."
             .to_string(),
     }
+}
+
+/// Nonempty recorded members that are not task ids, joined for the card.
+fn malformed_recorded_members(rt: &Run, run_id: &str) -> Option<String> {
+    let run = rt.stored().stores().jobs().get_job_run(run_id).ok()??;
+    let members = run
+        .input
+        .as_ref()
+        .map(carried_task_ids)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| !orbit_types::task::is_valid_orb_task_id(id))
+        .collect::<Vec<_>>();
+    (!members.is_empty()).then(|| members.join(", "))
 }
 
 /// A review task whose delivery watch saw its checks pass, but whose

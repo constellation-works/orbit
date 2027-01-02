@@ -30,7 +30,8 @@
 //!   audit the stop, worker-ceiling and extension controls share.
 //! - `worker_exit` — the persisted worker-exit record format and the reads reconciliation makes of it.
 //! - `worker_scope` — the read side of a worker's containment scope, which `worker_exit` reads.
-//! - `stop_sentence` — what stopped a run or step, in one sentence written from its typed code.
+//! - `stop_sentence` — what stopped a run or step, in one sentence written from its typed code,
+//!   and for an unread delivery from the phrase Orbit records with that code.
 //! - `definition` — the definition snapshot a run pinned, and the reads that resolve it.
 //! - `tests/*` — helpers and regression tests split by concern (actions, reconcile, owner, conflict).
 
@@ -173,7 +174,9 @@ pub(in crate::app::run) use state_write::{RunStateCreation, update_or_create_run
 pub(crate) use state_write::{ensure_run_not_terminal, terminal_run_error};
 pub(crate) use step_recovery::{recovery_run_descends_from, validate_step_recovery_mutation};
 pub use stop_sentence::audit_step_error_sentence;
-pub(crate) use stop_sentence::{refusal_sentence, run_stop_sentence};
+pub(crate) use stop_sentence::{
+    refusal_sentence, released_task_hold_sentence, run_stop_sentence, unread_delivery_stop_sentence,
+};
 pub use types::{
     JobRunCancelOutcome, JobRunCancelResult, JobRunCancelResultProfile, JobRunListParams,
     JobRunOrder, UnstoppedChild, UnstoppedLeaf,
