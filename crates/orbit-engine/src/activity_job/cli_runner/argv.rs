@@ -1,58 +1,10 @@
-use orbit_exec::{
-    LinuxBwrapCommand, bwrap_program_for_audit, claude_state_dir_from_env,
-    sandbox_exec_program_for_audit,
-};
+use orbit_exec::{LinuxBwrapCommand, claude_state_dir_from_env, sandbox_exec_program_for_audit};
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::collections::HashMap;
 use std::path::Path;
 
 use crate::activity_job::dispatcher::ResolvedSandbox;
 use crate::sandbox_spawn::linux_bwrap_mask;
-
-/// Build the argv we audit-log. When wrapped, the parent process the kernel
-/// sees is the trusted `sandbox-exec`, so we prepend
-/// `<trusted sandbox-exec> -p <profile> --` to the child program. The `--`
-/// mirrors the spawn, where it ends the wrapper's own options. The compiled
-/// profile is passed inline at spawn time; a placeholder keeps its SBPL text
-/// out of the audit record.
-fn audit_argv_for_dispatch(
-    process_env: &orbit_common::Env,
-    program: &str,
-    args: &[String],
-    sandbox: Option<&ResolvedSandbox>,
-) -> Vec<String> {
-    match sandbox {
-        Some(sb) if sb.kind == ExecutorSandboxKind::MacosSandboxExec => {
-            let mut out = Vec::with_capacity(args.len() + 5);
-            out.push(sandbox_exec_program_for_audit().to_string());
-            out.push("-p".to_string());
-            out.push("<profile>".to_string());
-            out.push("--".to_string());
-            out.push(program.to_string());
-            out.extend(args.iter().cloned());
-            out
-        }
-        Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
-            try_audit_argv_for_dispatch(process_env, program, args, Some(sb), None).unwrap_or_else(
-                |_| {
-                    let mut out = vec![
-                        bwrap_program_for_audit().to_string(),
-                        "<invalid-linux-bwrap-plan>".to_string(),
-                        program.to_string(),
-                    ];
-                    out.extend(args.iter().cloned());
-                    out
-                },
-            )
-        }
-        _ => {
-            let mut out = Vec::with_capacity(args.len() + 1);
-            out.push(program.to_string());
-            out.extend(args.iter().cloned());
-            out
-        }
-    }
-}
 
 /// Pin the complete Codex transport MCP entry to the same selected ORBIT_BIN
 /// dispatched to the managed child.
@@ -68,6 +20,12 @@ pub(super) fn codex_mcp_server_launch_args(
     ])
 }
 
+/// Build the argv we audit-log. When wrapped under `sandbox-exec`, the parent
+/// process the kernel sees is the trusted `sandbox-exec`, so we prepend
+/// `<trusted sandbox-exec> -p <profile> --` to the child program. The `--`
+/// mirrors the spawn, where it ends the wrapper's own options. The compiled
+/// profile is passed inline at spawn time; a placeholder keeps its SBPL text
+/// out of the audit record.
 pub(super) fn try_audit_argv_for_dispatch(
     process_env: &orbit_common::Env,
     program: &str,
@@ -75,37 +33,56 @@ pub(super) fn try_audit_argv_for_dispatch(
     sandbox: Option<&ResolvedSandbox>,
     cwd: Option<&Path>,
 ) -> Result<Vec<String>, orbit_common::OrbitError> {
+    let bare_argv = || {
+        let mut out = Vec::with_capacity(args.len() + 1);
+        out.push(program.to_string());
+        out.extend(args.iter().cloned());
+        out
+    };
     match sandbox {
-        Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
-            // The audited plan carries the same mask the launcher mounts.
-            let plan = crate::sandbox_spawn::compile_dispatch_linux_plan(
-                process_env,
-                &sb.fs_profile,
-                &LinuxBwrapCommand {
-                    program,
-                    args,
-                    cwd,
-                    managed_worktree: sb.managed_worktree,
-                },
-                Vec::new(),
-                linux_bwrap_mask(sb).as_ref(),
-                sb.workspace_write_scope.as_ref(),
-            )?;
-            let mut out = Vec::with_capacity(plan.args.len() + 1);
-            out.push(plan.wrapper);
-            let mut wrapper_options = true;
-            let mut descriptor = false;
-            for arg in plan.args {
-                wrapper_options &= arg != "--";
-                let next_descriptor =
-                    wrapper_options && matches!(arg.as_str(), "--bind-fd" | "--ro-bind-fd");
-                // The audit plan and the spawn each open their own descriptors.
-                out.push(if descriptor { "<fd>".to_string() } else { arg });
-                descriptor = next_descriptor;
+        Some(sb) => match sb.kind {
+            ExecutorSandboxKind::LinuxBwrap => {
+                // The audited plan carries the same mask the launcher mounts.
+                let plan = crate::sandbox_spawn::compile_dispatch_linux_plan(
+                    process_env,
+                    &sb.fs_profile,
+                    &LinuxBwrapCommand {
+                        program,
+                        args,
+                        cwd,
+                        managed_worktree: sb.managed_worktree,
+                    },
+                    Vec::new(),
+                    linux_bwrap_mask(sb).as_ref(),
+                    sb.workspace_write_scope.as_ref(),
+                )?;
+                let mut out = Vec::with_capacity(plan.args.len() + 1);
+                out.push(plan.wrapper);
+                let mut wrapper_options = true;
+                let mut descriptor = false;
+                for arg in plan.args {
+                    wrapper_options &= arg != "--";
+                    let next_descriptor =
+                        wrapper_options && matches!(arg.as_str(), "--bind-fd" | "--ro-bind-fd");
+                    // The audit plan and the spawn each open their own descriptors.
+                    out.push(if descriptor { "<fd>".to_string() } else { arg });
+                    descriptor = next_descriptor;
+                }
+                Ok(out)
             }
-            Ok(out)
-        }
-        _ => Ok(audit_argv_for_dispatch(process_env, program, args, sandbox)),
+            ExecutorSandboxKind::MacosSandboxExec => {
+                let mut out = Vec::with_capacity(args.len() + 5);
+                out.push(sandbox_exec_program_for_audit().to_string());
+                out.push("-p".to_string());
+                out.push("<profile>".to_string());
+                out.push("--".to_string());
+                out.push(program.to_string());
+                out.extend(args.iter().cloned());
+                Ok(out)
+            }
+            ExecutorSandboxKind::Off => Ok(bare_argv()),
+        },
+        None => Ok(bare_argv()),
     }
 }
 

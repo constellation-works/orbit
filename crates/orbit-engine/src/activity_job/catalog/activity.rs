@@ -88,26 +88,6 @@ impl V2ActivityCatalog {
         Ok((skipped, errors))
     }
 
-    /// Load an explicit list of activity files as one lower-precedence layer.
-    ///
-    /// A plugin ships files rather than a directory it owns outright, so this
-    /// is the file-shaped counterpart of
-    /// [`Self::load_dir_skipping_retired_prefer_existing`]: names already in
-    /// the catalog stay, names withdrawn by an earlier layer (recorded in
-    /// `unavailable`) are not revived by this lower-precedence layer, and
-    /// the returned paths are the retired assets that were skipped.
-    pub fn load_files_prefer_existing(
-        &mut self,
-        files: &[PathBuf],
-    ) -> Result<Vec<PathBuf>, CatalogError> {
-        let withdrawn = self.withdrawn_names();
-        self.inner.load_files(
-            files,
-            &ActivityCatalogAdapter { skip_retired: true },
-            &withdrawn,
-        )
-    }
-
     /// Load a plugin activity layer, filtering reserved names and isolating
     /// unreadable files, parse errors and duplicate declarations.
     pub fn load_plugin_files(

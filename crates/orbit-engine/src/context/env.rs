@@ -1,5 +1,4 @@
-//! Subprocess provenance environment variables shared by every engine spawn
-//! path.
+//! Subprocess provenance environment variables for CLI provider dispatch.
 //!
 //! The `env_set` / `ORBIT_*` run-state resolution that used to live here served
 //! the v1 executor transport and was deleted with it in [ORB-10395]; v2 dispatch
@@ -22,20 +21,6 @@ use orbit_common::security::child_env::{
 };
 use std::path::Path;
 
-#[derive(Debug, Default)]
-pub(crate) struct ProvenanceEnv<'a> {
-    pub(crate) orbit_run_id: Option<&'a str>,
-    pub(crate) orbit_managed_run_context: bool,
-    pub(crate) orbit_agent_name: Option<&'a str>,
-    pub(crate) orbit_agent_model: Option<&'a str>,
-    pub(crate) orbit_session_id: Option<&'a str>,
-    pub(crate) orbit_task_id: Option<&'a str>,
-    pub(crate) orbit_active_task: bool,
-    pub(crate) agent_run_id: Option<&'a str>,
-    pub(crate) agent_model: Option<&'a str>,
-    pub(crate) agent_task_id: Option<&'a str>,
-}
-
 /// Route automatic Python cache writes to a caller-owned scratch location.
 /// Keep an explicit prefix admitted by the child's environment policy.
 pub(crate) fn default_python_cache_prefix(env: &mut Vec<(String, String)>, prefix: &Path) {
@@ -49,50 +34,49 @@ pub(crate) fn default_python_cache_prefix(env: &mut Vec<(String, String)>, prefi
     upsert_env(env, VAR, prefix.to_string_lossy().into_owned());
 }
 
-/// Builds subprocess provenance variables shared by every engine spawn path.
+/// Builds subprocess provenance variables for a CLI provider child.
 ///
 /// The namespaces deliberately remain separate: `ORBIT_*` is internal
 /// plumbing whose consumers depend on Orbit job-run semantics, while
 /// `AGENT_*` is a spawner-neutral, cross-repository commit-telemetry contract
-/// whose model value must be the exact provider model string. Callers select
-/// only the fields their spawn site historically emitted.
-pub(crate) fn provenance_env(config: ProvenanceEnv<'_>) -> Vec<(String, String)> {
+/// whose model value must be the exact provider model string.
+pub(crate) fn provenance_env(
+    run_id: &str,
+    source_inspection: bool,
+    agent_name: Option<&str>,
+    agent_model: Option<&str>,
+    exact_model: Option<&str>,
+    task_id: Option<&str>,
+) -> Vec<(String, String)> {
     let mut vars = Vec::new();
 
-    if let Some(run_id) = config.orbit_run_id {
+    if !source_inspection {
         vars.push((MCP_MANAGED_RUN_ID_ENV.to_string(), run_id.to_string()));
     }
-    if config.orbit_managed_run_context {
-        vars.push((MCP_MANAGED_CONTEXT_ENV.to_string(), "1".to_string()));
-    }
-    if let Some(agent_name) = config.orbit_agent_name {
+    vars.push((MCP_MANAGED_CONTEXT_ENV.to_string(), "1".to_string()));
+    if let Some(agent_name) = agent_name {
         vars.push((
             env_vars::ORBIT_AGENT_NAME.to_string(),
             agent_name.to_string(),
         ));
     }
-    if let Some(model) = config.orbit_agent_model {
+    if let Some(model) = agent_model {
         vars.push((env_vars::ORBIT_AGENT_MODEL.to_string(), model.to_string()));
     }
-    if let Some(session_id) = config.orbit_session_id {
-        vars.push((
-            MCP_MANAGED_SESSION_ID_ENV.to_string(),
-            session_id.to_string(),
-        ));
+    if source_inspection {
+        // A source inspection is an Orbit-dispatched invocation without a
+        // job run. Give its nested MCP child a separate managed identity.
+        vars.push((MCP_MANAGED_SESSION_ID_ENV.to_string(), run_id.to_string()));
     }
-    if let Some(task_id) = config.orbit_task_id {
+    if let Some(task_id) = task_id {
         vars.push((env_vars::ORBIT_TASK_ID.to_string(), task_id.to_string()));
-        if config.orbit_active_task {
-            vars.push((ACTIVE_TASK_ENV.to_string(), task_id.to_string()));
-        }
+        vars.push((ACTIVE_TASK_ENV.to_string(), task_id.to_string()));
     }
-    if let Some(run_id) = config.agent_run_id {
-        vars.push(("AGENT_RUN_ID".to_string(), run_id.to_string()));
-    }
-    if let Some(model) = config.agent_model {
+    vars.push(("AGENT_RUN_ID".to_string(), run_id.to_string()));
+    if let Some(model) = exact_model {
         vars.push(("AGENT_MODEL".to_string(), model.to_string()));
     }
-    if let Some(task_id) = config.agent_task_id {
+    if let Some(task_id) = task_id {
         vars.push((AGENT_TASK_ENV.to_string(), task_id.to_string()));
     }
 

@@ -144,67 +144,61 @@ pub(crate) fn prepare_sandbox_for_dispatch_with_macos_availability<'a>(
     macos_sandbox_exec_available: bool,
 ) -> Result<PreparedSandbox<'a>, SpawnError> {
     match sandbox {
-        Some(sandbox) if sandbox.kind == ExecutorSandboxKind::Off => Ok(PreparedSandbox {
-            effective: None,
-            metadata: SandboxDispatchMetadata {
-                backend: Some("off".to_string()),
-                trusted_wrapper: None,
-                probe_outcome: None,
-                write_enforcement: "write_unrestricted".to_string(),
-                read_enforcement: "read_unrestricted".to_string(),
-            },
-        }),
-        Some(sandbox) if sandbox.kind == ExecutorSandboxKind::LinuxBwrap => {
-            let probe = linux_bwrap_probe_for_dispatch();
-            prepare_linux_sandbox_for_dispatch_with_probe(sandbox, probe)
-        }
-        Some(sandbox)
-            if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec
-                && !macos_sandbox_exec_available =>
-        {
-            let unavailable = sandbox_exec_unavailable_message();
-            if !sandbox.allow_fallback {
-                return Err(SpawnError::permanent(format!(
-                    "{unavailable}; declare allow_fallback: true to permit bare exec"
-                )));
-            }
-            tracing::warn!(
-                target: "orbit.engine.cli_runner",
-                "{unavailable}; falling back to bare exec because executor declares allow_fallback"
-            );
-            Ok(PreparedSandbox {
+        Some(sandbox) => match sandbox.kind {
+            ExecutorSandboxKind::Off => Ok(PreparedSandbox {
                 effective: None,
                 metadata: SandboxDispatchMetadata {
-                    backend: Some("bare-fallback".to_string()),
-                    trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
-                    probe_outcome: Some(unavailable),
-                    write_enforcement: "write_delegated".to_string(),
-                    read_enforcement: "read_delegated".to_string(),
-                },
-            })
-        }
-        Some(sandbox) if sandbox.kind == ExecutorSandboxKind::MacosSandboxExec => {
-            Ok(PreparedSandbox {
-                effective: Some(sandbox),
-                metadata: SandboxDispatchMetadata {
-                    backend: Some(sandbox.kind.as_str().to_string()),
-                    trusted_wrapper: Some(orbit_exec::sandbox_exec_program_for_audit().to_string()),
+                    backend: Some("off".to_string()),
+                    trusted_wrapper: None,
                     probe_outcome: None,
-                    write_enforcement: "write_enforced".to_string(),
-                    read_enforcement: "read_delegated".to_string(),
+                    write_enforcement: "write_unrestricted".to_string(),
+                    read_enforcement: "read_unrestricted".to_string(),
                 },
-            })
-        }
-        Some(sandbox) => Ok(PreparedSandbox {
-            effective: Some(sandbox),
-            metadata: SandboxDispatchMetadata {
-                backend: Some(sandbox.kind.as_str().to_string()),
-                trusted_wrapper: None,
-                probe_outcome: None,
-                write_enforcement: "write_enforced".to_string(),
-                read_enforcement: "read_delegated".to_string(),
-            },
-        }),
+            }),
+            ExecutorSandboxKind::LinuxBwrap => {
+                let probe = linux_bwrap_probe_for_dispatch();
+                prepare_linux_sandbox_for_dispatch_with_probe(sandbox, probe)
+            }
+            ExecutorSandboxKind::MacosSandboxExec => {
+                if !macos_sandbox_exec_available {
+                    let unavailable = sandbox_exec_unavailable_message();
+                    if !sandbox.allow_fallback {
+                        return Err(SpawnError::permanent(format!(
+                            "{unavailable}; declare allow_fallback: true to permit bare exec"
+                        )));
+                    }
+                    tracing::warn!(
+                        target: "orbit.engine.cli_runner",
+                        "{unavailable}; falling back to bare exec because executor declares allow_fallback"
+                    );
+                    Ok(PreparedSandbox {
+                        effective: None,
+                        metadata: SandboxDispatchMetadata {
+                            backend: Some("bare-fallback".to_string()),
+                            trusted_wrapper: Some(
+                                orbit_exec::sandbox_exec_program_for_audit().to_string(),
+                            ),
+                            probe_outcome: Some(unavailable),
+                            write_enforcement: "write_delegated".to_string(),
+                            read_enforcement: "read_delegated".to_string(),
+                        },
+                    })
+                } else {
+                    Ok(PreparedSandbox {
+                        effective: Some(sandbox),
+                        metadata: SandboxDispatchMetadata {
+                            backend: Some(sandbox.kind.as_str().to_string()),
+                            trusted_wrapper: Some(
+                                orbit_exec::sandbox_exec_program_for_audit().to_string(),
+                            ),
+                            probe_outcome: None,
+                            write_enforcement: "write_enforced".to_string(),
+                            read_enforcement: "read_delegated".to_string(),
+                        },
+                    })
+                }
+            }
+        },
         None => Ok(PreparedSandbox {
             effective: None,
             metadata: SandboxDispatchMetadata {

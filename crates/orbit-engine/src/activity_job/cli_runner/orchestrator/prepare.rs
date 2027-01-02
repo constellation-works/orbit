@@ -9,10 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::activity_job::cli_runner::inspection::SourceInspection;
 use crate::activity_job::cli_runner::supervisor::DEFAULT_WALL_CLOCK_TIMEOUT_SECONDS;
-use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
+use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::workspace::resolve_subprocess_cwd;
-use crate::context::{Dispatch, Recovery, VcsEnvironment};
-use crate::sandbox_spawn::{PreparedSandbox, prepare_sandbox_for_dispatch};
+use crate::context::{Recovery, VcsEnvironment};
 
 /// The checkout a provider runs in: the assigned source cwd, or the
 /// temporary checkout of a source inspection with its rebound inputs.
@@ -121,23 +120,4 @@ pub(super) fn prepare_source_checkout(
         subprocess_cwd,
         subprocess_cwd_string,
     })
-}
-
-/// Resolve the activity's ordinary executor sandbox.
-pub(super) fn resolve_dispatch_sandbox(
-    host: &(impl Dispatch + ?Sized),
-    _activity_name: &str,
-    provider: &str,
-    fs_profile: Option<&str>,
-    subprocess_cwd: Option<&Path>,
-) -> Result<Option<ResolvedSandbox>, DispatchError> {
-    host.resolve_executor_sandbox(provider, fs_profile, subprocess_cwd)
-}
-
-/// Prepare the resolved sandbox for spawn under the executor's fallback policy.
-pub(super) fn prepare_dispatch_sandbox<'a>(
-    resolved_sandbox: Option<&'a ResolvedSandbox>,
-) -> Result<PreparedSandbox<'a>, DispatchError> {
-    prepare_sandbox_for_dispatch(resolved_sandbox)
-        .map_err(|error| DispatchError::CliInvocationPermanent(error.message))
 }

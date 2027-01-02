@@ -29,9 +29,7 @@ use crate::activity_job::cli_runner::orchestrator::dispatch::{
 };
 use crate::activity_job::cli_runner::orchestrator::environment::provider_child_environment;
 use crate::activity_job::cli_runner::orchestrator::policy::advertise_resident_tools;
-use crate::activity_job::cli_runner::orchestrator::prepare::{
-    SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
-};
+use crate::activity_job::cli_runner::orchestrator::prepare::SourceCheckout;
 use crate::activity_job::cli_runner::orchestrator::skills;
 use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
 use crate::activity_job::cli_runner::prompt_file::PromptFile;
@@ -39,6 +37,7 @@ use crate::activity_job::dispatcher::DispatchError;
 use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
 use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
 use crate::context::PluginBrokerRun;
+use crate::sandbox_spawn::prepare_sandbox_for_dispatch;
 
 const AUDIT_ARG_MAX_BYTES: usize = 1024;
 
@@ -180,14 +179,13 @@ pub(in crate::activity_job::cli_runner::orchestrator::dispatch) fn dispatch_prep
         input,
         fs_profile,
     } = context;
-    let resolved_sandbox = resolve_dispatch_sandbox(
-        host,
-        activity_name,
+    let resolved_sandbox = host.resolve_executor_sandbox(
         &prepared.provider,
         fs_profile,
         prepared.source_checkout.subprocess_cwd.as_deref(),
     )?;
-    let prepared_sandbox = prepare_dispatch_sandbox(resolved_sandbox.as_ref())?;
+    let prepared_sandbox = prepare_sandbox_for_dispatch(resolved_sandbox.as_ref())
+        .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let sandbox = prepared_sandbox.effective;
 
     let preparation::ProviderEnvelope {
