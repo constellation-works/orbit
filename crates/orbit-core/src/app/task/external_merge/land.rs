@@ -499,7 +499,8 @@ pub(super) fn refuse_held_delivery(
     for task_id in &delivered {
         let task = task::get_task(rt.stored(), task_id)
             .map_err(|error| orbit_engine::unread_task_refusal(task_id, &error))?;
-        let history = task::get_task_history(rt.stored(), task_id)?;
+        let history = task::get_task_history(rt.stored(), task_id)
+            .map_err(|error| orbit_engine::unread_task_refusal(task_id, &error))?;
         let own = task_id == id;
         let refuse = |hold: String| match own {
             true => landing_refused(id, hold),

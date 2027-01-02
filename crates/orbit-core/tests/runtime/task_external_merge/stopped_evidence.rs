@@ -115,7 +115,7 @@ fn assert_held(fx: &Fixture, handoff: &Handoff, why: &[&str], case: &str) {
     assert!(met(fx, &handoff.task).is_empty(), "{case}: met");
 }
 
-fn events_log(root: &std::path::Path, task: &str) -> std::path::PathBuf {
+pub(super) fn events_log(root: &std::path::Path, task: &str) -> std::path::PathBuf {
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
         let log = dir.join("events.jsonl");

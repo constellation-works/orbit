@@ -522,7 +522,10 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
         let c = card(&f);
         assert_eq!(c["approved"], json!(true), "{c}");
         let msg = c["reason"].as_str().unwrap_or_default();
-        assert!(msg.contains("held") && !msg.contains("confirmation"), "{c}");
+        assert!(
+            msg.contains("Release the hold") && !msg.contains("settle-merged"),
+            "{c}"
+        );
         task::update_task_as_human(
             &f.runtime,
             &sibling.id,
@@ -537,6 +540,45 @@ fn moved_base_and_unsent_refusals_keep_approval_usable() {
         land(&f);
         assert_eq!(forge.merges(), 1, "resumes after sibling hold clears");
         assert_status(&f, TaskStatus::Done, "task hold cleared");
+    });
+
+    // A run whose record is gone by the send gets the same refusal, but there
+    // is no hold to release: the recorded reason names the manual merge.
+    with_fixture(false, false, |f, forge, v| {
+        press(&f, &v, "approve-run-gone", false).unwrap();
+        // The record disappears with the write of the merge intent, the
+        // sweep's first, so every earlier read of the run found it.
+        f.runtime
+            .stored()
+            .sqlite_store()
+            .unwrap()
+            .with_transaction(|tx| {
+                tx.connection()
+                    .execute_batch(&format!(
+                        "CREATE TRIGGER lose_run AFTER UPDATE ON task_bundle_generations
+                         BEGIN
+                             DELETE FROM job_runs WHERE run_id = '{}';
+                         END",
+                        f.source.run_id
+                    ))
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap();
+        land(&f);
+        assert_eq!((forge.merges(), forge.state().sends), (0, 0));
+        let not_sent = history(&f)
+            .iter()
+            .rev()
+            .find(|e| e.event == "pr_completion_operator_merge_refused")
+            .and_then(|e| serde_json::from_str::<Value>(e.note.as_deref()?).ok())
+            .map(|note| note["owner_approval"]["not_sent"].clone())
+            .expect("the unsent approval is recorded");
+        let msg = not_sent.as_str().unwrap_or_default();
+        for part in ["no record on this host", "orbit task settle-merged"] {
+            assert!(msg.contains(part), "{part}: {msg}");
+        }
+        assert!(!msg.contains("Release"), "{msg}");
     });
 
     // 4. LocalMergeQuotaRefused between reserve and send settles the intent,

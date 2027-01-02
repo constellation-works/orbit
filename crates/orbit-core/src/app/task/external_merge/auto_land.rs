@@ -66,6 +66,7 @@ use super::entry::settle_externally_merged_task_as;
 use super::land::{DeliveryMergeOutcome, DeliveryMergePin, OpenDelivery, merge_not_sent};
 use super::land::{merge_delivery_pull_request, open_delivery_pull_request};
 use super::landing_stop::{StoppedDelivery, ask_when_stood, close_ended_holders};
+use super::merge_audit::delivery_run_out_of_reach;
 use super::model::LandedPullRequest;
 use super::refusal_log::{KIND_LAND, PASS_LAND, PassNotices};
 use crate::app::port::TaskJob;
@@ -423,6 +424,10 @@ fn auto_land_one(
         )?;
         return Ok(None);
     }
+    // The run that published the pull request, whose tasks the merge clears.
+    let delivery_run = publication
+        .as_ref()
+        .map_or(run_id.as_str(), |proof| proof.publisher.as_str());
     let mut intent = None;
     let approved = approval.as_ref().map(|a| &a.version);
     let outcome = merge_delivery_pull_request(
@@ -439,10 +444,7 @@ fn auto_land_one(
                 .or_else(|| publication.as_ref().and_then(|p| p.url.as_deref())),
             base: &expected_base,
             publication: None,
-            delivery_run: publication
-                .as_ref()
-                .map(|proof| proof.publisher.as_str())
-                .or(Some(&run_id)),
+            delivery_run: Some(delivery_run),
         },
         needs_passed_check || successor.is_some(),
         &super::PullRequestMergeAttribution {
@@ -487,7 +489,7 @@ fn auto_land_one(
                 a.not_sent(
                     rt,
                     intent,
-                    "The merge was not sent because the task is held. Release the hold so Orbit can try again.",
+                    &task_held_not_sent(rt, &id, delivery_run, number),
                 )?;
             }
             Err(error)
@@ -599,6 +601,25 @@ fn auto_land_one(
             )?;
             Ok(None)
         }
+    }
+}
+
+/// What an unsent approval says of a `delivery_task_held` refusal. The same
+/// refusal answers for a delivery run this host cannot read, where there is no
+/// hold and only a merge by hand moves the task.
+fn task_held_not_sent(rt: &Run, id: &str, run_id: &str, number: u64) -> String {
+    let out_of_reach = task::get_task(rt.stored(), id)
+        .and_then(|task| delivery_run_out_of_reach(rt, &task, run_id));
+    match out_of_reach {
+        Ok(Some(cause)) => format!(
+            "The merge was not sent because {cause} ({run_id}). Check that no task in the pull \
+             request has a hold, merge pull request #{number} on GitHub, then run \
+             `orbit task settle-merged <task-id>` for each task."
+        ),
+        // A run that cannot be read now says nothing new about the refusal.
+        Ok(None) | Err(_) => "The merge was not sent because the task is held. Release the hold \
+                              so Orbit can try again."
+            .to_string(),
     }
 }
 

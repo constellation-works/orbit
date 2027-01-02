@@ -33,6 +33,7 @@ crate::scenario_table!(
     a_released_hold_leaves_the_completion_rule_in_force,
     a_hold_on_another_task_of_the_delivery_holds_the_merge,
     a_delivery_whose_run_is_not_on_this_host_is_merged_by_hand,
+    an_unreadable_task_history_refuses_the_merge_as_an_unreadable_task_does,
     setting_a_hold_names_what_still_moves_and_the_wait_names_the_hold,
     a_bare_no_drain_tag_does_not_hold_the_merge,
     a_delivery_without_completion_authority_records_who_merges_it,
@@ -1113,6 +1114,46 @@ fn a_delivery_whose_run_is_not_on_this_host_is_merged_by_hand() {
         fx.settle_one(&task);
         fx.assert_done(&task, case);
     }
+}
+
+/// A hold cannot be ruled out for a task whose history cannot be read, so it
+/// is refused as a task that cannot be read is, not as a store failure.
+fn an_unreadable_task_history_refuses_the_merge_as_an_unreadable_task_does() {
+    let (fx, forge, task) = mergeability_land(&[], MergeabilityAnswer::Mergeable);
+    let other = fx.add_task(
+        "another task of the delivery",
+        TaskStatus::Review,
+        &[LAND_PR],
+    );
+    delivery_run_for_tasks_at(
+        &fx,
+        &[&task, &other],
+        "done",
+        JobRunState::Success,
+        None,
+        Utc::now(),
+    );
+    let log = super::stopped_evidence::events_log(&fx.runtime.base().global_root(), &other);
+    // A damaged line before valid ones is no torn append, so no read skips it.
+    let mut damaged = b"{not a history entry\n".to_vec();
+    damaged.extend(std::fs::read(&log).unwrap());
+    std::fs::write(log, damaged).unwrap();
+
+    let refused = task::land_task_pull_request(&fx.runtime, &task, Some("operator"))
+        .expect_err("the other task's history is unreadable");
+    assert!(
+        matches!(
+            refused,
+            OrbitError::DeliveryRefused {
+                refusal: orbit_types::workflow::DeliveryRefusal::TaskHeld,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    let why = format!("task {other} could not be read directly before the merge");
+    assert!(refused.to_string().contains(&why), "{refused}");
+    assert!(forge.merges().is_empty());
 }
 
 fn a_bare_no_drain_tag_does_not_hold_the_merge() {

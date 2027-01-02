@@ -17,6 +17,8 @@
 //! by then, and failing the caller would misreport it.
 
 use orbit_common::OrbitError;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::Task;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
@@ -59,6 +61,25 @@ enum PrivateMergeAuditMode {
     Auto,
 }
 
+/// Why this host cannot read the tasks of delivery run `run_id`, which `task`
+/// was delivered by: it has no record here, or it is another host's. No hold
+/// release lets Orbit merge such a delivery. `None` when the run is here.
+pub(super) fn delivery_run_out_of_reach(
+    rt: &Run,
+    task: &Task,
+    run_id: &str,
+) -> Result<Option<&'static str>, OrbitError> {
+    // A run ID is unique on one machine only, so a local run with the ID of
+    // the run this task is bound to elsewhere says nothing about it.
+    if task.job_run_id.as_deref() == Some(run_id) && !rt.stored().task_run_is_local(task) {
+        return Ok(Some("the run belongs to another host"));
+    }
+    let run = rt.engine_host().get_job_run(run_id)?;
+    Ok(run
+        .is_none()
+        .then_some("the run has no record on this host"))
+}
+
 /// Clear the merge of the delivery that `id` belongs to: no task that delivery
 /// run `run_id` carries, and no other task bound to the run `id` is bound to,
 /// may carry a hold.
@@ -71,13 +92,10 @@ pub(crate) fn clear_delivery_merge(
     let named = task::get_task(rt.stored(), id).map_err(unread)?;
     let mut delivered = BTreeSet::from([named.id.clone()]);
     if let Some(run_id) = run_id {
-        // A run ID is unique on one machine only, so a local run with the ID of
-        // the run this task is bound to elsewhere says nothing about it.
-        if named.job_run_id.as_deref() == Some(run_id) && !rt.stored().task_run_is_local(&named) {
-            return Err(orbit_engine::unread_delivery_refusal(
-                run_id,
-                "the run belongs to another host",
-            ));
+        let out_of_reach = delivery_run_out_of_reach(rt, &named, run_id)
+            .map_err(|error| orbit_engine::unread_delivery_refusal(run_id, &error.to_string()))?;
+        if let Some(cause) = out_of_reach {
+            return Err(orbit_engine::unread_delivery_refusal(run_id, cause));
         }
         delivered.extend(orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?);
     }
