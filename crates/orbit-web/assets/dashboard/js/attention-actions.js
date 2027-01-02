@@ -540,13 +540,6 @@ function decisionOutcomeNode(key, outcome, hooks) {
   return wrap;
 }
 
-/// Whether the only answer of a request over a stopped task changes nothing: it
-/// carries neither an option nor a call, which Orbit applies as "keep it stopped".
-function keepsTaskStopped(request) {
-  const answers = Array.isArray(request.answers) ? request.answers : [];
-  return request.gate === "block_triage" && answers.length === 1 && !answers[0].option && !answers[0].acts?.length;
-}
-
 function closedDecisionNode(item, text, hooks) {
   const dismiss = el("button", {
     class: "action",
@@ -664,8 +657,6 @@ function decisionCardSection(item, decisionId, hooks) {
     }
     return finish();
   }
-
-  if (hooks.omitEmptyChoice && keepsTaskStopped(request)) return finish();
 
   const target = resolveItemTarget(item);
   const readOnly = answerRefusal(request);
@@ -788,7 +779,7 @@ function nextActionBlock(item, next, alsoIndex, hooks) {
     controls.push(el("code", { text: next.command }));
   }
   if (isWriteNext(next)) {
-    controls.push(buildNextPressButton(item, next, alsoIndex, hooks, { label: hooks.pressLabel?.(next) }));
+    controls.push(buildNextPressButton(item, next, alsoIndex, hooks));
   } else if (next.command) {
     const copy = el("button", {
       class: "doctor-copy",

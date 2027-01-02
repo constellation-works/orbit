@@ -7,12 +7,12 @@
 
 import { el, formatDate } from './common.js';
 
-// The short row words and the sentence for each state without a number.
+// The sentence for each state without a number.
 const NO_ESTIMATE = {
-  no_footprint: ["no files", "The task declares no context files, so there is nothing to estimate from."],
-  unsupported_footprint: ["no paths", "Its context selectors name no file or directory, so there is nothing to estimate from."],
-  insufficient_history: ["thin history", "Too few done tasks in the window to fit a size-based estimate."],
-  unavailable: ["unavailable", "The estimate could not be computed."],
+  no_footprint: "The task declares no context files, so there is nothing to estimate from.",
+  unsupported_footprint: "Its context selectors name no file or directory, so there is nothing to estimate from.",
+  insufficient_history: "Too few done tasks in the window to fit a size-based estimate.",
+  unavailable: "The estimate could not be computed.",
 };
 
 // An estimate at least this many times the workspace base rate is elevated.
@@ -91,7 +91,7 @@ export function riskinessLines(riskiness) {
     const band = bandLine(riskiness);
     if (band) lines.push(band);
   } else {
-    const [, sentence] = NO_ESTIMATE[riskiness.state] || NO_ESTIMATE.unavailable;
+    const sentence = NO_ESTIMATE[riskiness.state] || NO_ESTIMATE.unavailable;
     lines.push(`No estimate: ${sentence}`);
   }
   if (riskiness.state === "unavailable") return lines;

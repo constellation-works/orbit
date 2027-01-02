@@ -153,8 +153,9 @@ lines changed if a lines-based fit is available, else the declared path count.
 The 30-day window and five-done-task minimum are fixed. A `~` before the
 percentage means some selectors name no path; with no estimate the row has no
 risk part. Task detail shows the basis and size, and how many recent done tasks
-of that size or larger regressed; with no estimate it gives one of four
-reasons: **no files**, **no paths**, **thin history** or **unavailable**.
+of that size or larger regressed; with no estimate it gives the reason (no
+context files, no file or directory selectors, too few done tasks in the window
+to fit, or unavailable).
 Analytics uses this score.
 
 `@auto` effort instead uses configured bands from complexity and declared files

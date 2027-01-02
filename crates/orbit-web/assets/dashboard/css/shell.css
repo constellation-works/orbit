@@ -669,7 +669,6 @@
   --meter: var(--status-done);
 }
 .host-resource .v { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
-.host-resource .unit { font-weight: 400; }
 .host-resource-bar { flex: none; width: 36px; height: 4px; margin-left: auto; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .host-resource-fill { display: block; height: 100%; background: var(--meter); }
 .host-resource.elevated { --meter: var(--warn-fg); color: var(--warn-fg); }

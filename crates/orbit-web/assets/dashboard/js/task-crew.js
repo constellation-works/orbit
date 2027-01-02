@@ -220,10 +220,6 @@ export async function loadAggregateCrews(tasks, { force = false } = {}) {
   }
 }
 
-export function hasCrewOptions() {
-  return Array.isArray(taskState.lastCrewPayload.crews) && taskState.lastCrewPayload.crews.length > 0;
-}
-
 export function crewOptionsSignature() {
   const ambient = JSON.stringify(taskState.lastCrewPayload);
   if (!isAggregateView()) return ambient;

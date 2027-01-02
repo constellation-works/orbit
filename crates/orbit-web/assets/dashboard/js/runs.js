@@ -705,47 +705,18 @@ function coerceNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function firstNumericField(row, keys) {
-  for (const key of keys) {
-    const value = coerceNumber(row && row[key]);
-    if (value != null) return value;
-  }
-  return null;
-}
-
-function firstBooleanField(row, keys) {
-  for (const key of keys) {
-    const value = row && row[key];
-    if (typeof value === "boolean") return value;
-    if (typeof value === "string") {
-      const normalized = value.trim().toLowerCase();
-      if (normalized === "true") return true;
-      if (normalized === "false") return false;
-    }
-  }
-  return false;
-}
-
 function frictionRunId(row) {
-  return (
-    (row && (row.run_id || row.job_run || row.runId || row.jobRun)) ||
-    ""
-  );
+  return (row && row.job_run) || "";
 }
 
 function frictionRowText(row) {
-  return [
-    row && (row.kind || row.body_kind || row.event_kind || row.type || row.category),
-    row && (row.command || row.tool || row.tool_name || row.status || row.outcome),
-    row && (row.stderr || row.message || row.reason || row.error),
-  ]
+  return [row && row.command, row && row.stderr]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
 }
 
 function frictionRowLooksLongRun(row) {
-  if (firstBooleanField(row, ["long_run", "is_long_run", "long_running"])) return true;
   const text = frictionRowText(row).replace(/[_-]/g, " ");
   return text.includes("long run") || text.includes("long running");
 }
@@ -758,15 +729,6 @@ function emptyRunFrictionSummary(run) {
 }
 
 function addFrictionRowToSummary(summary, row) {
-  const durationMs = firstNumericField(row, [
-    "duration_ms",
-    "run_duration_ms",
-    "wall_clock_ms",
-    "elapsed_ms",
-  ]);
-  if (durationMs != null) {
-    summary.durationMs = Math.max(summary.durationMs || 0, durationMs);
-  }
   summary.longRun = summary.longRun || frictionRowLooksLongRun(row);
 }
 

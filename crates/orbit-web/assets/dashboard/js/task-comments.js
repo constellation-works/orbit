@@ -506,35 +506,7 @@ export function buildCommentsPanel(task) {
 }
 
 function findCommentCard(id) {
-  if (typeof document.getElementById === "function") {
-    const node = document.getElementById(id);
-    if (node && (node.id === id || String(node.className).includes("comment-card"))) return node;
-  }
-  const root = (typeof document.getElementById === "function" ? document.getElementById("task-detail-body") : null) || (typeof document !== "undefined" ? document.body : null);
-  if (!root) return null;
-  const queue = [root];
-  while (queue.length > 0) {
-    const curr = queue.shift();
-    if (curr.id === id) return curr;
-    if (curr.children) {
-      for (const child of curr.children) queue.push(child);
-    }
-  }
-  return null;
-}
-
-function findCommentsPanel(node) {
-  let curr = node ? node.parentNode : null;
-  while (curr) {
-    if (curr.classList && typeof curr.classList.contains === "function" && curr.classList.contains("comments-panel")) {
-      return curr;
-    }
-    if (String(curr.className || "").split(/\s+/).includes("comments-panel")) {
-      return curr;
-    }
-    curr = curr.parentNode;
-  }
-  return null;
+  return document.getElementById(id);
 }
 
 export function scrollToComment(hash = getCommentHash()) {
@@ -550,26 +522,13 @@ export function scrollToComment(hash = getCommentHash()) {
       break;
     }
   }
-  const panel = findCommentsPanel(target);
-  if (panel) {
-    const isCollapsed = panel.classList && typeof panel.classList.contains === "function"
-      ? panel.classList.contains("collapsed")
-      : String(panel.className || "").split(/\s+/).includes("collapsed");
-    if (isCollapsed) {
-      if (panel.classList && typeof panel.classList.remove === "function") {
-        panel.classList.remove("collapsed");
-      }
-      panel.className = String(panel.className || "")
-        .split(/\s+/)
-        .filter((c) => c !== "collapsed")
-        .join(" ");
-      const toggle = panel.querySelector ? panel.querySelector("h4 .field-toggle") : null;
-      if (toggle && typeof toggle.setAttribute === "function") {
-        toggle.setAttribute("aria-expanded", "true");
-      }
-      commentPrefs = { ...commentPrefs, collapsed: false };
-      saveCommentPrefs();
-    }
+  const panel = target.closest(".comments-panel");
+  if (panel && panel.classList.contains("collapsed")) {
+    panel.classList.remove("collapsed");
+    const toggle = panel.querySelector("h4 .field-toggle");
+    if (toggle) toggle.setAttribute("aria-expanded", "true");
+    commentPrefs = { ...commentPrefs, collapsed: false };
+    saveCommentPrefs();
   }
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -581,29 +540,25 @@ export function scrollToComment(hash = getCommentHash()) {
   return true;
 }
 
-if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("hashchange", () => {
-    const commentHash = getCommentHash();
-    if (commentHash.startsWith("#comment-")) {
-      if (scrollToComment(commentHash)) {
-        taskState.restoredCommentHash = commentHash;
-      } else {
-        taskState.restoredCommentHash = null;
-      }
+window.addEventListener("hashchange", () => {
+  const commentHash = getCommentHash();
+  if (commentHash.startsWith("#comment-")) {
+    if (scrollToComment(commentHash)) {
+      taskState.restoredCommentHash = commentHash;
     } else {
       taskState.restoredCommentHash = null;
     }
-  });
-}
+  } else {
+    taskState.restoredCommentHash = null;
+  }
+});
 
 /* Rendered in place rather than through renderTasks: the thread's order and
    each card's disclosure are this panel's own state, and the detail node is
    diffed on the task payload, which none of them are part of. */
 export function renderCommentsPanel(panel, task) {
   disconnectCommentCards(panel);
-  const isCollapsed = panel.classList && typeof panel.classList.contains === "function"
-    ? panel.classList.contains("collapsed")
-    : String(panel.className || "").split(/\s+/).includes("collapsed");
+  const isCollapsed = panel.classList.contains("collapsed");
   const comments = Array.isArray(task.comments) ? task.comments : [];
   const actions = el("span", { class: "field-actions" });
   const order = el("button", {
@@ -645,20 +600,8 @@ export function renderCommentsPanel(panel, task) {
   makeDisclosure(head, toggle, {
     expanded: !isCollapsed,
     onToggle: (event) => {
-      if (event && typeof event.stopPropagation === "function") {
-        event.stopPropagation();
-      }
-      const hasToggle = panel.classList && typeof panel.classList.toggle === "function";
-      const nowCollapsed = hasToggle
-        ? panel.classList.toggle("collapsed")
-        : !isCollapsed;
-      if (!hasToggle || nowCollapsed === undefined) {
-        const set = new Set(String(panel.className || "").split(/\s+/).filter(Boolean));
-        const next = !set.has("collapsed");
-        if (next) set.add("collapsed");
-        else set.delete("collapsed");
-        panel.className = Array.from(set).join(" ");
-      }
+      event.stopPropagation();
+      const nowCollapsed = panel.classList.toggle("collapsed");
       toggle.setAttribute("aria-expanded", String(!nowCollapsed));
       commentPrefs = { ...commentPrefs, collapsed: nowCollapsed };
       saveCommentPrefs();

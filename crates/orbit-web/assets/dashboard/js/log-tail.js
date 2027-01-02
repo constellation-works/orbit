@@ -8,7 +8,7 @@
 // the two call sites that remain in app.js (`refreshDashboard` and `setActiveTab`),
 // and `setDockMode` for the router to select the Drain, Notices, Residents or Log view.
 
-import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, isAggregateView, sayReadFailuresOnce, withHost } from './common.js';
+import { bindTaskLink, el, fetchJson, formatClock, formatDateTime, onClockZoneChange, onWorkspaceChange, getHost, isHostUnavailable, sayReadFailuresOnce, withHost } from './common.js';
 import { dropResidentDetailSelection } from './operations-residents.js';
 import { recordRoutedHref, syncDockNavigation } from './router.js';
 

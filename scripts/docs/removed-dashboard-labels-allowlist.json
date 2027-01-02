@@ -53,5 +53,10 @@
     "label": "capped at",
     "doc": "*",
     "reason": "Ordinary phrase for a limit reached, not the Resources tooltip label; the tooltip still says it as the interpolated 'capped at minute N' and 'capped at +Nm'."
+  },
+  {
+    "label": "no files",
+    "doc": "*",
+    "reason": "Ordinary prose ('keeps no files', 'holding no files'), not the removed unused riskiness short label."
   }
 ]
