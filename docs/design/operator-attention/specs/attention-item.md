@@ -416,7 +416,7 @@ so `base_chase_exhausted` is classified as `agent` in `awaited_party.rs` but not
 
 ### Who a gap could miss
 
-Every `degraded` entry carries `awaits` too: whose items could be missing from the read. It is
+In the full envelope, every `degraded` entry carries `awaits` too: whose items could be missing from the read. The [short view](#short-view)'s `degraded` entries have no `awaits`. It is
 `agent` or `held` only when every item of the entry's kind waits for that party, taken from the
 same rule per kind as the items (`run_failed` is `agent`, `held_ready` is `held`). A kind whose
 value depends on the detail, a kind Orbit does not know, a host scope, a `response_truncated`
@@ -534,7 +534,7 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   counts the items that pass every other filter but wait for another party, and `incidents`
   holds the open incident notices among them as whole items. On such a read, `counts.cut_places`
   names the workspaces (or hosts) of asked-for items the public limit left out.
-- `degraded[].awaits` says whose items could be missing
+- `degraded[].awaits` (full envelope only) says whose items could be missing
   ([Who a gap could miss](#who-a-gap-could-miss)).
 - `degraded[].code` is one of `capability`, `source_unavailable`, `source_timeout`, `item_cap`
   (per kind and workspace), `response_truncated` (a destination body the aggregator could not
@@ -551,14 +551,55 @@ Ordering of the list: `severity` descending, then `since` ascending (`null` last
   is instead `No items found; N sources could not be read` followed by that same scope, so an
   empty list is never read as all clear while a source was blind. An accepted cursor with
   nothing new uses `No new or changed items (N unchanged)` and the same scope.
-- Output follows the global `--format` / `--json` modes: `table` shows each item as a block
+- Output follows the global `--format` / `--json` modes. For the full envelope, `table` shows each item as a block
   headed by its severity, kind, workspace, reference and age, then `Reason:` and, when the item
   has one, `Next:` lines carrying `next.command`; `plain` (and piped output) emits one
   tab-separated record per item, `SEVERITY KIND [HOST] WORKSPACE REF AGE REASON`, with
   `next.command` as a final field present only when the item has one, and the global `--header`
   adds the labelled header row; `json` and `ndjson` emit the envelope (ndjson emits one
   item per line, then a final `{"summary": …}` line carrying `counts`, `cursor`, `degraded`, and
-  optional `acknowledged` and `wait`).
+  optional `acknowledged` and `wait`). The compact `view: "short"` output is in [Short view](#short-view).
+
+### Short view
+
+`view: "short"` returns a compact projection of the same read. The filters, item set, ordering
+and cursor are the full envelope's; only the shape changes. `view` is an MCP input, and the CLI
+`--short` flag sets it. The `wait` subcommand ignores `--short`. A candidate read between hosts
+(`candidate_read`) is never projected.
+
+The short envelope carries `counts` and `cursor` in their full shape, `degraded`, `items`, and
+`wait_grant` when `wait_grant: true` was also supplied. It omits `schema_version`,
+`generated_at`, `candidate_read`, `filters`, `hosts`, `acknowledged`, `others` and `message`.
+
+Each short `degraded` entry is `{scope, kind, code}` only: no `message`, `awaits` or `subject`.
+
+Each short item is `{severity, kind, awaits, workspace, host, ref, age_s, reason}`:
+
+- `workspace` is the workspace name, or its id when unnamed; `null` for a host-level item.
+- `host` is the host name, or its machine id; always present.
+- `ref` is the first of `task_id`, `notice_id`, `friction_id`, `run_id`, `claim_id`, `routine` and
+  `seat` found in `refs`; `act_open` and `act_failed` check `decision_id` first. `null` when none is found.
+- `age_s` is the whole seconds since `since`, and `null` when the onset is unknown.
+- `reason` is the full item's `reason` with whitespace runs collapsed to single spaces.
+  `reason_full` is not carried.
+
+Not carried: `id`, `fingerprint`, `since`, `refs`, `task`, `detail`, `cause`, `answers`,
+`expires_at`, `next` and `reason_full`, and the `{id, name}` and `{machine_id, name}` objects
+of the full item.
+
+`orbit attention --short` prints, by output mode:
+
+- `table`: one line per item, `SEVERITY KIND WORKSPACE REF [AGE] — REASON`. Workspace and ref are
+  omitted when empty, and `AGE` is whole hours (`5h`), omitted when `age_s` is `null`. Then one
+  summary line: `N items (critical: a, high: b, …); degraded: 0`, or `degraded: N (scope kind:code, …)`
+  when sources were unreadable. Only non-zero severities are listed. When the public limit cut
+  items, the count reads `returned/matching items` and the list ends with `truncated`.
+- `plain`: one tab-separated record per item, `SEVERITY KIND WORKSPACE REF AGE REASON`, with no
+  host and no `next` field. The global `--header` adds those six labels above the records when
+  there is at least one item. The same summary line follows as plain text.
+- `json`: the compact envelope object, as `view: "short"` returns it.
+- `ndjson`: one compact item per line, then a final `{"summary": …}` line carrying `counts`,
+  `cursor` and `degraded`, plus `wait_grant` when minted.
 
 ## Agent Signature
 

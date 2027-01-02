@@ -126,10 +126,13 @@ reads the same feed.
   for the shell-wait flow ([ORB-25277]). Seeing an item never changes it; every `next` is advice. The
   federated aggregator's destination hop adds the reserved `candidate_read` input, which is
   not a filter, has no CLI flag, and is refused for every other caller
-  ([attention-federation](./specs/attention-federation.md#candidate-read)). Neither input is a
-  public item filter.
+  ([attention-federation](./specs/attention-federation.md#candidate-read)). `wait_grant`,
+  `candidate_read` and `view` are not public item filters. `view` (`full`, the default, or
+  `short`) selects the compact response shape, which the CLI `--short` flag sets
+  ([short view](./specs/attention-item.md#short-view)).
 - **CLI**: `orbit attention [filters]` in the *Observe* group beside `doctor` and `log`, with
-  the global `--format` / `--json` modes. Help text and errors stand alone: no source paths,
+  the global `--format` / `--json` modes, and `--short` prints the compact
+  [short view](./specs/attention-item.md#short-view). Help text and errors stand alone: no source paths,
   no task or friction ids in help, and the kind names are the user-visible vocabulary.
 - **Shell wait**: `orbit attention wait --since <cursor>` blocks without a model turn and is
   admitted only with a short-lived grant a capability-holding session mints through the MCP-only
