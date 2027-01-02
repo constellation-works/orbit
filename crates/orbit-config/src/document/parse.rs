@@ -16,7 +16,7 @@ use crate::config_io::read_config_file;
 /// empty document. A symlink or a non-regular leaf is refused, including a
 /// leaf that is no longer a regular file after the no-follow open. A parse
 /// failure names the home-redacted path: `invalid runtime config '<path>'`.
-pub(crate) fn read_config_toml(path: &Path) -> Result<Option<toml::Value>, OrbitError> {
+pub fn read_config_toml(path: &Path) -> Result<Option<toml::Value>, OrbitError> {
     let Some(raw) = read_config_file(path)? else {
         return Ok(None);
     };
