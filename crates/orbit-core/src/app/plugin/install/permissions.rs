@@ -1,10 +1,11 @@
 //! The requested-permission diff an upgrade carries or re-asks for.
 
 use orbit_common::OrbitError;
-use orbit_tools::plugin::{LoadedPlugin, physical_with_missing_tail};
+use orbit_tools::plugin::{
+    LoadedPlugin, RenderedFsRoots, physical_with_missing_tail, render_fs_roots,
+};
 use orbit_types::plugin::{
-    PluginGrant, PluginManifest, PluginNetworkPermission, PluginTemplateVars, render_template,
-    template_references,
+    PluginGrant, PluginManifest, PluginNetworkPermission, PluginTemplateVars, template_references,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -27,12 +28,6 @@ pub(super) struct FsCompareLayout {
     sections: BTreeMap<String, serde_json::Value>,
 }
 
-struct ResolvedFsRoots {
-    read: Vec<PathBuf>,
-    write: Vec<PathBuf>,
-    write_files: Vec<PathBuf>,
-}
-
 pub(super) fn permission_diff(
     previous: &LoadedPlugin,
     requested: &LoadedPlugin,
@@ -43,8 +38,8 @@ pub(super) fn permission_diff(
     // the directory those strings name.
     let resolved = match fs_layout {
         Some(layout) => Some((
-            resolved_fs_roots(previous, layout)?,
-            resolved_fs_roots(requested, layout)?,
+            render_comparison_roots(previous, layout)?,
+            render_comparison_roots(requested, layout)?,
         )),
         None => None,
     };
@@ -129,64 +124,33 @@ pub(super) fn fs_request_references_config(manifest: &PluginManifest) -> bool {
         })
 }
 
-/// Render one manifest's fs lists the way [`orbit_tools::plugin::render_fs_roots`]
-/// does (relative roots join the plugin root, never the process cwd), then
-/// resolve each root with [`physical_with_missing_tail`], the same answer the
-/// sandbox compiles.
-fn resolved_fs_roots(
+/// Render the manifest roots under the sandbox rule and resolve physical paths
+/// before comparing them, including roots whose trailing components are missing.
+fn render_comparison_roots(
     plugin: &LoadedPlugin,
     layout: &FsCompareLayout,
-) -> Result<ResolvedFsRoots, String> {
+) -> Result<RenderedFsRoots, String> {
     let vars = PluginTemplateVars {
         workspace: Some(layout.workspace.clone()),
         plugin_root: layout.plugin_root.to_string_lossy().into_owned(),
         plugin_state: layout.plugin_state.to_string_lossy().into_owned(),
         config: plugin_config_section(plugin, &layout.sections).rendered_values(),
     };
-    let permissions = &plugin.manifest.spec.permissions.fs;
-    Ok(ResolvedFsRoots {
-        read: resolve_root_list(
-            &permissions.read,
-            &layout.plugin_root,
-            &vars,
-            "spec.permissions.fs.read",
-        )?,
-        write: resolve_root_list(
-            &permissions.write,
-            &layout.plugin_root,
-            &vars,
-            "spec.permissions.fs.write",
-        )?,
-        write_files: resolve_root_list(
-            &permissions.write_files,
-            &layout.plugin_root,
-            &vars,
-            "spec.permissions.fs.write_files",
-        )?,
-    })
-}
-
-fn resolve_root_list(
-    declared: &[String],
-    plugin_root: &Path,
-    vars: &PluginTemplateVars,
-    field: &str,
-) -> Result<Vec<PathBuf>, String> {
-    declared
-        .iter()
-        .enumerate()
-        .map(|(index, declared)| {
-            let rendered = render_template(declared, vars, &format!("{field}[{index}]"))
-                .map_err(|error| error.to_string())?;
-            let path = PathBuf::from(rendered);
-            let absolute = if path.is_absolute() {
-                path
-            } else {
-                plugin_root.join(path)
-            };
-            Ok(physical_with_missing_tail(&absolute))
-        })
-        .collect()
+    let mut roots = render_fs_roots(
+        &plugin.manifest.spec.permissions.fs,
+        &layout.plugin_root,
+        &vars,
+    )
+    .map_err(|error| error.to_string())?;
+    for root in roots
+        .read
+        .iter_mut()
+        .chain(&mut roots.write)
+        .chain(&mut roots.write_files)
+    {
+        *root = physical_with_missing_tail(root);
+    }
+    Ok(roots)
 }
 
 /// A requested root widens when no previously opened root already contains it.
@@ -200,7 +164,7 @@ fn resolved_list_widened(previous: &[PathBuf], requested: &[PathBuf]) -> bool {
     })
 }
 
-fn describe_resolved_fs(roots: &ResolvedFsRoots) -> String {
+fn describe_resolved_fs(roots: &RenderedFsRoots) -> String {
     let mut parts = Vec::new();
     if !roots.read.is_empty() {
         parts.push(format!("read={}", display_roots(&roots.read)));
