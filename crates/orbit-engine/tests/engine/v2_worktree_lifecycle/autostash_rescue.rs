@@ -2,8 +2,10 @@
 //! only in a file under the worktree's Git directory, so collection must save
 //! them first or keep that directory. State files there are untrusted.
 
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::rc::Rc;
 
 use super::dirty_rescue::{expire_unreachable_objects, git_ok};
 use super::*;
@@ -93,6 +95,49 @@ impl Stopped {
             assert!(self.checkout.path.exists(), "{case}");
             assert!(self.autostash.exists(), "{case}");
         }
+    }
+}
+
+/// What a fixture does to a state directory in the middle of a read.
+#[derive(Clone, Copy, Debug)]
+enum Swap {
+    /// Another directory takes its place.
+    Replaced,
+    /// A link to another directory takes its place.
+    Redirected,
+}
+
+impl Swap {
+    const ALL: [Self; 2] = [Self::Replaced, Self::Redirected];
+
+    /// Move `directory` into `scratch` and put a stand-in there whose `file`
+    /// is forged. Returns where the original went.
+    fn apply(self, directory: &Path, file: &str, scratch: &Path) -> PathBuf {
+        let (aside, stand_in) = (scratch.join("aside"), scratch.join("stand-in"));
+        fs::create_dir(&stand_in).unwrap();
+        for entry in fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), stand_in.join(entry.file_name())).unwrap();
+            }
+        }
+        fs::write(stand_in.join(file), "forged\n").unwrap();
+        fs::rename(directory, &aside).unwrap();
+        match self {
+            Self::Replaced => fs::rename(&stand_in, directory).unwrap(),
+            Self::Redirected => std::os::unix::fs::symlink(&stand_in, directory).unwrap(),
+        }
+        aside
+    }
+
+    fn undo(self, directory: &Path, scratch: &Path) {
+        let stand_in = scratch.join("stand-in");
+        match self {
+            Self::Replaced => fs::rename(directory, &stand_in).unwrap(),
+            Self::Redirected => fs::remove_file(directory).unwrap(),
+        }
+        fs::rename(scratch.join("aside"), directory).unwrap();
+        fs::remove_dir_all(stand_in).unwrap();
     }
 }
 
@@ -805,6 +850,157 @@ fn a_linked_rebase_state_directory_keeps_the_worktree() {
     }
 }
 
+/// A directory swapped out only while a file is read, and put back before the
+/// read is checked, supplies nothing: collection reads the directory it holds.
+fn a_swapped_state_directory_supplies_no_contents() {
+    use orbit_engine::test_support::{StateReadBoundary, with_state_read_hook};
+
+    for swap in Swap::ALL {
+        let stopped = Stopped::new("--merge");
+        let recorded = fs::read_to_string(&stopped.autostash).unwrap();
+        let scratch = stopped.fixture.repo.parent().unwrap().to_path_buf();
+        let target = stopped.autostash.clone();
+        let swaps = Rc::new(Cell::new(0));
+        let seen = Rc::clone(&swaps);
+        let result = with_state_read_hook(
+            move |boundary, path| {
+                if path != target {
+                    return;
+                }
+                let directory = path.parent().unwrap();
+                if boundary == StateReadBoundary::DirectoryHeld {
+                    swap.apply(directory, "autostash", &scratch);
+                    seen.set(seen.get() + 1);
+                } else {
+                    // The stand-in is still in place after the read.
+                    assert_eq!(fs::read_to_string(path).unwrap(), "forged\n");
+                    swap.undo(directory, &scratch);
+                }
+            },
+            || stopped.collect(true),
+        );
+
+        assert!(swaps.get() > 0, "{swap:?}");
+        let report = &result.reports[0];
+        assert_eq!(report.action, "removed", "{swap:?}: {report:?}");
+        let recovery = &report.recovery.as_ref().unwrap().location;
+        assert_eq!(
+            git(
+                &stopped.fixture.repo,
+                &["rev-parse", &format!("{recovery}^7")]
+            ),
+            recorded.trim(),
+            "{swap:?}"
+        );
+    }
+}
+
+/// A state directory that changes identity during a read keeps the checkout,
+/// whichever of the files that decide its recovery was being read.
+fn a_state_directory_changed_during_a_read_keeps_the_worktree() {
+    use orbit_engine::test_support::{StateReadBoundary, with_state_read_hook};
+
+    for backend in ["--merge", "--apply"] {
+        for (file, action) in [
+            ("head-name", "skipped:branch_unknown"),
+            ("orig-head", "skipped:dirty_rescue_candidate"),
+            ("autostash", "skipped:autostash_unsaved"),
+        ] {
+            for swap in Swap::ALL {
+                let case = format!("{backend} {file} {swap:?}");
+                let stopped = Stopped::new(backend);
+                let scratch = stopped.fixture.repo.parent().unwrap().to_path_buf();
+                let target = stopped.autostash.with_file_name(file);
+                let aside = Rc::new(RefCell::new(None));
+                let moved = Rc::clone(&aside);
+                let result = with_state_read_hook(
+                    move |boundary, path| {
+                        if boundary == StateReadBoundary::DirectoryHeld
+                            && path == target
+                            && moved.borrow().is_none()
+                        {
+                            let original = swap.apply(path.parent().unwrap(), file, &scratch);
+                            *moved.borrow_mut() = Some(original);
+                        }
+                    },
+                    || stopped.collect(true),
+                );
+
+                let aside = aside.borrow().clone().expect(&case);
+                let report = &result.reports[0];
+                assert_eq!(report.action, action, "{case}: {report:?}");
+                assert!(stopped.checkout.path.exists(), "{case}");
+                assert!(aside.join("autostash").is_file(), "{case}");
+            }
+        }
+    }
+}
+
+/// With the checkout gone, only the entry records the edits: one whose
+/// directory changes during a read, or is left as a link, survives the prune.
+fn a_changed_state_directory_survives_every_prune() {
+    use orbit_engine::test_support::{StateReadBoundary, with_state_read_hook};
+
+    for backend in ["--merge", "--apply", "merge"] {
+        for swap in Swap::ALL {
+            let case = format!("{backend} {swap:?}");
+            let stopped = Stopped::new(backend);
+            let repo = &stopped.fixture.repo;
+            fs::remove_dir_all(&stopped.checkout.path).unwrap();
+            let scratch = repo.parent().unwrap().to_path_buf();
+            let target = stopped.autostash.clone();
+            let aside = Rc::new(RefCell::new(None));
+            let moved = Rc::clone(&aside);
+            // For a merge the directory is the admin directory itself.
+            let result = with_state_read_hook(
+                move |boundary, path| {
+                    if boundary == StateReadBoundary::DirectoryHeld
+                        && path == target
+                        && moved.borrow().is_none()
+                    {
+                        let file = path.file_name().unwrap().to_str().unwrap();
+                        let original = swap.apply(path.parent().unwrap(), file, &scratch);
+                        *moved.borrow_mut() = Some(original);
+                    }
+                },
+                || stopped.collect(true),
+            );
+
+            let aside = aside.borrow().clone().expect(&case);
+            let report = &result.reports[0];
+            assert_eq!(
+                report.action, "skipped:autostash_unsaved",
+                "{case}: {report:?}"
+            );
+            git(repo, &["worktree", "prune", "--expire=now"]);
+            let file = stopped.autostash.file_name().unwrap();
+            assert!(aside.join(file).is_file(), "{case}");
+            assert!(
+                stopped.autostash.parent().unwrap().exists(),
+                "{case}: the entry was pruned"
+            );
+        }
+    }
+
+    // Left as a link that leads to no autostash, before the sweep looks.
+    for backend in ["--merge", "--apply"] {
+        let stopped = Stopped::new(backend);
+        let repo = &stopped.fixture.repo;
+        fs::remove_dir_all(&stopped.checkout.path).unwrap();
+        let state = stopped.autostash.parent().unwrap();
+        let empty = repo.parent().unwrap().join("empty");
+        fs::create_dir(&empty).unwrap();
+        let aside = repo.parent().unwrap().join("state");
+        fs::rename(state, &aside).unwrap();
+        std::os::unix::fs::symlink(&empty, state).unwrap();
+
+        let report = &stopped.collect(true).reports[0];
+        assert_eq!(report.action, "skipped:autostash_unsaved", "{report:?}");
+        git(repo, &["worktree", "prune", "--expire=now"]);
+        assert!(state.is_symlink(), "{backend}: the entry was pruned");
+    }
+}
+
 /// `head-name` and `orig-head` are read under the same limits as the
 /// autostash: a read that follows links and takes the whole file would accept
 /// each of these.
@@ -1023,6 +1219,18 @@ fn autostash_gc_contracts() {
             (
                 "a_linked_rebase_state_directory_keeps_the_worktree",
                 a_linked_rebase_state_directory_keeps_the_worktree,
+            ),
+            (
+                "a_swapped_state_directory_supplies_no_contents",
+                a_swapped_state_directory_supplies_no_contents,
+            ),
+            (
+                "a_state_directory_changed_during_a_read_keeps_the_worktree",
+                a_state_directory_changed_during_a_read_keeps_the_worktree,
+            ),
+            (
+                "a_changed_state_directory_survives_every_prune",
+                a_changed_state_directory_survives_every_prune,
             ),
             (
                 "the_other_rebase_state_files_are_read_under_the_same_limits",

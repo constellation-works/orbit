@@ -94,7 +94,7 @@ pub(super) fn keep_put_aside_edits(
 /// only the line ending is not part of the path. `None` for a record Git
 /// cannot follow.
 fn recorded_link(admin: &Path) -> Option<PathBuf> {
-    let bytes = state_file::read_bytes(&admin.join("gitdir"), NAME_LIMIT).ok()??;
+    let bytes = state_file::read_bytes(admin, "gitdir", NAME_LIMIT).ok()??;
     #[cfg(unix)]
     {
         use std::ffi::OsStr;
