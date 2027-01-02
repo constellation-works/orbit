@@ -777,7 +777,19 @@ pub fn candidate_commit_completion_hold(
 ) -> Result<Option<CompletionHold>, OrbitError> {
     let checkout = Checkout::local(process_env, workspace);
     let changed = candidate_commit_changed_paths(&checkout, base_commit, candidate_commit);
-    evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)
+    let evaluated = evaluate_completion_hold(rules, std::slice::from_ref(task), &changed, run_id)?;
+    // An unread diff is no "no match", also when no rule reads paths.
+    Ok(evaluated.or_else(|| match &changed {
+        ChangedPaths::Unreadable(reason) if !rules.is_empty() => Some(CompletionHold {
+            rule: rules[0].label(0),
+            field: CompletionHoldField::Paths,
+            pattern: String::new(),
+            matched: format!("changed files unreadable ({reason})"),
+            matched_task_id: None,
+            run_id: run_id.to_string(),
+        }),
+        _ => None,
+    }))
 }
 
 /// Recheck every rule against a pinned owner publication after a dashboard approval.

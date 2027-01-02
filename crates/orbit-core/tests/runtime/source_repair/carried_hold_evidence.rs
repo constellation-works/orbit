@@ -273,8 +273,44 @@ fn final_recovery_keeps_the_hold_a_repair_carries() {
     assert_eq!(held_status(&f), Some(hold));
 }
 
+/// Rules that read no paths still cannot answer "no match" on a diff that
+/// cannot be read. The stopped-repair return, operator reconcile and a
+/// cancelled local landing all take their answer from this evaluator.
+fn an_unread_diff_is_never_no_match() {
+    let (mut f, _, _) = supported_incident();
+    configure_completion_hold_rules(
+        &mut f,
+        "[[completion.hold]]\nname = \"tagged\"\ntags = [\"never-tagged\"]\n",
+    );
+    let base = f.runtime.base();
+    let evaluate = |from: &str| {
+        orbit_engine::candidate_commit_completion_hold(
+            base.env(),
+            base.completion_hold_rules(),
+            &get_task(&f, &f.task),
+            &f.repo,
+            from,
+            &f.head,
+            &f.source.run_id,
+        )
+        .unwrap()
+    };
+
+    assert_eq!(
+        evaluate(&f.base),
+        None,
+        "a diff that was read matches no rule"
+    );
+    let unread = evaluate(&"0".repeat(40)).expect("an unread diff is no answer");
+    assert!(
+        unread.matched.starts_with("changed files unreadable"),
+        "got: {unread:?}"
+    );
+}
+
 crate::scenario_table!(
     carried_hold_evidence_scenarios,
+    an_unread_diff_is_never_no_match,
     recover_keeps_the_prior_hold_without_reading_a_base,
     pr_promote_drops_a_carried_hold_only_on_the_pinned_base,
     landing_push_reconciliation_drops_a_carried_hold_only_on_the_pinned_base,
