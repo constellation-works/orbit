@@ -33,8 +33,10 @@ use crate::runtime::Stored;
 /// meaning: every stored row is then recomputed and replaced. Version 5
 /// reads paired `final_recovery_decided` escalation diagnostics and fault
 /// when classifying `final_recovery_escalated` blocks whose note holds only
-/// the one-line summary.
-pub(super) const FACTS_FORMAT_VERSION: u32 = 5;
+/// the one-line summary. Version 6 lets a recorded final-recovery fault other
+/// than `unknown` decide an escalation's cause before inspecting diagnosis or
+/// note text for infrastructure phrases.
+pub(super) const FACTS_FORMAT_VERSION: u32 = 6;
 
 /// One task's facts during a scan, and whether they need writing back.
 pub(super) struct Entry {

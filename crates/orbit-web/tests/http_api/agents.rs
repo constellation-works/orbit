@@ -1986,7 +1986,8 @@ fn ci_failures_window_rejects_rfc3339_instants() {
 fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
     use orbit_core::app::agent::agent_scan;
     use orbit_types::task::{
-        ExternalRef, FINAL_RECOVERY_DECIDED_EVENT, RecordedFinalRecovery, TaskDecision,
+        ExternalRef, FINAL_RECOVERY_DECIDED_EVENT, RecordedEscalation, RecordedFinalRecovery,
+        TaskDecision,
     };
     use orbit_types::workflow::RecoveryFault;
     use orbit_types::workflow::handoff::{
@@ -2245,6 +2246,100 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                 }),
             );
 
+            // 7. A recorded Implementer fault stays crew rework even when the
+            // escalation diagnosis quotes an infrastructure phrase; an Unknown
+            // fault with the same diagnosis stays infrastructure.
+            let quoting_diagnosis = "The candidate's parser rejects valid input with \
+                                     `invalid token`; its unit test fails.";
+            let escalate_and_requeue = |title: &str, run_id: &str, fault: RecoveryFault| {
+                let id = add(
+                    &fixture,
+                    Owned {
+                        title,
+                        orchestrator: Some("opus"),
+                        origin: Some(TaskOrigin::OperatorRequest),
+                        complexity: TaskComplexity::Low,
+                        status: TaskStatus::Backlog,
+                        relations: vec![],
+                    },
+                );
+                let start = now - Duration::minutes(8);
+                implementation_run(
+                    &fixture,
+                    run_id,
+                    &id,
+                    "sol",
+                    Some("model"),
+                    start - Duration::seconds(1),
+                    start + Duration::minutes(1),
+                );
+                append_with_decision(
+                    &id,
+                    start,
+                    "started",
+                    None,
+                    Some(TaskStatus::InProgress),
+                    None,
+                );
+                append_with_decision(
+                    &id,
+                    start + Duration::minutes(1),
+                    FINAL_RECOVERY_DECIDED_EVENT,
+                    Some(&format!(
+                        "final_recovery (run_id={run_id}): outcome=escalated"
+                    )),
+                    None,
+                    Some(TaskDecision::FinalRecovery {
+                        run_id: run_id.into(),
+                        decision: "escalate".into(),
+                        outcome: RecordedFinalRecovery::Escalated {
+                            reason: None,
+                            escalation: Some(Box::new(RecordedEscalation {
+                                summary: "The parser test failed on valid input.".into(),
+                                diagnosis: quoting_diagnosis.into(),
+                                facts: None,
+                                next_action: None,
+                            })),
+                        },
+                        fault,
+                        fault_evidence: "see diagnosis".into(),
+                        fault_judged_by: None,
+                    }),
+                );
+                append_with_decision(
+                    &id,
+                    start + Duration::minutes(1),
+                    "final_recovery_escalated",
+                    Some(&format!(
+                        "final recovery (run_id={run_id}) escalated: The parser test failed on valid input."
+                    )),
+                    Some(TaskStatus::Blocked),
+                    Some(TaskDecision::RunTransition {
+                        run_id: run_id.into(),
+                        failure: None,
+                    }),
+                );
+                append_with_decision(
+                    &id,
+                    start + Duration::minutes(2),
+                    "operator_requeued",
+                    Some("requeued for retry"),
+                    Some(TaskStatus::Backlog),
+                    None,
+                );
+                id
+            };
+            let implementer_quoting = escalate_and_requeue(
+                "implementer escalation quoting invalid token",
+                "jrun-impl-quote",
+                RecoveryFault::Implementer,
+            );
+            let unknown_quoting = escalate_and_requeue(
+                "unknown escalation quoting invalid token",
+                "jrun-unknown-quote",
+                RecoveryFault::Unknown,
+            );
+
             let facts = agent_scan(&fixture.runtime).unwrap();
             let unmerged_details = |id: &str| -> Vec<String> {
                 facts
@@ -2287,6 +2382,25 @@ fn landing_pr_and_spec_escalation_read_typed_records_not_prose() {
                     charge.task_id == typed_spec && charge.problem == Problem::CriteriaEscalation
                 }),
                 "RecoveryFault::Specification must emit CriteriaEscalation without prose keywords"
+            );
+            let requeue_owner = |id: &str| {
+                facts
+                    .charges()
+                    .iter()
+                    .find(|charge| {
+                        charge.task_id == id && charge.problem == Problem::OperatorRequeue
+                    })
+                    .map(|charge| charge.owner)
+            };
+            assert_eq!(
+                requeue_owner(&implementer_quoting),
+                Some(Owner::Role(AgentRole::Implementers)),
+                "RecoveryFault::Implementer with quoted 'invalid token' must charge crew rework"
+            );
+            assert_eq!(
+                requeue_owner(&unknown_quoting),
+                Some(Owner::NotScored("infrastructure")),
+                "RecoveryFault::Unknown with quoted 'invalid token' must stay infrastructure"
             );
         },
     );
