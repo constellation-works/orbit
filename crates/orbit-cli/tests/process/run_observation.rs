@@ -173,6 +173,7 @@ impl Fixture {
         let init_args = ["workspace", "init", "--name", "fixture"];
         fx.orbit().args(init_args).assert().success();
         fixture_crew::configure_sol(&fx.home.join(".orbit"));
+        orbit_core::composition::seed_identity(&fx.home.join(".orbit")).expect("identity");
         drop(fx.registered_runtime());
         fx.seed(include_stale_runs);
         fx

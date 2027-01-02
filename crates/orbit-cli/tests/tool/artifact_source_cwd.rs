@@ -31,6 +31,7 @@ fn checkout_relative_source_from_scratch_folder_names_the_absolute_file() {
         .args(["workspace", "init", "--name", "artifact-source-cwd"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let seed_input = json!({
         "title": "Artifact source directory",

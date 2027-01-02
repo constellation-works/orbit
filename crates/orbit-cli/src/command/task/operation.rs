@@ -85,31 +85,6 @@ pub(super) fn execute(
     render(spec.verb, &input, outcome, view)
 }
 
-/// Refuse the first task ID of a machine that has no identity yet: it would
-/// mint under the historical `ORB` prefix, and no identity could then choose
-/// another. A store that already minted or registered IDs keeps adding tasks,
-/// since its prefix is fixed and `orbit init` cannot give it an identity.
-fn refuse_first_id_without_identity(context: &DispatchContext<'_>) -> Result<(), OrbitError> {
-    let binding = orbit_core::app::tool::exec(
-        context.core()?,
-        orbit_core::app::tool::Command::CliWorkspaceBinding,
-    )?
-    .into_cli_workspace_binding()?;
-    if !matches!(
-        orbit_registry::inspect_machine_identity(&binding.global_root)?,
-        orbit_registry::MachineIdentityState::Absent
-    ) || orbit_core::app::workspace::allocated_task_prefix(&binding.global_root)?.is_some()
-    {
-        return Ok(());
-    }
-    Err(OrbitError::InvalidInput(
-        "cannot add the first task before this machine has an identity: its ID would use the \
-         historical 'ORB' prefix, and `orbit init --task-prefix <PREFIX>` could then no longer \
-         choose another. Run `orbit init` first."
-            .to_string(),
-    ))
-}
-
 /// Shape a task request for the CLI before it reaches the tool. Each
 /// CLI-only parameter is consumed here, so none reaches the tool as a field
 /// of its own: the write verbs carry theirs as the handler's CLI options,
@@ -123,7 +98,6 @@ fn prepare(
     let env = context.env();
     match verb {
         TaskVerb::Add => {
-            refuse_first_id_without_identity(context)?;
             let mut options = Map::new();
             for (flag, option) in ADD_CLI_OPTIONS {
                 if let Some(value) = input.shift_remove(flag) {

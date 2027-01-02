@@ -140,6 +140,7 @@ impl Council {
             format!("{CREWS}\n[acts]\ncouncil = [\"sol\", \"gem\", \"opus\", \"grk\"]\n{acts}"),
         )
         .unwrap();
+        orbit_core::composition::seed_identity(&self.fx.global).unwrap();
     }
 
     /// A pending run of `job` for `holder`, as a routine admits it.

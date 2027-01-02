@@ -19,7 +19,7 @@ const RELOCATED_ROOT_ONBOARDING_GUIDANCE: &str = "review generated Orbit definit
 
 const MISSING_MACHINE_IDENTITY_WARNING: &str = "\
 no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
-skipped and `orbit task add` requires `orbit init` first (run `orbit init` to initialize \
+skipped and adding a first task requires `orbit init` (run it to initialize \
 machine identity and seed routines)";
 
 /// The same warning for a store whose task IDs already use the historical
@@ -27,7 +27,7 @@ machine identity and seed routines)";
 const LEGACY_IDS_WITHOUT_IDENTITY_WARNING: &str = "\
 no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
 skipped. This machine's task IDs already use the historical 'ORB' prefix, so `orbit init` \
-cannot give it an identity; `orbit task add` keeps working";
+cannot give it an identity; adding tasks keeps working";
 
 pub(super) struct WorkspaceInitReport {
     id: String,

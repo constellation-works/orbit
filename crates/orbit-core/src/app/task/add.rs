@@ -1,6 +1,8 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
+use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_store::contract::TaskCreateParams as StoreTaskCreateParams;
+use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::identity::{Crew, all_agent_families};
 use orbit_types::task::{
     GRANTED_TOOLS_FIELD, OrchestratorModelSource, REQUIRES_LABELS_FIELD, Task, TaskOrigin,
@@ -182,6 +184,34 @@ fn ungrantable_required_tool(rt: &Host, message: String) -> OrbitError {
     OrbitError::invalid_input_with_suggestions(message, agent_facing_names)
 }
 
+/// Refuse the first task ID of a machine that has no identity yet: it would
+/// mint under the historical `ORB` prefix, and no identity could then choose
+/// another. A store that already minted or registered IDs keeps adding tasks,
+/// since its prefix is fixed and `orbit init` cannot give it an identity.
+fn refuse_first_id_without_identity(rt: &Run) -> Result<(), OrbitError> {
+    let global_root = rt.base().global_root();
+    if !matches!(
+        inspect_machine_identity(&global_root)?,
+        MachineIdentityState::Absent
+    ) {
+        return Ok(());
+    }
+    let registry = task_registry_path(&global_root);
+    if registry.exists()
+        && TaskRegistryStore::open_read_only(&registry)?
+            .allocated_task_prefix()?
+            .is_some()
+    {
+        return Ok(());
+    }
+    Err(OrbitError::InvalidInput(
+        "cannot add the first task before this machine has an identity: its ID would use the \
+         historical 'ORB' prefix, and `orbit init --task-prefix <PREFIX>` could then no longer \
+         choose another. Run `orbit init` first."
+            .to_string(),
+    ))
+}
+
 pub fn add_task(rt: &Run, params: TaskAddParams) -> Result<Task, OrbitError> {
     add_task_with_options(rt, params, TaskAddOptions::default()).map(|(task, _)| task)
 }
@@ -200,6 +230,7 @@ pub fn add_task_with_options(
         request_digest: digest,
     } = options;
     rt.stored().ensure_coordination_task_write_permitted()?;
+    refuse_first_id_without_identity(rt)?;
     // A requirement from a definition written before tool families is
     // stored as its family action, so the new task never holds an old
     // name [ORB-23552].

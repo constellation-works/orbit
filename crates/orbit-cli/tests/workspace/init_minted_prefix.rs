@@ -43,6 +43,20 @@ fn run(work: &Path, home: &Path, args: &[&str]) -> Output {
         .expect("run orbit")
 }
 
+fn add_through_the_tool(work: &Path, home: &Path) -> Output {
+    run(
+        work,
+        home,
+        &[
+            "tool",
+            "run",
+            "orbit.task.add",
+            "--input",
+            r#"{"title": "first", "description": "d", "complexity": "low", "workspace": "."}"#,
+        ],
+    )
+}
+
 #[test]
 fn workspace_init_before_init_warns_creates_host_store_blocks_task_add_and_allows_init_prefix() {
     let temp = tempdir().expect("fixture tempdir");
@@ -246,6 +260,158 @@ fn init_refuses_a_prefix_that_contradicts_minted_ids_and_writes_no_identity() {
     );
 }
 
+/// The command line is one route of several into task creation; the generic
+/// tool entry must refuse the same id.
+#[test]
+fn the_tool_route_refuses_the_first_id_without_an_identity_and_adds_after_init() {
+    let temp = tempdir().expect("fixture tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    crate::git_repo::init(&work);
+    let init = run(&work, &home, &["workspace", "init", "--name", "tool-route"]);
+    assert!(init.status.success(), "workspace init: {init:?}");
+
+    let refused = add_through_the_tool(&work, &home);
+    assert!(
+        !refused.status.success(),
+        "the tool must refuse: {refused:?}"
+    );
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        text.contains("Run `orbit init` first"),
+        "the refusal points to orbit init: {text}"
+    );
+
+    let created = run(
+        &work,
+        &home,
+        &[
+            "init",
+            "--task-prefix",
+            "QA",
+            "--machine-name",
+            "box",
+            "--non-interactive",
+        ],
+    );
+    assert!(
+        created.status.success(),
+        "the refused add must leave the prefix open: {created:?}"
+    );
+    let added = add_through_the_tool(&work, &home);
+    assert!(added.status.success(), "tool add after init: {added:?}");
+    assert!(
+        String::from_utf8_lossy(&added.stdout).contains("QA-00000"),
+        "the refused add must not have used a number: {added:?}"
+    );
+}
+
+/// MCP and the dashboard are long-running servers: each refuses the first id
+/// while the machine has no identity, writes nothing, and adds the same task
+/// once `orbit init` has run.
+#[cfg(unix)]
+#[test]
+fn mcp_and_the_dashboard_refuse_the_first_id_without_an_identity_and_create_nothing() {
+    use crate::host_dashboard::{Dashboard, ok};
+    use crate::workspace_rename::McpStdioClient;
+    use serde_json::{Value, json};
+
+    let temp = tempdir().expect("fixture tempdir");
+    let home = temp.path().join("home");
+    let work = temp.path().join("work");
+    fs::create_dir_all(&home).expect("fixture home");
+    crate::git_repo::init(&work);
+    let init = run(&work, &home, &["workspace", "init", "--name", "servers"]);
+    assert!(init.status.success(), "workspace init: {init:?}");
+
+    let dashboard = || {
+        Dashboard::serve(
+            &|args| {
+                let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_orbit"));
+                test_env::clear_inherited_authority(|name| {
+                    command.env_remove(name);
+                });
+                command
+                    .current_dir(&work)
+                    .env("HOME", &home)
+                    .env("USERPROFILE", &home)
+                    .env("RUST_LOG", "off")
+                    .args(args);
+                command
+            },
+            true,
+        )
+    };
+    let add_over_mcp = || {
+        let arguments = json!({
+            "title": "first", "description": "d", "complexity": "low", "workspace": "servers",
+        });
+        McpStdioClient::start(&home, &work).request(
+            "tools/call",
+            json!({ "name": "orbit_task_add", "arguments": arguments }),
+        )
+    };
+    let add_on_the_dashboard = |server: &Dashboard| {
+        let body = json!({ "title": "first", "description": "d", "complexity": "low" });
+        server.send("POST", "/api/tasks", Some(body))
+    };
+    let tasks = || -> Value {
+        let list = run(&work, &home, &["task", "list", "--json"]);
+        assert!(list.status.success(), "task list: {list:?}");
+        serde_json::from_slice(&list.stdout).expect("task list json")
+    };
+    let none = tasks();
+
+    // MCP stops earlier: a checkout without an identity holds no control plane.
+    let over_mcp = add_over_mcp();
+    assert_eq!(over_mcp["result"]["isError"], true, "{over_mcp}");
+    assert_eq!(
+        over_mcp["result"]["structuredContent"]["code"], "capability_refused",
+        "{over_mcp}"
+    );
+    let (status, on_the_dashboard) = add_on_the_dashboard(&dashboard());
+    assert_eq!(status, 400, "{on_the_dashboard}");
+    assert!(
+        on_the_dashboard
+            .to_string()
+            .contains("Run `orbit init` first"),
+        "the refusal points to orbit init: {on_the_dashboard}"
+    );
+    assert_eq!(tasks(), none, "a refused add creates no task");
+
+    let created = run(
+        &work,
+        &home,
+        &[
+            "init",
+            "--task-prefix",
+            "QA",
+            "--machine-name",
+            "box",
+            "--non-interactive",
+        ],
+    );
+    assert!(
+        created.status.success(),
+        "the refused adds must leave the prefix open: {created:?}"
+    );
+    let over_mcp = add_over_mcp();
+    assert!(
+        over_mcp.to_string().contains("QA-00000"),
+        "the refused adds must not have used a number: {over_mcp}"
+    );
+    let on_the_dashboard = ok(add_on_the_dashboard(&dashboard()));
+    assert!(
+        on_the_dashboard.to_string().contains("QA-00001"),
+        "{on_the_dashboard}"
+    );
+}
+
 /// A store that minted under `ORB` before machine identities existed can never
 /// be given one, so refusing its task adds would leave it unusable.
 #[test]
@@ -276,6 +442,12 @@ fn a_store_with_existing_ids_and_no_identity_still_adds_tasks() {
     assert!(
         String::from_utf8_lossy(&add.stdout).contains("ORB-00007"),
         "the next id continues the existing sequence: {add:?}"
+    );
+    let tool = add_through_the_tool(&work, &home);
+    assert!(tool.status.success(), "tool add on existing ids: {tool:?}");
+    assert!(
+        String::from_utf8_lossy(&tool.stdout).contains("ORB-00008"),
+        "the tool route continues it too: {tool:?}"
     );
 
     let again = run(

@@ -463,6 +463,7 @@ fn task_list_query_refusal_route_filters_a_populated_list() {
         .args(["workspace", "init", "--name", "task-list-key-route"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let mut ids = Vec::new();
     for title in ["Pinecone index refresh", "Quartz cache warmup"] {
@@ -1241,6 +1242,7 @@ fn tool_run_accepts_task_id_alias_and_refuses_conflicting_ids() {
         .args(["workspace", "init", "--name", "tool-run-task-id-alias"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let created = tool_stdout_json(
         &work,
