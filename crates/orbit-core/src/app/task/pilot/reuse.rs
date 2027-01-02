@@ -26,6 +26,14 @@ pub(super) const PILOT_CONTEXT_FILES_EDITED_EVENT: &str = "pilot_context_files_e
 /// Orbit's own writes, which never ask for a fresh pilot.
 const SYSTEM_WRITER: &str = "system";
 
+/// The latest assessment's status for automatic preparation.
+#[derive(PartialEq, Eq)]
+pub(super) enum PilotAssessmentState {
+    Current,
+    NeedsPilot,
+    Held,
+}
+
 /// The history entry recording `event`, an edit after the pilot receipt
 /// `operation_id`. The note keeps the JSON text history views have always
 /// shown; readers take the receipt from the typed decision.
@@ -88,32 +96,7 @@ pub(crate) fn task_pilot_preparation_assessment(
     task_id: &str,
 ) -> Result<Option<bool>, OrbitError> {
     let comments = get_task_pilot_comments(rt.stored(), task_id)?;
-    let assessment =
-        task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, Some(rt))?;
-    if assessment.is_none() {
-        return Ok(None);
-    }
-    let Some((_, receipt)) = super::pilot_receipts(&comments)
-        .find(|(_, receipt)| orbit_types::identity::is_sha256_hex(receipt.operation_id))
-    else {
-        return Ok(assessment);
-    };
-    let Ok(audit) = serde_json::from_str::<Value>(receipt.body) else {
-        return Ok(assessment);
-    };
-    let history = task::get_task_history(rt.stored(), task_id)?;
-    if !pilot_repilot_unresolved(&history)
-        && pilot_held_selector_edit(
-            rt,
-            &task::get_task(rt.stored(), task_id)?,
-            &audit,
-            receipt.operation_id,
-            &history,
-        )?
-    {
-        return Ok(None);
-    }
-    Ok(assessment)
+    task_pilot_assessment_from_comments(rt.stored(), task_id, &comments, Some(rt))
 }
 
 /// `comments` must carry resolved pilot audits.
@@ -139,48 +122,54 @@ fn task_pilot_assessment_from_comments(
         };
         if let Some(run) = reassessment {
             let task = task::get_task(rt, task_id)?;
-            let feasibility_stale = if super::feasibility::feasibility_rules_current(&audit) {
-                false
-            } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
-                match TaskJob(run).has_kept_publication(&task) {
-                    Ok(true) => false,
-                    Ok(false) => true,
-                    Err(error) => {
-                        tracing::warn!(
-                            target: "orbit_core::app::task::pilot::reuse",
-                            task_id,
-                            %error,
-                            "could not read preserved publication; withholding automatic feasibility repilot"
-                        );
-                        false
-                    }
-                }
-            } else {
-                true
-            };
-            if feasibility_stale
-                || pilot_requirements_stale(&task, &audit, receipt.operation_id, &|| {
-                    task::get_task_history(rt, task_id)
-                })?
+            let history = task::get_task_history(rt, task_id)?;
+            if pilot_assessment_state(run, &task, &audit, receipt.operation_id, &history)?
+                == PilotAssessmentState::NeedsPilot
             {
-                let history = task::get_task_history(rt, task_id)?;
-                let latest_applied = history
-                    .iter()
-                    .rev()
-                    .find(|entry| entry.event == "task_pilot_applied")
-                    .map(|entry| entry.at);
-                let unresolved = history.iter().any(|entry| {
-                    entry.event == "task_pilot_unresolved"
-                        && latest_applied.is_none_or(|applied| entry.at > applied)
-                });
-                if !unresolved {
-                    return Ok(None);
-                }
+                return Ok(None);
             }
         }
         return Ok(Some(super::member_ready(assessment)));
     }
     Ok(None)
+}
+
+pub(super) fn pilot_assessment_state(
+    rt: &Run,
+    task: &Task,
+    audit: &Value,
+    operation_id: &str,
+    history: &[TaskHistoryEntry],
+) -> Result<PilotAssessmentState, OrbitError> {
+    if pilot_repilot_unresolved(history) {
+        return Ok(PilotAssessmentState::Held);
+    }
+    let feasibility_stale = if super::feasibility::feasibility_rules_current(audit) {
+        false
+    } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
+        match TaskJob(rt).has_kept_publication(task) {
+            Ok(kept) => !kept,
+            Err(error) => {
+                tracing::warn!(
+                    target: "orbit_core::app::task::pilot::reuse",
+                    task_id = %task.id,
+                    %error,
+                    "could not read preserved publication; withholding automatic feasibility repilot"
+                );
+                false
+            }
+        }
+    } else {
+        true
+    };
+    if feasibility_stale
+        || pilot_requirements_stale(task, audit, operation_id, &|| Ok(history.to_vec()))?
+        || pilot_held_selector_edit(rt, task, audit, operation_id, history)?
+    {
+        Ok(PilotAssessmentState::NeedsPilot)
+    } else {
+        Ok(PilotAssessmentState::Current)
+    }
 }
 
 /// A failed automatic pilot holds until an applicable edit or a newer apply.

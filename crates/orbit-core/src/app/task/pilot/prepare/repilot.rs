@@ -5,18 +5,15 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use super::exclusion;
-use crate::app::port::TaskJob;
 use crate::app::task;
-use crate::app::task::TaskRunReadPort;
-use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::persist;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::recheck::DEFAULT_RECHECK_MAX_AGE_HOURS;
 use crate::app::task::pilot::recheck::RecheckRequest;
 use crate::app::task::pilot::resolve_task_pilot_comments;
-use crate::app::task::pilot::reuse::pilot_held_selector_edit;
-use crate::app::task::pilot::reuse::pilot_repilot_unresolved;
-use crate::app::task::pilot::reuse::pilot_requirements_stale;
+use crate::app::task::pilot::reuse::{
+    PilotAssessmentState, pilot_assessment_state, pilot_repilot_unresolved,
+};
 use crate::app::task::pilot::superseded_outcome;
 use crate::app::task::pilot::task_pilot_scheduling_assessment;
 use crate::runtime::Run;
@@ -185,33 +182,8 @@ pub(super) fn stale_repilot_candidate(
         return Ok(Some(false));
     };
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
-    let feasibility_stale = if feasibility_rules_current(&audit) {
-        false
-    } else if task.status == TaskStatus::Backlog && task.job_run_id.is_some() {
-        match TaskJob(runtime).has_kept_publication(&task) {
-            Ok(true) => false,
-            Ok(false) => true,
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit_core::app::task::pilot::prepare",
-                    task_id,
-                    %error,
-                    "could not read preserved publication; withholding automatic feasibility repilot"
-                );
-                false
-            }
-        }
-    } else {
-        true
-    };
-    if feasibility_stale
-        || pilot_requirements_stale(&task, &audit, receipt.operation_id, &|| Ok(history.clone()))
-            .map_err(failed)?
-    {
-        return Ok(Some(true));
-    }
-    pilot_held_selector_edit(runtime, &task, &audit, receipt.operation_id, &history)
-        .map(Some)
+    pilot_assessment_state(runtime, &task, &audit, receipt.operation_id, &history)
+        .map(|state| Some(state == PilotAssessmentState::NeedsPilot))
         .map_err(failed)
 }
 

@@ -846,8 +846,47 @@ fn pilot_hold_attention_names_the_edits_that_clear_it() {
     }
 }
 
+fn description_edit_after_failed_repilot_returns_to_routine_pending() {
+    let workspace = Workspace::new();
+    let task = assessed_backlog(&workspace);
+    let routine = bundled_routine(&workspace);
+    edit_requirements(&workspace, &task, "description");
+    freshness::append_history_entry(
+        &workspace,
+        &task,
+        orbit_types::task::TaskHistoryEntry::new(Utc::now(), "system", "task_pilot_unresolved"),
+    );
+    let held = evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    assert!(
+        !held
+            .state
+            .unwrap()
+            .members
+            .unwrap()
+            .pending
+            .contains_key(&task.id)
+    );
+    orbit_core::adapter::tool_execution::run_tool(
+        &workspace.runtime,
+        "orbit.task.update",
+        json!({"id": task.id, "description": "Changed again after the failed pilot."}),
+    )
+    .unwrap();
+    let observed = evaluate_routine(&workspace.runtime, &routine, false, Utc::now()).unwrap();
+    assert!(
+        observed
+            .state
+            .unwrap()
+            .members
+            .unwrap()
+            .pending
+            .contains_key(&task.id)
+    );
+}
+
 crate::scenario_table!(
     backlog_repilot_scenarios,
+    description_edit_after_failed_repilot_returns_to_routine_pending,
     pilot_hold_attention_names_the_edits_that_clear_it,
     held_selector_edit_is_admitted_by_the_bundled_routine,
     context_files_edit_repilots_a_held_backlog_task,
