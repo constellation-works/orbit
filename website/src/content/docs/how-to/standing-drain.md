@@ -57,9 +57,9 @@ or are interrupted within one hour of each other. Upgrade interruptions do not
 count. Once open, it stays open even after the failures are older than an hour;
 a person must start a drain by hand to close it.
 
-Check `orbit run readiness` and the owner's `standing-drain` row in
-`orbit doctor` for the keeper and breaker state. Resolve the failure, then
-start a drain by hand.
+Check `orbit run readiness` and the owner's `standing-drain` row with
+`orbit doctor --check standing-drain` for the keeper and breaker state. Resolve
+the failure, then start a drain by hand.
 
 `orbit attention` reports `drain_breaker_open` while the breaker is open, and
 `drain_paused` when the keeper is enabled, work waits, and intent has been

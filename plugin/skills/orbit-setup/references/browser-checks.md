@@ -173,7 +173,7 @@ headless shell with `ldd` and closes any gap one of three ways:
 
 ## Diagnose
 
-`orbit doctor` reports the kit in up to four rows, each with its fix:
+`orbit doctor --all` reports the kit in up to four rows, each with its fix:
 
 - `browser-kit`: missing (informational: many hosts never check UI), at a
   version other than the pin, missing its browser revision or `env.sh`, or not

@@ -109,10 +109,11 @@ local command would have caught argues for that command.
   state its per-delivery cost when you propose it.
 - **Toolchain.** Validation resolves PATH from the owner's login shell. If the
   drain runs from a service manager or SSH, add toolchain directories to
-  `workflow.validation_env.path` and check `orbit doctor`'s `validation-env`
-  row. For build tools honouring an output-directory variable, list it in
-  `workflow.validation_env.build_output_env` (`["CARGO_TARGET_DIR"]` for
-  Cargo) so host validation never shares output with worker builds.
+  `workflow.validation_env.path` and check the `validation-env` row with
+  `orbit doctor --check validation-env`. For build tools honouring an
+  output-directory variable, list it in
+  `workflow.validation_env.build_output_env` (`["CARGO_TARGET_DIR"]` for Cargo)
+  so host validation never shares output with worker builds.
 - **Align the agent guide.** If `AGENTS.md` tells implementers to run the
   same gates, state there that the pipeline runs those in
   `final_validation_commands`, except a pre-handoff check the guide names for
