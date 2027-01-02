@@ -178,7 +178,9 @@ The append-only reservation captures the current validation and review policy, o
 
 The new run has `completion: review` and `auto_fix: false`. It inherits no successful checkpoints. It must implement, validate and undergo configured review afresh.
 
-Because `completion: review` and `auto_fix: false` skip `complete_pr`, `pr_promote` (and any `landing_push` reviewer fix) re-evaluates current `[[completion.hold]]` rules against the actual published candidate when returning the task to `review`. Matching rules record a fresh `completion_held` entry stamped with the repair run's ID (never inheriting an earlier head's approval); unreadable diff proof or unloaded rules fail closed. Previously unheld tasks and ordinary lifecycle transitions remain unaffected.
+Because `completion: review` and `auto_fix: false` skip `complete_pr`, `pr_promote` (and any `landing_push` reviewer fix) re-evaluates current `[[completion.hold]]` rules against the actual published candidate when returning the task to `review`. Matching rules record a fresh `completion_held` entry stamped with the repair run's ID (never inheriting an earlier head's approval); unreadable diff proof or unloaded rules fail closed. A previously unheld task gains no hold from this.
+
+A held task that stops in `blocked` or `backlog`, straight from `review` or after a source-repair readmission, keeps its unresolved hold through every such move. Only a person releases it there: their own status change, forced move, operator requeue or candidate discard. The same events recorded by anything else, such as an agent session, a job run or a routine, keep it. What else ends a hold is in [who can release a carried hold](./RB-29-source-repair-recovery.md#who-can-release-a-carried-hold).
 
 Publication stays lease checked and reuses the original PR. The lineage and current policy are checked again before any source effect.
 
