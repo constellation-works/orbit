@@ -1028,6 +1028,107 @@ fn claim_evidence_is_searchable_without_reindex() {
     );
 }
 
+/// A claimed worker's tasks are its owner's. A delivery-hold readout on the
+/// worker leaves the owner's pending journal alone and still names the
+/// `in-progress` routes.
+fn a_claimed_workers_delivery_hold_readout_leaves_the_owners_pending_journal() {
+    let local = Pair::new(1);
+    let drain = local.run_drain();
+    let leaf_id = local.launched_leaf(&drain, 1, std::process::id());
+    let record = local.admission(&leaf_id);
+    let claim = record.receipt.clone().unwrap().claim.unwrap();
+    let bound = orbit_core::runtime::with_worker_invocation(
+        local.follower.clone(),
+        orbit_types::tool::WorkerInvocation {
+            owner_machine_id: OWNER.into(),
+            owner_workspace_id: record.destination.owner_workspace_id.clone(),
+            owner_destination: record.destination.selector.clone(),
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            execution: claim.executed_on.clone(),
+            bound_run_id: leaf_id.clone(),
+        },
+        Arc::new(super::claimed_review::ToOwner(local.wire.owner.clone())),
+    )
+    .unwrap();
+
+    // A held source-repair run in the worker's own job store, naming the task.
+    let now = chrono::Utc::now();
+    let mut input = json!({"task_ids": [claim.task_id]});
+    input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+    let jobs = bound.stored().stores().jobs();
+    let run = jobs
+        .insert_job_run("task_pr_pipeline", 1, now, Some(input), None)
+        .unwrap();
+    jobs.mark_job_run_running(&run.run_id, now, std::process::id())
+        .unwrap();
+    jobs.complete_job_run_step(
+        &run.run_id,
+        &orbit_store::contract::JobRunStepParams {
+            step_index: 0,
+            target_type: orbit_types::workflow::JobTargetType::Job,
+            target_id: "task_pr_pipeline".into(),
+            started_at: now,
+            finished_at: now,
+            duration_ms: Some(1),
+            exit_code: None,
+            lock_wait_ms: None,
+            agent_response_json: None,
+            state: orbit_types::workflow::JobRunState::Held,
+            error_code: Some("delivery_merge_quota_unsent".into()),
+            error_message: Some("held".into()),
+        },
+    )
+    .unwrap();
+    jobs.finalize_job_run(
+        &run.run_id,
+        orbit_types::workflow::JobRunState::Held,
+        now,
+        None,
+    )
+    .unwrap();
+
+    let owner_db = local.wire.owner.base().global_root().join("orbit.db");
+    let owner_workspace = local.wire.owner.base().workspace_id().unwrap();
+    let connection = rusqlite::Connection::open(&owner_db).unwrap();
+    connection
+        .execute(
+            "INSERT INTO task_commit_journal (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+             VALUES ('claimed-hold-readout', ?1, ?2, 'prepared', '{}', ?3)",
+            rusqlite::params![owner_workspace, claim.task_id, now.to_rfc3339()],
+        )
+        .unwrap();
+
+    // The readout alone: a tool call would first read the task to name its actor.
+    let waited = orbit_core::app::run::wait_pipeline_runs(
+        &bound,
+        std::slice::from_ref(&run.run_id),
+        0,
+        1,
+        None,
+    )
+    .expect("the worker reads its own run");
+
+    let state: String = connection
+        .query_row(
+            "SELECT state FROM task_commit_journal WHERE journal_id = 'claimed-hold-readout'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        state, "prepared",
+        "the readout must not make the owner recover its pending commit"
+    );
+    let next = waited.results[0].delivery_holds[0]["next"]
+        .as_str()
+        .expect("hold guidance");
+    assert!(
+        next.contains("`orbit task requeue <task-id> --discard-candidate --reason '<why>'`"),
+        "{next}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_claimed_worker_files_follow_up_work_only_from_its_active_claim_scenarios,
@@ -1040,5 +1141,6 @@ crate::scenario_table!(
     a_worker_update_persists_redacted_text_and_a_task_scoped_audit,
     a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes,
     claim_evidence_is_searchable_without_reindex,
-    a_claimed_worker_edits_its_task_without_an_operators_tags
+    a_claimed_worker_edits_its_task_without_an_operators_tags,
+    a_claimed_workers_delivery_hold_readout_leaves_the_owners_pending_journal
 );

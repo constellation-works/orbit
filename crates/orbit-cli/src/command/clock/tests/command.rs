@@ -51,7 +51,7 @@ fn clock_status_state_token_for_each_status_combination() {
             platform: "test",
         };
         let case = format!("{status:?}");
-        let (doc, view) = clock_status_payload(&status, None).into_view();
+        let (doc, view) = clock_status_payload(&status, None, None).into_view();
         assert_eq!(doc["state"], state, "{case}");
         let View::Blocks(blocks) = view else {
             panic!("clock status text: {case}");

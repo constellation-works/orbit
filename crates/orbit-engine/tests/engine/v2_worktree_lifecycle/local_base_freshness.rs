@@ -572,12 +572,9 @@ fn landing_preserves_ignored_owner_files() {
         let origin = push_to_origin_from_elsewhere(&fixture, incoming);
         host.add_task("T-LANDING-IGNORED", TaskStatus::Backlog);
         let run_id = "jrun-landing-ignored";
-        let output = action(
-            &host,
-            "worktree_setup",
-            &setup_input(&["T-LANDING-IGNORED"], run_id),
-        )
-        .unwrap();
+        let input = setup_input(&["T-LANDING-IGNORED"], run_id);
+        host.add_run(job_run(run_id, JobRunState::Running, input.clone()));
+        let output = action(&host, "worktree_setup", &input).unwrap();
         assert_eq!(output["base_sha"], origin);
         let checkout = Checkout::from_setup(&output);
         if scenario == "candidate" {
@@ -615,7 +612,9 @@ fn landing_protects_ignored_files_on_an_unheld_base() {
         ignore_owner_file(&fixture, file, "unpublished bytes\n");
         host.add_task("T-UNHELD", TaskStatus::Backlog);
         let run_id = "jrun-unheld-ignored";
-        let output = action(&host, "worktree_setup", &setup_input(&["T-UNHELD"], run_id)).unwrap();
+        let input = setup_input(&["T-UNHELD"], run_id);
+        host.add_run(job_run(run_id, JobRunState::Running, input.clone()));
+        let output = action(&host, "worktree_setup", &input).unwrap();
         let checkout = Checkout::from_setup(&output);
         let candidate = commit_file(&checkout.path, "candidate.txt", "candidate\n");
         let result = merge(&host, run_id, BASE, &checkout.path);

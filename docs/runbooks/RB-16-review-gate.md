@@ -559,11 +559,13 @@ A failed check is classified first:
 
 | Failure class | What `handoff_land` does |
 | --- | --- |
-| Inherited from the base | Gets a branch update. While the base stays red, the landing waits within its deadline for a newer passing base and updates again: at most three updates per handoff, recording each wait and update in task history. |
+| Inherited from the base | Stops before reserving or sending a branch update for an approved held handoff (see below). Otherwise gets up to three base updates per handoff while waiting within its deadline, recording each wait and update. |
 | Logged transient | Uses the configured bounded infrastructure reruns ([below](#infrastructure-reruns)). |
 | Caused by the candidate | Returns the task to the backlog with its candidate for repair ([distributed drain runbook](RB-39-owner-landing.md)). |
 | Base-suspect: a new failure whose log cites only files the candidate did not change | Waits for a successful same-check push run on the accepted base ancestry, then requests one rerun of the original run ([below](#base-suspect-failures)). |
 | No cause evidence | Gets one eligible classification rerun on the unchanged head ([below](#failures-with-no-cause-evidence)). |
+
+For an inherited failure on an approved held handoff, recovery stops before reserving or sending a branch update, because updating would create an unapproved version; store base-update admission also refuses to reserve one. Other handoffs keep the bounded update and wait route: while the base stays red, landing waits within its deadline for a newer passing base and updates again, up to three updates per handoff, recording each wait and update in task history.
 
 #### Base-suspect failures
 
@@ -581,12 +583,12 @@ A candidate set with no cause evidence (no aggregate, no changed-file citation, 
 
 - `ci_check_rerun_reserved` spends the shared once-per-head budget before sending.
 - A repeated candidate failure returns the task to the backlog for repair.
-- Other candidate failures take the same route, and inherited failures keep their base update/wait route.
+- Other candidate failures take the same route. Inherited failures keep their base update/wait route, except an approved held handoff, which stops before reserving or sending a branch update.
 - Other failure classes with unreadable rerun evidence stop naming the read failure.
 
 #### Infrastructure reruns
 
-Logged infrastructure/transient failures use `workflow.ci_infrastructure_retry.max_attempts` (default 3 total reruns) and `workflow.ci_infrastructure_retry.backoff_seconds` (default 60, doubled between retries).
+Logged infrastructure/transient failures get 3 total reruns, with a delay that starts at 60 seconds and doubles between retries.
 
 - The reservation and budget survive watcher or completion restarts and unrecorded or unknown replies. With no recorded send outcome, later polls only observe the reservation.
 - After a recorded first `ci_check_rerun_send_failed`, a later poll may retry the request once after 60 seconds. The error can be a refusal made before any request was sent.
@@ -594,7 +596,7 @@ Logged infrastructure/transient failures use `workflow.ci_infrastructure_retry.m
 - Orbit claims that retry as `ci_check_rerun_second_send` in task history before sending. A crash after the claim, or a failed history write, can leave no `attempt: 2` entry. The claim still exhausts the reservation, so nothing more is sent.
 - If the retry's outcome stays unknown, inspect the workflow run on GitHub, start the failed jobs again if needed, then retry the landing.
 - If a fresh authenticated read shows a higher run attempt, Orbit only observes it. A second recorded send failure (`attempt: 2`) exhausts the reservation. See the [owner landing rerun record](./RB-39-owner-landing.md#rerun-budgets-log-cache-rate-limits-and-refusal-diagnostics) for the history fields and evidence.
-- The send retry is recovery of one failed request for the reserved run attempt. It does not create or count as a later provider run attempt. When a later run attempt itself fails as infrastructure, `max_attempts` and `backoff_seconds` still govern whether Orbit requests another rerun.
+- The send retry is recovery of one failed request for the reserved run attempt. It does not create or count as a later provider run attempt. When a later run attempt itself fails as infrastructure, that budget and backoff still govern whether Orbit requests another rerun.
 - Candidate siblings prevent this recovery.
 - Exhaustion appends `ci_infrastructure_retry_exhausted`. `orbit task show` history shows it as `classification=transient` and `attempts=<n>`, and the task stays in review.
 - The existing completion deadline still bounds the wait.

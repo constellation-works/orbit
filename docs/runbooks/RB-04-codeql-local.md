@@ -26,7 +26,7 @@ This example runs the bundled Rust security suite. A targeted query may replace 
 
 - [Decide whether you must run it](#decide-whether-you-must-run-it)
 - [Check what you need first](#check-what-you-need-first)
-- [Run the query once per delivery](#run-the-query-once-per-delivery)
+- [Run the query for a release or repair](#run-the-query-for-a-release-or-repair)
 - [Read the result and the failures](#read-the-result-and-the-failures)
 - [Reuse an earlier passing run](#reuse-an-earlier-passing-run)
 - [Know what counts as a source](#know-what-counts-as-a-source)
@@ -80,13 +80,13 @@ The script selects **Rust 1.97.0 plus rust-src** for CodeQL **2.27.1**, and **Ru
 
 For an unknown bundle, the script stops before extraction; inspect its extractor's requested version and pass `--toolchain <version>`. An explicit toolchain always takes precedence. Do not substitute the host's installed stable version.
 
-## Run the query once per delivery
+## Run the query for a release or repair
 
-Run the script once per delivery, after the last Rust change, against the final candidate. A run takes minutes, plus any wait for a [slot](#share-the-host-with-other-runs).
+For a release, run the full suite once on the final release commit before tagging. For a code-scanning repair, run the targeted query after the last Rust change; for a CodeQL setup change, run a relevant Rust query or suite. In both cases, use the final candidate. A run takes minutes, plus any wait for a [slot](#share-the-host-with-other-runs).
 
 1. Run it in the foreground with a timeout of at least 45 minutes. On a busy host the full suite exceeded one hour, reaching 12 of 39 queries after about 51 minutes. Allow more time. An interrupted run leaves no SARIF (the results file CodeQL writes) and must start over.
 2. Read the `results.sarif` of that run. Do not run again to read it.
-3. Run again only when Rust sources, the CodeQL configuration or model extensions change, the run failed, or the review needs another query.
+3. For a release, run again if the release commit changes. For a repair or setup change, run again only when Rust sources, the CodeQL configuration or model extensions change, the run failed, or the review needs another query.
 4. An identical invocation [reuses](#reuse-an-earlier-passing-run) the passing run instead of repeating it.
 
 ### Set the memory limit

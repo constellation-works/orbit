@@ -14,7 +14,6 @@
 | Key | Purpose |
 |---|---|
 | `workflow.distributed_completion` | Owner authority for accepted distributed-drain handoffs: `review` (default; each waits for operator approval) or `done` (acceptance authorizes owner landing). Owner configuration only; landing rechecks it. See [Distributed-drain completion policy](configuration-completion.md#distributed-drain-completion-policy). |
-| `tasks.id_start` | Floor for this machine's task-id allocator; forward-only. → [multi-host.md](multi-host.md) |
 | `execution.env.pass` | Environment variable names allow-listed into agent subprocesses. |
 | `execution.env.login_auth` | Providers (`claude`, `codex`) authenticated by the CLI's own login; their unset credential names in `pass` are not reported. |
 | `execution.codex.sandbox` | `read-only`, `workspace-write`, or `danger-full-access`. |
@@ -27,10 +26,25 @@
 | `workflow.resource_throttle.disk_high_percent`, `workflow.resource_throttle.disk_resume_percent` | Space-used hold/resume marks for each watched filesystem; defaults `90` / `85`, integers `1..=100`, resume strictly below high. |
 | `machine.auto_concurrency.admit_cpu_percent` | Forecast CPU limit as a percentage of host cores (default 90; 1..=100). The memory limit is fixed at 75% of non-reclaimable memory, so global `workflow.resource_throttle.memory_high_percent` must be above 75. |
 | `machine.auto_concurrency.min_profile_deliveries` | Completed deliveries a profile key needs before admission uses it without fallback (default 10; at most the fixed 50-delivery profile window). |
-| `machine.github_quota.agent_reserve_percent` | Share of the host's GitHub API quota per resource that agents' `github.*` reads may not spend (default 20; 0 disables the agent reserve). On `core`, a nonzero agent reserve is raised to at least the delivery reserve below; `graphql` agent reads use their independent agent reserve. Core delivery polling reads stop at the delivery reserve below; GraphQL delivery polling has no delivery reserve. After GitHub's authenticated primary rate-limit answer for a resource, or a rate-limit read showing `0` remaining before a future reset, every host read of that resource waits for the reset. A secondary rate limit names no account and sets no host-wide shared quota hold; each caller follows its own error or deferral policy (landing defers its read and CI failure sweeps defer the sweep via `state/ci_failure_sweep/rate_limit.json`, while agent `github.*` calls return the error). `orbit tool run github.auth.status` shows the record under `quota`. |
-| `machine.github_quota.background_reserve_percent` | The same for background reads: sweeps, auto-task sources, deterministic job steps (default 10; 0 disables the background reserve). On `core`, a nonzero background reserve is raised to at least the delivery reserve below; `graphql` background reads use their independent background reserve. |
-| `machine.github_quota.delivery_reserve_percent` | Share of the host's GitHub API `core` quota kept for delivery mutations (merge, auto-merge and CI rerun requests, and the reads their final pass needs; default 2, 100 of 5,000 calls; 0 keeps none; delivery mutations never observe a reserve). Core delivery polling reads are refused at or below it. Agent and background Core reads leave the greater of this floor and their own reserve when their own reserve is nonzero; a zero own reserve disables that class's refusal. `graphql` has no delivery reserve, so agent and background reads follow their own per-resource reserves independently. A reserve is a caller threshold, not an exhaustion hold; a rate-limit hold still refuses all reads of the resource, including delivery mutations. |
-| `machine.github_quota.refresh_interval_seconds` | Shortest interval between two host reads of the rate-limit endpoint not cut short by the caller's own timeout (default 60; 10..=3600). A cut-short read records nothing and does not start the interval. |
+
+The host's GitHub API quota reserves are fixed and have no key:
+
+- Agents' `github.*` reads leave 20% of each resource's limit. Background reads
+  (sweeps, auto-task sources, deterministic job steps) leave 10%.
+- Delivery polling leaves 2% of `core` and nothing of `graphql`. Delivery
+  mutations never observe a reserve.
+- Orbit probes the rate-limit endpoint at most once every 60 seconds. A probe cut
+  short by the caller's own timeout records nothing and does not start that
+  interval.
+- After GitHub's authenticated primary rate-limit answer for a resource, or a
+  rate-limit read showing `0` remaining before a future reset, every host read of
+  that resource waits for the reset, delivery mutations included.
+- A secondary rate limit names no account and sets no host-wide hold; each caller
+  follows its own policy. Landing defers its read, CI failure sweeps defer the
+  sweep via `state/ci_failure_sweep/rate_limit.json`, and agent `github.*` calls
+  return the error.
+
+`orbit tool run github.auth.status` shows the record under `quota`.
 
 Host pressure holds admission after high readings span ten seconds and
 releases only below the resume mark, which must be strictly below its high

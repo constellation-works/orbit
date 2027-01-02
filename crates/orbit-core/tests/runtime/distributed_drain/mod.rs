@@ -210,6 +210,7 @@ impl Pair {
             protocol: Mutex::default(),
             fingerprint: Mutex::default(),
             gateless: Mutex::default(),
+            publishes_held_text: Mutex::default(),
             refuse_settle: Mutex::default(),
             leaf_run_override: Mutex::default(),
             predates_late_effort: Mutex::default(),
@@ -936,6 +937,9 @@ struct Wire {
     /// An older owner fixture: its probe reports, and its admission
     /// receipts capture, no validation gates [ORB-15622].
     gateless: Mutex<bool>,
+    /// An older owner fixture that set the removed
+    /// `pr.publish_held_task_text`: its settings say so and name no hold tag.
+    publishes_held_text: Mutex<bool>,
     /// When set, the owner refuses every settlement with this policy denial
     /// while it keeps the claim, as an owner whose configuration cannot
     /// accept a handoff does.
@@ -1288,6 +1292,17 @@ impl DrainOwnerTransport for Wire {
                     receipt.remove("pull_request_settings");
                 }
                 _ => {}
+            }
+        }
+        if *self.publishes_held_text.lock().unwrap() {
+            let settings = match name {
+                "orbit.drain.probe" => answer.get_mut("pull_request_settings"),
+                "orbit.task.pull" => answer["receipt"].get_mut("pull_request_settings"),
+                _ => None,
+            };
+            if let Some(settings) = settings {
+                settings["publish_held_task_text"] = json!(true);
+                settings["withheld_text_tags"] = json!([]);
             }
         }
         self.answers

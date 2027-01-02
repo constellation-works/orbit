@@ -1734,3 +1734,50 @@ fn pr_failure_handoff_honors_draft_and_evidence_policy() {
         },
     );
 }
+
+/// A step's error message can repeat task text. The blocked pull request of a
+/// task whose text stays off the forge names the step, the code and the run
+/// that holds the message; an ordinary task's prints the message.
+#[test]
+fn pr_failure_handoff_withholds_the_message_of_a_task_whose_text_is_withheld() {
+    const MESSAGE: &str = "validation failed: synthetic protected detail";
+    isolated(
+        "conventions::pr_failure_handoff_withholds_the_message_of_a_task_whose_text_is_withheld",
+        |sandbox| {
+            // `withhold_all_task_text` is what a claimed delivery runs with
+            // when the owner's settings are missing or unreadable.
+            for (case, tag, withhold_all, withheld) in [
+                ("held task", "owner-hold", false, true),
+                ("owner settings unknown", "ordinary", true, true),
+                ("ordinary task", "ordinary", false, false),
+            ] {
+                let (fx, host) = fx_host(sandbox);
+                locked(&host.tasks).get_mut(TASK_ID).unwrap().tags = vec![tag.to_string()];
+                host.set_conventions(DeliveryConventions {
+                    withheld_text_tags: vec!["owner-hold".into()],
+                    withhold_all_task_text: withhold_all,
+                    ..DeliveryConventions::default()
+                });
+                let handoff = action_ok(
+                    &host,
+                    "pr_failure_handoff",
+                    &blocked_handoff_input(&fx, MESSAGE),
+                );
+                assert_eq!(handoff["pr_created"], true, "{case}: {handoff}");
+                let body = fx.forge_state("pr-body").unwrap();
+                assert_eq!(body.contains(MESSAGE), !withheld, "{case}: {body}");
+                assert_eq!(
+                    body.contains(&format!("orbit run show {RUN_ID} --json")),
+                    withheld,
+                    "{case}: {body}"
+                );
+                for fact in [
+                    "- Failed step: `validate`",
+                    "- Error code: `pipeline_step_failed`",
+                ] {
+                    assert!(body.contains(fact), "{case}: {body}");
+                }
+            }
+        },
+    );
+}

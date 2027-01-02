@@ -1,27 +1,3 @@
-//! Bounded continuation of an implementer that declared its authorized work
-//! unfinished [ORB-21837].
-//!
-//! An activity that declares `incomplete_continuation` may get a fresh
-//! provider invocation in the same worktree when its invocation ended with
-//! the typed `implementation_incomplete` signal (see
-//! `orbit_agent::IncompleteContinuationRequest`) and nothing else failed.
-//! Each continuation re-runs the ordinary per-invocation dispatch: the same
-//! crew, tool grant, sandbox, worktree boundary and task authority. Its wall
-//! clock is the unspent part of the activity's budget, never more. Orbit
-//! commits nothing here, and the step succeeds only when a continuation
-//! itself completes; a refused or exhausted continuation returns the latest
-//! declared failure with the original one attached, and the worktree keeps
-//! the candidate.
-//!
-//! `max_rounds` bounds rounds that make no progress. A round that left
-//! strictly fewer `remaining_work` items than the request before it, or added
-//! or modified a task artifact since the prior round, earns a further round,
-//! up to [`PROGRESS_ROUND_CEILING`] rounds in all when `max_rounds` is
-//! smaller; a policy of six or more stops at its own `max_rounds` as
-//! `rounds_exhausted` even while the chain keeps progressing.
-
-mod clock;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::sha256_hex;
 use orbit_types::task::TaskArtifact;
@@ -30,20 +6,22 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use super::dispatch::{CliDispatchContext, dispatch_cli_invocation};
-use super::prepare::{invocation_timeout_seconds, reject_removed_trusted_host_execution};
-use super::response_correction;
+use super::clock;
 use crate::activity_job::cli_runner::envelope;
+use crate::activity_job::cli_runner::orchestrator::dispatch::{
+    CliDispatchContext, dispatch_cli_invocation,
+};
+use crate::activity_job::cli_runner::orchestrator::prepare::{
+    invocation_timeout_seconds, reject_removed_trusted_host_execution,
+};
+use crate::activity_job::cli_runner::orchestrator::response_correction;
 use crate::activity_job::dispatcher::{DispatchError, DispatchOutcome};
 use crate::context::{Dispatch, RunLifecycle};
-
-#[cfg(feature = "test-support")]
-pub use clock::with_cli_continuation_clock;
 
 /// Orbit-owned step output key carrying the typed request the projection
 /// read from the invocation's envelope, or null. Written over any
 /// same-named agent result field.
-pub(super) const REQUEST_OUTPUT_KEY: &str = "incomplete_continuation_request";
+pub(crate) const REQUEST_OUTPUT_KEY: &str = "incomplete_continuation_request";
 
 /// Step output key recording what continuation did for this dispatch.
 const OUTCOME_OUTPUT_KEY: &str = "incomplete_continuation";

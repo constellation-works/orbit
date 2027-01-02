@@ -10,8 +10,10 @@ use orbit_types::workflow::handoff::TaskHandoff;
 use super::landing::LandingHistoryRecord;
 use crate::claim::TaskCoordination;
 use crate::claim::landing::{ExternalMerge, LandingCommit};
-use crate::claim::lifecycle::codec::{HANDOFF_SETTLEMENT, LEAF_INVOCATIONS, LEAF_RUN_EVIDENCE};
-use crate::claim::lifecycle::{decode_state, invalid, row};
+use crate::claim::lifecycle::codec::{
+    HANDOFF_SETTLEMENT, LEAF_INVOCATIONS, LEAF_OBSERVATION, LEAF_RUN_EVIDENCE,
+};
+use crate::claim::lifecycle::{decode, decode_state, invalid, row};
 use crate::contract::*;
 use crate::repository::task_bundle::{self, TaskBundleV2};
 
@@ -124,11 +126,16 @@ impl TaskCoordination {
                 reason,
                 expected_phase,
                 observed_updated_at,
+                observed_leaf_observation,
             } => self.decide_recover(
                 auth,
                 *status,
                 reason,
-                (*expected_phase, observed_updated_at.as_deref()),
+                (
+                    *expected_phase,
+                    observed_updated_at.as_deref(),
+                    observed_leaf_observation.as_ref().map(Option::as_ref),
+                ),
                 decision,
             ),
             ClaimMutation::AttachLandingRetry {
@@ -403,7 +410,11 @@ impl TaskCoordination {
         auth: &ClaimInvocation,
         status: TaskStatus,
         reason: &str,
-        (expected_phase, observed_updated_at): (ExecutionClaimPhase, Option<&str>),
+        (expected_phase, observed_updated_at, observed_leaf_observation): (
+            ExecutionClaimPhase,
+            Option<&str>,
+            Option<Option<&LeafObservation>>,
+        ),
         decision: &mut ClaimDecision,
     ) -> Result<(), OrbitError> {
         let ClaimDecision {
@@ -443,6 +454,29 @@ impl TaskCoordination {
         // phase running) is evidence of life the snapshot never saw.
         if observed_updated_at.is_some_and(|observed| observed != state.updated_at) {
             return Err(stale_claim());
+        }
+        // A separate leaf-observation report does not bump `state.updated_at`
+        // and is not stored on the `STATE` row. Read the `LEAF_OBSERVATION` row
+        // directly under the admission lock so a newly committed or fresh
+        // report invalidates the snapshot instead of revoking a live leaf.
+        if let Some(observed_observation) = observed_leaf_observation {
+            let current_observation: Option<LeafObservation> = self
+                .boundary
+                .task_coordination_row(LEAF_OBSERVATION, &claim.claim_id)?
+                .map(|row| decode(&row.payload_json))
+                .transpose()?;
+            let bound_fresh = state
+                .bound_run
+                .as_ref()
+                .zip(current_observation.as_ref())
+                .is_some_and(|(bound, obs)| {
+                    obs.machine_id == bound.machine_id
+                        && obs.run_id == bound.run_id
+                        && obs.fresh(Utc::now())
+                });
+            if current_observation.as_ref() != observed_observation || bound_fresh {
+                return Err(stale_claim());
+            }
         }
         if state.unresolved_merge_intent.is_some() {
             return Err(OrbitError::claim_refused(

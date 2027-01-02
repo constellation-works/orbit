@@ -174,7 +174,7 @@ described above, not on the host, unless the host sets
 `acts.council_runs = "host"`.
 
 A single recommended `free_form` act can also settle automatically under the
-operator's [`acts.allow` rules](/reference/config/#task-ids-decisions-seeding-and-housekeeping)
+operator's [`acts.allow` rules](/reference/config/#decisions-seeding-and-housekeeping)
 when no other option carries acts and all pre-approval conditions hold.
 A matching command alone is insufficient.
 
@@ -484,9 +484,9 @@ first, with notice ID breaking ties.
 Only readable, effective-open `warn` notices from this workspace or the global
 scope qualify. Operator-authored notices and resident status-line notices are
 excluded, and a notice must have been open for at least
-`[decision_channel] notice_after` (60 minutes by default). Standing notices stay
-in the list whether or not the transport has already notified the human. Setting
-`notice_after = "off"` or disabling the decision channel omits `notices`.
+60 minutes. Standing notices stay
+in the list whether or not the transport has already notified the human. Disabling
+the decision channel omits `notices`.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

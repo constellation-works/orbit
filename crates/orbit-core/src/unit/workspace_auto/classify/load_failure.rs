@@ -114,8 +114,11 @@ impl LeafLoadFailureHold {
 ///
 /// A leaf whose setup failed before admission did start activities, so its
 /// fact is the typed one its delivery run recorded; see
-/// [`pre_admission_setup_failures`]. When the failure names a task that could
-/// not be read, the hold also lifts once that task can be read again.
+/// [`pre_admission_setup_failures`]. Its update comparison uses the time of
+/// that `step.finished` event rather than the outer wrapper's finish time, so
+/// an edit made while the gate and wrapper unwind still lifts the hold. When
+/// the failure names a task that could not be read, the hold also lifts once
+/// that task can be read again.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     runtime: &Stored,
     action: &str,
@@ -167,7 +170,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
         else {
             continue;
         };
-        let finished_at = run.finished_at.unwrap_or_else(|| run.recency_at());
+        let run_finished_at = run.finished_at.unwrap_or_else(|| run.recency_at());
         // A task that left the backlog or changed after the failure is not
         // held, whatever its leaf recorded.
         let unchanged: Vec<String> = leaf_task_ids(&run)
@@ -176,7 +179,7 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                 admissible_leaves.contains(task_id)
                     && task_lookup
                         .get(task_id)
-                        .is_none_or(|task| task.updated_at <= finished_at)
+                        .is_none_or(|task| task.updated_at <= run_finished_at)
             })
             .collect();
         if unchanged.is_empty() {
@@ -190,7 +193,12 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                     .and_then(|step| step.error_message.clone())
                     .or_else(|| dispatch.error.clone())
                     .unwrap_or_else(|| format!("leaf {} failed at job load", run.run_id));
-                vec![(LeafLoadFailureKind::JobLoad, error, unchanged)]
+                vec![(
+                    LeafLoadFailureKind::JobLoad,
+                    error,
+                    run_finished_at,
+                    unchanged,
+                )]
             }
             JobRunState::Failed => {
                 let mut failures = Vec::new();
@@ -202,16 +210,28 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                     {
                         continue;
                     }
-                    let held = unchanged
+                    // Compare against the setup failure's own timestamp rather
+                    // than the outer wrapper's finish time, so an edit made
+                    // while the gate and wrapper unwind still lifts the hold.
+                    let held: Vec<String> = unchanged
                         .iter()
-                        .filter(|task_id| failure.task_ids.contains(task_id))
+                        .filter(|task_id| {
+                            failure.task_ids.contains(task_id)
+                                && task_lookup
+                                    .get(task_id.as_str())
+                                    .is_none_or(|task| task.updated_at <= failure.failed_at)
+                        })
                         .cloned()
                         .collect();
+                    if held.is_empty() {
+                        continue;
+                    }
                     failures.push((
                         LeafLoadFailureKind::SetupBeforeAdmission {
                             unreadable_task_id: failure.unreadable_task_id,
                         },
                         failure.error,
+                        failure.failed_at,
                         held,
                     ));
                 }
@@ -227,11 +247,16 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                 else {
                     continue;
                 };
-                vec![(LeafLoadFailureKind::StartupConfig, error, unchanged)]
+                vec![(
+                    LeafLoadFailureKind::StartupConfig,
+                    error,
+                    run_finished_at,
+                    unchanged,
+                )]
             }
             _ => continue,
         };
-        for (kind, error, task_ids) in failures {
+        for (kind, error, finished_at, task_ids) in failures {
             for task_id in task_ids {
                 let hold = LeafLoadFailureHold {
                     task_id: task_id.clone(),

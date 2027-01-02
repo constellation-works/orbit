@@ -96,7 +96,7 @@ function tomlInline(v) {
 export function topicOf(key) {
   if (key.startsWith('execution.')) return 'execution';
   if (key.startsWith('review.') || key.startsWith('completion.') || key === 'workflow.purpose_crews.review' || key === 'workflow.purpose_crews.pre_landing_review') return 'review';
-  if (key.startsWith('machine.') || key === 'tasks.id_start' || key.startsWith('workflow.resource_throttle.')) return 'machine';
+  if (key.startsWith('machine.') || key.startsWith('workflow.resource_throttle.')) return 'machine';
   if (key.startsWith('workflow.') || key.startsWith('pr.')) return 'workflow';
   if (key.startsWith('crews.')) return 'crews';
   return 'housekeeping';
@@ -854,7 +854,6 @@ export function renderMachine(body, payload, context, throttleNode) {
   }
   const throttleRest = flatten(payload).filter((r) => r.key.startsWith('workflow.resource_throttle.') && !throttleShown.has(r.key));
   if (throttleRest.length) nodes.push(keySection('Other throttle keys', throttleRest, context, { lockGlobal: true, prefix: 'workflow.resource_throttle.' }));
-  nodes.push(keySection('Tasks', ['tasks.id_start'].map((k) => map.get(k)).filter(Boolean), context, { lockGlobal: true }));
   const actions = finish(body, eff, context, nodes, 'machine');
   return { lead: [el('div', { class: 'settings-bar-text' }, ['Edits on this page write the global file ', el('span', { class: 'mono', text: '~/.orbit/config.toml' })])], actions };
 }

@@ -257,9 +257,9 @@ orbit init --non-interactive --machine-name <name> --task-prefix <PREFIX>
 ```
 
 Reserved prefixes are refused; a prefix cannot be renamed. For legacy hosts that
-must share a prefix, `workspace init --task-id-start <N>` and `tasks.id_start`
-set a forward-only numeric floor, not a reserved range or cross-host lock; a
-shared config file shares the floor. The ID space is bounded, so prefer distinct
+must share a prefix, `init --task-id-start <N>` or `workspace init
+--task-id-start <N>` sets a forward-only numeric floor in this host's task
+registry, not a reserved range or cross-host lock. The ID space is bounded, so prefer distinct
 prefixes over guessed disjoint ranges.
 
 ## Register and select a host

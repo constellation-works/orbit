@@ -69,6 +69,10 @@ pub use post::post_notice;
 #[doc(hidden)]
 pub use test_support::{with_notice_close_snapshot_hook, with_notice_post_time};
 
+/// Built-in wait (in seconds) before a non-operator warn notice counts as
+/// standing for `notice_standing` routines and decision digests (1 hour).
+const STANDING_NOTICE_SECONDS: i64 = 3600;
+
 /// Done linked tasks by id, with the time each was last updated.
 pub(crate) type LinkedDone = BTreeMap<String, DateTime<Utc>>;
 
@@ -297,12 +301,7 @@ fn refuse(code: NoticeRefusalCode, message: impl Into<String>) -> OrbitError {
 }
 
 /// Select the standing notices from an effective-state listing, oldest first.
-pub(crate) fn select_standing_notices(
-    notices: Vec<Notice>,
-    now: DateTime<Utc>,
-    wait: Option<u64>,
-) -> Vec<Notice> {
-    let Some(wait) = wait else { return Vec::new() };
+pub(crate) fn select_standing_notices(notices: Vec<Notice>, now: DateTime<Utc>) -> Vec<Notice> {
     let mut notices: Vec<_> = notices
         .into_iter()
         .filter(|notice| {
@@ -311,7 +310,7 @@ pub(crate) fn select_standing_notices(
                 && notice.author.class != AuthorClass::Operator
                 && !notice.is_resident_status_line()
                 && now.signed_duration_since(notice.opened_at).num_seconds()
-                    >= i64::try_from(wait).unwrap_or(i64::MAX)
+                    >= STANDING_NOTICE_SECONDS
         })
         .collect();
     notices.sort_by(|a, b| (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id)));

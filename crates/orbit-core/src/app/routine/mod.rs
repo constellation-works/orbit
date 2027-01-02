@@ -16,6 +16,7 @@
 mod dashboard;
 mod edit_contract;
 mod guarded_edit;
+mod launch_env;
 mod loader;
 mod materialize;
 mod resident_port;
@@ -38,6 +39,10 @@ use crate::Core;
 pub use crate::unit::store_opener::StoreOpener;
 pub use edit_contract::{
     RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
+};
+pub use launch_env::{
+    ClockEnvDiagnostics, ClockLaunchReadiness, ClockLaunchReadinessState,
+    ServiceLaunchEnvDiagnostics, clock_launch_readiness,
 };
 pub use loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,

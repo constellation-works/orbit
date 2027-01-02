@@ -539,7 +539,7 @@ pub(super) fn review_gate_admit(
     )
 }
 
-fn review_gate_settle(
+pub(super) fn review_gate_settle(
     runtime: &Run,
     action: &str,
     input: &Value,

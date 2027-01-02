@@ -1241,6 +1241,246 @@ fn delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes() {
     }
 }
 
+fn seed_held_source_repair_run(rt: &Run, task_ids: &[&str], code: &str) -> String {
+    let now = Utc::now();
+    let mut input = json!({"task_ids": task_ids});
+    input[orbit_types::workflow::SOURCE_REPAIR_KEY] = json!({});
+    let run_id = seed_job_run(rt, "task_pr_pipeline", now, Some(input), None);
+    record_typed_step(
+        rt,
+        &run_id,
+        JobTargetType::Job,
+        (0, "task_pr_pipeline", JobRunState::Held),
+        (now, now),
+        Some((code, "held".into())),
+        None,
+    );
+    rt.stored()
+        .stores()
+        .jobs()
+        .finalize_job_run(&run_id, JobRunState::Held, now, None)
+        .unwrap();
+    run_id
+}
+
+fn wait_for_run_holds(rt: &Run, run_id: &str) -> Value {
+    orbit_core::adapter::command::execute_tool_command_dispatch_with_session_context(
+        rt,
+        "orbit.pipeline.wait",
+        json!({"run_ids": [run_id], "timeout_seconds": 0}),
+        None,
+        None,
+        ToolEntryPoint::Mcp,
+        session(McpCapability::Operator),
+    )
+    .map(|o| o.value)
+    .unwrap_or_else(|e| panic!("pipeline wait failed: {e}"))
+}
+
+fn plant_unsettled_envelope_pending_write(rt: &Run, task_id: &str) -> PathBuf {
+    use orbit_types::task::{
+        TASK_ACCEPTANCE_FILE_NAME, TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME,
+        TASK_ENVELOPE_FILE_NAME, TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME,
+        TASK_PLAN_FILE_NAME,
+    };
+    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+        &orbit_store::maintenance::task_registry::task_registry_path(&rt.base().global_root()),
+    )
+    .unwrap();
+    let bundle = registry
+        .canonical_task_bundle_path(&rt.base().workspace_id().unwrap(), task_id)
+        .unwrap();
+    let documents: serde_json::Map<String, Value> = [
+        TASK_DESCRIPTION_FILE_NAME,
+        TASK_ACCEPTANCE_FILE_NAME,
+        TASK_PLAN_FILE_NAME,
+        TASK_EXECUTION_SUMMARY_FILE_NAME,
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_string(),
+            Value::String(std::fs::read_to_string(bundle.join(name)).unwrap()),
+        )
+    })
+    .collect();
+    let events_len =
+        std::fs::metadata(bundle.join(TASK_EVENTS_FILE_NAME)).map_or(0, |meta| meta.len());
+    let comments_len =
+        std::fs::metadata(bundle.join(TASK_COMMENTS_FILE_NAME)).map_or(0, |meta| meta.len());
+    // Record a pre-image hash distinct from the current `task.yaml` and set
+    // `published_sha256` to the current file so `inspect_pending_write`
+    // classifies the envelope as unsettled (requiring recovery).
+    let published_sha256 = orbit_common::security::release::sha256_hex(
+        std::fs::read(bundle.join(TASK_ENVELOPE_FILE_NAME)).unwrap(),
+    );
+    let pending = json!({
+        "schema_version": 2,
+        "events_len": events_len,
+        "comments_len": comments_len,
+        "envelope_sha256": "0".repeat(64),
+        "published_sha256": published_sha256,
+        "documents": documents,
+        "target": task_id,
+        "generation": 1,
+        "phase": "prepared",
+        "commit_file": "envelope",
+    });
+    let pending_path = bundle.join(".pending-write.yaml");
+    std::fs::write(&pending_path, serde_yaml::to_string(&pending).unwrap()).unwrap();
+    pending_path
+}
+
+/// Source-repair delivery-hold projections read settled task envelopes without
+/// entering the commit boundary: a pending task-commit journal survives
+/// untouched for both `in-progress` and `review` routes, and an unsettled
+/// envelope snapshot falls back to the review one-attempt route without
+/// recovering the bundle or masking another settled `in-progress` task.
+fn source_repair_delivery_hold_observes_settled_status_without_recovery() {
+    for code in [
+        "delivery_forge_observation_unavailable",
+        "delivery_merge_quota_unsent",
+    ] {
+        for (status, expect_in_progress) in
+            [(TaskStatus::InProgress, true), (TaskStatus::Review, false)]
+        {
+            let (_root, rt) = base_runtime();
+            let tid = add_named_task(&rt, "Pending journal source repair", status);
+            let run_id = seed_held_source_repair_run(&rt, &[&tid], code);
+            let jid = format!("hold-{code}-{status}");
+            insert_pending_journal_at(
+                &rt.base().global_root().join("orbit.db"),
+                &rt.base().workspace_id().unwrap(),
+                &jid,
+                &tid,
+            );
+            let before = task::observe_task_metadata(rt.stored()).unwrap();
+
+            let waited = wait_for_run_holds(&rt, &run_id);
+
+            assert_eq!(
+                journal_state(&rt, &jid).as_deref(),
+                Some("prepared"),
+                "{code}/{status}: delivery-hold read must not settle the pending journal"
+            );
+            assert_eq!(task::observe_task_metadata(rt.stored()).unwrap(), before);
+            let next = &waited["results"][0]["delivery_holds"][0]["next"];
+            let text = next.as_str().unwrap_or_default();
+            assert!(
+                !text.contains("orbit job resume"),
+                "{code}/{status}: {text}"
+            );
+            if expect_in_progress {
+                has(
+                    next,
+                    "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+                );
+                assert!(
+                    !text.contains("source-repair request"),
+                    "{code}/{status}: {text}"
+                );
+            } else {
+                has(next, "source-repair request");
+                has(
+                    next,
+                    "`orbit task update <task-id> --status backlog --discard-candidate`",
+                );
+                assert!(
+                    !text.contains("orbit task requeue"),
+                    "{code}/{status}: {text}"
+                );
+            }
+        }
+
+        // Unavailable settled snapshot: an unsettled envelope `.pending-write.yaml`
+        // plus a pending journal row must remain untouched and fall back to the
+        // review one-attempt route.
+        let (_root, rt) = base_runtime();
+        let tid = add_named_task(
+            &rt,
+            "Unsettled envelope source repair",
+            TaskStatus::InProgress,
+        );
+        let healthy = add_named_task(&rt, "Settled sibling", TaskStatus::InProgress);
+        let run_id = seed_held_source_repair_run(&rt, &[&tid], code);
+        let multi_run_id = seed_held_source_repair_run(&rt, &[&tid, &healthy], code);
+        let pending_path = plant_unsettled_envelope_pending_write(&rt, &tid);
+        let pending_before = std::fs::read_to_string(&pending_path).unwrap();
+        let envelope_err = rt
+            .stored()
+            .stores()
+            .tasks()
+            .observe_task_envelopes_for_ids(&std::collections::BTreeSet::from([tid.clone()]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            envelope_err.contains("pending-write recovery required"),
+            "{code}: expected unsettled envelope error, got: {envelope_err}"
+        );
+        let jid = format!("hold-unsettled-{code}");
+        insert_pending_journal_at(
+            &rt.base().global_root().join("orbit.db"),
+            &rt.base().workspace_id().unwrap(),
+            &jid,
+            &tid,
+        );
+
+        let waited = wait_for_run_holds(&rt, &run_id);
+
+        assert_eq!(
+            journal_state(&rt, &jid).as_deref(),
+            Some("prepared"),
+            "{code}: unavailable settled snapshot must not settle the pending journal"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&pending_path).unwrap(),
+            pending_before,
+            "{code}: unavailable settled snapshot must not alter .pending-write.yaml"
+        );
+        let next = &waited["results"][0]["delivery_holds"][0]["next"];
+        let text = next.as_str().unwrap_or_default();
+        has(next, "source-repair request");
+        has(
+            next,
+            "`orbit task update <task-id> --status backlog --discard-candidate`",
+        );
+        assert!(!text.contains("orbit job resume"), "{code}: {text}");
+        assert!(!text.contains("orbit task requeue"), "{code}: {text}");
+
+        // Per-task isolation: an unsettled sibling must not hide a settled
+        // `in-progress` task carried by the same held source-repair run.
+        let waited_multi = wait_for_run_holds(&rt, &multi_run_id);
+        assert_eq!(journal_state(&rt, &jid).as_deref(), Some("prepared"));
+        assert_eq!(
+            std::fs::read_to_string(&pending_path).unwrap(),
+            pending_before
+        );
+        has(
+            &waited_multi["results"][0]["delivery_holds"][0]["next"],
+            "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+        );
+    }
+}
+
+/// A replica reads a held source-repair task's status from its own store, so
+/// it still names the `in-progress` routes.
+fn a_replica_delivery_hold_readout_keeps_the_in_progress_route() {
+    let (_root, rt) = base_runtime();
+    let tid = add_named_task(&rt, "Replica source repair", TaskStatus::InProgress);
+    let run_id = seed_held_source_repair_run(&rt, &[&tid], "delivery_merge_quota_unsent");
+    let rt = orbit_core::runtime::with_coordination_write_owner(rt, Some("hm_owner".into()));
+
+    let waited = wait_for_run_holds(&rt, &run_id);
+
+    let next = &waited["results"][0]["delivery_holds"][0]["next"];
+    has(
+        next,
+        "`orbit task requeue <task-id> --discard-candidate --reason '<why>'`",
+    );
+    let text = next.as_str().unwrap_or_default();
+    assert!(!text.contains("source-repair request"), "{text}");
+}
+
 fn claimed_task_hold_requires_operator_shell() {
     let fx = Fixture::new();
     let handoff = fx.handed_off(4974, Authority::Stopped);
@@ -3736,6 +3976,8 @@ crate::scenario_table!(
     claimed_task_hold_requires_operator_shell,
     delivery_hold_attention_next_is_workspace_qualified_with_tool,
     delivery_hold_of_a_source_repair_held_at_pr_open_names_in_progress_routes,
+    source_repair_delivery_hold_observes_settled_status_without_recovery,
+    a_replica_delivery_hold_readout_keeps_the_in_progress_route,
     run_stuck_respects_declared_windows_and_progress,
     run_stuck_names_the_current_step,
     owner_run_failed_skips_a_terminal_task_and_keeps_an_open_one,

@@ -53,6 +53,7 @@ mod init_interactive_stdin;
 mod init_linux_sandbox;
 mod init_minted_prefix;
 mod init_non_git_refusal;
+mod init_task_id_start;
 mod init_workspace_seed;
 #[path = "../support/isolated_cli_fixture.rs"]
 mod isolated_cli_fixture;

@@ -13,6 +13,7 @@ fn handoff_body(conflicting_paths: &[String], error_message: &str) -> String {
         "base-original",
         "base-target",
         conflicting_paths,
+        false,
     )
 }
 

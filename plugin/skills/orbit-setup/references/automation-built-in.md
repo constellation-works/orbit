@@ -43,9 +43,8 @@ gating usage limit holds that provider (a hold or outage lifts when it ends,
 whereas a live usage limit clears on its reset or a below-limit reading).
 
 While it stands, `orbit attention` reports the task as `final_recovery_wait`
-with the condition, reason and expiry. `workflow.final_recovery_wait_hours`
-sets how long the wait can stand before Orbit turns it into a decision request;
-it defaults to `24` hours and accepts `1`–`720`.
+with the condition, reason and expiry. After 24 hours Orbit turns the wait into a
+decision request.
 
 ### What a block gets: mechanical steps, a recheck, then a decision card
 
@@ -251,10 +250,8 @@ a newer push.
 
 That rerun is bounded by
 [CI infrastructure reruns](configuration-recovery.md#ci-infrastructure-reruns):
-`workflow.ci_infrastructure_retry.max_attempts` (default `3`, `0`..`10`; `0`
-disables the recovery) caps reruns per pull-request head, and
-`workflow.ci_infrastructure_retry.backoff_seconds` (default `60`, `1`..`3600`
-seconds) sets the initial delay before doubling waits. Reading the sweep output
+at most 3 reruns per pull-request head, with a delay that starts at 60 seconds
+and doubles. Reading the sweep output
 or this policy grants no repair or merge authority.
 
 Otherwise filing first reuses a still-open `ci-failure:<key>` owner, then

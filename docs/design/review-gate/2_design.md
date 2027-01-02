@@ -433,8 +433,8 @@ everything the reviewer left uncommitted as one second commit on top of it:
 
 | Verdict | Means | Reviewer commit | Delivery |
 | --- | --- | --- | --- |
-| `accept` | No defects; every required check passed; nothing changed | none | PR opens on the implementation head |
-| `accept_with_fixes` | Every finding fixed; required checks passed on the fixed tree | one | `review_validate` reruns owner validation, then the PR opens on the reviewer commit |
+| `accept` | No defects; every required check passed (or failed only host-verified known-red tests on the pinned base); nothing changed | none | PR opens on the implementation head |
+| `accept_with_fixes` | Every finding fixed; required checks passed (or failed only host-verified known-red tests on the pinned base) on the fixed tree | one | `review_validate` reruns owner validation, then the PR opens on the reviewer commit |
 | `reject` | A substantive finding stays open (unfixable, out of intent, a non-release `CHANGELOG.md` edit) | kept if made | Substantive findings block; named external checks alone hold for evidence. Both commits stay preserved, no PR |
 | `incomplete` | The review could not establish the candidate | kept if made | Named external checks enter an awaiting-evidence hold; a wall-clock timeout permits one automatic requeue per task/implementation tree, then blocks; other escalations block |
 
@@ -484,7 +484,9 @@ section listing the owner-required commands and each record's raw outcome,
 role, rationale, control kind and sources. When a diagnostic failed (§4),
 `review_fixes` also carries a `## Review validation limits` section naming
 each failed diagnostic and its sources, so the PR never reads as a claim that
-the whole workspace passed. `pr_open` appends these sections to the PR body,
+the whole workspace passed; when a host-verified known-red required check is
+also present, that section states the known-red exception rather than claiming
+every required check passed. `pr_open` appends these sections to the PR body,
 generated or supplied, before bounding it.
 
 A before-landing review sets `reviewer_fixed` whenever the reviewed head
@@ -1225,18 +1227,21 @@ retirement reason. Records and certificates written without ids keep the
 command-identity rules above unchanged, so they settle and spend exactly as
 they did before.
 
-At least one `required` record must have passed, so a set of controls and
-exclusions alone is never coverage. Every role other than `required` must
-carry a `note`; an unexplained reclassification is refused rather than
-trusted. A record written before this contract carries no role and is read as
-a required check, so older evidence keeps its conservative meaning. The
-certificate keeps every raw observation with its classification — a superseded
-or diagnostic failure is preserved, never erased — and the verdict comment,
-task review projection (`validation_limitations`, `retained_obligations`,
-`validation_scope`) and PR body disclose the breakdown and what the review did
-not establish. `validation_complete` means every required check passed and
-every other record is consistent with its role; failed diagnostics stay
-failed and are outside what it asserts. A denied required check keeps its own `validation_unavailable`
+At least one `required` record must have passed — or kept its failed outcome
+under a host-verified `known_red` entry bound to the certificate's base and
+final candidate — so a set of controls and exclusions alone is never coverage.
+Every role other than `required` must carry a `note`; an unexplained
+reclassification is refused rather than trusted. A record written before this
+contract carries no role and is read as a required check, so older evidence
+keeps its conservative meaning. The certificate keeps every raw observation
+with its classification — a superseded, known-red or diagnostic failure is
+preserved, never erased — and the verdict comment, task review projection
+(`validation_limitations`, `retained_obligations`, `validation_scope`) and PR
+body disclose the breakdown, any known-red exception and what the review did
+not establish. `validation_complete` means every required check passed (or
+failed only host-verified known-red tests on the pinned base, its raw record
+kept `failed`) and every other record is consistent with its role; failed
+diagnostics stay failed and are outside what it asserts. A denied required check keeps its own `validation_unavailable`
 reason: the runner refused, which is neither a defect in the candidate nor
 evidence about it.
 

@@ -91,7 +91,7 @@ A state trigger watches for members of its `kind` (tasks, open decision requests
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` is optional; if set it must be 1, and omitted it admits one mandate per cycle. |
 | `decision_requested` | `job:decision_request_pipeline` (not shipped) | Open decision requests Orbit has not recorded as notified. One member per request; none while the decision channel is off. |
 | `act_requested` | `job:act_council_pipeline` | Open act requests the host's `[acts]` table lets a council approve. One member per request; none while `acts.machine_approval` is `off`. `batch_size` must be 1. |
-| `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
+| `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for 60 minutes. One member per notice. |
 | `pilot_warnings_held`, `block_escalated` | Retired trigger | An old file is skipped as retired regardless of its job catalog. |
 | `finding_unverified` | `job:finding_verification_pipeline` | Legacy finding verification; observes no members even when its job resolves. See the removed-job rule below. |
 | `execution_failed` | `job:task_triage_pipeline` | Legacy execution-failure triage; see the removed-job rule below. |
@@ -104,7 +104,7 @@ A workspace that defines a job with that name in its own catalog makes the routi
 
 Orbit treats a successful run as evidence that each open request in the batch was notified. A failed run may have sent a notification before a later step failed; Orbit has no delivery receipt, so it retries still-open requests within the routine's budget. A workspace transport that needs duplicate suppression can use each request's stable ID. Before another attempt, Orbit checks each request's state again and retires any request that is no longer open, such as when it has been answered, superseded, expired or withdrawn; assessing, retrying or retiring one request leaves other open requests on the same task intact.
 
-`notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
+`notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for 60 minutes. Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release.
 
 Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs.
 

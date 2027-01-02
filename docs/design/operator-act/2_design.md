@@ -87,7 +87,7 @@ An option of an agent request gains `acts`: one to eight entries, run in order.
 A request with at least one act has a new gate, `act_request`. Core sets the gate from the
 options. An option with acts is tiered `authority` whatever the raiser declares, as a plugin
 request's answers are (`DecisionRequest::new`,
-`crates/orbit-types/src/task/decision/request/model.rs`). So no precedent rule answers it, and
+`crates/orbit-types/src/task/decision/request/model/request.rs`). So no precedent rule answers it, and
 no seat does.
 
 **Where this departs from the operator's sketch, and why.**
@@ -891,7 +891,7 @@ own kind, `act.council_call`, written first; a call that cannot be audited is no
 call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
 through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
 whole capability set, the workspace's `.orbit/` and the global root masked, its timeout and
-scratch also capped by the host's `machine.script_*` ceilings
+scratch also capped by the fixed script ceilings
 ([script-steps configuration](../script-steps/2_design.md#configuration)), or unconfined with
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator

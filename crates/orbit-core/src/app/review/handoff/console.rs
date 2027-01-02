@@ -48,18 +48,22 @@ pub(crate) const HANDOFF_CONSOLE_SCHEMA: u32 = 1;
 
 /// What a recovery's caller observed of the claim it recovers: the phase it
 /// saw and, when it judged the claim from a snapshot, that snapshot's
-/// last-event time. A bare phase label observes the phase only.
+/// last-event time and leaf observation. A bare phase label observes the
+/// phase only.
 pub struct ObservedClaim<'a> {
     phase: &'a str,
     updated_at: Option<&'a str>,
+    leaf_observation: Option<Option<&'a orbit_store::contract::LeafObservation>>,
 }
 
 impl<'a> ObservedClaim<'a> {
-    /// Pin the recovery to `inspected` as well as to `phase`.
+    /// Pin the recovery to `inspected` (both its claim event timestamp and its
+    /// separate leaf-observation row) as well as to `phase`.
     pub fn inspected(phase: &'a str, inspected: &'a ClaimInspection) -> Self {
         Self {
             phase,
             updated_at: Some(&inspected.updated_at),
+            leaf_observation: Some(inspected.leaf_observation.as_ref()),
         }
     }
 }
@@ -69,6 +73,7 @@ impl<'a> From<&'a str> for ObservedClaim<'a> {
         Self {
             phase,
             updated_at: None,
+            leaf_observation: None,
         }
     }
 }
@@ -521,6 +526,7 @@ pub fn recover_claim_as_operator<'a>(
     let ObservedClaim {
         phase: expected_phase,
         updated_at: observed_updated_at,
+        leaf_observation: observed_leaf_observation,
     } = expected_phase.into();
     let (replay_scope, request_key) = replay;
     let reason = operator_input::reason(reason, "claim recovery")?;
@@ -576,6 +582,8 @@ pub fn recover_claim_as_operator<'a>(
             reason: reason.to_string(),
             expected_phase,
             observed_updated_at: observed_updated_at.map(ToOwned::to_owned),
+            observed_leaf_observation: observed_leaf_observation
+                .map(|observation| observation.cloned()),
         },
     )?;
     Ok(serde_json::json!({

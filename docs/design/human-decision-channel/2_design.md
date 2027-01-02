@@ -32,7 +32,7 @@ creates a new record of this gate (§12.10);
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
 numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
 standing `warn` notices through the channel: the `NoticeStanding` trigger and
-`notice_after` are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the
+its 60-minute wait are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the
 resident wording is built ([ORB-30000]); the transport is not. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
@@ -91,9 +91,8 @@ confirmation mail, transport-down behaviour).
 | Key | Default | Meaning |
 |---|---|---|
 | `[decision_channel] enabled` | `false` | Master opt-in, per workspace; nothing is raised or sent while off |
-| `[decision_channel] notice_after` | `"60m"` | How long a non-operator `warn` notice stands before `notice_standing` observes it (`1m`..`30d`, or `"off"`) |
 | Channel registrations (state, not config) | — | Registered channel name → human identity mapping in `<global_root>/state/decision-channels/channels.json`, written by `orbit decision channel register`; there is no `[decision_channel] channel` key |
-| Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model.rs`; there is no `[decision_channel] request_ttl_hours` key |
+| Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model/constant.rs`; there is no `[decision_channel] request_ttl_hours` key |
 | `[plugins.decision-mail] …` | — | SMTP/IMAP endpoints, mailbox, sender allowlist (plugin config schema; secrets via `orbit plugin secret set`) |
 
 ### Surfaces
@@ -239,7 +238,7 @@ the plugin stays a pure transport.
 
 ### 2.1 Fields
 
-`DecisionRequest` (new, `crates/orbit-types/src/task/decision/request/model.rs`):
+`DecisionRequest` (new, `crates/orbit-types/src/task/decision/request/model/request.rs`):
 
 | Field | Meaning |
 |---|---|
@@ -960,7 +959,7 @@ the digest raises nothing, writes nothing and returns no requests. The optional
 effective-open `warn` notices from non-operators, excluding resident
 status-line notices, ordered oldest first, with their `id`, `title`,
 `workspace`, optional `linked_task` and elapsed `age_seconds`; ties use notice
-id. The field is omitted when no notice qualifies, `notice_after` is `off`, or
+id. The field is omitted when no notice qualifies or
 the decision channel is disabled (§13.5). Rendering, batching, quiet hours and
 multi-answer parsing stay the plugin's (§6, §8).
 
@@ -975,7 +974,7 @@ multi-answer parsing stay the plugin's (§6, §8).
   sibling.
 - **Batching mode (not built).** Digest mail rendering is §12.11 slice 5 and no
   `[decision_channel] digest` key ships — `orbit-config` defines only
-  `[decision_channel] enabled` and `[decision_channel] notice_after`. The intended
+  `[decision_channel] enabled`. The intended
   modes were `immediate | daily | off`: `immediate` mails each request as raised;
   `daily` holds non-blocked gates for the digest and sends blocked-task requests
   immediately (a blocked task is stopped work; a proposed task is unstarted work).
@@ -1709,7 +1708,7 @@ is separate and does not implement this gate.
 
 ## 13. Standing notices: a message that owes no answer
 
-Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, `notice_after`,
+Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, its wait,
 and digest listing. The resident wording is built ([ORB-30000]). Transport is not built, so
 no channel sends a warn yet. The resident wording names the reads that are live today and
 marks automatic delivery as not yet live. The selection rule was approved with [ORB-29992].
@@ -1738,16 +1737,16 @@ The channel delivers a notice when all of these hold:
 - it is effective-open and its kind is `warn`;
 - its author class is not `operator`, since the channel's human is the operator and wrote
   those;
-- it has been open for `notice_after` (default 60 minutes), counted from
+- it has been open for 60 minutes (fixed in code), counted from
   `opened_at`. A re-post or a corroboration does not restart the count.
 
-The 60-minute `notice_after` default is elapsed wall-clock time, not a resident
+The 60-minute wait is elapsed wall-clock time, not a resident
 cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
 form default is separate from the `heartbeat_minutes` each saved mandate configures. The
 mandate's value makes it due for a heartbeat check after that interval. When heartbeat is
 the only due reason and the watched baseline is unchanged, the resident can record an
 unchanged checkpoint without starting a model cycle. The heartbeat is therefore not a
-maximum interval without a model cycle. `notice_after` stays independent of resident
+maximum interval without a model cycle. The wait stays independent of resident
 cadence: if it elapses between heartbeat checks, the notice can be delivered before the
 next check, without adding a resident cycle.
 
@@ -1812,9 +1811,8 @@ Orbit has not verified it.
 
 ### 13.6 Configuration
 
-| Key | Default | Meaning |
-|---|---|---|
-| `[decision_channel] notice_after` | `"60m"` | Elapsed time from `opened_at` before an eligible `warn` notice produces a member; independent of resident cadence. `"off"` selects no members |
+The wait is fixed at 60 minutes from `opened_at` and has no key. `[decision_channel] enabled`
+turns the whole channel on or off.
 
 With no channel registered nothing is sent, as for decision requests.
 
@@ -1826,12 +1824,12 @@ notice and this route delivers it. Condition triggers need no second record and 
 transport ([The channel's notice is the fleet notice](./4_decisions.md#the-channels-notice-is-the-fleet-notice)).
 That phase still owns two things this section does not settle: a system author for a notice
 no agent or operator posted ([notice-authority](../fleet-notices/specs/notice-authority.md)),
-and whether such a notice waits `notice_after` or is sent at once.
+and whether such a notice waits 60 minutes or is sent at once.
 
 ### 13.8 Implementation slices
 
 1. **Core trigger — done** ([ORB-29998]). `NoticeStanding`, its observation over the
-   effective-open notice read, its settlement rule, and `[decision_channel] notice_after`.
+   effective-open notice read, its settlement rule, and the wait.
    A routine targets `job:notice_standing_pipeline`; that job is not shipped in this slice.
 2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
 3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
@@ -1881,7 +1879,7 @@ Built ([ORB-32136]): board reads fold each request from local records only. Task
 - [ORB-30000] — builds resident wording for standing notices.
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
 - [ORB-30029] — builds the Knowledge › Decisions dashboard view.
-- [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
+- [ORB-29998] — implements `NoticeStanding` and its wait (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-35477] — skips cached decision projections while an act apply remains pending.

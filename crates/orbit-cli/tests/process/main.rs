@@ -14,6 +14,8 @@ orbit_common::isolate_test_process!();
 mod bound_server;
 #[path = "../support/child_guard.rs"]
 mod child_guard;
+#[cfg(target_os = "linux")]
+mod clock_launch_env;
 mod env_pass_warning;
 #[path = "../support/fixture_crew.rs"]
 mod fixture_crew;

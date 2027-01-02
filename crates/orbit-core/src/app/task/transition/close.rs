@@ -416,6 +416,7 @@ fn close_owned_claim(
             reason,
             expected_phase: claim.claim.phase,
             observed_updated_at: Some(claim.updated_at),
+            observed_leaf_observation: None,
         },
         validate_stopped,
     )?;

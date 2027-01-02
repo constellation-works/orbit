@@ -41,16 +41,6 @@ macro_rules! with_workflow_keys {
         section: ConfigSection::Delivery, order: 20,
         resolve: |raw: Option<String>| resolve_optional_non_empty(raw, "workflow.default_crew"),
     },
-    workflow_final_recovery_wait_hours: u32 => u32 {
-        key: "workflow.final_recovery_wait_hours", value_type: "integer",
-        description: "Hours a final-recovery wait may stand before requesting a decision.",
-        section: ConfigSection::Delivery, order: 107,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(1, 720, "hours"),
-        resolve: |raw: Option<u32>| {
-            resolve_bounded_range(raw, 24, "workflow.final_recovery_wait_hours")
-        },
-    },
     workflow_distributed_completion: String => String {
         key: "workflow.distributed_completion", value_type: "string",
         description: "How far this owner takes an accepted distributed handoff.",
@@ -66,26 +56,10 @@ macro_rules! with_workflow_keys {
         detail: "A match gets a CI rerun, not a repair agent or a CI sweep task.",
         resolve: |raw: Option<Vec<String>>| resolve_name_list(raw, "workflow.ci_infrastructure_signatures"),
     },
-    workflow_ci_infrastructure_retry_max_attempts: u32 => u32 {
-        key: "workflow.ci_infrastructure_retry.max_attempts", value_type: "integer",
-        description: "Total failed-jobs reruns for logged infrastructure failures on one PR head.",
-        section: ConfigSection::Delivery, order: 169,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(0, 10, "attempts"),
-        resolve: |raw: Option<u32>| resolve_bounded_range(raw, 3, "workflow.ci_infrastructure_retry.max_attempts"),
-    },
-    workflow_ci_infrastructure_retry_backoff_seconds: u64 => u64 {
-        key: "workflow.ci_infrastructure_retry.backoff_seconds", value_type: "integer",
-        description: "Initial delay between infrastructure reruns, doubled after each attempt.",
-        section: ConfigSection::Delivery, order: 170,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(1, 3600, "seconds"),
-        resolve: |raw: Option<u64>| resolve_bounded_range(raw, 60, "workflow.ci_infrastructure_retry.backoff_seconds"),
-    },
     workflow_ci_infrastructure_retry_handoff_steps: Vec<String> => Vec<String> {
         key: "workflow.ci_infrastructure_retry.handoff_steps", value_type: "array<string>",
         description: "Failed-step name patterns that mark a CI job stopped while obtaining another job's output.",
-        section: ConfigSection::Delivery, order: 171,
+        section: ConfigSection::Delivery, order: 169,
         tier: ConfigKeyTier::Advanced,
         allowed: format("step names; `*` matches any characters"),
         detail: "When every failed check is answered by an unsuccessful workflow job, \
@@ -101,16 +75,6 @@ macro_rules! with_workflow_keys {
                 raw,
                 "workflow.ci_infrastructure_retry.handoff_steps",
             )
-        },
-    },
-    workflow_ci_sweep_resolution_runs: u32 => u32 {
-        key: "workflow.ci_sweep_resolution_runs", value_type: "integer",
-        description: "Consecutive passing base runs before admission archives a CI-sweep repair.",
-        section: ConfigSection::Delivery, order: 175,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(0, 10, "runs"),
-        resolve: |raw: Option<u32>| {
-            resolve_bounded_range(raw, 2, "workflow.ci_sweep_resolution_runs")
         },
     },
     workflow_generated_paths: BTreeMap<String, String> => BTreeMap<String, String> {
