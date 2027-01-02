@@ -161,12 +161,9 @@ impl App for AttentionApp {
                     serde_json::json!({ "kind": kind, "tool": tool }),
                     origin.clone(),
                 )
-                .sent_name(
-                    Some("kind"),
-                    kind,
-                    AttentionKind::NAMES.contains(&kind.as_str()),
-                )
-                .sent_name(Some("tool"), tool, false),
+                .sent_name(Some("kind"), AttentionKind::NAMES.contains(&kind.as_str()))
+                .sent_name(Some("tool"), false)
+                .fixed_failure(),
         }
     }
 

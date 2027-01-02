@@ -142,14 +142,13 @@ pub(super) fn run_next(core: &Core, press: AttentionNextPress<'_>) -> Result<Val
             "the next step of `{item_id}` has no input object; nothing ran"
         )));
     };
-    // The audit keeps this text, so it does not repeat the sent name.
-    if values
+    if let Some(extra) = values
         .keys()
-        .any(|name| !next.needs.iter().any(|need| need == name))
+        .find(|name| !next.needs.iter().any(|need| need == *name))
     {
-        return Err(OrbitError::InvalidInput(
-            "a value was sent for an input this next step does not ask for; nothing ran".into(),
-        ));
+        return Err(OrbitError::InvalidInput(format!(
+            "`{extra}` is not an input this next step asks for; nothing ran"
+        )));
     }
     for need in &next.needs {
         let value = values.get(need).map(|value| value.trim()).unwrap_or("");

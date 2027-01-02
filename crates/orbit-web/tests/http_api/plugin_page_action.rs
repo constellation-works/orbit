@@ -24,12 +24,15 @@ const CONFIRMATION_SLOTS: u64 = 32;
 const WITH_ACTIONS: &str = "        actions: [mutate]\n";
 
 /// A backend that records each run in `<control>/calls` and echoes its
-/// request, or fails while `<control>/fail` exists.
+/// request, as an error while `<control>/fail` exists.
 fn backend(control: &Path) -> String {
     let control = control.display();
     format!(
         "#!/bin/sh\nrequest=$(cat)\necho run >> '{control}/calls'\n\
-         [ ! -e '{control}/fail' ] || exit 1\nprintf \
+         if [ -e '{control}/fail' ]; then\n\
+         words=$(printf %s \"$request\" | tr -d '\"\\\\')\n\
+         printf '{{\"ok\":false,\"error\":{{\"code\":\"marker-code\",\"message\":\"%s\"}}}}\\n' \
+         \"$words\"\nexit 0\nfi\nprintf \
          '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \"$request\"\n"
     )
 }
@@ -72,6 +75,8 @@ fn write_source(fixture: &Fixture, actions: &str) -> (PathBuf, PathBuf) {
         "        properties:",
         "          value:",
         "            type: integer",
+        "          note:",
+        "            type: string",
         "        additionalProperties: false",
         "  web:",
         "    pages:",

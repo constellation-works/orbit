@@ -8,6 +8,8 @@ use orbit_core::app::task::{
 use orbit_core::app::{DashboardOrigin, Session};
 use orbit_core::composition::core_for_session;
 use orbit_types::task::PilotAdmissionVerdict;
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 
 use super::*;
 
@@ -209,8 +211,96 @@ fn a_retired_review_request_also_needs_the_operator_session() {
     assert_eq!(record(&fx, &task), before);
 }
 
+/// The press's row holds the refusal's code and a fixed sentence, and the
+/// incident classifier puts that text where it puts the message itself.
+fn a_refused_press_keeps_the_class_of_its_error() {
+    use FailureClass::{Denied, Expected, Unexpected};
+    let fx = registered_fixture();
+    let request = fx.blocked().request;
+    let task = request.task_id.clone();
+    let answer = |id: &str, answer: &str, author: &str| {
+        (
+            "decision_answer",
+            DashboardAction::AnswerDecision {
+                id: id.into(),
+                answer: answer.into(),
+                note: None,
+                author: author.into(),
+            },
+        )
+    };
+    let comment = DashboardAction::Comment {
+        id: "ORB-99999".into(),
+        message: "sent-words".into(),
+        author: HUMAN.into(),
+    };
+    let step = DashboardAction::RunNextStep {
+        id: task.clone(),
+        step: "sent-words".into(),
+        tool: "sent-words".into(),
+        input: json!({}),
+        values: Default::default(),
+    };
+    let open = request.id.as_str();
+    let (answered, unoffered) = (answer(open, "1", HUMAN), answer(open, "sent-words", HUMAN));
+    for ((verb, action), code, expected) in [
+        (
+            answer("sent-words", "1", HUMAN),
+            "request_not_found",
+            Expected,
+        ),
+        (unoffered, "answer_not_allowed", Unexpected),
+        (
+            answer(open, "1", "hm_sent-words"),
+            "caller_not_allowed",
+            Denied,
+        ),
+        (("comment", comment), "not_found", Expected),
+        (("next_step_run", step), "invalid_input", Expected),
+        (answered, "", Expected),
+        (answer(open, "1", HUMAN), "request_superseded", Expected),
+    ] {
+        let pressed = task::exec(
+            &core_for_session(fx.runtime.clone(), Session::new(true)),
+            Command::dashboard(DashboardWrite {
+                verb,
+                target_id: None,
+                caller: None,
+                role: Some(HUMAN.into()),
+                model: None,
+                detail: json!({}),
+                origin: DashboardOrigin::default(),
+                action,
+            }),
+        );
+        let row = orbit_core::app::audit::list_audit_events(
+            fx.runtime.stored(),
+            None,
+            Some("task.mutation".into()),
+            None,
+            None,
+            100,
+        )
+        .unwrap()
+        .into_iter()
+        .max_by_key(|row| row.id)
+        .unwrap();
+        let Err(error) = pressed else {
+            assert_eq!(row.status, AuditEventStatus::Success);
+            continue;
+        };
+        let text = row.error_message.unwrap();
+        assert!(text.starts_with(&format!("{code}: ")), "{text}");
+        assert!(!text.contains("sent-words"), "{text}");
+        let class = |text: &str| classify_failure("task.mutation", row.status, Some(text));
+        assert_eq!(class(&error.to_string()), expected, "{error}");
+        assert_eq!(class(&text), expected, "{text}");
+    }
+}
+
 crate::scenario_table!(
     dashboard_answers,
     an_answer_needs_the_operator_session_and_then_applies,
     a_retired_review_request_also_needs_the_operator_session,
+    a_refused_press_keeps_the_class_of_its_error,
 );

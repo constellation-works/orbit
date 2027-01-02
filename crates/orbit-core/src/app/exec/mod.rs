@@ -25,8 +25,8 @@ pub use audit::{
 };
 pub(crate) use audit::{
     DashboardRow, SessionAudit, UNKNOWN_NAME, audit_role_label, begin_tool_invocation,
-    mark_tool_audit_owed, mark_tool_audit_recorded, note_sent_name, typed_refusal_message,
-    withhold_quoted,
+    fixed_failure, fixed_landing_failure, mark_tool_audit_owed, mark_tool_audit_recorded,
+    note_sent_name, typed_refusal_message,
 };
 pub(crate) use caller::Caller;
 pub use caller::Session;

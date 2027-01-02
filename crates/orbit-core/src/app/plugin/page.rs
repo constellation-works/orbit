@@ -173,7 +173,7 @@ impl PageActionRun {
         if let Some(tool) = &self.tool {
             arguments["tool"] = json!(tool);
         }
-        let operation = Operation::dashboard_read("plugin", "page-action")
+        Operation::dashboard_read("plugin", "page-action")
             .requires(&DASHBOARD_PLUGIN_PAGE_ACTION)
             .dashboard_row(
                 &DASHBOARD_PLUGIN_PAGE_ACTION,
@@ -184,11 +184,9 @@ impl PageActionRun {
                     session: self.session.clone(),
                     ..Default::default()
                 },
-            );
-        match &self.tool {
-            Some(tool) => operation.sent_name(Some("tool"), tool, false),
-            None => operation,
-        }
+            )
+            .sent_name(Some("tool"), self.tool.is_none())
+            .fixed_failure()
     }
 }
 

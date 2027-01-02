@@ -17,6 +17,7 @@ use crate::app::port::TaskJob;
 use crate::app::port::TaskReview;
 use crate::app::task;
 use crate::app::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use crate::app::task::audit::note_landing_refused;
 use crate::app::task::{
     HandoffLandingReview, PullRequestMerge, PullRequestMergeAttribution, audited_forge_merge,
     clear_delivery_merge, confirm_forge_merge_base,
@@ -81,7 +82,7 @@ impl AdmittedHandoffLanding<'_> {
         let forge = rt.host().task_pr_forge();
         let pull = forge
             .handoff_landing_pull_request(repo, number)
-            .map_err(handoff_answer_refused)?
+            .map_err(handoff_cause_refused)?
             .ok_or_else(|| {
                 handoff_answer_refused(format!("pull request #{number} is closed or merged"))
             })?;
@@ -91,12 +92,12 @@ impl AdmittedHandoffLanding<'_> {
             )));
         }
         check_handoff_landing_blockers(&pull.blockers, &head_sha, &branch)?;
-        task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_answer_refused)?;
+        task::preflight_handoff_landing(rt, &task, &pull).map_err(handoff_cause_refused)?;
         // Reuse the publication authenticator without persisting a requeue:
         // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
         TaskJob(rt)
             .failure_handoff_preservation(&task)
-            .map_err(handoff_answer_refused)?;
+            .map_err(handoff_cause_refused)?;
         let hold = orbit_engine::candidate_completion_hold(
             rt.base().env(),
             rt.base().completion_hold_rules(),
@@ -549,7 +550,15 @@ fn check_handoff_landing_blockers(
     Ok(())
 }
 
+/// [`handoff_answer_refused`] around a typed cause.
+fn handoff_cause_refused(cause: OrbitError) -> OrbitError {
+    let refused = handoff_answer_refused(&cause);
+    note_landing_refused(matches!(cause, OrbitError::PolicyDenied(_)));
+    refused
+}
+
 pub(super) fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
+    note_landing_refused(false);
     OrbitError::decision_refused(
         DecisionRefusalCode::AnswerNotApplicable,
         format!(

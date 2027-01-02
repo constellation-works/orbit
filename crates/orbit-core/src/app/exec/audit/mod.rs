@@ -13,6 +13,7 @@
 //! - A tool call is owed none: the generic tool entry audited it.
 
 mod dashboard;
+mod failure;
 mod invocation;
 mod role;
 mod scope;
@@ -26,7 +27,8 @@ use crate::runtime::stored::ReportDelivery;
 use crate::{Core, Error};
 
 pub(super) use dashboard::GlobalDashboardAudit;
-pub(crate) use dashboard::{DashboardRow, UNKNOWN_NAME, note_sent_name, withhold_quoted};
+pub(crate) use dashboard::{DashboardRow, UNKNOWN_NAME, note_sent_name};
+pub(crate) use failure::{fixed_failure, fixed_landing_failure};
 pub(in crate::app) use invocation::StreamAudit;
 pub(super) use invocation::{AuditGuard, DeferredAudit, enter_deferral, take_deferred};
 pub(crate) use role::audit_role_label;

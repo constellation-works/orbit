@@ -20,6 +20,8 @@ use orbit_engine::RunLifecycle;
 use orbit_store::contract::TaskArtifactUpdateParams;
 use orbit_types::task::{ArtifactWriter, Task, TaskArtifact, TaskComment, TaskHistoryEntry};
 use orbit_types::task::{DecisionRequest, DecisionRequestState};
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
     REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewBudget, ReviewCertificate,
@@ -392,6 +394,29 @@ fn press_land(
     .map(|request| *request)
 }
 
+/// The error text of the newest landing press's own audit row.
+fn landing_failure(f: &Fixture) -> String {
+    let rows = orbit_core::app::audit::list_audit_events(
+        f.runtime.stored(),
+        None,
+        Some("task.mutation".into()),
+        None,
+        None,
+        100,
+    )
+    .unwrap();
+    let row = rows
+        .into_iter()
+        .filter(|row| row.subcommand.as_deref() == Some("decision_answer"))
+        .max_by_key(|row| row.id)
+        .expect("the landing press's row");
+    row.error_message.expect("a refused landing")
+}
+
+fn failure_class(text: &str) -> FailureClass {
+    classify_failure("task.mutation", AuditEventStatus::Failure, Some(text))
+}
+
 fn decision(f: &Fixture, request: &DecisionRequest) -> DecisionRequest {
     task::get_decision_request(&f.runtime, &request.id)
         .unwrap()
@@ -649,6 +674,23 @@ fn a_dashboard_lands_a_handoff_with_the_operator_session() {
     );
     assert_eq!(snapshot(&f), baseline);
     assert_eq!(decision(&f, &request).state, DecisionRequestState::Open);
+    assert_eq!(forge.merges(), 0);
+
+    // A forge fault and a policy refusal share one wire code. The row tells
+    // them apart without the fault's text, and each keeps its class.
+    forge.state().merge_refusal = Some("the forge said: not found".into());
+    let fault = press_land(&f, &request, true).unwrap_err().to_string();
+    forge.state().merge_refusal = None;
+    assert!(fault.contains("the forge said: not found"), "{fault}");
+    let recorded = landing_failure(&f);
+    assert_eq!(recorded, "landing_failed: decision.answer failed");
+    assert_eq!(failure_class(&recorded), FailureClass::Unexpected);
+    assert_eq!(failure_class(&fault), FailureClass::Unexpected);
+    crate::task_hold_fixture::set(&f.runtime, &f.task);
+    let held = press_land(&f, &request, true).unwrap_err().to_string();
+    crate::task_hold_fixture::release(&f.runtime, &f.task);
+    assert!(held.contains("Wait for the vendor"), "{held}");
+    assert_eq!(failure_class(&landing_failure(&f)), failure_class(&held));
     assert_eq!(forge.merges(), 0);
 
     let answered = press_land(&f, &request, true).unwrap();

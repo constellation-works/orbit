@@ -173,13 +173,12 @@ pub(crate) fn run_next_step(
             "the `{step}` step of {task_id} has no input object; nothing ran"
         )));
     };
-    // The audit keeps this text, so it does not repeat the sent name.
-    if values
+    if let Some(extra) = values
         .keys()
-        .any(|name| !call.needs.iter().any(|need| need == name))
+        .find(|name| !call.needs.iter().any(|need| need == *name))
     {
         return Err(OrbitError::InvalidInput(format!(
-            "a value was sent for an input the `{step}` step does not ask for; nothing ran"
+            "`{extra}` is not an input the `{step}` step asks for; nothing ran"
         )));
     }
     for need in &call.needs {
@@ -216,9 +215,9 @@ fn current_call(
     step: &str,
 ) -> Result<(String, BlockedNextCall), OrbitError> {
     if next_step_name(step).is_none() {
-        return Err(OrbitError::InvalidInput(
-            "unknown next step; a blocked task's steps are `resume` and `requeue`".to_string(),
-        ));
+        return Err(OrbitError::InvalidInput(format!(
+            "unknown next step `{step}`; a blocked task's steps are `resume` and `requeue`"
+        )));
     }
     let id = &task.id;
     let next = next.ok_or_else(|| {

@@ -14,7 +14,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Instant;
 
-use crate::app::exec::operation::{DashboardRowSpec, SentName};
+use crate::app::exec::audit::failure::fixed_failure;
+use crate::app::exec::operation::DashboardRowSpec;
 use crate::app::exec::{App, DashboardOrigin, Session};
 use crate::{Core, Error};
 
@@ -81,8 +82,8 @@ impl DashboardAudit {
             started,
             names,
         } = self;
-        let unmatched = spec.withhold_unmatched(&names.finish());
-        let (status, provenance, capabilities, mut recorded) = match result {
+        spec.withhold_unmatched(&names.finish());
+        let (status, provenance, capabilities, recorded) = match result {
             Err(OrbitError::AuthorizationDenied(denial)) => (
                 AuditEventStatus::Denied,
                 denial.provenance,
@@ -94,10 +95,16 @@ impl DashboardAudit {
                 },
             ),
             result => {
-                let Some(recorded) = A::dashboard_row(result, &spec.target, spec.arguments.clone())
+                let Some(mut recorded) =
+                    A::dashboard_row(result, &spec.target, spec.arguments.clone())
                 else {
                     return;
                 };
+                if spec.fixed_failure
+                    && let Err(error) = result
+                {
+                    recorded.failure = Some(fixed_failure(error, spec.recorded_name()));
+                }
                 let caller = session.capabilities();
                 (
                     if recorded.failure.is_some() {
@@ -111,11 +118,6 @@ impl DashboardAudit {
                 )
             }
         };
-        for name in &unmatched {
-            recorded.failure = recorded
-                .failure
-                .map(|text| withhold_quoted(&text, &name.text));
-        }
         let runtime = core;
         let workspace = spec.origin.workspace.clone().unwrap_or_else(|| {
             runtime
@@ -170,21 +172,20 @@ impl Drop for MatchedNames {
 }
 
 impl DashboardRowSpec {
-    /// Put `unknown` in place of every sent name that is neither known nor in
-    /// `matched`, and answer those names.
-    fn withhold_unmatched(&mut self, matched: &[&'static str]) -> Vec<SentName> {
-        let unmatched: Vec<SentName> = std::mem::take(&mut self.sent)
-            .into_iter()
-            .filter(|name| !name.matched)
-            .filter(|name| !name.argument.is_some_and(|name| matched.contains(&name)))
-            .collect();
-        for name in &unmatched {
-            match name.argument {
+    /// The name the row records the operation under.
+    fn recorded_name(&self) -> &'static str {
+        self.recorded_as.unwrap_or(self.governed.id)
+    }
+
+    /// Put `unknown` in place of every sent name that is not in `matched`.
+    fn withhold_unmatched(&mut self, matched: &[&'static str]) {
+        for argument in std::mem::take(&mut self.unmatched) {
+            match argument {
+                Some(argument) if matched.contains(&argument) => {}
                 Some(argument) => self.arguments[argument] = json!(UNKNOWN_NAME),
                 None => self.target = UNKNOWN_NAME.to_string(),
             }
         }
-        unmatched
     }
 }
 
@@ -209,7 +210,8 @@ impl GlobalDashboardAudit {
                 arguments,
                 origin,
                 recorded_as: None,
-                sent: Vec::new(),
+                unmatched: Vec::new(),
+                fixed_failure: false,
             },
         ))
     }
@@ -310,16 +312,6 @@ pub(crate) fn note_sent_name(argument: &'static str) {
     });
 }
 
-/// `text` without the words `sent` wherever it quotes them.
-pub(crate) fn withhold_quoted(text: &str, sent: &str) -> String {
-    let sent = sent.trim();
-    if sent.is_empty() {
-        return text.to_string();
-    }
-    text.replace(&format!("`{sent}`"), "the sent text")
-        .replace(&format!("'{sent}'"), "the sent text")
-}
-
 /// The `dashboard.operations` row `spec` declared, as `recorded` says it
 /// ended.
 fn insert_params(
@@ -334,7 +326,7 @@ fn insert_params(
     workspace: String,
     working_directory: String,
 ) -> AuditEventInsertParams {
-    let recorded_as = spec.recorded_as.unwrap_or(spec.governed.id);
+    let recorded_as = spec.recorded_name();
     AuditEventInsertParams {
         subcommand: Some(provenance.to_string()),
         target_type: Some(recorded_as.to_string()),

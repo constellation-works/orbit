@@ -29,16 +29,6 @@ pub struct DashboardOrigin {
     pub session: Option<String>,
 }
 
-/// A name the page sent that a dashboard row records, and whether it is one
-/// Orbit knows.
-#[derive(Clone)]
-pub(super) struct SentName {
-    /// The row argument that holds it; `None` for the row's target.
-    pub(super) argument: Option<&'static str>,
-    pub(super) text: String,
-    pub(super) matched: bool,
-}
-
 /// The `dashboard.operations` row a governed dashboard write declares.
 #[derive(Clone)]
 pub(super) struct DashboardRowSpec {
@@ -47,8 +37,11 @@ pub(super) struct DashboardRowSpec {
     pub(super) arguments: Value,
     pub(super) origin: DashboardOrigin,
     pub(super) recorded_as: Option<&'static str>,
-    /// The names in the row that count only once Orbit has matched them.
-    pub(super) sent: Vec<SentName>,
+    /// The arguments, and the target for `None`, whose sent name counts only
+    /// once Orbit has matched it.
+    pub(super) unmatched: Vec<Option<&'static str>>,
+    /// Whether a failure is recorded as its code and a fixed sentence.
+    pub(super) fixed_failure: bool,
 }
 
 /// How an operation's command-line invocation audit `role` is resolved.
@@ -195,27 +188,30 @@ impl Operation {
             arguments,
             origin,
             recorded_as: None,
-            sent: Vec::new(),
+            unmatched: Vec::new(),
+            fixed_failure: false,
         });
         self
     }
 
-    /// Say that the declared row's `argument`, or its target for `None`, is
-    /// the name `text` that the page sent. The row keeps it only when it is
-    /// `matched` already or [`note_sent_name`](super::note_sent_name) says so
-    /// while the command runs; otherwise it records `unknown`.
-    pub(crate) fn sent_name(
-        mut self,
-        argument: Option<&'static str>,
-        text: &str,
-        matched: bool,
-    ) -> Self {
+    /// Say that the declared row's `argument`, or its target for `None`, is a
+    /// name the page sent. The row keeps it only when it is `matched` already
+    /// or [`note_sent_name`](super::note_sent_name) says so while the command
+    /// runs; otherwise it records `unknown`.
+    pub(crate) fn sent_name(mut self, argument: Option<&'static str>, matched: bool) -> Self {
+        if let Some(row) = self.dashboard_row.as_mut()
+            && !matched
+        {
+            row.unmatched.push(argument);
+        }
+        self
+    }
+
+    /// Record a failure on the declared row as its code and a fixed sentence,
+    /// because its message may repeat what the page sent.
+    pub(crate) fn fixed_failure(mut self) -> Self {
         if let Some(row) = self.dashboard_row.as_mut() {
-            row.sent.push(SentName {
-                argument,
-                text: text.to_string(),
-                matched,
-            });
+            row.fixed_failure = true;
         }
         self
     }

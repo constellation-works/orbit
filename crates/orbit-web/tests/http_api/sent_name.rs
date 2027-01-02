@@ -4,6 +4,7 @@
 
 use orbit_core::app::task;
 use orbit_types::telemetry::AuditEvent;
+use orbit_types::telemetry::incident::{FailureClass, classify};
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
 use std::fs;
@@ -51,6 +52,17 @@ fn owed_row(fixture: &Fixture, id: &str) -> AuditEvent {
         .collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
     rows.remove(0)
+}
+
+/// The press's row names its failure by `code` and the operation alone, in
+/// words that Health › Incidents still reads as `class`.
+fn assert_fixed_failure(row: &AuditEvent, code: &str, operation: &str, class: FailureClass) {
+    let error = row.error_message.as_deref().unwrap();
+    assert!(
+        error.starts_with(&format!("{code}: {operation} ")),
+        "{error}"
+    );
+    assert_eq!(classify(row), class, "{error}");
 }
 
 /// Press `path` as request `n` and check its status; the press's own row and
@@ -218,15 +230,39 @@ fn an_answer_or_comment_keeps_no_unmatched_name() {
                 404,
             );
             assert_eq!(arguments["decision_id"], "unknown", "{arguments}");
-            let error = row.error_message.unwrap();
-            assert!(
-                error.contains("no decision request the sent text"),
-                "{error}"
+            assert_fixed_failure(
+                &row,
+                "request_not_found",
+                "decision.answer",
+                FailureClass::Expected,
             );
 
             let (row, arguments) = pressed(&fixture, &server, (2, &answer(&asked), &body), 400);
             assert_eq!(arguments["decision_id"], asked, "{arguments}");
             assert_eq!(row.role, "human");
+            assert_fixed_failure(
+                &row,
+                "answer_not_allowed",
+                "decision.answer",
+                FailureClass::Unexpected,
+            );
+
+            // An author of a class that may not answer: the person reads the
+            // name in the answer, the row does not hold it.
+            let reserved = marked_but(json!({"answer": "dismiss", "author": "hm_marker-author"}));
+            let path = format!("{}?{QUERY}", answer(&asked));
+            let id = page_id(6);
+            let refused = press(&server, "POST", &path, &id, &reserved);
+            assert_eq!(refused.status().as_u16(), 403);
+            assert!(refused.text().unwrap().contains("hm_marker-author"));
+            request_line(&fixture, &id);
+            let row = owed_row(&fixture, &id);
+            assert_fixed_failure(
+                &row,
+                "caller_not_allowed",
+                "decision.answer",
+                FailureClass::Denied,
+            );
 
             let (row, arguments) = pressed(&fixture, &server, (3, &answer(&asked), &good), 200);
             assert_eq!(arguments["decision_id"], asked, "{arguments}");
@@ -235,6 +271,7 @@ fn an_answer_or_comment_keeps_no_unmatched_name() {
 
             let (row, _) = pressed(&fixture, &server, (4, &comment("ORB-99999"), &body), 404);
             assert_eq!(row.role, "human");
+            assert_fixed_failure(&row, "not_found", "task.comment", FailureClass::Expected);
             let (row, _) = pressed(&fixture, &server, (5, &comment(&task), &body), 200);
             assert_eq!(row.role, "human");
             // The records themselves keep the author.
@@ -289,10 +326,11 @@ fn a_list_answer_keeps_only_decisions_it_found() {
             let server = logged_server(&fixture, "machine-a", None);
             let (row, arguments) = pressed(&fixture, &server, (2, path, &marked), 200);
             assert_eq!(arguments["decision_id"], "unknown", "{arguments}");
-            let error = row.error_message.unwrap();
-            assert!(
-                error.contains("no decision request the sent text"),
-                "{error}"
+            assert_fixed_failure(
+                &row,
+                "request_not_found",
+                "task.answer_list",
+                FailureClass::Expected,
             );
             let (_, arguments) = pressed(&fixture, &server, (3, path, &list(&request)), 200);
             assert_eq!(arguments["decision_id"], request, "{arguments}");
@@ -323,7 +361,15 @@ fn a_next_step_press_keeps_only_the_tool_its_step_calls() {
                 (3, &good, 200, TOOL),
                 (4, &good, 409, "unknown"),
             ] {
-                let (_, arguments) = pressed(&fixture, &server, (n, &path, body), status);
+                let (row, arguments) = pressed(&fixture, &server, (n, &path, body), status);
+                if status != 200 {
+                    assert_fixed_failure(
+                        &row,
+                        "invalid_input",
+                        "task.next_step_run",
+                        FailureClass::Expected,
+                    );
+                }
                 assert_eq!(arguments["tool"], tool, "request {n}: {arguments}");
                 assert_eq!(arguments["step"], "requeue", "request {n}: {arguments}");
             }
@@ -387,7 +433,15 @@ fn an_attention_press_keeps_only_the_kind_and_tool_of_its_item() {
                     tool,
                 ),
             ] {
-                let (_, arguments) = pressed(&fixture, &server, (n, &path, &body), status);
+                let (row, arguments) = pressed(&fixture, &server, (n, &path, &body), status);
+                if status != 200 {
+                    assert_fixed_failure(
+                        &row,
+                        "invalid_input",
+                        "attention.next_run",
+                        FailureClass::Expected,
+                    );
+                }
                 let expected = json!({"kind": kind, "tool": recorded});
                 assert_eq!(arguments, expected, "request {n}");
             }
@@ -422,6 +476,14 @@ fn a_doctor_press_keeps_only_a_registered_check_and_its_tool() {
                 (4, "review", &good, 200, "review", tool),
             ] {
                 let (row, arguments) = pressed(&fixture, &server, (n, &path(check), body), status);
+                if status != 200 {
+                    assert_fixed_failure(
+                        &row,
+                        "invalid_input",
+                        "doctor.remediation_run",
+                        FailureClass::Expected,
+                    );
+                }
                 assert_eq!(row.target_id.as_deref(), Some(target), "request {n}");
                 assert_eq!(arguments, json!({"tool": recorded}), "request {n}");
             }
@@ -464,21 +526,45 @@ fn a_page_action_keeps_only_a_tool_of_its_plugin() {
                 // The confirmation was spent.
                 (6, &good, 403, "mutate"),
             ] {
-                let (_, arguments) = pressed(&fixture, &server, (n, path, body), status);
+                let (row, arguments) = pressed(&fixture, &server, (n, path, body), status);
+                if status != 200 {
+                    assert_fixed_failure(
+                        &row,
+                        "policy_denied",
+                        "plugin.page_action",
+                        FailureClass::Denied,
+                    );
+                }
                 let expected = json!({"page": "overview", "tool": tool});
                 assert_eq!(arguments, expected, "request {n}");
             }
-            // A tool that fails once it runs is still named.
-            fs::write(control.join("fail"), "").unwrap();
-            let confirmed = super::plugin_page_action::confirmation(&server, input.clone());
-            let failing = marked_but(json!({
-                "tool": "mutate", "input": input, "confirmation": confirmed,
-            }));
-            let (row, arguments) = pressed(&fixture, &server, (7, path, &failing), 500);
-            assert_eq!(arguments["tool"], "mutate", "{arguments}");
-            assert!(row.error_message.is_some(), "{row:?}");
             assert_absent(&fixture, &server, &MARKERS);
             fail_on_dead_host(&fixture, &[path.to_string()], &marked());
+
+            // A tool that fails once it runs is still named. Its error repeats
+            // the input to the person, not to the press's row; the tool's own
+            // row is another record.
+            fs::write(control.join("fail"), "").unwrap();
+            let input = json!({"value": 1, "note": "marker-echo"});
+            let confirmed = super::plugin_page_action::confirmation(&server, input.clone());
+            let failing = json!({"tool": "mutate", "input": input, "confirmation": confirmed});
+            let id = page_id(7);
+            let failed = press(&server, "POST", &format!("{path}?{QUERY}"), &id, &failing);
+            assert!(!failed.status().is_success(), "{failed:?}");
+            assert!(failed.text().unwrap().contains("marker-echo"));
+            let line = request_line(&fixture, &id).to_string();
+            let row = owed_row(&fixture, &id);
+            assert_fixed_failure(
+                &row,
+                "remote_tool_failed",
+                "plugin.page_action",
+                FailureClass::Unexpected,
+            );
+            let row = format!("{row:?}");
+            for word in ["marker-echo", "marker-code"] {
+                assert!(!row.contains(word), "{row}");
+                assert!(!line.contains(word), "{line}");
+            }
         },
     );
 }

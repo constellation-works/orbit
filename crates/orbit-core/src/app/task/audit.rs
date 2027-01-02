@@ -1,6 +1,10 @@
 //! The `task.mutation` row a session's task write is owed.
 
+use orbit_common::governance::authorization::{
+    DASHBOARD_DECISION_ANSWER, DASHBOARD_TASK_ANSWER_LIST, DASHBOARD_TASK_NEXT_STEP_RUN,
+};
 use orbit_common::observability::trace::TraceContext;
+use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::{DecisionRequest, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
@@ -9,7 +13,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::{DashboardAction, DashboardWrite, Outcome};
-use crate::app::exec::{SessionAudit, UNKNOWN_NAME, withhold_quoted};
+use crate::app::exec::{SessionAudit, UNKNOWN_NAME, fixed_failure, fixed_landing_failure};
 use crate::app::task;
 use crate::app::task::{TaskMutationAudit, audit_status_for_task_mutation_error};
 
@@ -28,6 +32,8 @@ struct Located {
     registered_answer: bool,
     /// The sent tool is the one the pressed next step calls.
     matched_tool: bool,
+    /// A handoff landing was refused, and whether policy refused it.
+    landing_refused: Option<bool>,
 }
 
 /// Restores the enclosing command's target slot when its audit scope finishes
@@ -86,6 +92,29 @@ pub(super) fn note_next_step_tool() {
     });
 }
 
+/// Record that the active answer's handoff landing was refused and whether
+/// policy refused it, since the error's code does not tell a fault from an
+/// answer that no longer applies.
+pub(super) fn note_landing_refused(policy_denied: bool) {
+    ACTIVE_TARGET_SLOT.with(|active| {
+        if let Some(slot) = active.borrow().as_ref() {
+            slot.borrow_mut().landing_refused = Some(policy_denied);
+        }
+    });
+}
+
+/// The fixed operation name of a press whose row takes no error message,
+/// because the message may repeat what the page sent.
+fn fixed_failure_operation(action: &DashboardAction) -> Option<&'static str> {
+    match action {
+        DashboardAction::AnswerDecision { .. } => Some(DASHBOARD_DECISION_ANSWER.id),
+        DashboardAction::AnswerListed { .. } => Some(DASHBOARD_TASK_ANSWER_LIST.id),
+        DashboardAction::RunNextStep { .. } => Some(DASHBOARD_TASK_NEXT_STEP_RUN.id),
+        DashboardAction::Comment { .. } => Some("task.comment"),
+        _ => None,
+    }
+}
+
 /// What a row records of a next-step press: the step when it is one of
 /// Orbit's, and `tool` only when the caller has matched it to that step. Any
 /// other text is the sender's own words, recorded as `unknown`.
@@ -110,15 +139,15 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
         DashboardAction::AnswerDecision { answer, .. } => Some(answer.clone()),
         _ => None,
     };
-    let sent_request = match &write.action {
-        DashboardAction::AnswerDecision { id, .. } => Some(id.clone()),
-        DashboardAction::AnswerListed { entry, .. } => Some(entry.request.clone()),
-        _ => None,
-    };
+    let names_request = matches!(
+        write.action,
+        DashboardAction::AnswerDecision { .. } | DashboardAction::AnswerListed { .. }
+    );
     let next_step = match &write.action {
         DashboardAction::RunNextStep { step, tool, .. } => Some((step.clone(), tool.clone())),
         _ => None,
     };
+    let operation = fixed_failure_operation(&write.action);
     let target_scope = TargetScope::enter();
     let started = Instant::now();
     Box::new(move |core, result| {
@@ -127,16 +156,14 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             decision_id,
             registered_answer,
             matched_tool,
+            landing_refused,
         } = target_scope.finish();
-        // Any other text is the sender's own words, so neither the row's
-        // detail nor its error keeps it.
+        // Any other text is the sender's own words, so the row leaves it out.
         if registered_answer && let (Some(answer), Some(detail)) = (&answer, detail.as_object_mut())
         {
             detail.insert("answer".to_string(), Value::String(answer.clone()));
         }
-        if sent_request.is_some()
-            && let Some(detail) = detail.as_object_mut()
-        {
+        if names_request && let Some(detail) = detail.as_object_mut() {
             let found = decision_id.as_deref().unwrap_or(UNKNOWN_NAME);
             detail.insert("decision_id".to_string(), json!(found));
         }
@@ -163,13 +190,12 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             Err(error) => (
                 named_target.or(located_target),
                 audit_status_for_task_mutation_error(error),
-                Some({
-                    let unmatched_answer = answer.as_ref().filter(|_| !registered_answer);
-                    let unmatched_request = sent_request.as_ref().filter(|_| decision_id.is_none());
-                    [unmatched_answer, unmatched_request]
-                        .into_iter()
-                        .flatten()
-                        .fold(error.to_string(), |text, sent| withhold_quoted(&text, sent))
+                Some(match (operation, landing_refused) {
+                    (None, _) => error.to_string(),
+                    (Some(operation), Some(policy_denied)) if is_not_applicable(error) => {
+                        fixed_landing_failure(operation, policy_denied)
+                    }
+                    (Some(operation), _) => fixed_failure(error, operation),
                 }),
             ),
         };
@@ -189,6 +215,17 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
             },
         );
     })
+}
+
+/// Whether `error` is the refusal that a handoff landing wraps its cause in.
+fn is_not_applicable(error: &OrbitError) -> bool {
+    matches!(
+        error,
+        OrbitError::DecisionRefused {
+            code: DecisionRefusalCode::AnswerNotApplicable,
+            ..
+        }
+    )
 }
 
 /// The record `outcome` wrote, when the command could not name it.
