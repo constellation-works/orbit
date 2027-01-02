@@ -146,9 +146,9 @@ pub(crate) use blocked_recovery::{
     BlockedRecoveryPreparation, LegacyBlockedTriageDisposition, LegacyBlockedTriageOutcome,
     LegacyBlockedTriageRecord, NextStepPress, TriageCandidacy, block_json,
     blocked_task_recovery_disabled_reason, blocked_triage_view, create_recovery_checkout,
-    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, next_step_card,
-    recovery_checkout_path, remove_recovery_checkout, run_next_step, triage_candidacy,
-    why_stuck_next_steps,
+    decode_blocked_task_triaged, is_legacy_triage_requeue_binding, next_step_card, next_step_name,
+    next_step_tool, recovery_checkout_path, remove_recovery_checkout, run_next_step,
+    triage_candidacy, why_stuck_next_steps,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use blocked_recovery::{

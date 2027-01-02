@@ -3,7 +3,7 @@
 use orbit_common::observability::trace::TraceContext;
 use orbit_types::task::{DecisionRequest, TaskWriteSurface};
 use orbit_types::telemetry::AuditEventStatus;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -24,6 +24,8 @@ struct Located {
     target_id: Option<String>,
     /// The sent answer is a choice of the request it names.
     registered_answer: bool,
+    /// The sent tool is the one the pressed next step calls.
+    matched_tool: bool,
 }
 
 /// Restores the enclosing command's target slot when its audit scope finishes
@@ -71,6 +73,27 @@ pub(super) fn note_decision(request: &DecisionRequest, answer: &str) {
     });
 }
 
+/// Record that the looked-up step calls the tool that the press named, so the
+/// row may keep the name.
+pub(super) fn note_next_step_tool() {
+    ACTIVE_TARGET_SLOT.with(|active| {
+        if let Some(slot) = active.borrow().as_ref() {
+            slot.borrow_mut().matched_tool = true;
+        }
+    });
+}
+
+/// What a row records of a next-step press: the step when it is one of
+/// Orbit's, and `tool` only when the caller has matched it to that step. Any
+/// other text is the sender's own words, recorded as `unknown`.
+pub(super) fn next_step_detail(step: &str, tool: Option<&str>) -> Value {
+    const UNKNOWN: &str = "unknown";
+    json!({
+        "step": task::next_step_name(step).unwrap_or(UNKNOWN),
+        "tool": tool.unwrap_or(UNKNOWN),
+    })
+}
+
 /// The writer of `write`'s mutation row: its verb, target, caller and detail,
 /// with the role given or the one resolved for the model. A write that named
 /// no target is recorded against the record it wrote or located before failing.
@@ -85,18 +108,26 @@ pub(super) fn writer(write: &DashboardWrite) -> SessionAudit<Outcome> {
         DashboardAction::AnswerDecision { answer, .. } => Some(answer.clone()),
         _ => None,
     };
+    let next_step = match &write.action {
+        DashboardAction::RunNextStep { step, tool, .. } => Some((step.clone(), tool.clone())),
+        _ => None,
+    };
     let target_scope = TargetScope::enter();
     let started = Instant::now();
     Box::new(move |core, result| {
         let Located {
             target_id: located_target,
             registered_answer,
+            matched_tool,
         } = target_scope.finish();
         // Any other text is the sender's own words, so neither the row's
         // detail nor its error keeps it.
         if registered_answer && let (Some(answer), Some(detail)) = (&answer, detail.as_object_mut())
         {
             detail.insert("answer".to_string(), Value::String(answer.clone()));
+        }
+        if let Some((step, tool)) = &next_step {
+            detail = next_step_detail(step, matched_tool.then_some(tool));
         }
         let runtime = match core.stored() {
             Ok(stored) => stored,

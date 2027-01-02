@@ -345,6 +345,9 @@ fn apply(
         } => {
             let row = task::get_task_row(runtime.stored(), &id)?;
             let next = task::blocked_next_step(runtime, &row.task, &row.history);
+            if task::next_step_tool(next.as_ref(), &step) == Some(tool.as_str()) {
+                super::audit::note_next_step_tool();
+            }
             let press = task::NextStepPress {
                 step: &step,
                 tool: &tool,

@@ -207,10 +207,11 @@ fn dashboard_governance(write: &DashboardWrite) -> Option<(DashboardOperation, S
             id.clone(),
             json!({ "criterion": record.criterion() }),
         )),
-        DashboardAction::RunNextStep { id, step, tool, .. } => Some((
+        // Written for a refused session, before the step is looked up.
+        DashboardAction::RunNextStep { id, step, .. } => Some((
             DashboardOperation::NextStepRun,
             id.clone(),
-            json!({ "step": step, "tool": tool }),
+            super::audit::next_step_detail(step, None),
         )),
         DashboardAction::Propose(input) => Some((
             DashboardOperation::Propose,

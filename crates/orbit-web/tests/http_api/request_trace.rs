@@ -22,6 +22,15 @@ const WS: &str = "?workspace=ws_http_fixture";
 
 const HEADER: &str = "x-orbit-trace-id";
 
+/// Words that only the page sends in a next-step press.
+const NEXT_STEP_MARKERS: [&str; 5] = [
+    "marker-step",
+    "marker-tool",
+    "marker-key",
+    "marker-name",
+    "marker-value",
+];
+
 /// The `n`th ID a page might send.
 fn page_id(n: usize) -> String {
     format!("tr_{n:024x}")
@@ -39,6 +48,11 @@ fn is_trace_id(id: &str) -> bool {
 /// A dashboard that logs as the program does, on a machine named `host`. It is
 /// the operator's own launch, so it names no agent.
 fn logged_server(fixture: &Fixture, host: &str, bin: Option<&Path>) -> Server {
+    logged_session(fixture, host, bin, true)
+}
+
+/// [`logged_server`], with or without the operator session.
+fn logged_session(fixture: &Fixture, host: &str, bin: Option<&Path>, operator: bool) -> Server {
     let home = fixture.path(".orbit");
     fs::create_dir_all(&home).unwrap();
     fs::write(
@@ -52,8 +66,8 @@ fn logged_server(fixture: &Fixture, host: &str, bin: Option<&Path>) -> Server {
         ("ORBIT_AGENT_MODEL", OsStr::new("")),
     ];
     match bin {
-        Some(bin) => fixture.server_with_path_envs(true, bin, &env),
-        None => fixture.server_with_envs(true, &env),
+        Some(bin) => fixture.server_with_path_envs(operator, bin, &env),
+        None => fixture.server_with_envs(operator, &env),
     }
 }
 
@@ -668,6 +682,108 @@ fn a_refused_decision_press_names_the_task_it_was_about() {
             assert_eq!(refused.status().as_u16(), 400);
             let line = request_line(&fixture, &page_id(1));
             assert_eq!(line["task_id"], asked.task_id, "{line}");
+        },
+    );
+}
+
+/// The step and tool that the one row of a next-step press records.
+fn recorded_next_step(fixture: &Fixture, id: &str) -> (String, String) {
+    let rows = audit_rows(fixture, id);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let recorded: Value = serde_json::from_str(rows[0].arguments_json.as_deref().unwrap()).unwrap();
+    let text = |field: &str| recorded[field].as_str().unwrap_or_default().to_string();
+    (text("step"), text("tool"))
+}
+
+#[test]
+fn a_denied_next_step_press_records_no_sent_step_or_tool() {
+    isolated(
+        "request_trace::a_denied_next_step_press_records_no_sent_step_or_tool",
+        || {
+            let fixture = Fixture::new();
+            let task = super::task_next_step::run_blocked(&fixture, "Denied press");
+            let server = logged_session(&fixture, "machine-a", None, false);
+            for (n, step, recorded) in [(1, "requeue", "requeue"), (2, "marker-step", "unknown")] {
+                let path = format!("/api/tasks/{task}/next-steps/{step}/run{WS}");
+                let body = json!({
+                    "tool": "marker-tool",
+                    "input": {"marker-key": "marker-value"},
+                    "values": {"marker-name": "marker-value"},
+                });
+                let denied = press(&server, "POST", &path, &page_id(n), &body);
+                error_code(denied, 403, "authorization_denied");
+                request_line(&fixture, &page_id(n));
+                assert_eq!(
+                    recorded_next_step(&fixture, &page_id(n)),
+                    (recorded.to_string(), "unknown".to_string())
+                );
+            }
+            assert_absent(&fixture, &server, &NEXT_STEP_MARKERS);
+        },
+    );
+}
+
+#[test]
+fn a_refused_next_step_press_records_only_the_tool_its_step_calls() {
+    isolated(
+        "request_trace::a_refused_next_step_press_records_only_the_tool_its_step_calls",
+        || {
+            let fixture = Fixture::new();
+            let task = super::task_next_step::run_blocked(&fixture, "Refused press");
+            let queued = add_task(&fixture, "No next step", None);
+            let server = logged_server(&fixture, "machine-a", None);
+            let tool = "orbit.task.update";
+            let call = json!({"id": task, "status": "backlog"});
+            let other = json!({"marker-key": "marker-value"});
+            let none = json!({});
+            let extra = json!({"marker-name": "marker-value"});
+            let rows = [
+                // (task, step, tool, input, values, recorded step and tool)
+                (
+                    &task,
+                    "requeue",
+                    "marker-tool",
+                    &call,
+                    &none,
+                    ("requeue", "unknown"),
+                ),
+                (
+                    &task,
+                    "marker-step",
+                    tool,
+                    &call,
+                    &none,
+                    ("unknown", "unknown"),
+                ),
+                (
+                    &task,
+                    "resume",
+                    "marker-tool",
+                    &call,
+                    &none,
+                    ("resume", "unknown"),
+                ),
+                (
+                    &queued,
+                    "requeue",
+                    "marker-tool",
+                    &other,
+                    &extra,
+                    ("requeue", "unknown"),
+                ),
+                (&task, "requeue", tool, &other, &none, ("requeue", tool)),
+                (&task, "requeue", tool, &call, &extra, ("requeue", tool)),
+            ];
+            for (n, (task, step, sent, input, values, recorded)) in rows.into_iter().enumerate() {
+                let path = format!("/api/tasks/{task}/next-steps/{step}/run{WS}");
+                let body = json!({"tool": sent, "input": input, "values": values});
+                let refused = press(&server, "POST", &path, &page_id(n + 1), &body);
+                error_code(refused, 409, "next_step_refused");
+                request_line(&fixture, &page_id(n + 1));
+                let (step, tool) = recorded_next_step(&fixture, &page_id(n + 1));
+                assert_eq!((step.as_str(), tool.as_str()), recorded, "row {n}");
+            }
+            assert_absent(&fixture, &server, &NEXT_STEP_MARKERS);
         },
     );
 }

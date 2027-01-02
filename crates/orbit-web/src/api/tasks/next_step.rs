@@ -110,7 +110,8 @@ pub(in crate::api) async fn run_next_step(
         caller,
         "next_step_run",
         Some(id.clone()),
-        json!({ "step": step, "tool": tool }),
+        // The app adds what it could verify of the sent step and tool.
+        json!({}),
     );
     meta.role = Some(DASHBOARD_ACTOR.to_string());
     meta.origin = dashboard_caller(&state, None, "");

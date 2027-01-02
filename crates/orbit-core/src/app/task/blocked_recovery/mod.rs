@@ -67,7 +67,8 @@ pub use input::BlockedRecoveryInput;
 pub(crate) use input::BlockedRecoveryPreparation;
 pub use next_step::blocked_next_step;
 pub(crate) use next_step_run::{
-    NextStepPress, next_step_card, run_next_step, why_stuck_next_steps,
+    NextStepPress, next_step_card, next_step_name, next_step_tool, run_next_step,
+    why_stuck_next_steps,
 };
 pub(crate) use readout::block_json;
 pub(crate) use recheck::BlockedRecheckSettlement;
