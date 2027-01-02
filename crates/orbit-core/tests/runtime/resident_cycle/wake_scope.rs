@@ -1009,6 +1009,69 @@ fn a_coinciding_sweep_does_not_skip_when_attention_is_capped() {
     fx.stop_run(&run, JobRunState::Success);
 }
 
+/// Move `id`'s last write past every recorded one, as a write that left no
+/// record of who made it does.
+fn leave_last_write_unrecorded(fx: &Fixture, id: &str) {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::{TASK_ENVELOPE_FILE_NAME, TaskEnvelopeV2};
+
+    let base = fx.runtime.base();
+    let registry = TaskRegistryStore::open(&task_registry_path(&base.global_root())).unwrap();
+    let path = registry
+        .canonical_task_bundle_path(&base.workspace_id().unwrap(), id)
+        .unwrap()
+        .join(TASK_ENVELOPE_FILE_NAME);
+    let mut envelope: TaskEnvelopeV2 =
+        serde_yaml::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    envelope.updated_at += Duration::seconds(1);
+    std::fs::write(&path, serde_yaml::to_string(&envelope).unwrap()).unwrap();
+}
+
+/// A blocked task whose last write names nobody may or may not still wait on
+/// someone. Attention says it could not tell, so a sweep starts a model
+/// instead of recording the read it is missing from as `unchanged`.
+#[test]
+fn a_coinciding_sweep_does_not_skip_when_a_block_cannot_be_judged() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::wake_scope::a_coinciding_sweep_does_not_skip_when_a_block_cannot_be_judged",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (_, mandate, now) = coincident_mandate_with_rights(&fx, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "hourly-1");
+    let skipped = fx.begin_cycle(&run, now + Duration::minutes(61));
+    assert_eq!(skipped["skip_reason"], "unchanged", "{skipped}");
+    fx.stop_run(&run, JobRunState::Success);
+
+    let blocked = fx.task("Blocked by a write nobody recorded");
+    super::would_wake::block_with_final_recovery(
+        &fx.runtime,
+        &fx.repo,
+        &blocked,
+        Some(&super::would_wake::escalate_without_options()),
+    );
+    leave_last_write_unrecorded(&fx, &blocked);
+
+    let run = fx.cycle_run(&mandate, "hourly-2");
+    let brief = fx.begin_cycle(&run, now + Duration::minutes(122));
+    assert_eq!(brief["cycle_count"], 1, "{brief}");
+    let reasons = brief["wake"]["reasons"].as_array().unwrap();
+    assert!(reasons.contains(&json!("sweep")), "{brief}");
+    assert!(!reasons.contains(&json!("digest_changed")), "{brief}");
+
+    let attention = fx.operator_call("orbit.attention", json!({"kind": ["blocked"]}));
+    assert_eq!(attention["items"], json!([]), "{attention}");
+    let gaps = attention["degraded"].as_array().unwrap();
+    assert_eq!(gaps.len(), 1, "{attention}");
+    assert_eq!(gaps[0]["kind"], "blocked", "{attention}");
+    assert_eq!(gaps[0]["code"], "source_unavailable", "{attention}");
+    assert!(
+        gaps[0]["message"].as_str().unwrap().contains(&blocked),
+        "{attention}"
+    );
+}
+
 /// A held condition the last checkpoint recorded stays in the baseline across a
 /// degraded read, so the next complete read neither wakes the mandate nor
 /// re-delivers it.
