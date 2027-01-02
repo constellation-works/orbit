@@ -145,8 +145,16 @@ fn read_through_broker(
 fn merge_blockers(head: &ReviewDeliveryHead) -> Vec<&'static str> {
     [
         (
-            head.pending_required_checks || !head.failed_required_checks.is_empty(),
+            head.pending_required_checks == Some(true) || !head.failed_required_checks.is_empty(),
             "required checks are not green",
+        ),
+        (
+            head.pending_required_checks.is_none() && head.failed_required_checks.is_empty(),
+            "GitHub has not said whether a required check is missing",
+        ),
+        (
+            head.inconclusive_required_checks,
+            "required checks are inconclusive (skipped or neutral)",
         ),
         (
             head.mergeable != Some(true),
