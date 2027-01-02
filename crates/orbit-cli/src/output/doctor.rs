@@ -704,10 +704,16 @@ fn retired_config_key_repair_message(repair: &RetiredConfigKeyRepair) -> String 
         (0, false) => format!("Rewrote deprecated config values: {written}."),
         (_, false) => format!("{removed}; wrote their replacements first: {written}."),
     };
-    match repair.raised_task_id_floor {
-        Some(next) => {
-            format!("{message} Saved the task-id floor first: the next number is {next}.")
-        }
+    match repair.task_id_floor {
+        Some(floor) if floor.changed => format!(
+            "{message} Saved the task-id floor first: the next number is {}.",
+            floor.next
+        ),
+        Some(floor) => format!(
+            "{message} The task registry had already passed the task-id floor: the next number \
+             stays {}.",
+            floor.next
+        ),
         None => message,
     }
 }

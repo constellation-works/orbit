@@ -26,7 +26,8 @@ them with a note naming the fixed value, and
 - `decision_channel.notice_after`, `pr.publish_held_task_text`
 - `tasks.id_start`: has no fixed value. The repair first saves the floor in the
   task registry, and changes no config file if it cannot. Run it on every host
-  that sets the key; `orbit init --task-id-start <N>` sets a new floor.
+  that sets the key: until then new tasks there may take lower numbers.
+  `orbit init --task-id-start <N>` sets a new floor.
 
 All other earlier compatibility shims have been purged. These former keys are
 now ordinary unknown settings that `orbit doctor --fix-retired-config-keys`

@@ -17,6 +17,7 @@ use orbit_config::{
     unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
 };
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
+use orbit_store::maintenance::task_registry::AllocatorSeedOutcome;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -71,8 +72,9 @@ pub struct RetiredConfigKeyRepair {
     pub removed: Vec<RemovedRetiredConfigKey>,
     /// Replacement keys written, in file order, before the removal.
     pub written: Vec<WrittenReplacementConfigKey>,
-    /// The next task number, when a removed `tasks.id_start` floor raised it.
-    pub raised_task_id_floor: Option<u32>,
+    /// The task registry's counter around saving a removed `tasks.id_start`
+    /// floor. Unchanged when it had already passed the floor.
+    pub task_id_floor: Option<AllocatorSeedOutcome>,
 }
 
 /// A script manifest the old setup guidance had operators copy into
@@ -243,8 +245,8 @@ pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepa
         }
         // The registry must hold the floor before either file loses it, or this
         // machine could mint ids in another machine's range.
-        let raised_task_id_floor = match id_start {
-            Some(start) if start > 0 => save_retired_id_start(&runtime.global_root(), start)?,
+        let task_id_floor = match id_start {
+            Some(start) if start > 0 => Some(save_retired_id_start(&runtime.global_root(), start)?),
             _ => None,
         };
         let mut removed = Vec::new();
@@ -279,7 +281,7 @@ pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepa
         Ok(RetiredConfigKeyRepair {
             removed,
             written,
-            raised_task_id_floor,
+            task_id_floor,
         })
     })
 }
@@ -342,24 +344,24 @@ fn retired_id_start(
         })
 }
 
-/// Save the retired floor in the task registry, and answer the next task
-/// number when that raised it. Refused while this machine has neither an
+/// Save the retired floor in the task registry. Refused while this machine has neither an
 /// identity nor issued ids, because a saved floor would fix its prefix.
-fn save_retired_id_start(global_root: &Path, start: u32) -> Result<Option<u32>, OrbitError> {
+fn save_retired_id_start(
+    global_root: &Path,
+    start: u32,
+) -> Result<AllocatorSeedOutcome, OrbitError> {
     let identity = inspect_machine_identity(global_root)?;
     let task_prefix = match &identity {
         MachineIdentityState::Present(identity) => Some(identity.task_prefix.as_str()),
         MachineIdentityState::Absent => None,
     };
-    let outcome =
-        persist_retired_id_start_floor(global_root, task_prefix, start)?.ok_or_else(|| {
-            OrbitError::InvalidInput(format!(
-                "cannot save the tasks.id_start floor {start} yet: this machine has no identity, \
+    persist_retired_id_start_floor(global_root, task_prefix, start)?.ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "cannot save the tasks.id_start floor {start} yet: this machine has no identity, \
                  and saving it would fix the task prefix before you choose one. Run `orbit init` \
                  first, then rerun the repair; no config files were changed"
-            ))
-        })?;
-    Ok(outcome.changed.then_some(outcome.next))
+        ))
+    })
 }
 
 /// Plan one file's repair. `lower` is the global file as written when

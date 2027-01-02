@@ -1293,6 +1293,16 @@ fn doctor_saves_the_retired_task_id_floor_before_removing_it() {
         counter.expect("allocator counter")
     };
     assert!(next() < 10_000, "opening Orbit must not apply the floor");
+    // Ignoring the key could hand out another machine's numbers, so the load
+    // warning names the repair and the risk.
+    let warned = String::from_utf8_lossy(&fx.doctor("").stderr).into_owned();
+    for part in [
+        "tasks.id_start",
+        "run `orbit doctor --fix-retired-config-keys`",
+        "new tasks may take lower numbers",
+    ] {
+        has(&warned, part);
+    }
 
     let refused = |body: &str, why: &str| {
         let out = fx.doctor("--fix-retired-config-keys");
@@ -1329,16 +1339,18 @@ fn doctor_saves_the_retired_task_id_floor_before_removing_it() {
     expect_status(&fixed, "retired-config-keys", "ok");
     let _ = cfg.assert_settled(&fx);
 
-    // A floor the counter already passed goes without moving it.
-    put(&cfg.global, &format!("[tasks]\nid_start = 5\n\n{identity}"));
+    // The usual upgrade: an older release saved this floor and ids have passed it.
+    let advance = "UPDATE allocator_state SET next_number = 45420 WHERE authority = 'local'";
+    db(&registry).execute_batch(advance).expect("issue ids");
+    put(&cfg.global, gl_body);
     let passed = fx.fix();
     let repair = expect_status(&passed, "fix-retired-config-keys", "ok");
-    lacks(
-        repair["message"].as_str().unwrap_or_default(),
-        "the next number",
+    msg_has(
+        repair,
+        "already passed the task-id floor: the next number stays 45420",
     );
     lacks(&read_str(&cfg.global), "id_start");
-    assert_eq!(next(), 10_000);
+    assert_eq!(next(), 45_420);
 }
 
 /// Live `[[review.host_evidence]]` rules survive repair; unknown neighbours are removed.

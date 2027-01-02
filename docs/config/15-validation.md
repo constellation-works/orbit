@@ -123,7 +123,7 @@ These keys load with a removed-key warning and have no effect. `orbit config get
 | `workflow.final_recovery_wait_hours` | 24 hours |
 | `decision_channel.notice_after` | 60 minutes; `"off"` has no replacement |
 | `pr.publish_held_task_text` | Never published. See [keep a held task's text off the pull request](12-delivery.md#keep-a-held-tasks-text-off-the-pull-request) |
-| `tasks.id_start` | No fixed value: the task registry keeps the floor. Opening Orbit no longer applies the key, so run the repair, which saves the floor before it deletes the key, or `orbit init --task-id-start <N>`. See [task ID floor](13-operations.md#task-id-floor) |
+| `tasks.id_start` | No fixed value: the task registry keeps the floor. Opening Orbit no longer applies the key, so new tasks may take lower numbers until you run the repair on that machine. It saves the floor before it deletes the key, and never lowers the next number. Do not delete the key by hand first. To set a new floor, run `orbit init --task-id-start <N>`. See [task ID floor](13-operations.md#task-id-floor) |
 
 ## Deprecated keys
 
