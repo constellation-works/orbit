@@ -1563,6 +1563,212 @@ fn list_uses_the_shared_default_limit() {
     assert_eq!(listed["notices"].as_array().unwrap().len(), 50);
 }
 
+/// One unreadable notice row matching all three closure-sweep passes is
+/// logged and skipped so readable notices in the same workspace still close,
+/// while closing that unreadable notice directly still returns the parse error.
+fn closure_tick_skips_unreadable_notice_and_closes_readable_ones() {
+    use chrono::{Duration, Utc};
+    use orbit_core::app::notice::run_notice_closure_tick;
+    use orbit_core::test_support::EngineHost;
+    use orbit_engine::TaskAutomationUpdate;
+    use orbit_store::contract::NoticeRow;
+    use orbit_types::record::resident_notice_key_prefix;
+    use orbit_types::task::{ExternalRef, TaskStatus};
+
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    std::fs::write(root.path().join("repo/fixture.txt"), "fixture").unwrap();
+    let operator = session(McpCapability::Operator);
+    let done_task = task::add_task(
+        &runtime,
+        TaskAddParams {
+            title: "Delivery for PR #410".into(),
+            description: "Observe closure past an unreadable notice row.".into(),
+            acceptance_criteria: vec!["Closure proceeds.".into()],
+            plan: "Complete the task.".into(),
+            context_files: vec!["file:fixture.txt".into()],
+            status: Some(TaskStatus::Review),
+            external_refs: vec![
+                ExternalRef::github_pr_with_url(
+                    "410",
+                    Some("https://github.com/example/project/pull/410"),
+                )
+                .unwrap(),
+            ],
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .id
+    .to_string();
+
+    let pr_warning_id = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({
+            "kind": "warn",
+            "title": "PR warning",
+            "dedupe_key": "pr-warning",
+            "linked_task": done_task,
+            "close_on_linked_done": false,
+            "evidence": [{"type": "pull_request", "value": "#410"}],
+        }),
+        &operator,
+    )
+    .unwrap()["notice"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &done_task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Done),
+                status_note: Some("completion authorized by run jrun-notice".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    // Posted after the task is already done so the row stays unclosed in SQLite
+    // until `run_notice_closure_tick` materializes it.
+    let linked_notice_id = call(
+        &runtime,
+        "orbit.notice.post",
+        json!({
+            "kind": "info",
+            "title": "Linked done notice",
+            "dedupe_key": "linked-done-notice",
+            "linked_task": done_task,
+            "close_on_linked_done": true,
+        }),
+        &operator,
+    )
+    .unwrap()["notice"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let store = runtime.stored().sqlite_store().unwrap();
+    let workspace_id = runtime.base().workspace_id().unwrap();
+    let resident_notice_id = "ntc_readable_resident_fixture";
+    let unreadable_id = "ntc_unreadable_fixture";
+    let prefix = resident_notice_key_prefix(&done_task);
+    let now = Utc::now();
+    store
+        .write(|tx| {
+            let notices = tx.notice();
+            let template = notices
+                .get(&linked_notice_id)?
+                .expect("posted linked notice exists");
+            let mut document: Value =
+                serde_json::from_str(&template.record_json).expect("valid notice json");
+            let resident_key = format!("{prefix}readable");
+            document["id"] = json!(resident_notice_id);
+            document["kind"] = json!("warn");
+            document["dedupe_key"] = json!(resident_key);
+            document["author"] = json!({"class": "agent", "task_id": done_task});
+            document.as_object_mut().unwrap().remove("linked_task");
+            document["close_on_linked_done"] = json!(false);
+            document["evidence"] = json!([{"type": "task", "value": done_task}]);
+            let mut resident_row = template.clone();
+            resident_row.id = resident_notice_id.into();
+            resident_row.kind = "warn".into();
+            resident_row.dedupe_key = resident_key;
+            resident_row.author_class = "agent".into();
+            resident_row.author_crew = None;
+            resident_row.author_task_id = Some(done_task.clone());
+            resident_row.linked_task_id = None;
+            resident_row.close_on_linked_done = false;
+            resident_row.expires_at = now + Duration::hours(24);
+            resident_row.record_json = serde_json::to_string(&document).expect("serialize notice");
+            notices.put(&resident_row)?;
+
+            // Matches the pre-filters of all three loops and sorts first in
+            // both `list` (updated_at DESC) and `list_linked` (opened_at ASC).
+            notices.put(&NoticeRow {
+                workspace_id: workspace_id.clone(),
+                id: unreadable_id.into(),
+                scope: "workspace".into(),
+                kind: "warn".into(),
+                dedupe_key: format!("{prefix}unreadable"),
+                author_class: "agent".into(),
+                author_crew: None,
+                author_task_id: Some(done_task.clone()),
+                linked_task_id: Some(done_task.clone()),
+                close_on_linked_done: true,
+                expires_at: now + Duration::hours(24),
+                opened_at: now - Duration::hours(2),
+                updated_at: now + Duration::hours(1),
+                closed_at: None,
+                revision: 1,
+                record_json: "{not-json".into(),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+
+    let log = root.path().join("notice-closure-warn.log");
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(std::sync::Mutex::new(std::fs::File::create(&log).unwrap()))
+        .finish();
+    let _logging = tracing::subscriber::set_default(subscriber);
+    run_notice_closure_tick(&runtime).unwrap();
+    drop(_logging);
+
+    let show =
+        |id: &str| call(&runtime, "orbit.notice.show", json!({"id": id}), &operator).unwrap();
+    for (id, cause) in [
+        (&pr_warning_id, "linked_pull_request_task_finished"),
+        (&linked_notice_id, "linked_task_done"),
+        (&resident_notice_id.to_string(), "resident_warning_resolved"),
+    ] {
+        let row = store.read().unwrap().notice().get(id).unwrap().unwrap();
+        assert!(row.closed_at.is_some(), "{id} should be stored closed");
+        let shown = show(id);
+        assert_eq!(shown["notice"]["status"], "closed", "{id}");
+        assert_eq!(shown["notice"]["closed"]["cause"], cause, "{id}");
+    }
+    let unreadable = store
+        .read()
+        .unwrap()
+        .notice()
+        .get(unreadable_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        unreadable.closed_at.is_none(),
+        "unreadable row must remain unclosed"
+    );
+
+    let logs = std::fs::read_to_string(&log).unwrap();
+    assert!(logs.contains(unreadable_id), "logs missing id: {logs}");
+    assert!(logs.contains("is unreadable"), "logs missing error: {logs}");
+    for pass in [
+        "pull request closure sweep",
+        "linked-task closure sweep",
+        "resident warning reconciliation",
+    ] {
+        assert!(logs.contains(pass), "logs missing pass '{pass}': {logs}");
+    }
+
+    let error = call(
+        &runtime,
+        "orbit.notice.close",
+        json!({"id": unreadable_id, "reason": "cleanup"}),
+        &operator,
+    )
+    .expect_err("single-notice close must still refuse an unreadable notice");
+    assert!(
+        error.contains("is unreadable"),
+        "unexpected single-notice close error: {error}"
+    );
+}
+
 crate::scenario_table!(
     notice_authority,
     agent_posting_baseline_governs_managed_runs,
@@ -1583,6 +1789,7 @@ crate::scenario_table!(
     list_uses_the_shared_default_limit,
     cross_workspace_linked_task_closes_on_read_and_in_the_closure_tick,
     owner_sweep_closes_finished_pull_request_warnings,
+    closure_tick_skips_unreadable_notice_and_closes_readable_ones,
     attention_pages_home_notices,
     attention_lists_notices_under_a_registry_id_that_differs_from_the_store_id,
     managed_run_notice_authority_preserves_fail_closed_rejections,

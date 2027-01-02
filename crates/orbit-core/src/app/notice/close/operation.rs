@@ -379,7 +379,17 @@ fn reconcile_linked_pull_request_warnings(
             && row.scope == NoticeScope::Workspace.as_str()
             && row.linked_task_id.is_some()
     }) {
-        let notice = parse_notice_row(row)?;
+        let notice = match parse_notice_row(row) {
+            Ok(notice) => notice,
+            Err(error) => {
+                tracing::warn!(
+                    notice = %row.id,
+                    %error,
+                    "skipping unreadable notice during pull request closure sweep"
+                );
+                continue;
+            }
+        };
         if notice.expires_soon(now) {
             continue;
         }
@@ -452,7 +462,17 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
         if !row.close_on_linked_done || needs_own_close_rule(&row) {
             continue;
         }
-        let notice = parse_notice_row(&row)?;
+        let notice = match parse_notice_row(&row) {
+            Ok(notice) => notice,
+            Err(error) => {
+                tracing::warn!(
+                    notice = %row.id,
+                    %error,
+                    "skipping unreadable notice during linked-task closure sweep"
+                );
+                continue;
+            }
+        };
         // Same snapshot window as a manual close: a post committed after this
         // read shares `revision` and must survive the write.
         #[cfg(feature = "test-support")]
