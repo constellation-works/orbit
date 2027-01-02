@@ -361,6 +361,11 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             reason: redact(&reason),
             payload_fault,
         },
+        OrbitError::PreAdmissionSetupFailed(mut failure) => {
+            failure.error = redact_error_with(failure.error, redact);
+            failure.unreadable_task_id = failure.unreadable_task_id.as_deref().map(redact);
+            OrbitError::PreAdmissionSetupFailed(failure)
+        }
         OrbitError::FileLockTimeout(timeout) => {
             OrbitError::FileLockTimeout(redact_file_lock_timeout(*timeout, redact))
         }

@@ -607,6 +607,40 @@ fn inspection_crew_unavailable_keeps_invalid_input_wire_and_serde_contract() {
     ));
 }
 
+/// A setup refused before admission reads on every surface as the failure it
+/// wraps, and adds only the typed step code and the unreadable task.
+#[test]
+fn pre_admission_setup_failure_keeps_the_surface_of_the_error_it_wraps() {
+    use orbit_common::{ArtifactPayloadFault, PreAdmissionSetupFailure};
+
+    let cause = || OrbitError::TaskBundleCorrupt {
+        task_id: "ORB-00001".into(),
+        path: "/store/ORB-00001".into(),
+        reason: "artifact manifest references missing file".into(),
+        payload_fault: Some(ArtifactPayloadFault::Missing),
+    };
+    let refused = OrbitError::PreAdmissionSetupFailed(Box::new(PreAdmissionSetupFailure {
+        error: cause(),
+        unreadable_task_id: Some("ORB-00001".into()),
+    }));
+    assert_eq!(refused.to_string(), cause().to_string());
+    assert_eq!(refused.wire_code(), cause().wire_code());
+    assert_eq!(refused.wire_details(), cause().wire_details());
+    assert_eq!(
+        refused.step_failure_code(),
+        Some(orbit_types::workflow::StepFailureCode::PreAdmissionSetupFailed)
+    );
+
+    let refused = orbit_common::security::redaction::redact_all_error(
+        refused.with_message_suffix("; token sk-setupSECRETvalue0123456789abcd"),
+    );
+    assert!(!refused.to_string().contains("setupSECRETvalue"), "{refused}");
+    assert_eq!(
+        refused.artifact_payload_fault(),
+        Some(ArtifactPayloadFault::Missing)
+    );
+}
+
 /// The unknown-crew diagnostic redacts all three caller-shaped fields: the
 /// crew name, the message and each suggestion. Each field carries a distinct
 /// secret so dropping the redaction of any one field fails this test.

@@ -1,6 +1,6 @@
 //! Dispatch contracts owned by the runtime host port, independent of engine flows.
 
-use orbit_common::{OrbitError, RecoverableVcsConflict};
+use orbit_common::{ArtifactPayloadFault, OrbitError, RecoverableVcsConflict};
 use orbit_types::policy::{ResolvedFsProfile, WorkspaceWriteScope};
 use orbit_types::telemetry::InvocationTrace;
 use orbit_types::workflow::ExecutorSandboxKind;
@@ -161,6 +161,22 @@ pub enum DispatchError {
 
     #[error("deterministic action `{action}` failed: {message}")]
     DeterministicActionFailed { action: String, message: String },
+
+    /// `worktree_setup` failed on a cause its `OrbitError` named. Displays
+    /// exactly as [`DispatchError::DeterministicActionFailed`]; the variant
+    /// keeps the facts a drain hold and final recovery decide from.
+    #[error("deterministic action `{action}` failed: {message}")]
+    WorktreeSetupFailed {
+        action: String,
+        message: String,
+        /// The setup refused its own input before it admitted any task, so
+        /// the same input fails the same way until it changes.
+        before_admission: bool,
+        /// The task whose record could not be read, where that is the cause.
+        unreadable_task_id: Option<String>,
+        /// The damaged artifact payload, where that is the cause.
+        payload_fault: Option<ArtifactPayloadFault>,
+    },
 
     /// Native delivery cannot write linked-worktree metadata on this host.
     #[error("deterministic action `{action}` failed: execution failed: {message}")]
@@ -476,6 +492,18 @@ impl DispatchError {
                 orbit_types::workflow::CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
                 diagnostic,
             ),
+            Self::WorktreeSetupFailed {
+                before_admission: true,
+                unreadable_task_id,
+                ..
+            } => {
+                return Some(orbit_common::security::redaction::redact_all_json(
+                    serde_json::json!({
+                        "code": orbit_types::workflow::PRE_ADMISSION_SETUP_FAILED_ERROR_CODE,
+                        "unreadable_task_id": unreadable_task_id,
+                    }),
+                ));
+            }
             _ => return None,
         };
         let mut value = serde_json::from_str::<Value>(diagnostic)
@@ -576,6 +604,10 @@ impl DispatchError {
             DispatchError::InspectionCrewUnavailable(_) => {
                 wf::INSPECTION_CREW_UNAVAILABLE_ERROR_CODE
             }
+            DispatchError::WorktreeSetupFailed {
+                before_admission: true,
+                ..
+            } => wf::PRE_ADMISSION_SETUP_FAILED_ERROR_CODE,
             DispatchError::RunTerminal { .. } => "run_terminal",
             _ if wf::is_validation_environment_failure(None, Some(&text())) => {
                 wf::VALIDATION_ENVIRONMENT_ERROR_CODE
@@ -621,6 +653,10 @@ impl DispatchError {
             DispatchError::InspectionCrewUnavailable(_) => {
                 Some(orbit_types::workflow::StepFailureCode::InspectionCrewUnavailable)
             }
+            DispatchError::WorktreeSetupFailed {
+                before_admission: true,
+                ..
+            } => Some(orbit_types::workflow::StepFailureCode::PreAdmissionSetupFailed),
             _ => None,
         }
     }

@@ -22,7 +22,6 @@ use crate::unit::distributed::{admission_resource_throttle, provider_auth_failur
 use crate::unit::workspace_auto::approvals::readiness_approvals;
 use crate::unit::workspace_auto::classify::{
     DEFAULT_CANDIDATE_POOL, candidate_pool_limit, leaf_load_failure_holds,
-    retain_leaf_load_failure_holds,
 };
 use crate::unit::workspace_auto::drains::{
     DRAIN_JOB_NAME, drain_ceiling, json_u32, live_pull_drain, read_live_leaf_runs,
@@ -276,26 +275,23 @@ pub(super) fn readiness_snapshot_with_detail(
             .unwrap_or(usize::MAX)
             .saturating_sub(shared_occupancy.occupied)
     };
-    // The same wave the pass builds. Holds are this active drain's load
-    // failures; with no live drain there is nothing to hold, and a read
+    // The same wave the pass builds. Holds are this active drain's failures
+    // before admission; with no live drain there is nothing to hold, and a read
     // never reserves repair slots or starts a pull.
     let claimed = claimed_by_task.keys().cloned().collect::<BTreeSet<_>>();
-    let mut leaf_load_holds = match active_drain.as_ref() {
+    let leaf_load_holds = match active_drain.as_ref() {
         Some(drain) => leaf_load_failure_holds(
             runtime.stored(),
             "explain_workspace_auto_readiness",
             Some(drain.run_id.as_str()),
+            &snapshot.admissible_leaves,
+            &snapshot.task_lookup,
         )
         .map_err(|error: PassError| {
             OrbitError::Execution(format!("read readiness leaf-load holds: {error}"))
         })?,
         None => BTreeMap::new(),
     };
-    retain_leaf_load_failure_holds(
-        &mut leaf_load_holds,
-        &snapshot.admissible_leaves,
-        &snapshot.task_lookup,
-    );
     let held: BTreeSet<String> = leaf_load_holds.keys().cloned().collect();
     let leaf_load_failed: BTreeMap<String, String> = leaf_load_holds
         .iter()
