@@ -38,20 +38,20 @@ pub(super) mod after_incident_scan_hook {
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
-    AuditActorAggregate, AuditAttributionAggregate, AuditToolAggregate, AuditToolModelAggregate,
-    FailureIncidentQuery, FailureIncidentReport,
+    AuditActorAggregate, AuditAttributionAggregate, FailureIncidentQuery, FailureIncidentReport,
 };
 use orbit_types::telemetry::FigureCoverage;
 
 use super::event::{self, AuditPolicyDenialStats};
+use super::figure::{
+    self, AuditCallOutcomes, AuditFigure, AuditToolCallFailures, AuditToolModelCallFailures,
+    AuditToolUnexpectedFailures, AuditToolUnexpectedRate, CallableFailures, IncidentScan,
+};
 use crate::app::run::JobRunListParams;
 use crate::app::run::count_job_runs;
 use crate::app::run::list_job_run_durations;
 use crate::app::run::list_job_runs;
 use crate::{Core, JobRunState};
-
-/// Tools the duration ranking lists.
-const DURATION_ROW_LIMIT: usize = 8;
 
 const FAILED_RUN_STATES: [JobRunState; 3] = [
     JobRunState::Failed,
@@ -88,19 +88,30 @@ pub struct AuditSummary {
     pub active_long_runs: i64,
     /// Non-empty hourly event-count buckets.
     pub buckets: Vec<(String, i64)>,
-    /// Per-tool aggregates over the window.
-    pub tool_aggs: Vec<AuditToolAggregate>,
-    /// Per-tool and session-model aggregates over the window.
-    pub tool_model_aggs: Vec<AuditToolModelAggregate>,
-    /// Per-canonical-actor aggregates over the window.
-    pub actor_aggs: Vec<AuditActorAggregate>,
-    /// Tool-call counts split by identity attribution.
-    pub attribution_aggs: Vec<AuditAttributionAggregate>,
     /// The slowest named tools with their p95 durations.
-    pub duration_by_tool: Vec<AuditToolDuration>,
-    /// The window's audit events behind `duration_by_tool`, and the tools it
-    /// leaves out.
-    pub duration_coverage: FigureCoverage,
+    pub duration_by_tool: AuditFigure<AuditToolDuration>,
+    /// The callable tools with the most unexpected failures.
+    pub unexpected_failures_by_tool: AuditFigure<AuditToolUnexpectedFailures>,
+    /// The callable tools with the highest share of unexpected failures among
+    /// their successful and unexpectedly failed calls, above a minimum of them.
+    pub unexpected_rate_by_tool: AuditFigure<AuditToolUnexpectedRate>,
+    /// Raw failures over every callable tool call. Distinct from
+    /// `unexpected_rate_by_tool`, which counts unexpected failures only.
+    pub callable_failure_rate: AuditCallOutcomes,
+    /// The calls of `callable_failure_rate` by tool.
+    pub callable_failures_by_tool: AuditFigure<AuditToolCallFailures>,
+    /// The calls of `callable_failure_rate` by tool and session model.
+    pub callable_failures_by_model: AuditFigure<AuditToolModelCallFailures>,
+    /// Audit events by canonical actor. One agent appears once whatever the
+    /// granularity its label was recorded at.
+    pub actor_split: AuditFigure<AuditActorAggregate>,
+    /// Tool calls by how each row's identity was established. The groups are
+    /// disjoint, so their sum is the combined denominator.
+    pub attribution_split: AuditFigure<AuditAttributionAggregate>,
+    /// What `incidents.raw_events_by_class` covers.
+    pub failed_event_coverage: FigureCoverage,
+    /// What `incidents.affected_runs_by_class` covers.
+    pub affected_run_coverage: FigureCoverage,
 }
 
 pub(super) fn read(
@@ -132,36 +143,15 @@ pub(super) fn read(
     let actor_aggs = audit.aggregates_by_actor(&since)?;
     let attribution_aggs = audit.tool_call_counts_by_attribution(Some(&since))?;
 
-    let mut by_avg: Vec<&AuditToolAggregate> = tool_aggs
-        .iter()
-        .filter(|tool| is_named_tool(&tool.tool_name))
-        .collect();
-    by_avg.sort_by(|left, right| {
-        right
-            .avg_duration_ms
-            .partial_cmp(&left.avg_duration_ms)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let named_events: i64 = by_avg.iter().map(|tool| tool.total).sum();
-    let all_events: i64 = tool_aggs.iter().map(|tool| tool.total).sum();
-    let duration_coverage = FigureCoverage::new(
-        "audit_event",
-        event_count(named_events),
-        by_avg.len() as u64,
-    )
-    .excluding("no_tool_name", event_count(all_events - named_events))
-    .omitting(
-        "row_limit",
-        by_avg.len().saturating_sub(DURATION_ROW_LIMIT) as u64,
-    );
-    let mut duration_by_tool = Vec::with_capacity(DURATION_ROW_LIMIT);
-    for tool in by_avg.iter().take(DURATION_ROW_LIMIT) {
-        let durations = audit.durations(Some(&since), Some(&tool.tool_name))?;
-        duration_by_tool.push(AuditToolDuration {
+    let slowest = figure::slowest_tools(&tool_aggs);
+    let mut durations = Vec::with_capacity(slowest.rows.len());
+    for tool in slowest.rows {
+        let samples = audit.durations(Some(&since), Some(&tool.tool_name))?;
+        durations.push(AuditToolDuration {
             tool: tool.tool_name.clone(),
             count: tool.total,
             avg: tool.avg_duration_ms,
-            p95: event::compute_p95(&durations),
+            p95: event::compute_p95(&samples),
         });
     }
 
@@ -174,6 +164,13 @@ pub(super) fn read(
     let failed_runs = count_failed_runs(core, since)?;
     let active_long_runs = count_active_long_runs(core, since)?;
 
+    let scan = IncidentScan::new(&tool_aggs, &incidents);
+    let unexpected_failures_by_tool = scan.unexpected_failures_by_tool();
+    let unexpected_rate_by_tool = scan.unexpected_rate_by_tool();
+    let failed_event_coverage = scan.failed_event_coverage();
+    let affected_run_coverage = scan.affected_run_coverage();
+    let CallableFailures { overall, by_tool } = figure::callable_failures(&tool_aggs);
+
     Ok(AuditSummary {
         total: stats.total,
         caller_reports: stats.caller_reports,
@@ -182,18 +179,20 @@ pub(super) fn read(
         failed_runs,
         active_long_runs,
         buckets,
-        tool_aggs,
-        tool_model_aggs,
-        actor_aggs,
-        attribution_aggs,
-        duration_by_tool,
-        duration_coverage,
+        duration_by_tool: AuditFigure {
+            rows: durations,
+            coverage: slowest.coverage,
+        },
+        unexpected_failures_by_tool,
+        unexpected_rate_by_tool,
+        callable_failure_rate: overall,
+        callable_failures_by_tool: by_tool,
+        callable_failures_by_model: figure::callable_failures_by_model(&tool_model_aggs),
+        actor_split: figure::actor_split(actor_aggs),
+        attribution_split: figure::attribution_split(attribution_aggs),
+        failed_event_coverage,
+        affected_run_coverage,
     })
-}
-
-/// A SQL `COUNT` or a sum of them, which is never negative.
-fn event_count(count: i64) -> u64 {
-    u64::try_from(count).unwrap_or(0)
 }
 
 fn count_failed_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, OrbitError> {
@@ -262,9 +261,4 @@ fn count_active_long_runs(core: &Core, since: DateTime<Utc>) -> Result<i64, Orbi
         }
     }
     Ok(count)
-}
-
-fn is_named_tool(name: &str) -> bool {
-    let trimmed = name.trim();
-    !trimmed.is_empty() && trimmed != "unknown"
 }

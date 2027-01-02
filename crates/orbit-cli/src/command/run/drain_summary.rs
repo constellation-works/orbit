@@ -1,18 +1,40 @@
-//! Terminal rendering of drain leaves and admission passes.
+//! Terminal rendering of drain leaves, admission passes, approvals and the
+//! standing drain intent.
 
-use orbit_core::app::run::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
+use orbit_core::app::drain::{ReadinessApprovalReport, ReadinessRuntime};
+use orbit_core::app::run::{
+    DrainAdmissionsStopIntent, DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog,
+};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, JobRunState, ResourceThrottle,
 };
-use serde_json::json;
 
-use super::format::{WaitingTaskFormatter, summarize_error_message, waiting_reason};
+use super::format::{
+    WaitView, WaitingTaskFormatter, shows_detail_inline, summarize_error_message, waiting_reason,
+};
 use crate::output::common::color;
 use crate::output::common::timestamp::short_utc;
 
 /// Consecutive idle owner answers after which a pull drain says why it
 /// claims nothing, rather than leaving the per-task lines to be added up.
 const IDLE_SUMMARY_PASSES: u32 = 3;
+
+/// Where an approval report is shown, which decides its wording.
+pub(super) enum ApprovalView<'a> {
+    /// `run show`: what the drain recorded, with each held task's blockers.
+    DrainRun(&'a WaitingTaskFormatter),
+    /// `run readiness`: the totals beside the tasks still awaiting a pilot, and
+    /// only the holds whose evidence an operator acts on.
+    Readiness(&'a ReadinessApprovalReport),
+}
+
+/// Which read of the standing drain intent a line reports.
+pub(super) enum DrainIntentView<'a> {
+    /// The intent as it stands now.
+    Current(&'a ReadinessRuntime),
+    /// The intent after an `orbit run auto --stop` request.
+    AfterStop(&'a DrainAdmissionsStopIntent),
+}
 
 /// The `Leaves:` line, then a warning per failed or starved outcome.
 pub(super) fn leaf_lines(
@@ -148,7 +170,10 @@ pub(super) fn leaf_lines(
         lines.push(throttle_line(throttle, summary.waiting.recorded_at));
     }
     if let Some(approvals) = &summary.approvals {
-        lines.extend(approval_lines(approvals, formatter));
+        lines.extend(approval_lines(
+            approvals,
+            &ApprovalView::DrainRun(formatter),
+        ));
     }
     lines.extend(waiting_lines(&summary.waiting, formatter));
     lines
@@ -248,57 +273,148 @@ fn kept_off_cause(reason: &str) -> &str {
     }
 }
 
-/// The `Approved:` line for an `--approve-proposed` drain, then each held
-/// proposed task with the reason it stayed proposed.
-fn approval_lines(report: &DrainApprovalReport, formatter: &WaitingTaskFormatter) -> Vec<String> {
-    let closed = if report.closed_total > 0 {
+/// An `--approve-proposed` drain's approvals so far, and why the remaining
+/// proposed tasks are held [ORB-14117]. `run show` lists each held task with
+/// its reason; readiness lists the ones task-pilot verified as already fixed,
+/// with the pilot's evidence, and the findings behind a warnings hold.
+pub(super) fn approval_lines(report: &DrainApprovalReport, view: &ApprovalView<'_>) -> Vec<String> {
+    let held_by_reason = if report.held_by_reason.is_empty() {
+        String::new()
+    } else {
         format!(
-            "; {} closed as already fixed ({})",
-            report.closed_total,
-            report.closed.join(", ")
+            " ({})",
+            report
+                .held_by_reason
+                .iter()
+                .map(|(reason, count)| format!("{reason}={count}"))
+                .collect::<Vec<_>>()
+                .join(", ")
         )
+    };
+    let closed = if report.closed_total > 0 {
+        format!("; {} closed as already fixed", report.closed_total)
     } else {
         String::new()
     };
-    let mut lines = vec![format!(
-        "{} {} proposed task(s) moved to backlog{closed}; {} held{}",
-        color::bold("Approved:"),
-        report.approved_total,
-        report.held_total,
-        if report.held_by_reason.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " ({})",
-                report
-                    .held_by_reason
-                    .iter()
-                    .map(|(reason, count)| format!("{reason}={count}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        },
-    )];
-    for held in &report.held {
-        let task = WaitingTask {
-            task_id: held.task_id.clone(),
-            reason: held.reason.clone(),
-            blocked_by: held.blocked_by.clone(),
-            detail: held.detail.clone(),
-        };
-        lines.push(format!("  {}", waiting_line(&task, "held", formatter)));
-        for finding in &held.findings {
-            lines.push(format!("    {}: {}", finding.kind, finding.text));
+    let mut lines = Vec::new();
+    match view {
+        ApprovalView::DrainRun(formatter) => {
+            let closed = if closed.is_empty() {
+                closed
+            } else {
+                format!("{closed} ({})", report.closed.join(", "))
+            };
+            lines.push(format!(
+                "{} {} proposed task(s) moved to backlog{closed}; {} held{held_by_reason}",
+                color::bold("Approved:"),
+                report.approved_total,
+                report.held_total,
+            ));
+            for held in &report.held {
+                let task = WaitingTask {
+                    task_id: held.task_id.clone(),
+                    reason: held.reason.clone(),
+                    blocked_by: held.blocked_by.clone(),
+                    detail: held.detail.clone(),
+                };
+                lines.push(format!("  {}", waiting_line(&task, "held", formatter)));
+                for finding in &held.findings {
+                    lines.push(format!("    {}: {}", finding.kind, finding.text));
+                }
+            }
+            let listed = report.held.len() as u64;
+            if report.held_total > listed {
+                lines.push(format!(
+                    "  ... and {} more held",
+                    report.held_total - listed
+                ));
+            }
+        }
+        ApprovalView::Readiness(approvals) => {
+            lines.push(format!(
+                "Proposed approval: {} approved by drain {}{closed}; {} awaiting pilot; {} held{held_by_reason}.",
+                report.approved_total,
+                approvals.drain_run_id,
+                approvals.awaiting_pilot,
+                report.held_total,
+            ));
+            for held in &report.held {
+                match held.reason.as_deref() {
+                    Some("pilot_verified_no_diff") => lines.push(format!(
+                        "  Task {}: pilot_verified_no_diff ({})",
+                        held.task_id,
+                        held.detail.as_deref().unwrap_or("no evidence recorded"),
+                    )),
+                    Some("warnings") => lines.extend(
+                        held.findings
+                            .iter()
+                            .filter(|finding| !finding.text.is_empty())
+                            .map(|finding| {
+                                format!(
+                                    "  Task {}: {}: {}",
+                                    held.task_id, finding.kind, finding.text
+                                )
+                            }),
+                    ),
+                    _ => {}
+                }
+            }
         }
     }
-    let listed = report.held.len() as u64;
-    if report.held_total > listed {
-        lines.push(format!(
-            "  ... and {} more held",
-            report.held_total - listed
-        ));
-    }
     lines
+}
+
+/// The standing drain intent [ORB-25965]: who paused it and when, or who last
+/// started a drain by hand. After a stop request the line also says whether
+/// that request changed it.
+pub(super) fn drain_intent_line(view: &DrainIntentView<'_>) -> String {
+    let current = match view {
+        DrainIntentView::Current(runtime) => match &runtime.drain_intent {
+            Ok(current) => current.as_ref(),
+            Err(error) => return format!("Drain intent: unreadable ({error})."),
+        },
+        DrainIntentView::AfterStop(intent) if intent.current.is_none() && !intent.current_known => {
+            return "Drain intent state is unknown; pause status could not be confirmed."
+                .to_string();
+        }
+        DrainIntentView::AfterStop(intent) => intent.current.as_ref(),
+    };
+    let Some(current) = current else {
+        return match view {
+            DrainIntentView::Current(_) => "Drain intent: off.".to_string(),
+            DrainIntentView::AfterStop(_) => "Drain intent unchanged: off.".to_string(),
+        };
+    };
+    let state = current.intent.as_str();
+    let by = format!("by {} from {}", current.actor, current.source);
+    match (view, state == "paused") {
+        (DrainIntentView::Current(_), true) => {
+            let reason = current
+                .reason
+                .as_deref()
+                .map(|reason| format!(": {reason}"))
+                .unwrap_or_default();
+            format!(
+                "Drain intent: paused {by} at {}{reason}.",
+                short_utc(current.updated_at)
+            )
+        }
+        (DrainIntentView::Current(_), false) => format!(
+            "Drain intent: {state} (last started {by} at {}).",
+            short_utc(current.updated_at)
+        ),
+        (DrainIntentView::AfterStop(intent), true) => match intent.changed {
+            Some(true) => format!(
+                "Drain intent is now paused (changed from {}; recorded {by}).",
+                intent.previous.map_or("off", |state| state.as_str())
+            ),
+            Some(false) => format!("Drain intent was already paused (recorded {by})."),
+            None => format!("Drain intent is now paused (previous state unknown; recorded {by})."),
+        },
+        (DrainIntentView::AfterStop(_), false) => {
+            format!("Drain intent unchanged: {state} (last recorded {by}).")
+        }
+    }
 }
 
 /// The `Throttled:` line for a drain whose last pass host pressure held.
@@ -354,31 +470,9 @@ fn waiting_line(
 ) -> String {
     let reason = waiting_reason(task.reason.as_deref().unwrap_or(default_reason));
     let mut line = format!("Task {}: {}", task.task_id, reason);
-    line.push_str(&formatter.blockers(&json!({"reason": reason, "blocked_by": task.blocked_by})));
-    // A host-OS wait names the host it waits for, a scheduled task its time,
-    // a provider-limit wait the reading against the limit and its reset,
-    // a browser-kit wait the install command, and a native-OS requirement the tag to add. A local-route review hold names the
-    // remedy. A verified-no-diff hold names the pilot's evidence and the
-    // commits it cites, and an unverified review finding the verification
-    // job to run. Other details (long repair instructions) stay in `--json`.
-    if matches!(
-        task.reason.as_deref(),
-        Some(
-            "host_os_mismatch"
-                | "host_labels_missing"
-                | "browser_kit_missing"
-                | "native_os_required"
-                | "local_route_before_pr"
-                | "local_route_before_landing"
-                | "crew_unavailable"
-                | "provider_limit"
-                | "owner_hold"
-                | "scheduled"
-                | "invalid_candidate"
-                | "pilot_verified_no_diff"
-                | "unverified_review_finding"
-        )
-    ) && let Some(detail) = &task.detail
+    line.push_str(&formatter.blockers(task));
+    if shows_detail_inline(reason, WaitView::DrainPass)
+        && let Some(detail) = &task.detail
     {
         match formatter.host_fleet(&task.task_id) {
             Some(fleet) => line.push_str(&format!(" ({detail}; {fleet})")),

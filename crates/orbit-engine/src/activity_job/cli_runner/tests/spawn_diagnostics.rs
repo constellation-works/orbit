@@ -2,7 +2,7 @@ use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::ExecutorSandboxKind;
 use std::ffi::OsStr;
 
-use crate::activity_job::cli_runner::spawn_diagnostics::macos_keychain_auth_diagnostic_with;
+use crate::activity_job::cli_runner::spawn_diagnostics::macos_keychain_auth_diagnostic;
 use crate::activity_job::dispatcher::ResolvedSandbox;
 
 fn sandbox(read_rules: Vec<String>) -> ResolvedSandbox {
@@ -42,14 +42,14 @@ fn keychain_backed_provider_failures_report_sandbox_access_or_real_logout() {
 
     for (provider, output) in providers {
         let diagnostic =
-            macos_keychain_auth_diagnostic_with(provider, Some(&denied), output, Some(home))
+            macos_keychain_auth_diagnostic(Some(home), provider, Some(&denied), output)
                 .unwrap_or_else(|| panic!("{provider} keychain failure should be diagnosed"));
         assert!(
             diagnostic.contains("sandbox hid the stored credential"),
             "{provider} activity deny should be reported as a sandbox-hidden credential"
         );
 
-        let diagnostic = macos_keychain_auth_diagnostic_with(provider, Some(&denied), output, None)
+        let diagnostic = macos_keychain_auth_diagnostic(None, provider, Some(&denied), output)
             .unwrap_or_else(|| {
                 panic!("{provider} failure with unresolved HOME should be diagnosed")
             });
@@ -59,7 +59,7 @@ fn keychain_backed_provider_failures_report_sandbox_access_or_real_logout() {
         );
 
         let diagnostic =
-            macos_keychain_auth_diagnostic_with(provider, Some(&allowed), output, Some(home))
+            macos_keychain_auth_diagnostic(Some(home), provider, Some(&allowed), output)
                 .unwrap_or_else(|| {
                     panic!("{provider} allowed-keychain failure should be diagnosed")
                 });

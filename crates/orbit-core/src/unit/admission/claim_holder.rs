@@ -8,14 +8,39 @@
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{canonical_selector_in_workspace, overlaps};
 use orbit_common::fs::unlocked_path::UnlockedContextPaths;
-use orbit_store::contract::{ExecutionClaim, claim_refusing_work_start};
+use orbit_store::contract::{ExecutionClaim, ExecutionClaimPhase, claim_refusing_work_start};
 use orbit_types::task::{Task, is_no_diff_expected};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::app::task;
 use crate::runtime::Stored;
+
+/// The live execution claim behind a wait, as readiness reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockingClaim {
+    pub task_id: String,
+    pub claim_id: String,
+    pub machine_id: String,
+    pub machine_name: Option<String>,
+    pub run_id: String,
+    pub phase: ExecutionClaimPhase,
+}
+
+impl From<&ExecutionClaim> for BlockingClaim {
+    fn from(claim: &ExecutionClaim) -> Self {
+        Self {
+            task_id: claim.task_id.clone(),
+            claim_id: claim.claim_id.clone(),
+            machine_id: claim.executed_on.machine_id.clone(),
+            machine_name: claim.executed_on.machine_name.clone(),
+            run_id: claim.run_context.run_id.clone(),
+            phase: claim.phase,
+        }
+    }
+}
 
 /// Each task a live execution claim holds, with that claim.
 #[derive(Debug, Default)]
@@ -142,8 +167,18 @@ impl ClaimHolders {
     }
 
     /// The claims holding `task_ids`, as readiness reports them.
+    pub(crate) fn blocking_claims<'a>(
+        &self,
+        task_ids: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<BlockingClaim> {
+        self.held(task_ids).map(BlockingClaim::from).collect()
+    }
+
+    /// [`Self::blocking_claims`] as JSON values.
     pub(crate) fn json_for<'a>(&self, task_ids: impl IntoIterator<Item = &'a str>) -> Vec<Value> {
-        self.held(task_ids).map(claim_json).collect()
+        self.held(task_ids)
+            .map(|claim| json!(BlockingClaim::from(claim)))
+            .collect()
     }
 
     /// One line naming the claims holding `task_ids`, or `None` when no live
@@ -182,15 +217,4 @@ pub(crate) fn claim_detail(claim: &ExecutionClaim) -> String {
         claim.claim_id,
         claim.run_context.run_id,
     )
-}
-
-pub(crate) fn claim_json(claim: &ExecutionClaim) -> Value {
-    json!({
-        "task_id": claim.task_id,
-        "claim_id": claim.claim_id,
-        "machine_id": claim.executed_on.machine_id,
-        "machine_name": claim.executed_on.machine_name,
-        "run_id": claim.run_context.run_id,
-        "phase": claim.phase,
-    })
 }

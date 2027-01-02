@@ -2004,3 +2004,194 @@ fn bypass_ending_held_or_skipped_fires_once_until_new_bypass_requested() {
         assert_eq!(dispatch.submit_count(), 2, "{run_state:?}");
     }
 }
+
+/// A persisted pre-upgrade bypass trial can contain a first dispatched run that
+/// settled `skipped` or `held` (`run_id` set) and a replacement already
+/// dispatched under the same `trial_started_at` marker. After upgrade, the
+/// selector honors the replacement's in-flight and success outcomes without
+/// issuing an extra bypass.
+#[test]
+fn pre_upgrade_skipped_bypass_honors_dispatched_replacement() {
+    use orbit_automation::routines::breaker::{
+        BREAKER_TRIAL_IN_FLIGHT_REASON, BreakerTrialPhase, breaker_trial_status,
+    };
+    use orbit_store::contract::{RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState};
+
+    if super::isolated("routine_sweep::pre_upgrade_skipped_bypass_honors_dispatched_replacement") {
+        return;
+    }
+
+    for detail in ["run skipped", "run held"] {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let loaded = routine_spec("hourly", "0 * * * *", "skip", "forbid", "noop", (0, 1), 30);
+        let coll = collection(vec![loaded.clone()]);
+        let base = ts(2026, 1, 1, 0, 0, 0);
+        let trial_at = base + Duration::minutes(1);
+        let replacement_at = base + Duration::minutes(2);
+        store
+            .write(|tx| tx.routine().insert_cursor("hourly", &base.to_rfc3339()))
+            .expect("baseline");
+        store
+            .write(|tx| {
+                tx.routine().put_breaker(&RoutineBreakerRecord {
+                    routine_name: "hourly".into(),
+                    source_workspace: "polaris".into(),
+                    state: RoutineBreakerState::Open,
+                    error_class: Some("failed".into()),
+                    last_run_id: None,
+                    tripped_at: Some(base.to_rfc3339()),
+                    trips: 1,
+                    next_trial_at: Some((base + Duration::days(1)).to_rfc3339()),
+                    orbit_build: None,
+                    trial_started_at: Some(trial_at.to_rfc3339()),
+                    trial_reason: Some("bypass".into()),
+                    bypass_requested_at: None,
+                    floor_at: None,
+                    updated_at: trial_at.to_rfc3339(),
+                })?;
+                tx.routine().insert_breaker_event(&RoutineBreakerEvent {
+                    routine_name: "hourly".into(),
+                    event: "trial".into(),
+                    actor: "sweep".into(),
+                    detail: Some("bypass".into()),
+                    run_id: None,
+                    at: trial_at.to_rfc3339(),
+                })
+            })
+            .expect("seed open breaker with admitted bypass");
+
+        let first_slot = trial_at.to_rfc3339();
+        orbit_automation::routines::sweep::record_fire_intent(
+            &store,
+            &RoutineFireIntentParams {
+                routine_name: "hourly".into(),
+                slot: first_slot.clone(),
+                attempt: 1,
+                source_workspace: "polaris".into(),
+            },
+            true,
+            trial_at,
+        )
+        .expect("first bypass fire");
+        store
+            .write(|tx| {
+                tx.routine().update_fire(
+                    ("hourly", &first_slot, 1),
+                    RoutineFireState::Skipped,
+                    Some("old-skipped"),
+                    Some(detail),
+                )
+            })
+            .expect("settle first bypass fire skipped");
+
+        let replacement_slot = replacement_at.to_rfc3339();
+        orbit_automation::routines::sweep::record_fire_intent(
+            &store,
+            &RoutineFireIntentParams {
+                routine_name: "hourly".into(),
+                slot: replacement_slot.clone(),
+                attempt: 1,
+                source_workspace: "polaris".into(),
+            },
+            true,
+            replacement_at,
+        )
+        .expect("replacement bypass fire");
+        store
+            .write(|tx| {
+                tx.routine().update_fire(
+                    ("hourly", &replacement_slot, 1),
+                    RoutineFireState::Dispatched,
+                    Some("replacement"),
+                    None,
+                )
+            })
+            .expect("mark replacement dispatched");
+
+        let dispatch = FakeDispatch::default();
+        dispatch
+            .states
+            .borrow_mut()
+            .insert("replacement".into(), JobRunState::Running);
+        dispatch
+            .liveness
+            .borrow_mut()
+            .insert("replacement".into(), RunOwnerLiveness::Alive);
+        let sweep = |minutes: i64, dry_run: bool| {
+            run_sweep_core(
+                &store,
+                &coll,
+                &dispatch,
+                SweepOptions {
+                    dry_run,
+                    ..SweepOptions::default()
+                },
+                base + Duration::minutes(minutes),
+                super::sweep_deadline(),
+            )
+            .expect("sweep")
+            .into_iter()
+            .next()
+            .expect("one routine row")
+        };
+
+        // While the replacement is still running, honor its in-flight state.
+        let in_flight = sweep(3, false);
+        assert_eq!(in_flight.action, "skipped", "{detail}");
+        assert_eq!(
+            in_flight.reason.as_deref(),
+            Some(BREAKER_TRIAL_IN_FLIGHT_REASON),
+            "{detail}"
+        );
+        assert_eq!(
+            sweep(3, true).reason.as_deref(),
+            Some(BREAKER_TRIAL_IN_FLIGHT_REASON),
+            "{detail}: dry run reports in-flight"
+        );
+        let breaker = store.read().unwrap().routine().breakers().unwrap()["hourly"].clone();
+        assert_eq!(breaker.state, RoutineBreakerState::Open, "{detail}");
+        assert_eq!(
+            breaker_trial_status(
+                Some(&breaker),
+                &loaded,
+                &fires(&store, "hourly"),
+                &[],
+                None,
+                base + Duration::minutes(3),
+            ),
+            (BreakerTrialPhase::InFlight, None),
+            "{detail}"
+        );
+        assert_eq!(dispatch.submit_count(), 0, "{detail}: no extra bypass");
+
+        // Once the replacement succeeds, close the breaker without extra bypass.
+        dispatch
+            .states
+            .borrow_mut()
+            .insert("replacement".into(), JobRunState::Success);
+        let settled = sweep(4, false);
+        assert_eq!(settled.action, "skipped", "{detail}");
+        assert_eq!(
+            settled.reason.as_deref(),
+            Some("not_due"),
+            "{detail}: breaker closed and no extra bypass or cron slot fired"
+        );
+        assert_eq!(dispatch.submit_count(), 0, "{detail}: no extra bypass");
+        let breaker = store.read().unwrap().routine().breakers().unwrap()["hourly"].clone();
+        assert_eq!(breaker.state, RoutineBreakerState::Closed, "{detail}");
+        assert_eq!(breaker.trips, 0, "{detail}");
+        assert_eq!(breaker.trial_started_at, None, "{detail}");
+        let events = store
+            .read()
+            .unwrap()
+            .routine()
+            .breaker_events("hourly", 10)
+            .expect("breaker events");
+        assert!(
+            events.iter().any(|event| {
+                event.event == "closed" && event.run_id.as_deref() == Some("replacement")
+            }),
+            "{detail}: expected closed event for replacement, got {events:?}"
+        );
+    }
+}

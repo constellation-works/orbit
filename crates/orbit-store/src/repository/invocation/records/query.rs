@@ -15,6 +15,7 @@ use crate::contract::{
     InvocationAccountingFact, InvocationAccountingQuery, InvocationQuery, InvocationRecord,
     LEAF_INVOCATIONS_ROW_KIND, LeafInvocations, ProviderLedgerEntry,
 };
+use crate::repository::invocation::InvocationRepository;
 
 #[derive(Default)]
 struct InvocationListQuery {
@@ -53,145 +54,147 @@ impl InvocationListQuery {
     }
 }
 
-pub(in crate::repository::invocation) fn list(
-    conn: &Connection,
-    filter: &InvocationQuery,
-) -> Result<Vec<InvocationRecord>, OrbitError> {
-    let (sql, params) = build_invocation_list_query(filter);
-    let param_refs: Vec<&dyn ToSql> = params.iter().map(|value| value.as_ref()).collect();
+impl<Access> InvocationRepository<'_, Access> {
+    /// Invocations matching `filter`, hydrated with task ids and (unless skipped) tool calls.
+    pub fn list(&self, filter: &InvocationQuery) -> Result<Vec<InvocationRecord>, OrbitError> {
+        let (sql, params) = build_invocation_list_query(filter);
+        let param_refs: Vec<&dyn ToSql> = params.iter().map(|value| value.as_ref()).collect();
 
-    let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
-    let rows = stmt
-        .query_map(param_refs.as_slice(), map_invocation_record)
-        .map_err(sqlite_store_error)?;
+        let mut stmt = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(param_refs.as_slice(), map_invocation_record)
+            .map_err(sqlite_store_error)?;
 
-    let mut records = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_store_error)?;
-    drop(stmt);
+        let mut records = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?;
+        drop(stmt);
 
-    if records.is_empty() {
-        return Ok(records);
-    }
-
-    hydrate_invocation_records(conn, &mut records, !filter.skip_tool_calls)?;
-    Ok(records)
-}
-
-/// Every invocation of the provider account since `since`, oldest
-/// first, on any workspace of this host [ORB-14699].
-///
-/// A row's provider is its `provider` column, else its `agent` for a row
-/// recorded without one. [ORB-17288] `account` names a crew account: only
-/// its rows count. `None` is the provider's default login: rows recorded
-/// without an account, every row recorded before accounts were named
-/// included. The timestamps are text of varying fractional width, so the
-/// query reads a second early and the cut is made on the parsed time.
-pub(in crate::repository::invocation) fn list_provider_ledger_entries(
-    conn: &Connection,
-    provider_names: &[String],
-    account: Option<&str>,
-    since: DateTime<Utc>,
-) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
-    if provider_names.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut filters = InvocationListQuery::default();
-    filters.push_filter("i.ts >= ?", (since - Duration::seconds(1)).to_rfc3339());
-    let names = provider_names
-        .iter()
-        .map(|name| {
-            filters.push_value(name.to_ascii_lowercase());
-            format!("?{}", filters.len())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    filters
-        .conditions
-        .push(format!("COALESCE(i.provider, LOWER(i.agent)) IN ({names})"));
-    match account {
-        Some(account) => filters.push_filter("i.account = ?", account.to_string()),
-        None => filters.conditions.push("i.account IS NULL".to_string()),
-    }
-    let sql = format!(
-        "SELECT i.ts, i.input_tokens, i.output_tokens, i.provider_cost_usd \
-         FROM invocations i {} ORDER BY i.ts ASC, i.id ASC",
-        filters.where_clause()
-    );
-    let param_refs = filters
-        .params
-        .iter()
-        .map(|value| value.as_ref())
-        .collect::<Vec<_>>();
-    let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
-    let rows = stmt
-        .query_map(param_refs.as_slice(), |row| {
-            let ts_raw: String = row.get(0)?;
-            Ok(ProviderLedgerEntry {
-                ts: crate::parse_timestamp_column(&ts_raw, 0)?,
-                tokens: (row.get::<_, i64>(1)? as u64).saturating_add(row.get::<_, i64>(2)? as u64),
-                cost_usd: row.get(3)?,
-            })
-        })
-        .map_err(sqlite_store_error)?;
-    let mut entries = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_store_error)?;
-    entries.retain(|entry| entry.ts >= since);
-    Ok(entries)
-}
-
-/// Loads every invocation in the requested workspace and half-open window exactly once.
-///
-/// This intentionally bypasses the detailed-list limit and hydrates only
-/// distinct linked task ids, never tool-call rows.
-pub(in crate::repository::invocation) fn list_accounting_facts(
-    conn: &Connection,
-    query: &InvocationAccountingQuery,
-) -> Result<Vec<InvocationAccountingFact>, OrbitError> {
-    let mut filters = InvocationListQuery::default();
-    if let Some(workspace_id) = &query.workspace_id {
-        filters.push_filter("i.workspace_id = ?", workspace_id.clone());
-    }
-    if let Some(since) = query.since {
-        filters.push_filter("i.ts >= ?", since.to_rfc3339());
-    }
-    filters.push_filter("i.ts < ?", query.until.to_rfc3339());
-    let sql = format!(
-        "SELECT i.id, i.ts, i.model, i.input_tokens, i.cache_read_tokens, \
-                i.cache_create_tokens, i.cache_create_1h_tokens, i.output_tokens, \
-                i.provider_cost_usd, i.activity_id, i.duration_ms, i.job_run_id, \
-                i.long_prompt_requests_json, e.identity_json, COALESCE(i.provider, e.provider) \
-         FROM invocations i LEFT JOIN agent_executions e ON e.id = i.agent_execution_id AND e.workspace_id = i.workspace_id AND e.run_id = i.job_run_id AND e.activity_id = i.activity_id \
-         {} ORDER BY i.ts ASC, i.id ASC",
-        filters.where_clause()
-    );
-    let param_refs = filters
-        .params
-        .iter()
-        .map(|value| value.as_ref())
-        .collect::<Vec<_>>();
-    let mut stmt = conn.prepare(&sql).map_err(sqlite_store_error)?;
-    let rows = stmt
-        .query_map(param_refs.as_slice(), map_invocation_accounting_fact)
-        .map_err(sqlite_store_error)?;
-    let mut facts = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(sqlite_store_error)?;
-    drop(stmt);
-
-    if !facts.is_empty() {
-        let invocation_ids = facts.iter().map(|fact| fact.id).collect::<Vec<_>>();
-        let mut task_ids = load_invocation_task_ids(conn, &invocation_ids)?;
-        for fact in &mut facts {
-            fact.task_ids = task_ids.remove(&fact.id).unwrap_or_default();
+        if records.is_empty() {
+            return Ok(records);
         }
+
+        hydrate_invocation_records(self.conn, &mut records, !filter.skip_tool_calls)?;
+        Ok(records)
     }
-    let appended = append_follower_accounting_facts(conn, query, &mut facts)?;
-    if appended {
-        facts.sort_by(|left, right| left.ts.cmp(&right.ts).then(left.id.cmp(&right.id)));
+
+    /// Every invocation of the provider account at or after `since`, oldest
+    /// first, across every workspace on this host [ORB-14699].
+    ///
+    /// A row's provider is its `provider` column, else its `agent` for a row
+    /// recorded without one. [ORB-17288] `account` names a crew account: only
+    /// its rows count. `None` is the provider's default login: rows recorded
+    /// without an account, every row recorded before accounts were named
+    /// included. The timestamps are text of varying fractional width, so the
+    /// query reads a second early and the cut is made on the parsed time.
+    pub fn list_provider_ledger_entries(
+        &self,
+        provider_names: &[String],
+        account: Option<&str>,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<ProviderLedgerEntry>, OrbitError> {
+        if provider_names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut filters = InvocationListQuery::default();
+        filters.push_filter("i.ts >= ?", (since - Duration::seconds(1)).to_rfc3339());
+        let names = provider_names
+            .iter()
+            .map(|name| {
+                filters.push_value(name.to_ascii_lowercase());
+                format!("?{}", filters.len())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        filters
+            .conditions
+            .push(format!("COALESCE(i.provider, LOWER(i.agent)) IN ({names})"));
+        match account {
+            Some(account) => filters.push_filter("i.account = ?", account.to_string()),
+            None => filters.conditions.push("i.account IS NULL".to_string()),
+        }
+        let sql = format!(
+            "SELECT i.ts, i.input_tokens, i.output_tokens, i.provider_cost_usd \
+             FROM invocations i {} ORDER BY i.ts ASC, i.id ASC",
+            filters.where_clause()
+        );
+        let param_refs = filters
+            .params
+            .iter()
+            .map(|value| value.as_ref())
+            .collect::<Vec<_>>();
+        let mut stmt = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(param_refs.as_slice(), |row| {
+                let ts_raw: String = row.get(0)?;
+                Ok(ProviderLedgerEntry {
+                    ts: crate::parse_timestamp_column(&ts_raw, 0)?,
+                    tokens: (row.get::<_, i64>(1)? as u64)
+                        .saturating_add(row.get::<_, i64>(2)? as u64),
+                    cost_usd: row.get(3)?,
+                })
+            })
+            .map_err(sqlite_store_error)?;
+        let mut entries = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?;
+        entries.retain(|entry| entry.ts >= since);
+        Ok(entries)
     }
-    Ok(facts)
+
+    /// Loads every invocation in the requested workspace and half-open window
+    /// exactly once, hydrated with distinct linked task ids.
+    ///
+    /// This intentionally bypasses the detailed-list limit and hydrates only
+    /// distinct linked task ids, never tool-call rows.
+    pub fn list_accounting_facts(
+        &self,
+        query: &InvocationAccountingQuery,
+    ) -> Result<Vec<InvocationAccountingFact>, OrbitError> {
+        let mut filters = InvocationListQuery::default();
+        if let Some(workspace_id) = &query.workspace_id {
+            filters.push_filter("i.workspace_id = ?", workspace_id.clone());
+        }
+        if let Some(since) = query.since {
+            filters.push_filter("i.ts >= ?", since.to_rfc3339());
+        }
+        filters.push_filter("i.ts < ?", query.until.to_rfc3339());
+        let sql = format!(
+            "SELECT i.id, i.ts, i.model, i.input_tokens, i.cache_read_tokens, \
+                    i.cache_create_tokens, i.cache_create_1h_tokens, i.output_tokens, \
+                    i.provider_cost_usd, i.activity_id, i.duration_ms, i.job_run_id, \
+                    i.long_prompt_requests_json, e.identity_json, COALESCE(i.provider, e.provider) \
+             FROM invocations i LEFT JOIN agent_executions e ON e.id = i.agent_execution_id AND e.workspace_id = i.workspace_id AND e.run_id = i.job_run_id AND e.activity_id = i.activity_id \
+             {} ORDER BY i.ts ASC, i.id ASC",
+            filters.where_clause()
+        );
+        let param_refs = filters
+            .params
+            .iter()
+            .map(|value| value.as_ref())
+            .collect::<Vec<_>>();
+        let mut stmt = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
+        let rows = stmt
+            .query_map(param_refs.as_slice(), map_invocation_accounting_fact)
+            .map_err(sqlite_store_error)?;
+        let mut facts = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sqlite_store_error)?;
+        drop(stmt);
+
+        if !facts.is_empty() {
+            let invocation_ids = facts.iter().map(|fact| fact.id).collect::<Vec<_>>();
+            let mut task_ids = load_invocation_task_ids(self.conn, &invocation_ids)?;
+            for fact in &mut facts {
+                fact.task_ids = task_ids.remove(&fact.id).unwrap_or_default();
+            }
+        }
+        let appended = append_follower_accounting_facts(self.conn, query, &mut facts)?;
+        if appended {
+            facts.sort_by(|left, right| left.ts.cmp(&right.ts).then(left.id.cmp(&right.id)));
+        }
+        Ok(facts)
+    }
 }
 
 /// Project follower-reported leaf invocations from `task_coordination_rows`

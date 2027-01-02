@@ -9,7 +9,9 @@ use super::git_ops::{
     Index, ensure_named_branch, ensure_no_unmerged_changes, staged_changed_files,
 };
 use crate::context::VcsEnvironment;
-use crate::executor::automation::vcs::git::{git_output_raw, git_success, revision};
+use crate::executor::automation::vcs::git::{
+    git_output_raw, git_success, parse_status_porcelain_z, revision,
+};
 
 /// Commits in `base..head` with the attribution Git recorded, oldest first.
 pub fn commits_between(
@@ -64,34 +66,13 @@ pub fn uncommitted_paths(
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )?;
     let mut paths = Vec::new();
-    let mut fields = status.split('\0');
-    while let Some(entry) = fields.next() {
-        if entry.is_empty() {
+    for record in parse_status_porcelain_z(status.as_bytes()) {
+        if record.path.is_empty() {
             continue;
         }
-        let mut codes = entry.chars();
-        let (Some(index_state), Some(worktree_state)) = (codes.next(), codes.next()) else {
-            continue;
-        };
-        // A rename or copy is followed by a second NUL-terminated field holding
-        // the source path, which belongs to the record before it rather than
-        // starting a new record. An intent-to-add rename is reported with only
-        // the worktree column set (` R`), so either column marks it. Both names
-        // changed, so both are reported.
-        let renamed = matches!(index_state, 'R' | 'C') || matches!(worktree_state, 'R' | 'C');
-        let source = if renamed {
-            fields.next().filter(|source| !source.is_empty())
-        } else {
-            None
-        };
-        let Some(path) = entry.get(3..) else {
-            continue;
-        };
-        if !path.is_empty() {
-            paths.push(path.to_string());
-        }
-        if let Some(source) = source {
-            paths.push(source.to_string());
+        // Both names of a rename or copy changed, so both are reported.
+        for path in std::iter::once(record.path).chain(record.source) {
+            paths.push(String::from_utf8_lossy(path).into_owned());
         }
     }
     paths.sort();

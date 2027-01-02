@@ -1,9 +1,7 @@
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::ExperimentRecord;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
-use orbit_types::workflow::{
-    PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixOutOfRunStart,
-};
+use orbit_types::workflow::{PrAutoFixBlocker, PrAutoFixObservation};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
@@ -432,26 +430,11 @@ pub(super) fn regressions(
 /// Distinct pull-request heads the task's auto-fix history saw fail a
 /// required check.
 pub(super) fn failed_check_heads(history: &[TaskHistoryEntry]) -> usize {
-    let mut heads = BTreeSet::new();
-    for entry in history {
-        let (pr, head, blocker) = if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
-            let Some(attempt) = PrAutoFixAttempt::from_entry(entry) else {
-                continue;
-            };
-            (attempt.pr_number, attempt.head_sha, attempt.blocker)
-        } else {
-            let Ok(Some(start)) = PrAutoFixOutOfRunStart::from_entry(entry) else {
-                continue;
-            };
-            // A held hand-back names no blocker, so it saw no check fail.
-            let Some(blocker) = start.blocker else {
-                continue;
-            };
-            (start.pr_number, start.head_sha, blocker)
-        };
-        if blocker == PrAutoFixBlocker::FailedChecks {
-            heads.insert((pr, head));
-        }
-    }
-    heads.len()
+    history
+        .iter()
+        .filter_map(PrAutoFixObservation::from_entry)
+        .filter(|observed| observed.blocker == PrAutoFixBlocker::FailedChecks)
+        .map(|observed| (observed.pr_number, observed.head_sha))
+        .collect::<BTreeSet<_>>()
+        .len()
 }

@@ -26,18 +26,17 @@ use crate::app::task::pilot::admission::holds::{
 };
 use crate::app::task::pilot::criteria_label;
 use crate::app::task::pilot::explicit_owner_host_criteria;
-use crate::app::task::pilot::feasibility::{
-    claimed_decision_route_warning, feasibility_rules_current, sandboxed_git_metadata_warning,
-};
+use crate::app::task::pilot::feasibility::feasibility_rules_current;
 use crate::app::task::pilot::is_no_diff_task;
 use crate::app::task::pilot::pilot_receipts;
 use crate::app::task::pilot::post_deploy::requirements_from_audit;
-use crate::app::task::pilot::promotion::{footprint_marker, warning_text};
+use crate::app::task::pilot::promotion::warning_text;
 use crate::app::task::pilot::reuse::{pilot_repilot_unresolved, pilot_requirements_stale};
 use crate::app::task::pilot::skip;
 use crate::app::task::pilot::skip::skips_pilot;
 use crate::app::task::pilot::task_pilot_audit;
 use crate::app::task::pilot::task_pilot_audit_with;
+use crate::app::task::pilot::utility_warning::UtilityHold;
 use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -352,8 +351,12 @@ pub(crate) fn pilot_admission_hold_with_audit(
             // freshness was checked above. Plan and selector edits leave
             // that instruction in place.
             if let Some(hold) = hold
-                && (sandboxed_git_metadata_warning(assessment).is_some()
-                    || claimed_decision_route_warning(assessment).is_some()
+                && (UtilityHold::SandboxedGitMetadata
+                    .text_in(assessment)
+                    .is_some()
+                    || UtilityHold::ClaimedDecisionRoute
+                        .text_in(assessment)
+                        .is_some()
                     || hold.material == host_operational_material(task))
                 && !operator_resolved(
                     &task_history,
@@ -443,7 +446,7 @@ pub(crate) fn pilot_admission_hold_with_audit(
         // The host's footprint marker holds like a finding: the task's
         // selectors are not a verified footprint. An advisory warning
         // carries no marker, so it holds nothing here.
-        if let Some(finding) = footprint_marker(assessment) {
+        if let Some(finding) = UtilityHold::FootprintUnresolved.find(assessment) {
             return Ok(Some(PilotAdmissionHold::FootprintUnresolved(
                 footprint_hold_detail(finding),
             )));

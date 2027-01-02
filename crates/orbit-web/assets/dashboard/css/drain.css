@@ -30,7 +30,6 @@
 
 .dock-drain-state { color: var(--state-running); font-size: var(--text-xs); }
 .dock-seg[data-drain-state="winding_down"] .dock-drain-state { color: var(--warn-fg); }
-.dock-seg[data-drain-state="per-workspace"] .dock-drain-state { color: var(--fg-dim); }
 
 #auto-drain-body { display: flex; flex-direction: column; gap: var(--space-16); padding: var(--space-16); min-width: 0; }
 

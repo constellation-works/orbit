@@ -17,7 +17,7 @@ use super::grant::{refused, subject_of};
 use super::scope::{ResidentCall, ResidentCallAdmission};
 use crate::app::resident::step::append_resident_history;
 use crate::app::task;
-use crate::runtime::{Run, Stored};
+use crate::runtime::Stored;
 
 std::thread_local! {
     /// The key of the most recent ledgered write on this thread that
@@ -39,7 +39,7 @@ thread_local! {
 
 /// One admitted write's ledger entry.
 pub(crate) struct ResidentActionTicket {
-    pub(super) ledger_runtime: Option<Box<Run>>,
+    pub(super) ledger_runtime: Option<Box<Stored>>,
     pub(super) task_id: String,
     pub(super) row: ResidentActionRow,
     pub(super) update_grant: Option<Box<ResidentCycleGrant>>,
@@ -47,7 +47,7 @@ pub(crate) struct ResidentActionTicket {
 
 impl ResidentActionTicket {
     fn new(
-        ledger_runtime: Option<Box<Run>>,
+        ledger_runtime: Option<Box<Stored>>,
         task_id: String,
         row: ResidentActionRow,
         update_grant: Option<Box<ResidentCycleGrant>>,
@@ -99,7 +99,7 @@ impl std::fmt::Debug for ResidentActionTicket {
 /// Key and record a write before it runs, or answer it from the dead
 /// cycle's ledger.
 pub(super) fn open_resident_action(
-    rt: &Run,
+    rt: &Stored,
     task_id: &str,
     grant: &ResidentCycleGrant,
     call: ResidentCall<'_>,
@@ -164,21 +164,18 @@ pub(super) fn open_resident_action(
     }
     // Number under the assignment lock so concurrent calls get distinct keys.
     let mut ticket = None;
-    rt.stored()
-        .stores()
-        .tasks()
-        .with_task_write_lock(task_id, &mut || {
-            let history = task::get_task_history(rt.stored(), task_id)?;
-            ticket = Some(ledger_resident_action(
-                rt,
-                task_id,
-                grant,
-                &call,
-                &history,
-                cross_workspace,
-            )?);
-            Ok(())
-        })?;
+    rt.stores().tasks().with_task_write_lock(task_id, &mut || {
+        let history = task::get_task_history(rt, task_id)?;
+        ticket = Some(ledger_resident_action(
+            rt,
+            task_id,
+            grant,
+            &call,
+            &history,
+            cross_workspace,
+        )?);
+        Ok(())
+    })?;
     ticket.map(ResidentCallAdmission::Ledgered).ok_or_else(|| {
         OrbitError::Execution(format!(
             "resident call `{tool}` on {task_id} did not open a ledger row"
@@ -200,7 +197,7 @@ fn already_done_reply(done: &ResidentActionRow) -> Value {
 /// task's write lock and passes the history it read under it, so concurrent
 /// calls get distinct keys.
 fn ledger_resident_action(
-    rt: &Run,
+    rt: &Stored,
     task_id: &str,
     grant: &ResidentCycleGrant,
     call: &ResidentCall<'_>,
@@ -227,7 +224,7 @@ fn ledger_resident_action(
         reference: None,
         consensus: None,
     };
-    append_resident_action_row(rt.stored(), task_id, &row)?;
+    append_resident_action_row(rt, task_id, &row)?;
     Ok(ResidentActionTicket::new(
         cross_workspace.then(|| Box::new(rt.clone())),
         task_id.to_string(),
@@ -251,7 +248,7 @@ fn append_resident_action_row(
 /// checkpoint. Other error variants — and a failed terminal ledger write —
 /// stash their key for the broker or CLI JSON error `action_key`.
 pub(crate) fn close_resident_action(
-    rt: &Run,
+    rt: &Stored,
     ticket: ResidentActionTicket,
     result: &mut Result<Value, OrbitError>,
 ) -> Result<(), OrbitError> {
@@ -302,12 +299,12 @@ pub(crate) fn close_resident_action(
             if let Some(error) = take_resident_action_close_failure() {
                 Err(error)
             } else {
-                append_resident_action_row(ledger.stored(), &task_id, &row)
+                append_resident_action_row(ledger, &task_id, &row)
             }
         }
         #[cfg(not(feature = "test-support"))]
         {
-            append_resident_action_row(ledger.stored(), &task_id, &row)
+            append_resident_action_row(ledger, &task_id, &row)
         }
     };
     if result.is_err() || outcome.is_err() {

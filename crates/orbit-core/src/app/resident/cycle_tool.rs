@@ -4,7 +4,7 @@
 
 use orbit_types::workflow::ResidentRight;
 
-use crate::runtime::Run;
+use crate::runtime::Stored;
 
 /// The shipped activity one resident cycle runs.
 const RESIDENT_CYCLE_ACTIVITY: &str = "resident_cycle";
@@ -17,11 +17,15 @@ const ANSWER_TOOL: &str = "orbit.decision.answer";
 
 /// Discover the families reached by this launch's own live cycle.
 /// The provider's input and its task selectors carry no grant authority.
-pub(crate) fn resident_cycle_granted_tools(rt: &Run, run_id: &str, activity: &str) -> Vec<String> {
+pub(crate) fn resident_cycle_granted_tools(
+    rt: &Stored,
+    run_id: &str,
+    activity: &str,
+) -> Vec<String> {
     if activity != RESIDENT_CYCLE_ACTIVITY {
         return Vec::new();
     }
-    super::guard::live_cycle_home_grant_local(rt.stored(), run_id)
+    super::guard::live_cycle_home_grant_local(rt, run_id)
         .filter(|(_, grant)| !grant.observe_only)
         .map_or_else(Vec::new, |(_, grant)| tools_of_rights(&grant.rights))
 }

@@ -8,7 +8,6 @@ import { getWorkspace, onWorkspaceChange } from './common.js';
 
 let runStarts = new Map();
 let lockFiles = new Map();
-let lockTotal = null;
 let contextContention = null;
 let lockWorkspace = null;
 let signature = "";
@@ -18,7 +17,6 @@ function publish() {
   const next = [
     [...runStarts].map(([id, started]) => `${id}@${started}`).join(","),
     JSON.stringify([...lockFiles].sort(([left], [right]) => left.localeCompare(right))),
-    lockTotal ?? "",
     JSON.stringify(contextContention),
     lockWorkspace,
   ].join("|");
@@ -51,8 +49,6 @@ export function setTaskLocks(payload) {
   lockFiles = next;
   contextContention = payload?.context_contention ?? null;
   lockWorkspace = getWorkspace();
-  const total = payload?.total_locked == null ? NaN : Number(payload.total_locked);
-  lockTotal = Number.isFinite(total) ? total : null;
   publish();
 }
 
@@ -99,7 +95,6 @@ export function elapsedLabel(ms) {
 onWorkspaceChange(() => {
   runStarts = new Map();
   lockFiles = new Map();
-  lockTotal = null;
   contextContention = null;
   lockWorkspace = null;
   publish();

@@ -98,20 +98,8 @@ fn run_audited_step(
     let (outcome_str, error_message) = match &result {
         Ok(StepOutcome { success: true, .. }) => ("success", None),
         Ok(StepOutcome { message, .. }) => ("failed", message.clone()),
-        Err(DispatchError::ReviewEvidenceHold(_)) => ("held", None),
-        Err(
-            error @ (DispatchError::ForgeUnavailableHold(_)
-            | DispatchError::GitObjectLinkEscape(_)
-            | DispatchError::SourceInspectionFetchTimeout(_)
-            | DispatchError::DeliveryRefused { .. }
-            | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
-            | DispatchError::FootprintUnavailable(_)),
-        ) => ("held", Some(error.to_string())),
-        Err(
-            error @ (DispatchError::ChildRunCancelled { .. } | DispatchError::RunTerminal { .. }),
-        ) => ("cancelled", Some(error.to_string())),
-        Err(error @ DispatchError::AutoTaskParked(_)) => ("parked", Some(error.to_string())),
-        Err(err) => ("error", Some(err.to_string())),
+        Err(error @ DispatchError::ReviewEvidenceHold(_)) => (error.audit_outcome(), None),
+        Err(error) => (error.audit_outcome(), Some(error.to_string())),
     };
     let error_message =
         error_message.map(|message| orbit_common::security::redaction::redact_all(&message));
@@ -148,46 +136,6 @@ pub(super) fn run_step_with_retry(
     ctx: &ExecCtx<'_>,
     settles_quota: bool,
 ) -> Result<StepOutcome, DispatchError> {
-    let Some(retry) = &step.retry else {
-        // No retry wrapper — single attempt.
-        return match run_step_body(step, ctx) {
-            Ok(outcome) if outcome.success => Ok(outcome),
-            // [DANI-10438] A declared-failed outcome is the recovery leaf's
-            // case, not a bypass of it.
-            Ok(outcome) => {
-                ctx.ensure_run_not_terminal()?;
-                recover_or_return_original(
-                    step,
-                    ctx,
-                    StepFailure::Outcome(outcome),
-                    1,
-                    1,
-                    settles_quota,
-                )
-            }
-            Err(err) if err.is_non_retryable() => {
-                emit_denied_if_applicable(&err, &step.id, &ctx.audit, ctx.task_id());
-                if err.allows_recovery() {
-                    ctx.ensure_run_not_terminal()?;
-                    recover_or_return_original(
-                        step,
-                        ctx,
-                        StepFailure::Error(err),
-                        1,
-                        1,
-                        settles_quota,
-                    )
-                } else {
-                    Err(err)
-                }
-            }
-            Err(err) => {
-                ctx.ensure_run_not_terminal()?;
-                recover_or_return_original(step, ctx, StepFailure::Error(err), 1, 1, settles_quota)
-            }
-        };
-    };
-
     let mut last_err: Option<DispatchError> = None;
     // [ORB-10449] Keep the last failing attempt's diagnostic. A step that fails
     // via `Ok(success: false)` — every CLI agent-loop failure, including the
@@ -195,11 +143,14 @@ pub(super) fn run_step_with_retry(
     // retry exhaustion, leaving the run's terminal error as the generic
     // "completed with success=false" fallback.
     let mut last_failed_outcome: Option<StepOutcome> = None;
-    let max_attempts = retry.max_attempts.max(1);
+    let max_attempts = step
+        .retry
+        .as_ref()
+        .map_or(1, |retry| retry.max_attempts.max(1));
     // Full-jitter backoff (ORB-10006): parallel workers retrying the same
     // failing dependency draw sleeps from independent entropy-backed streams
     // instead of waking in lockstep.
-    let mut jitter = JitterRng::from_entropy();
+    let mut jitter = step.retry.as_ref().map(|_| JitterRng::from_entropy());
     for attempt in 0..max_attempts {
         match run_step_body(step, ctx) {
             Ok(outcome) => {
@@ -263,6 +214,9 @@ pub(super) fn run_step_with_retry(
         if attempt + 1 >= max_attempts {
             break;
         }
+        let (Some(retry), Some(jitter)) = (&step.retry, jitter.as_mut()) else {
+            break;
+        };
         ctx.ensure_run_not_terminal()?;
         // `compute_backoff_ms` yields the deterministic cap-growth bound;
         // the actual sleep is a full-jitter draw in [0, bound].

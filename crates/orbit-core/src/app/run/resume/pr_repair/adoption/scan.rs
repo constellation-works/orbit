@@ -2,7 +2,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::{JobRunOrder, JobRunQuery, TaskListFilter};
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{self, JobRun, JobRunState};
+use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::inherited::records_inherited_failure;
 use super::pass_types::TASK_LEAF_SCAN;
@@ -35,6 +37,23 @@ pub(in crate::app::run::resume::pr_repair) struct RepairLeaf {
     /// that stopped before it opened the task's pull request; `run` is then
     /// the newest own leaf that did.
     pub(in crate::app::run::resume::pr_repair) successor: Option<String>,
+}
+
+/// A delivery leaf a drain resumed to repair its pull request, while it is
+/// pending or running. The repair's own facts come from the record on the run's
+/// input, so one that record lacks is absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LiveOutOfRunAutoFix {
+    pub run_id: String,
+    pub state: JobRunState,
+    pub task_ids: BTreeSet<String>,
+    pub pr_number: Option<String>,
+    pub blocker: Option<String>,
+    pub hold_code: Option<String>,
+    pub head_sha: Option<String>,
+    pub reason: Option<String>,
+    pub source_run_id: Option<String>,
+    pub drain_run_id: Option<String>,
 }
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose
@@ -364,7 +383,9 @@ fn own_delivery_leaves(rt: &Stored, task_id: &str) -> Result<Vec<JobRun>, OrbitE
 
 /// The out-of-run auto-fixes live now, for readiness: each pending or
 /// running delivery leaf a drain resumed to repair its pull request.
-pub(crate) fn live_out_of_run_auto_fixes(rt: &Stored) -> Result<Vec<Value>, OrbitError> {
+pub(crate) fn live_out_of_run_auto_fixes(
+    rt: &Stored,
+) -> Result<Vec<LiveOutOfRunAutoFix>, OrbitError> {
     Ok(rt
         .stores()
         .jobs()
@@ -373,18 +394,19 @@ pub(crate) fn live_out_of_run_auto_fixes(rt: &Stored) -> Result<Vec<Value>, Orbi
         .filter_map(|run| {
             let input = run.input.as_ref()?;
             let repair = input.get(OUT_OF_RUN_AUTO_FIX_KEY)?;
-            Some(json!({
-                "run_id": run.run_id,
-                "state": run.state,
-                "task_ids": carried_task_ids(input),
-                "pr_number": repair["pr_number"],
-                "blocker": repair["blocker"],
-                "hold_code": repair.get("hold_code").cloned().unwrap_or(Value::Null),
-                "head_sha": repair["head_sha"],
-                "reason": repair.get("reason").cloned().unwrap_or(Value::Null),
-                "source_run_id": repair["source_run_id"],
-                "drain_run_id": repair["drain_run_id"],
-            }))
+            let recorded = |field: &str| repair[field].as_str().map(str::to_string);
+            Some(LiveOutOfRunAutoFix {
+                run_id: run.run_id.clone(),
+                state: run.state,
+                task_ids: carried_task_ids(input),
+                pr_number: recorded("pr_number"),
+                blocker: recorded("blocker"),
+                hold_code: recorded("hold_code"),
+                head_sha: recorded("head_sha"),
+                reason: recorded("reason"),
+                source_run_id: recorded("source_run_id"),
+                drain_run_id: recorded("drain_run_id"),
+            })
         })
         .collect())
 }

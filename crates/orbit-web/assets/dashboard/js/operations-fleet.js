@@ -1,6 +1,7 @@
 import { el, selectedHostName, setRailCountText } from './common.js';
 import { FLEET_CACHE_MS, fetchFleetDrains, peekFleetDrains } from './fleet-drains.js';
-import { $, operationsState, selectedWorkspace } from './operations-shared.js';
+import { $, selectedWorkspace } from './operations-shared.js';
+import { isRailIconMode, onRailModeChange } from './rail-toggle.js';
 
 // A view that waits for the snapshot must not wait on every host: one that
 // does not answer holds its read for the whole request timeout. `settleMs`
@@ -85,6 +86,18 @@ export function fitRailDrainReading() {
   if (!fits) state.classList.remove("rail-drain-full");
 }
 
+// The icon rail shows only Drain's name on hover and focus (STD-07 R41), so
+// the reading is also a native title only where the item is not a bare icon.
+function syncRailDrainTitle() {
+  const state = $("rail-drain-state");
+  const link = $("rail-drain");
+  if (!state || !link) return;
+  if (state.hidden || isRailIconMode()) link.removeAttribute("title");
+  else link.title = link.getAttribute("aria-label");
+}
+
+onRailModeChange(syncRailDrainTitle);
+
 // The rail's Drain item says whether a drain runs, in dot and words, from any
 // view: the selected workspace's, or how many are live under All workspaces.
 export function paintRailDrainReading({ phase = "idle", used = null, ceiling = null, held = false, liveCount = 0 }) {
@@ -99,7 +112,7 @@ export function paintRailDrainReading({ phase = "idle", used = null, ceiling = n
     state.replaceChildren();
     delete state.dataset.drainState;
     link.setAttribute("aria-label", "Drain");
-    link.removeAttribute("title");
+    syncRailDrainTitle();
     return;
   }
   const { text, figure, spoken } = railDrainWords({ phase, used, ceiling, held, liveCount });
@@ -107,7 +120,7 @@ export function paintRailDrainReading({ phase = "idle", used = null, ceiling = n
   setRailCountText(state, text, figure);
   state.prepend(el("span", { class: "drain-dot", "aria-hidden": "true" }));
   link.setAttribute("aria-label", `Drain: ${spoken}`);
-  link.title = `Drain: ${spoken}`;
+  syncRailDrainTitle();
   fitRailDrainReading();
 }
 

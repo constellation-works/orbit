@@ -20,6 +20,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use super::workspace::{seat_for_workspace, workspace_is_owned};
 use super::{
     ConfiguredSeat, ResidentSeats, SeatCompletedGrant, SeatControlRecord, SeatFillError,
     SeatMandateEntry, SeatStateDocument, active_human_stop, covered_by_ended_shift,
@@ -28,6 +29,7 @@ use crate::app::resident::assignment::finish_resident_mandate_attachment;
 use crate::app::resident::default_right::DefaultRightsGrant;
 use crate::app::resident::grant::read_authority;
 use crate::app::task::{self, TaskAddParams};
+use crate::runtime::Stored;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -38,7 +40,7 @@ pub(crate) const RESIDENT_SHIFT_KEEPER: &str = "resident-shift-keeper";
 /// Artifact the keeper writes with the mandate. A later deadline narrowing
 /// rewrites the mandate under its own writer, so this separate row is what
 /// keeps the shift identifiable as a keeper opening.
-pub(super) const RESIDENT_KEEPER_OPENING_ARTIFACT: &str = "resident/keeper-opening.json";
+const RESIDENT_KEEPER_OPENING_ARTIFACT: &str = "resident/keeper-opening.json";
 
 /// Audit tool name of each keeper shift opening (and opening failure).
 pub(crate) const RESIDENT_KEEPER_OPEN_AUDIT: &str = "resident.keeper.open";
@@ -91,10 +93,12 @@ impl ResidentSeats<'_> {
         if self.0.stored().is_write_free() || self.0.base().role().is_replica() {
             return Ok(None);
         }
-        let Some(seat) = self.seat_for_workspace(&settings)? else {
+        let Some(seat) = seat_for_workspace(self.0.base(), &settings)? else {
             return Ok(None);
         };
-        let decision = self.lock_seat_state(|| self.evaluate_and_open_locked(&seat, now, tz))?;
+        let decision = self
+            .state()
+            .lock_seat_state(|| self.evaluate_and_open_locked(&seat, now, tz))?;
         Ok(Some(decision))
     }
 
@@ -120,7 +124,7 @@ impl ResidentSeats<'_> {
         // A committed pause or resume finishes before this tick treats the
         // seat as paused or free. The seat lock is already held.
         self.finish_pending_while_locked()?;
-        let mut doc = self.load_state_doc()?;
+        let mut doc = self.state().load_state_doc()?;
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
         let stored = doc.seats.get(&seat.seat).cloned().unwrap_or_default();
 
@@ -195,7 +199,7 @@ impl ResidentSeats<'_> {
                 .entry(seat.seat.clone())
                 .or_default()
                 .last_fill_error = None;
-            self.save_state_doc(doc)?;
+            self.state().save_state_doc(doc)?;
         }
         Ok(ResidentKeeperDecision::Skipped {
             seat: seat.seat.clone(),
@@ -238,7 +242,7 @@ impl ResidentSeats<'_> {
             // missing witness must not fail the opening or write a second grant.
             landed
         } else {
-            match DefaultRightsGrant(self.0).grant(&task_id) {
+            match DefaultRightsGrant(self.0.host()).grant(&task_id) {
                 Ok(grant) => SeatCompletedGrant {
                     task_id: task_id.clone(),
                     rights: grant.authority.rights,
@@ -393,7 +397,7 @@ impl ResidentSeats<'_> {
             .entry(seat.seat.clone())
             .or_default()
             .completed_grant = Some(grant.clone());
-        self.save_state_doc(doc)
+        self.state().save_state_doc(doc)
     }
 
     fn mark_opening_finished(
@@ -408,7 +412,7 @@ impl ResidentSeats<'_> {
             record.completed_grant = None;
             record.last_fill_error = None;
         }
-        self.save_state_doc(doc)
+        self.state().save_state_doc(doc)
     }
 
     fn record_open_failure(
@@ -438,7 +442,7 @@ impl ResidentSeats<'_> {
             });
             changed
         };
-        self.save_state_doc(doc)?;
+        self.state().save_state_doc(doc)?;
         if changed
             && let Err(error) = self.record_keeper_open_audit(
                 None,
@@ -471,7 +475,7 @@ impl ResidentSeats<'_> {
     ) -> Result<SeatCompletedGrant, OrbitError> {
         let rt = self.0;
         rt.stored().ensure_coordination_task_write_permitted()?;
-        if !self.workspace_is_owned(&seat.seat)? {
+        if !workspace_is_owned(rt.stored(), &seat.seat)? {
             return Err(OrbitError::PolicyDenied(format!(
                 "workspace `{}` is not owned by this host",
                 seat.seat
@@ -488,7 +492,7 @@ impl ResidentSeats<'_> {
             })?;
         // Preflight default_rights before creating the assignment so an
         // unauthorized hand-edit leaves no orphan task behind.
-        DefaultRightsGrant(rt).read_authorized()?;
+        DefaultRightsGrant(rt.host()).read_authorized()?;
 
         let mandate = ResidentMandate {
             schema: RESIDENT_MANDATE_SCHEMA.to_string(),
@@ -561,7 +565,7 @@ impl ResidentSeats<'_> {
         if let Some(error) = take_injected_keeper_grant_failure() {
             return Err(error);
         }
-        let grant = DefaultRightsGrant(rt).grant(&task.id)?;
+        let grant = DefaultRightsGrant(rt.host()).grant(&task.id)?;
         Ok(SeatCompletedGrant {
             task_id: task.id,
             rights: grant.authority.rights,
@@ -596,6 +600,23 @@ impl ResidentSeats<'_> {
             },
         )
     }
+}
+
+/// Whether the shift keeper opened this mandate. The mandate row carries
+/// the keeper until a deadline narrowing rewrites it under that writer,
+/// so the opening row the keeper wrote alongside it is read too.
+pub(super) fn keeper_opened(
+    rt: &Stored,
+    task_id: &str,
+    mandate: &TaskArtifact,
+) -> Result<bool, OrbitError> {
+    let by_keeper =
+        |artifact: &TaskArtifact| artifact.created_by.as_deref() == Some(RESIDENT_SHIFT_KEEPER);
+    Ok(by_keeper(mandate)
+        || matches!(
+            task::get_task_artifact(rt, task_id, RESIDENT_KEEPER_OPENING_ARTIFACT)?,
+            Some(opening) if by_keeper(&opening)
+        ))
 }
 
 /// Run `operation` with the next keeper mandate attachment failing once

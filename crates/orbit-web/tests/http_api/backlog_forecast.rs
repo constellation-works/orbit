@@ -10,8 +10,11 @@ use orbit_core::test_support::fixture_store::contract::{
     InvocationInsertParams, TaskHistoryUpdateParams,
 };
 use orbit_core::unit::backlog_forecast::{backlog_forecasts, record_backlog_forecast};
-use orbit_types::task::{TaskComment, TaskComplexity, TaskEnvelopeV2, TaskEventRowV2, TaskStatus};
+use orbit_types::task::{
+    HostOs, TaskComment, TaskComplexity, TaskEnvelopeV2, TaskEventRowV2, TaskPriority, TaskStatus,
+};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
+use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
@@ -2202,6 +2205,162 @@ fn lock_blocked_critical_work_reserves_its_surface() {
                 forecast["forecast"]["wait_hours"]["reservation"]["p50"],
                 1.0
             );
+        },
+    );
+}
+
+/// A fresh model 27 snapshot predates census-ranked reservations, so the
+/// canonical read recomputes: the newer owner-exclusive task reserves ahead
+/// of the older multi-host one, which used to take the free slot at once.
+#[test]
+fn model_27_snapshot_recomputes_with_census_ranked_reservations() {
+    isolated(
+        "backlog_forecast::model_27_snapshot_recomputes_with_census_ranked_reservations",
+        || {
+            // Both ages are fresh enough to serve; only the older one leaves
+            // the hourly write slot free.
+            for (age_minutes, recorded) in [(30, false), (90, true)] {
+                let fixture = Fixture::new();
+                one_hour_history(&fixture);
+                let done_at = Utc::now() - Duration::days(1);
+                let done = completed(&fixture, done_at);
+
+                let own_os = HostOs::current().unwrap();
+                let peer_os = if own_os == HostOs::Linux {
+                    HostOs::Macos
+                } else {
+                    HostOs::Linux
+                };
+                let drain =
+                    fixture.seed_run("drain", "workspace_auto_pipeline", JobRunState::Running);
+                for (machine_id, os, run_id) in [
+                    (fixture.machine_id(), own_os, drain.run_id),
+                    ("hm_peer".into(), peer_os, "peer-drain".into()),
+                ] {
+                    fixture
+                        .runtime
+                        .stored()
+                        .stores()
+                        .tasks()
+                        .record_executor_census(&fixture_store::contract::ExecutorCensusEntry {
+                            machine_id,
+                            capability: fixture_store::contract::ExecutorCapability {
+                                os: Some(os),
+                                ..Default::default()
+                            },
+                            run_id,
+                            seen_at: Utc::now(),
+                        })
+                        .unwrap();
+                }
+                let add = |title: &str, status, files: &[&str], tags: Vec<String>| {
+                    task::add_task(
+                        &fixture.runtime,
+                        TaskAddParams {
+                            title: title.into(),
+                            complexity: TaskComplexity::Medium,
+                            priority: TaskPriority::High,
+                            status: Some(status),
+                            context_files: files.iter().map(|file| file.to_string()).collect(),
+                            tags,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .id
+                    .to_string()
+                };
+                add(
+                    "Running holder",
+                    TaskStatus::InProgress,
+                    &["file:x.rs"],
+                    vec![],
+                );
+                let multi_host = add(
+                    "Older multi-host",
+                    TaskStatus::Backlog,
+                    &["file:y.rs"],
+                    vec![],
+                );
+                let exclusive = add(
+                    "Newer owner-exclusive",
+                    TaskStatus::Backlog,
+                    &["file:x.rs", "file:y.rs"],
+                    vec![own_os.tag()],
+                );
+
+                // A scorable model 27 forecast of a since-finished task, then
+                // the fresh complete snapshot.
+                let quantiles = json!({"p50": 1.0, "p90": 2.0});
+                let history_row = StoredBacklogForecast {
+                    workspace_id: String::new(),
+                    forecast_at: done_at - Duration::hours(2),
+                    model_version: 27,
+                    inputs_json: "{}".into(),
+                    result_json: json!({"time_to_drain_hours": quantiles}).to_string(),
+                    tasks_json: json!([{
+                        "id": done, "complexity": "medium",
+                        "forecast": {
+                            "work_hours": quantiles, "tokens": quantiles, "usd": quantiles,
+                        },
+                    }])
+                    .to_string(),
+                };
+                let snapshot_row = StoredBacklogForecast {
+                    forecast_at: Utc::now() - Duration::minutes(age_minutes),
+                    result_json: json!({"snapshot": {"model_version": 27}}).to_string(),
+                    tasks_json: "[]".into(),
+                    ..history_row.clone()
+                };
+                for row in [history_row, snapshot_row] {
+                    assert!(
+                        record_backlog_forecast(fixture.runtime.stored(), row, Duration::zero())
+                            .unwrap()
+                    );
+                }
+                let old_rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
+
+                let server = fixture.server(false);
+                let live = initial_work_forecast_baseline(json_ok(server.get(ENDPOINT)));
+                assert_eq!(live["served_from"], "live", "{live}");
+                assert_eq!(live["model_version"], 28);
+                assert_eq!(live["inputs"]["admission_factors"]["admission"], 3);
+                for (id, start) in [(&exclusive, 1.0), (&multi_host, 2.0)] {
+                    assert_eq!(
+                        prediction(&live, id)["predicted_start_hours"]["p50"],
+                        start,
+                        "{live}"
+                    );
+                }
+                assert_eq!(live["forecast"]["wait_hours"]["reservation"]["p50"], 1.0);
+
+                // Model 27 stays readable history, outside the current
+                // calibration and correction.
+                let calibration = &live["calibration"];
+                assert_eq!(calibration["task_level"]["hours"]["n"], 0);
+                let previous = calibration["by_model_version"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["model_version"] == 27)
+                    .unwrap();
+                assert_eq!(previous["task_level"]["hours"]["n"], 1, "{previous}");
+                let cohorts = live["inputs"]["correction"]["cohorts"].as_array().unwrap();
+                assert!(cohorts.iter().all(|cohort| cohort["n"] == 0), "{cohorts:?}");
+
+                assert_eq!(live["stored"]["recorded"], recorded);
+                let rows = backlog_forecasts(fixture.runtime.stored(), 10).unwrap();
+                let (new_rows, kept) = rows.split_at(usize::from(recorded));
+                assert_eq!(kept, old_rows, "model 27 rows are never rewritten");
+                for row in new_rows {
+                    assert_eq!(row.model_version, 28);
+                    let inputs: Value = serde_json::from_str(&row.inputs_json).unwrap();
+                    assert_eq!(inputs["admission_factors"]["admission"], 3);
+                    let served = json_ok(server.get(ENDPOINT));
+                    assert_eq!(served["served_from"], "stored");
+                    assert_eq!(served["model_version"], 28);
+                }
+            }
         },
     );
 }

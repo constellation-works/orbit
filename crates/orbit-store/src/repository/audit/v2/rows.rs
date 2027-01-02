@@ -4,6 +4,11 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use crate::contract::V2AuditEventRow;
 use crate::parse_timestamp_column;
 
+/// Column list matching [`row_to_v2_audit_event`] by position.
+pub(super) const V2_AUDIT_EVENT_COLUMNS: &str = "\
+    id, workspace_id, event_id, source, schema_version, event_type, ts, \
+    run_id, agent_identity, parent_event_id, workspace_path, payload_json";
+
 pub(super) fn row_to_v2_audit_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<V2AuditEventRow> {
     let ts_raw: String = row.get(6)?;
     let schema_version: i64 = row.get(4)?;

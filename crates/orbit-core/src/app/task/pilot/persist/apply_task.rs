@@ -37,9 +37,7 @@ use crate::app::task::pilot::apply::admission::{
 use crate::app::task::pilot::blockers::PilotDependencyGraph;
 use crate::app::task::pilot::corpus_mapping;
 use crate::app::task::pilot::discover_pilot_dependency_graph;
-use crate::app::task::pilot::feasibility::{
-    FEASIBILITY_RULES, claimed_decision_route_warning, sandboxed_git_metadata_warning,
-};
+use crate::app::task::pilot::feasibility::FEASIBILITY_RULES;
 use crate::app::task::pilot::persist_pilot_audit;
 use crate::app::task::pilot::pilot_blocker_task_ids;
 use crate::app::task::pilot::post_deploy::PostDeployFinding;
@@ -48,6 +46,7 @@ use crate::app::task::pilot::recheck;
 use crate::app::task::pilot::reread_pilot_dependency_graph;
 use crate::app::task::pilot::reuse;
 use crate::app::task::pilot::routing_os;
+use crate::app::task::pilot::utility_warning::UtilityHold;
 use crate::app::task::pilot::validation_tool::ImplementationLane;
 use crate::app::task::{TaskAutomationPort, TaskCrewPoolPort, finding_fingerprint};
 use crate::runtime::Run;
@@ -447,8 +446,9 @@ pub(in crate::app::task::pilot) fn apply_task(
             };
             let operator_hold = (!requirements.is_empty())
                 .then(|| OperatorValidationHold::new(&assessed, requirements));
-            let host_operational_evidence = sandboxed_git_metadata_warning(&task.assessment)
-                .or_else(|| claimed_decision_route_warning(&task.assessment))
+            let host_operational_evidence = UtilityHold::SandboxedGitMetadata
+                .text_in(&task.assessment)
+                .or_else(|| UtilityHold::ClaimedDecisionRoute.text_in(&task.assessment))
                 .or_else(|| {
                     (task.assessment["disposition"] == "host_operational")
                         .then(|| task.assessment["evidence"].as_str().unwrap_or_default())

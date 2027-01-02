@@ -21,7 +21,7 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
         return;
     }
 
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     const CHILD_MARKER: &str = "ORBIT_TEST_PRIVATE_INIT_DIRECTORIES";
     if std::env::var_os(CHILD_MARKER).is_none() {
@@ -131,6 +131,79 @@ fn global_and_workspace_init_create_private_directory_trees_under_permissive_uma
         !workspace_root.join("knowledge").exists(),
         "workspace init must not scaffold unused knowledge/"
     );
+
+    let product_markers = [
+        global_root.join(".orbit-product"),
+        workspace_root.join(".orbit-product"),
+    ];
+    for (label, marker) in ["global", "workspace"].into_iter().zip(&product_markers) {
+        let metadata = fs::metadata(marker).expect("product marker metadata");
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o600,
+            "new {label} product marker is owner-only"
+        );
+        assert_eq!(
+            fs::read_to_string(marker).expect("product marker identity"),
+            "orbit:v1\n",
+            "new {label} product marker has the Orbit identity"
+        );
+    }
+
+    // A valid marker already in place is accepted without replacing it or
+    // changing its existing permissions.
+    for marker in &product_markers {
+        fs::set_permissions(marker, fs::Permissions::from_mode(0o644))
+            .expect("set pre-existing product marker permissions");
+    }
+    let original_inodes: Vec<_> = product_markers
+        .iter()
+        .map(|marker| fs::metadata(marker).expect("product marker metadata").ino())
+        .collect();
+
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &global_root,
+        InitOptions {
+            global_only: true,
+            refresh_defaults: true,
+            config_seed: Some(ConfigSeed::default()),
+            ..Default::default()
+        },
+    )
+    .expect("re-initialize global root");
+    init_workspace_at_root(
+        &orbit_common::Env::capture(),
+        &workspace_root,
+        InitOptions {
+            global_root_override: Some(global_root.clone()),
+            ..Default::default()
+        },
+    )
+    .expect("re-initialize workspace root");
+
+    for ((label, marker), original_inode) in ["global", "workspace"]
+        .into_iter()
+        .zip(&product_markers)
+        .zip(original_inodes)
+    {
+        let metadata = fs::metadata(marker).expect("product marker metadata after re-init");
+        assert_eq!(
+            metadata.ino(),
+            original_inode,
+            "re-initialization preserves the {label} product marker inode"
+        );
+        assert_eq!(
+            metadata.permissions().mode() & 0o777,
+            0o644,
+            "re-initialization preserves the {label} product marker permissions"
+        );
+        assert_eq!(
+            fs::read_to_string(marker).expect("product marker identity after re-init"),
+            "orbit:v1\n",
+            "re-initialization preserves the {label} product marker identity"
+        );
+    }
 }
 
 fn write_skill_dir(dir: &Path) {

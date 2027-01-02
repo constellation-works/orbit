@@ -228,16 +228,10 @@ fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResul
                 WorkspaceDoctorResult::new(
                     "build-budget",
                     WorkspaceDoctorStatus::Warning,
-                    format!(
-                        "{}: {}",
-                        warning["run_id"].as_str().unwrap_or("drain"),
-                        warning["message"].as_str().unwrap_or("capacity mismatch")
-                    ),
+                    format!("{}: {}", warning.run_id, warning.message),
                     Some(format!(
                         "Set ORBIT_BUILD_SLOTS or edit {}; or lower orbit run concurrency.",
-                        warning["settings_file"]
-                            .as_str()
-                            .unwrap_or("~/.orbit/cache/build-budget/slots")
+                        warning.settings_file
                     )),
                 )
             })

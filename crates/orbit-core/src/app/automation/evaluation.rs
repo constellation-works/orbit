@@ -21,6 +21,17 @@ enum Action<'a> {
     Job(&'a RoutineDefinition),
 }
 
+/// How an open-instance admission deferral is formatted when `dedupe` is
+/// `skip_if_open` and an instance is already open.
+#[derive(Clone, Copy)]
+pub(super) enum OpenInstanceDeferral {
+    /// Bare `"open_instance"` token used by delivery evaluation and inspection.
+    Token,
+    /// `"open_instance <id>"` used by condition triggers so the deferred
+    /// subject names the blocking task.
+    WithTaskId,
+}
+
 struct Host<'a> {
     runtime: &'a Run,
     action: Action<'a>,
@@ -58,8 +69,12 @@ impl DeliveryHost for Host<'_> {
             return Ok(Some(held));
         }
         if let Action::Task(definition) = self.action {
-            return auto_task_admission_deferral(self.runtime.host(), definition)
-                .map_err(Into::into);
+            return auto_task_admission_deferral(
+                self.runtime.host(),
+                definition,
+                OpenInstanceDeferral::Token,
+            )
+            .map_err(Into::into);
         }
 
         Ok(None)
@@ -89,13 +104,14 @@ impl DeliveryHost for Host<'_> {
             .sqlite_store()?
             .read()
             .and_then(|snapshot| snapshot.automation().receipt_count(&state.consumer))?;
-        let (mut page, record) = self.source.replay_history(branch, state, receipts)?;
-        provider::attribute(self.runtime.stored(), &mut page.deliveries)?;
-        if self.classifies_security_risk {
-            self.source.populate_delivery_paths(&mut page)?;
-        }
-
-        Ok(delivery::recovery::HistoryReplayInput { page, record })
+        replay_delivery_history(
+            self.runtime.stored(),
+            &self.source,
+            branch,
+            state,
+            receipts,
+            self.classifies_security_risk,
+        )
     }
 
     fn history_converged(
@@ -404,9 +420,35 @@ pub(super) fn auto_task_action_liveness(
     })
 }
 
-fn auto_task_admission_deferral(
+/// Collect and attribute a canonical history replay for `state`, populating
+/// delivery changed paths when security risk classification is active.
+pub(super) fn replay_delivery_history(
+    runtime: &crate::runtime::Stored,
+    source: &source::Source<'_>,
+    branch: &str,
+    state: &AutomationState,
+    receipts: usize,
+    classifies_security_risk: bool,
+) -> Result<delivery::recovery::HistoryReplayInput, AutomationError> {
+    let (mut page, record) = source.replay_history(branch, state, receipts)?;
+    // Replayed deliveries are attributed and risk-classified exactly as
+    // observed ones are.
+    provider::attribute(runtime, &mut page.deliveries)?;
+    if classifies_security_risk {
+        source.populate_delivery_paths(&mut page)?;
+    }
+
+    Ok(delivery::recovery::HistoryReplayInput { page, record })
+}
+
+/// Why an auto-task admission is currently deferred: a stale bundled contract
+/// hold (regardless of `dedupe`, ahead of `skip_if_open`), or an existing open
+/// instance under `skip_if_open`.
+pub(super) fn auto_task_admission_deferral_with(
     runtime: &crate::runtime::Host,
     definition: &AutoTaskDefinition,
+    format: OpenInstanceDeferral,
+    open_instance: impl FnOnce() -> Result<Option<String>, OrbitError>,
 ) -> Result<Option<String>, OrbitError> {
     // Before skip_if_open, and before the evaluator claims the batch. A
     // refusal after the claim would leave the consumer on batch_pending
@@ -415,12 +457,26 @@ fn auto_task_admission_deferral(
         return Ok(Some(error.to_string()));
     }
     if definition.dedupe == orbit_types::workflow::DedupePolicy::SkipIfOpen
-        && AutomationAutoTask(runtime)
-            .open_auto_task_instance_id(definition)?
-            .is_some()
+        && let Some(open) = open_instance()?
     {
-        return Ok(Some("open_instance".into()));
+        let reason = match format {
+            OpenInstanceDeferral::Token => "open_instance".into(),
+            OpenInstanceDeferral::WithTaskId => format!("open_instance {open}"),
+        };
+        return Ok(Some(reason));
     }
 
     Ok(None)
+}
+
+/// [`auto_task_admission_deferral_with`] querying the live task store for an
+/// open instance of `definition`.
+pub(super) fn auto_task_admission_deferral(
+    runtime: &crate::runtime::Host,
+    definition: &AutoTaskDefinition,
+    format: OpenInstanceDeferral,
+) -> Result<Option<String>, OrbitError> {
+    auto_task_admission_deferral_with(runtime, definition, format, || {
+        AutomationAutoTask(runtime).open_auto_task_instance_id(definition)
+    })
 }

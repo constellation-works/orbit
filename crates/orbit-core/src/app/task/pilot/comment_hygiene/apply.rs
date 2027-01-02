@@ -5,7 +5,7 @@ use orbit_engine::DispatchError;
 use serde_json::{Value, json};
 
 use super::{LINE_BUDGET, MAX_BATCH_FILES, OVERSIZED_LINE_THRESHOLD, comment_hygiene_batch_holds};
-use crate::app::task::pilot::promotion::FOOTPRINT_UNRESOLVED;
+use crate::app::task::pilot::utility_warning::{self, UtilityHold};
 
 /// Validate a pilot's proposed disposition and selectors against the host's
 /// deterministic `comment_hygiene_batch`.
@@ -151,9 +151,10 @@ pub(in crate::app::task::pilot) fn validate_comment_hygiene_selectors(
     }
 }
 
-/// Deterministically attach a host-owned [`FOOTPRINT_UNRESOLVED`] promotion
-/// hold when `batch` has `status == "hold"`, so missing required ledger or
-/// footprint evidence always withholds promotion regardless of pilot wording.
+/// Deterministically attach a host-owned
+/// [`UtilityHold::FootprintUnresolved`] promotion hold when `batch` has
+/// `status == "hold"`, so missing required ledger or footprint evidence always
+/// withholds promotion regardless of pilot wording.
 pub(in crate::app::task::pilot) fn attach_comment_hygiene_hold(
     assessment: &mut Value,
     batch: &Value,
@@ -202,22 +203,16 @@ pub(in crate::app::task::pilot) fn attach_comment_hygiene_hold(
         }
     }
 
-    let warnings = fields
-        .entry("utility_warnings".to_string())
-        .or_insert_with(|| json!([]));
-    if let Some(warning_list) = warnings.as_array_mut() {
-        warning_list.retain(|finding| {
-            finding.get("hold").and_then(Value::as_str) != Some(FOOTPRINT_UNRESOLVED)
-        });
-        warning_list.push(json!({
-            "text": format!(
+    if let Some(warnings) = utility_warning::list_mut(assessment) {
+        utility_warning::replace(
+            warnings,
+            UtilityHold::FootprintUnresolved,
+            format!(
                 "Footprint unresolved: deterministic comment-hygiene batch preparation held \
                  because required evidence is missing or unreadable ({summary}). No provisional \
                  selectors were published. Restore or repair the named evidence and re-pilot."
             ),
-            "holds_promotion": true,
-            "hold": FOOTPRINT_UNRESOLVED,
-        }));
+        );
     }
 }
 

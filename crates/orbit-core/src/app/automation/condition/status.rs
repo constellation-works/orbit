@@ -3,7 +3,7 @@
 //! stall, recent fires with their upstream chain, and `self` (§9, §11).
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_automation::condition::{ConditionCarrier, self_facts};
+use orbit_automation::condition::{CheckedCondition, ConditionCarrier, self_facts};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::{
     ConditionArm, ConditionFire, ConditionPass, ConditionSkip, ConditionStall, ConditionState,
@@ -14,10 +14,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::ControlFlow;
 
-use super::{
-    ConditionDefinition, condition_refusal, facts, optional_condition_consumer,
-    unregistered_condition_consumer,
-};
+use super::{ConditionDefinition, condition_refusal, facts, load_condition_state};
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::for_each_workspace_consumer_state;
 use crate::app::port::AutomationAutoTask;
@@ -439,20 +436,29 @@ pub(crate) fn condition_status(
     now: DateTime<Utc>,
 ) -> Result<ConditionStatus, OrbitError> {
     let (consumer, state) =
-        match optional_condition_consumer(runtime.stored(), definition.carrier, definition.name)? {
-            Some(consumer) => {
-                let state = runtime
-                    .stored()
-                    .sqlite_store()?
-                    .read()
-                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
-                (consumer, state)
-            }
-            None => (
-                unregistered_condition_consumer(definition.carrier, definition.name),
-                None,
-            ),
-        };
+        load_condition_state(runtime.stored(), definition.carrier, definition.name)?;
+    let checked =
+        orbit_automation::condition::check_condition(definition.condition, definition.carrier).ok();
+    condition_status_from_loaded(
+        runtime,
+        definition,
+        consumer,
+        state.as_ref(),
+        checked.as_ref(),
+        now,
+    )
+}
+
+/// Project one condition definition's status from an already-loaded consumer
+/// state and checked condition, avoiding a duplicate store read and re-check.
+pub(crate) fn condition_status_from_loaded(
+    runtime: &Host,
+    definition: &ConditionDefinition<'_>,
+    consumer: String,
+    state: Option<&ConditionState>,
+    checked: Option<&CheckedCondition>,
+    now: DateTime<Utc>,
+) -> Result<ConditionStatus, OrbitError> {
     let epoch = definition.epoch()?;
     let ownership = condition_refusal(runtime.stored()).unwrap_or("owned_here");
     let Some(state) = state else {
@@ -473,7 +479,7 @@ pub(crate) fn condition_status(
             last_skip: None,
             skip_counts: BTreeMap::new(),
             self_view: self_view(runtime, definition, None, now),
-            auto_tasks: named_history_view(runtime, definition),
+            auto_tasks: named_history_view(runtime, checked),
             recent_fires: Vec::new(),
             subjects: Vec::new(),
         });
@@ -511,14 +517,14 @@ pub(crate) fn condition_status(
         enabled_seen: state.enabled,
         epoch_current: state.epoch == epoch,
         stall: state.stall.clone(),
-        armed: count(&state, hold, |arm, holding, waiting| {
+        armed: count(state, hold, |arm, holding, waiting| {
             arm == ConditionArm::Armed && !holding && !waiting
         }),
-        fired: count(&state, hold, |arm, _, _| arm == ConditionArm::Fired),
-        holding: count(&state, hold, |arm, holding, _| {
+        fired: count(state, hold, |arm, _, _| arm == ConditionArm::Fired),
+        holding: count(state, hold, |arm, holding, _| {
             arm == ConditionArm::Armed && holding
         }),
-        waiting: count(&state, hold, |_, _, waiting| waiting),
+        waiting: count(state, hold, |_, _, waiting| waiting),
         pending_intents: state
             .fires
             .iter()
@@ -528,8 +534,8 @@ pub(crate) fn condition_status(
         last_fire: recent_fires.first().cloned(),
         last_skip: state.last_skip.clone(),
         skip_counts: state.skip_counts.clone(),
-        self_view: self_view(runtime, definition, Some(&state), now),
-        auto_tasks: named_history_view(runtime, definition),
+        self_view: self_view(runtime, definition, Some(state), now),
+        auto_tasks: named_history_view(runtime, checked),
         recent_fires,
         subjects: subjects.into_iter().take(LISTED).collect(),
     })
@@ -583,11 +589,9 @@ fn self_view(
 /// read the pass and explain use. A condition that does not load reads none.
 fn named_history_view(
     runtime: &Host,
-    definition: &ConditionDefinition<'_>,
+    checked: Option<&CheckedCondition>,
 ) -> BTreeMap<String, ConditionAcceptedHistoryView> {
-    let Ok(checked) =
-        orbit_automation::condition::check_condition(definition.condition, definition.carrier)
-    else {
+    let Some(checked) = checked else {
         return BTreeMap::new();
     };
     facts::named_accepted_history(runtime, &checked.reads.auto_task_histories)

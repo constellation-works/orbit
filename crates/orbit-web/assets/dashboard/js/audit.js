@@ -1155,19 +1155,6 @@ function emptyAuditFilter() {
   };
 }
 
-function navigateToAuditExecution(executionId, ctx) {
-  auditFilter = emptyAuditFilter();
-  auditFilter.execution_id = executionId;
-  syncAuditControls();
-  window.location.hash = buildAuditHash();
-}
-
-/// Navigates to Events pre-filtered by the exact recorded `role`.
-/// Clears unrelated filters so the landing page is the role view.
-function navigateToRole(role, ctx) {
-  navigateToDrilldown({ role }, ctx);
-}
-
 /// Family, role, or metric drill-down into Health › Incidents › Events.
 /// Incidents use this for evidence. Carries the shared dashboard window and
 /// records the source metric so the landing chips explain the scope. A
@@ -1452,8 +1439,6 @@ export {
   buildAuditChips,
   wireAuditSearch,
   // cross-domain navigation
-  navigateToAuditExecution,
-  navigateToRole,
   navigateToDrilldown,
   // hash → state import used by setActiveTab
   applyAuditHashQuery,

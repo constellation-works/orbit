@@ -68,21 +68,15 @@ impl ResidentRight {
     ];
 
     /// Every right name, in contract order.
-    pub const ALL_NAMES: [&'static str; 13] = [
-        "dispatch",
-        "promote",
-        "merge",
-        "plugin_upgrade",
-        "refresh",
-        "recover",
-        "promote_held",
-        "answer_triage",
-        "jobs",
-        "config",
-        "auto_task",
-        "accept_shortfall",
-        "archive_superseded",
-    ];
+    pub const ALL_NAMES: [&'static str; 13] = {
+        let mut names = [""; Self::ALL.len()];
+        let mut index = 0;
+        while index < Self::ALL.len() {
+            names[index] = Self::ALL[index].as_str();
+            index += 1;
+        }
+        names
+    };
 
     /// The right names, for refusal messages.
     pub const NAMES: &'static str = "dispatch, promote, merge, plugin_upgrade, refresh, recover, \
@@ -97,7 +91,7 @@ impl ResidentRight {
     }
 
     /// Stable right name.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Dispatch => "dispatch",
             Self::Promote => "promote",

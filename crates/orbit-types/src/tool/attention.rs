@@ -95,7 +95,7 @@ pub enum AttentionKind {
 }
 
 impl AttentionKind {
-    /// Stable wire names, including kinds implemented by later source slices.
+    /// Stable wire names in public selection order.
     pub const NAMES: &'static [&'static str] = &[
         "pilot_warning",
         "pilot_hold",
@@ -124,53 +124,36 @@ impl AttentionKind {
         "act_failed",
     ];
 
-    /// Kinds read when a call names none: the kinds this build derives.
-    /// The others are accepted by name and report `degraded` until their
-    /// sources land.
-    pub const DEFAULT_NAMES: &'static [&'static str] = &[
-        "pilot_warning",
-        "pilot_hold",
-        "blocked",
-        "decision_open",
-        "review_waiting",
-        "review_delivery_stalled",
-        "merge_settlement_refused",
-        "run_failed",
-        "run_stuck",
-        "claim_stale",
-        "delivery_stale_base",
-        "ci_red",
-        "friction_untriaged",
-        "host_unhealthy",
-        "notice_open",
-        "resident_stalled",
-        "routine_tripped",
-        "drain_paused",
-        "drain_breaker_open",
-        "held_ready",
-        "provider_limit_wait",
-        "final_recovery_wait",
-        "parked_lock",
-        "act_open",
-        "act_failed",
-    ];
-
-    /// Task conditions reported by the workspace's owner host.
-    pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
-        "pilot_warning",
-        "pilot_hold",
-        "blocked",
-        "decision_open",
-        "review_waiting",
-        "review_delivery_stalled",
-        "merge_settlement_refused",
-        "held_ready",
-        "provider_limit_wait",
-        "final_recovery_wait",
-        "parked_lock",
-        "act_open",
-        "act_failed",
-    ];
+    /// Whether this kind is derived from task-level records.
+    pub const fn is_task_level(self) -> bool {
+        match self {
+            Self::PilotWarning
+            | Self::PilotHold
+            | Self::Blocked
+            | Self::DecisionOpen
+            | Self::ReviewWaiting
+            | Self::ReviewDeliveryStalled
+            | Self::MergeSettlementRefused
+            | Self::HeldReady
+            | Self::ProviderLimitWait
+            | Self::FinalRecoveryWait
+            | Self::ParkedLock
+            | Self::ActOpen
+            | Self::ActFailed => true,
+            Self::RunFailed
+            | Self::RunStuck
+            | Self::ClaimStale
+            | Self::DeliveryStaleBase
+            | Self::CiRed
+            | Self::FrictionUntriaged
+            | Self::HostUnhealthy
+            | Self::NoticeOpen
+            | Self::ResidentStalled
+            | Self::RoutineTripped
+            | Self::DrainPaused
+            | Self::DrainBreakerOpen => false,
+        }
+    }
 
     /// Stable wire name.
     pub fn as_str(self) -> &'static str {

@@ -80,13 +80,15 @@ use crate::unit::statistics::SplitMix64;
 /// median absolute log error rises by at most `P50_ABS_ERROR_TOLERANCE`
 /// (0.06) or mean p50 pinball loss does not worsen, while keeping cohorts
 /// that degrade error without improving calibration withheld [ORB-35104].
-/// Model 27 samples provider cost or, when absent, derived cost.
-pub(super) const MODEL_VERSION: u32 = 27;
+/// 27: sampling reads provider cost or, when absent, derived cost
+/// [ORB-42716]. 28: surface reservations follow each task's census dispatch
+/// rank, admission factor revision 3 [ORB-45798].
+pub(super) const MODEL_VERSION: u32 = 28;
 
 /// The revision of each backlog-forecast-v2 factor this model applies;
 /// `None` for one not yet modelled.
 pub(super) const ADMISSION_FACTORS: [(&str, Option<u32>); 5] = [
-    ("admission", Some(2)),
+    ("admission", Some(3)),
     ("review_modes", Some(1)),
     ("outcomes", Some(1)),
     ("resource_fit", Some(1)),

@@ -8,6 +8,7 @@
 //! caller's session in core, never from input, and every notice operation
 //! refuses unknown fields.
 
+use orbit_types::record::NoticeKind;
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use serde_json::{Value, json};
 
@@ -41,12 +42,7 @@ pub const NOTICE_EVIDENCE_VALUE_MAX_CHARS: u32 = 256;
 
 const SCOPES: &[EnumValue] = &[EnumValue::plain("workspace"), EnumValue::plain("global")];
 
-const KINDS: &[EnumValue] = &[
-    EnumValue::plain("warn"),
-    EnumValue::plain("incident"),
-    EnumValue::plain("maintenance"),
-    EnumValue::plain("info"),
-];
+const KINDS: &[EnumValue] = &EnumValue::from_names(NoticeKind::ALL_NAMES);
 
 const STATUSES: &[EnumValue] = &[
     EnumValue::plain("open"),

@@ -4,6 +4,7 @@
 //! recorded by cause that the model ranking reads.
 
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use orbit_types::workflow::CiFailureClass;
 
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
@@ -208,12 +209,8 @@ const SHOW: OperationSpec<AgentsVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
-pub(crate) const CI_FAILURE_CLASSES: &[EnumValue] = &[
-    EnumValue::plain("code"),
-    EnumValue::plain("flaky"),
-    EnumValue::plain("infrastructure"),
-    EnumValue::plain("unknown"),
-];
+pub(crate) const CI_FAILURE_CLASSES: &[EnumValue] =
+    &EnumValue::from_names(CiFailureClass::ALL_NAMES);
 
 /// The selection over recorded CI failures.
 const CI_FAILURE_SELECTION: &[ParamSpec] = &[

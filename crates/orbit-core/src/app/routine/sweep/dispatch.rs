@@ -22,8 +22,10 @@ use crate::app::run::submit_pipeline_run_with_trigger;
 use crate::runtime::Run;
 
 /// How many of its job's newest runs may hold the runs a routine's breaker
-/// judges. No index finds a routine's own runs, so without a bound a routine
-/// with few runs would walk its job's whole history in every pass.
+/// judges on ordinary trip checks. No index finds a routine's own runs, so
+/// without a bound a routine with few runs would walk its job's whole history
+/// in every pass. Active trial lookups bound by `created_since` instead so
+/// other routines or manual runs cannot hide a trial.
 const BREAKER_RUN_WINDOW: usize = 200;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
@@ -34,6 +36,49 @@ pub(super) struct RuntimeDispatch<'a> {
 }
 
 impl RuntimeDispatch<'_> {
+    fn list_routine_runs(
+        &self,
+        routine: &loader::LoadedRoutine,
+        among_newest_of_job: Option<usize>,
+        created_since: Option<chrono::DateTime<Utc>>,
+        limit: usize,
+    ) -> Result<Vec<ObservedFire>, OrbitError> {
+        let Some(runtime) = self.runtimes.get(&routine.source_orbit_dir) else {
+            return Ok(Vec::new());
+        };
+        let runs = runtime
+            .stored()
+            .stores()
+            .jobs()
+            .list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(routine.definition.target.job_name().to_string()),
+                trigger_routine: Some(routine.definition.name.clone()),
+                among_newest_of_job,
+                created_since,
+                limit: Some(limit),
+                include_steps: false,
+                ..JobRunQuery::default()
+            })?;
+        Ok(runs
+            .into_iter()
+            .map(|run| ObservedFire {
+                created_at: run.created_at,
+                outcome: match run.state {
+                    JobRunState::Pending | JobRunState::Running | JobRunState::Retrying => {
+                        ObservedOutcome::InFlight
+                    }
+                    JobRunState::Success => ObservedOutcome::Succeeded,
+                    JobRunState::Skipped | JobRunState::Held => ObservedOutcome::Ignored,
+                    JobRunState::Failed
+                    | JobRunState::Timeout
+                    | JobRunState::Cancelled
+                    | JobRunState::Interrupted => ObservedOutcome::Failed(None),
+                },
+                run_id: Some(run.run_id.to_string()),
+            })
+            .collect())
+    }
+
     fn shown_job_run(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRun> {
         let key = (source_orbit_dir.to_path_buf(), run_id.to_string());
         if let Some(run) = self.shown_runs.borrow().get(&key) {
@@ -182,39 +227,22 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
         routine: &loader::LoadedRoutine,
         limit: usize,
     ) -> Result<Vec<ObservedFire>, OrbitError> {
-        let Some(runtime) = self.runtimes.get(&routine.source_orbit_dir) else {
-            return Ok(Vec::new());
-        };
-        let runs = runtime
-            .stored()
-            .stores()
-            .jobs()
-            .list_job_runs_filtered(&JobRunQuery {
-                job_id: Some(routine.definition.target.job_name().to_string()),
-                trigger_routine: Some(routine.definition.name.clone()),
-                among_newest_of_job: Some(BREAKER_RUN_WINDOW),
-                limit: Some(limit),
-                include_steps: false,
-                ..JobRunQuery::default()
-            })?;
-        Ok(runs
-            .into_iter()
-            .map(|run| ObservedFire {
-                created_at: run.created_at,
-                outcome: match run.state {
-                    JobRunState::Pending | JobRunState::Running | JobRunState::Retrying => {
-                        ObservedOutcome::InFlight
-                    }
-                    JobRunState::Success | JobRunState::Held => ObservedOutcome::Succeeded,
-                    JobRunState::Skipped => ObservedOutcome::Ignored,
-                    JobRunState::Failed
-                    | JobRunState::Timeout
-                    | JobRunState::Cancelled
-                    | JobRunState::Interrupted => ObservedOutcome::Failed(None),
-                },
-                run_id: Some(run.run_id.to_string()),
-            })
-            .collect())
+        self.list_routine_runs(routine, Some(BREAKER_RUN_WINDOW), None, limit)
+    }
+
+    fn routine_runs_since(
+        &self,
+        routine: &loader::LoadedRoutine,
+        since: chrono::DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<ObservedFire>, OrbitError> {
+        // Widen the SQL lower bound slightly so RFC 3339 formatting
+        // differences cannot skip a run admitted at `since`; exact filtering
+        // happens on parsed timestamps in `select_trial_fire`.
+        let created_since = since
+            .checked_sub_signed(chrono::Duration::seconds(1))
+            .unwrap_or(since);
+        self.list_routine_runs(routine, None, Some(created_since), limit)
     }
 
     fn run_failure_class(&self, source_orbit_dir: &Path, run_id: &str) -> Option<String> {

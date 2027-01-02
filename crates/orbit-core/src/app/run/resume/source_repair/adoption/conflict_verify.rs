@@ -10,7 +10,7 @@
 //! `source_repair` can recover the existing publication while keeping every
 //! fail-closed refusal whenever implementation or publication ran.
 
-use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, run_git_bytes_within};
+use orbit_common::fs::git::{GIT_LOCAL_TIMEOUT, parse_status_porcelain_z, run_git_bytes_within};
 use orbit_types::workflow::activity_job::{V2AuditEvent, V2AuditEventKind};
 use orbit_types::workflow::{FinalRecoveryCheckpointOutcome, FinalRecoveryDecision};
 use std::collections::{BTreeSet, HashMap};
@@ -438,19 +438,15 @@ pub(super) fn read_worktree_dirty_paths(
     )?;
     let status = String::from_utf8(raw)
         .map_err(|_| refuse("conflict worktree status names a non-UTF-8 path"))?;
-    let mut records = status.split('\0').filter(|record| !record.is_empty());
     let mut paths = Vec::new();
-    while let Some(record) = records.next() {
-        let (Some(code), Some(path)) = (record.get(..2), record.get(3..)) else {
+    for record in parse_status_porcelain_z(status.as_bytes()) {
+        if record.path.is_empty() {
             return Err(refuse("conflict worktree status is unreadable"));
-        };
-        if code.contains('U') || code == "AA" || code == "DD" {
+        }
+        if record.is_unmerged() {
             return Err(refuse("conflict worktree has unmerged index entries"));
         }
-        if code.contains(['R', 'C']) {
-            records.next();
-        }
-        paths.push(path.to_string());
+        paths.push(String::from_utf8_lossy(record.path).into_owned());
     }
     Ok(paths)
 }

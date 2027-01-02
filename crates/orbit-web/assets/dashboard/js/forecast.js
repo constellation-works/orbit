@@ -32,9 +32,9 @@ import {
   COMPLEXITY_LABELS, scheduleShowsReview,
 } from './forecast-shared.js';
 import {
-  UNREPORTED_FORECAST_REASON, forecastDrainReason, forecastMetricReason, forecastSubsetReason, schedulableSubsetFigures, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
+  forecastDrainReason, forecastMetricReason, forecastSubsetReason, schedulableSubsetFigures, forecastBoundedGap, forecastUnavailableInfo, forecastBaselineFigures, formatForecastHours,
   formatForecastQuantileRange, formatForecastRange, formatForecastTokens, formatForecastUsd, fmtParallelism, fmtRank, fmtRate,
-  fmtShare, forecastCount, hasHorizonCensoringEvidence, num, quantilePair, recordedPoolsContainGaps,
+  fmtShare, forecastCount, num, quantilePair, recordedPoolsContainGaps,
   regressionGapBecause, regressionHistoryIsAbsent, forecastDrainScope, backlogForecastPath,
 } from './forecast-summary.js';
 import { dataGapsPanelNodes, layoutOpenGapColumns, openCoverageCount, otherChecksClearText } from './forecast-gaps.js';

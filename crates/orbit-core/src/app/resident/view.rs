@@ -13,7 +13,7 @@ use super::{
     resident_mandate_ended,
 };
 use crate::app::task;
-use crate::runtime::Run;
+use crate::runtime::Host;
 
 /// One mandate as the reads assemble it.
 pub(crate) struct ResidentView {
@@ -96,7 +96,7 @@ impl ResidentView {
 
 /// Read a task's mandate artifact, or why it is not usable.
 pub(crate) fn resident_mandate_from_artifact(
-    runtime: &Run,
+    runtime: &Host,
     task_id: &str,
 ) -> Result<Result<ResidentMandate, String>, OrbitError> {
     let Some(artifact) =
@@ -106,10 +106,7 @@ pub(crate) fn resident_mandate_from_artifact(
             "the task has no {RESIDENT_MANDATE_ARTIFACT} artifact"
         )));
     };
-    Ok(super::read::check_resident_mandate(
-        runtime,
-        &artifact.content,
-    ))
+    super::read::check_resident_mandate(runtime, &artifact.content)
 }
 
 /// The open grant requests in a task's decision requests.

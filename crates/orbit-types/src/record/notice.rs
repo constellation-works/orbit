@@ -55,9 +55,20 @@ pub enum NoticeKind {
 impl NoticeKind {
     pub const ALL: [Self; 4] = [Self::Warn, Self::Incident, Self::Maintenance, Self::Info];
 
+    /// Every kind name, in [`Self::ALL`] order.
+    pub const ALL_NAMES: [&'static str; 4] = {
+        let mut names = [""; Self::ALL.len()];
+        let mut index = 0;
+        while index < Self::ALL.len() {
+            names[index] = Self::ALL[index].as_str();
+            index += 1;
+        }
+        names
+    };
+
     pub const NAMES: &'static str = "warn, incident, maintenance or info";
 
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Warn => "warn",
             Self::Incident => "incident",

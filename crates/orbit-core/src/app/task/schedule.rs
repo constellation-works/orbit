@@ -6,7 +6,8 @@
 //! admission, and the workflow-entry check the explicit ship, the gate's
 //! dispatch re-check and worktree admission share. An operator's explicit
 //! ship (CLI or dashboard) records a `schedule_overridden` history event for
-//! the scheduled time, which every one of them honours.
+//! the scheduled time, which every one of them honours. The `scheduled_hold`
+//! task projections answer from [`schedule_hold_in`] too.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -14,6 +15,7 @@ use orbit_types::task::{
     RecordedScheduleOverride, SCHEDULE_OVERRIDDEN_EVENT, Task, TaskDecision, TaskHistoryEntry,
     TaskStatus, format_not_before, schedule_overridden, schedule_override_note, scheduled_wait,
 };
+use std::ops::Deref;
 
 use super::{TaskRecordUpdateParams, TaskRecords};
 use crate::app::task;
@@ -75,11 +77,11 @@ pub(crate) fn record_schedule_override(
 
 /// The hold on `task` at `now`: a `backlog` task whose `not_before` is still
 /// ahead and that no operator override names. History is read only for a
-/// task that is actually scheduled ahead.
-pub(crate) fn schedule_hold_in(
+/// task that is actually scheduled ahead, and may be owned or borrowed.
+pub(crate) fn schedule_hold_in<H: Deref<Target = [TaskHistoryEntry]>>(
     task: &Task,
     now: DateTime<Utc>,
-    history: &dyn Fn() -> Result<Vec<TaskHistoryEntry>, OrbitError>,
+    history: &dyn Fn() -> Result<H, OrbitError>,
 ) -> Result<Option<ScheduleHold>, OrbitError> {
     if task.status != TaskStatus::Backlog {
         return Ok(None);

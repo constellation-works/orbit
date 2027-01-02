@@ -120,7 +120,10 @@ hairline between groups. The active destination keeps today's selected backgroun
 
 - An attention count (failed runs, failing checks) shows as a dot on the icon, in the
   attention colour. A volume count is not shown. Both stay in the button's accessible name.
-- The Drain entry keeps its live state as its icon's tint.
+- Hovering or focusing an icon shows its destination's name beside it, and nothing more;
+  there is no native tooltip (STD-07 §R41). An open views popover names it instead.
+- The Drain entry keeps its live state as its icon's tint, and its reading in its accessible
+  name. Only the labelled rail and the bottom bar also carry the reading as a native title.
 - A destination's views (Health, Analytics, Automation, Settings) open in a popover beside
   the icon on click, listing the same view names as the labelled rail.
 - The rail toggle expands the rail to its labelled form **over** the content, not beside

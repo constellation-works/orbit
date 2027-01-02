@@ -25,3 +25,7 @@ pub use crate::unit::distributed::{
     PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,
     pull_start_review_refusal,
 };
+pub use crate::unit::workspace_auto::{
+    QueuedDrain, ReadinessApprovalReport, ReadinessApprovals, ReadinessAutoFix, ReadinessCapacity,
+    ReadinessForecast, ReadinessForecastHeadroom, ReadinessReport, ReadinessRuntime, ReadinessTask,
+};

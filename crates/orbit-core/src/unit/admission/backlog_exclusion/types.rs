@@ -198,6 +198,16 @@ pub(crate) enum BacklogTaskExclusionReason {
     DependencyNotDelivered,
 }
 
+impl BacklogTaskExclusionReason {
+    /// The reason code every report carries: the variant's serde name.
+    pub(crate) fn code(self) -> String {
+        match serde_json::json!(self) {
+            serde_json::Value::String(code) => code,
+            other => other.to_string(),
+        }
+    }
+}
+
 /// The overlap `orbit task eligible` reports, so a conflict means the same
 /// thing to a drain and to an operator choosing work.
 pub(crate) type BacklogTaskConflict = TaskLockOverlap;

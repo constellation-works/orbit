@@ -1,35 +1,38 @@
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::Connection;
 
+use super::V2AuditRepository;
 use crate::contract::V2AuditEventInsertParams;
+use crate::store::Tx;
 
-pub(super) fn insert(
-    conn: &Connection,
-    params: &V2AuditEventInsertParams,
-) -> Result<(), OrbitError> {
-    let payload_json = redact_payload_json(&params.payload_json);
-    conn.execute(
-        r#"INSERT OR IGNORE INTO v2_audit_events(
-            workspace_id, event_id, source, schema_version, event_type, ts,
-            run_id, agent_identity, parent_event_id, workspace_path, payload_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
-        rusqlite::params![
-            params.workspace_id,
-            params.event_id,
-            params.source,
-            i64::from(params.schema_version),
-            params.event_type,
-            params.ts.to_rfc3339(),
-            params.run_id,
-            params.agent_identity,
-            params.parent_event_id,
-            params.workspace_path,
-            payload_json,
-        ],
-    )
-    .map_err(sqlite_store_error)?;
-    Ok(())
+impl V2AuditRepository<'_, Tx<'_>> {
+    /// Insert one v2 audit event (redacting its payload and ignoring duplicates
+    /// by `(workspace_id, event_id)`).
+    pub fn insert(&self, params: &V2AuditEventInsertParams) -> Result<(), OrbitError> {
+        let payload_json = redact_payload_json(&params.payload_json);
+        self.conn
+            .execute(
+                r#"INSERT OR IGNORE INTO v2_audit_events(
+                    workspace_id, event_id, source, schema_version, event_type, ts,
+                    run_id, agent_identity, parent_event_id, workspace_path, payload_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
+                rusqlite::params![
+                    params.workspace_id,
+                    params.event_id,
+                    params.source,
+                    i64::from(params.schema_version),
+                    params.event_type,
+                    params.ts.to_rfc3339(),
+                    params.run_id,
+                    params.agent_identity,
+                    params.parent_event_id,
+                    params.workspace_path,
+                    payload_json,
+                ],
+            )
+            .map_err(sqlite_store_error)?;
+        Ok(())
+    }
 }
 
 /// Redact a payload without destroying its JSON syntax.

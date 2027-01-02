@@ -1,22 +1,19 @@
-//! Seat ownership checks, mandate scans and the seat status projection.
+//! Seat availability checks, mandate scans and the seat status projection.
 
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveTime, TimeDelta, TimeZone, Utc};
 use orbit_common::OrbitError;
-use orbit_config::{ResidentSeatSettings, parse_resident_shift_start};
-use orbit_registry::workspace_registry::{
-    find_checkout_by_id, find_workspace, load_registry_from_read_only, registry_path_for,
-};
+use orbit_config::ResidentSeatSettings;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG, ResidentMandate};
-use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use super::RESIDENT_SEATS_KEY;
+use super::keeper::keeper_opened;
 use super::model::{
     ConfiguredSeat, ResidentSeats, SeatControlRecord, SeatMandateEntry, SeatMandateScan,
     SeatStatus, SeatStatusKind, SeatUnfilledStall,
 };
+use super::workspace::{ensure_seat_is_this_workspace, seat_for_workspace};
 use crate::app::resident::control::resident_control_from_history;
 use crate::app::resident::control::{
     ResidentControlAction, ResidentControlEntry, ResidentStopCause,
@@ -31,74 +28,6 @@ use crate::runtime::Run;
 use crate::runtime::workspace::catalog::WorkspaceScope;
 
 impl ResidentSeats<'_> {
-    /// Verify every workspace key in `seats` is owned by this host.
-    pub(crate) fn validate_owned_seats(
-        &self,
-        seats: &BTreeMap<String, String>,
-    ) -> Result<(), OrbitError> {
-        for seat in seats.keys() {
-            if !self.workspace_is_owned(seat)? {
-                return Err(OrbitError::InvalidInput(format!(
-                    "{RESIDENT_SEATS_KEY}: workspace `{seat}` is not owned by this host"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether `seat` names a workspace owned by this host (not a replica,
-    /// not checkoutless, not unknown).
-    pub(crate) fn workspace_is_owned(&self, seat: &str) -> Result<bool, OrbitError> {
-        let seat = seat.trim();
-        if seat.is_empty() {
-            return Ok(false);
-        }
-        let registry_path = registry_path_for(&self.0.base().global_root());
-        if registry_path.exists() {
-            let loaded = load_registry_from_read_only(&registry_path)?;
-            if let Some(workspace) = find_workspace(&loaded.registry, seat)? {
-                let owned = find_checkout_by_id(&loaded.registry, &workspace.id)
-                    .is_some_and(|checkout| checkout.role != Some(WorkspaceCheckoutRole::Replica));
-                return Ok(owned);
-            }
-        }
-        if self.matches_current_workspace(seat) {
-            return Ok(!self.0.base().role().is_replica());
-        }
-        if let Some(catalog) = self.0.stored().workspace_catalog()
-            && let Ok(targets) =
-                catalog.resolve_scope(&WorkspaceScope::Selectors(vec![seat.to_string()]))
-            && targets.len() == 1
-            && let Ok(opened) = catalog.open_observational(&targets[0])
-        {
-            return Ok(!opened.base().role().is_replica());
-        }
-        Ok(false)
-    }
-
-    /// The configured seat belonging to this runtime's workspace, if any.
-    pub(crate) fn seat_for_workspace(
-        &self,
-        settings: &ResidentSeatSettings,
-    ) -> Result<Option<ConfiguredSeat>, OrbitError> {
-        if settings.seats.is_empty() {
-            return Ok(None);
-        }
-        let (base_hour, base_minute) = parse_resident_shift_start(&settings.shift_start)?;
-        let aliases = self.current_workspace_aliases();
-        for (index, (seat, crew)) in settings.seats.iter().enumerate() {
-            if aliases.contains(seat.as_str()) {
-                let hour = ((usize::from(base_hour) + index) % 24) as u8;
-                return Ok(Some(ConfiguredSeat {
-                    seat: seat.clone(),
-                    crew: crew.clone(),
-                    start_hm: (hour, base_minute),
-                }));
-            }
-        }
-        Ok(None)
-    }
-
     /// Resolve a configured seat name to `(target_runtime, configured_seat, settings)`.
     /// Resolves this workspace directly or another owned workspace via `workspace_catalog`.
     pub(crate) fn resolve_seat_target(
@@ -113,7 +42,7 @@ impl ResidentSeats<'_> {
         if !settings.seats.contains_key(target) {
             return Ok(None);
         }
-        if let Some(seat) = self.seat_for_workspace(&settings)?
+        if let Some(seat) = seat_for_workspace(self.0.base(), &settings)?
             && seat.seat == target
         {
             return Ok(Some((self.0.clone(), seat, settings)));
@@ -133,7 +62,7 @@ impl ResidentSeats<'_> {
             )));
         }
         let opened_settings = opened.host().current_resident_seats();
-        let Some(seat) = ResidentSeats(&opened).seat_for_workspace(&opened_settings)? else {
+        let Some(seat) = seat_for_workspace(opened.base(), &opened_settings)? else {
             return Ok(None);
         };
         Ok(Some((opened, seat, opened_settings)))
@@ -146,7 +75,7 @@ impl ResidentSeats<'_> {
         exclude_task_id: Option<&str>,
     ) -> Result<(), OrbitError> {
         let seat = seat.trim();
-        if !self.admission_held() {
+        if !self.state().admission_held() {
             // The scan reads other tasks' bundles; under a bundle lock that
             // would invert the admission order, so refuse rather than wait.
             return Err(OrbitError::Execution(format!(
@@ -169,20 +98,6 @@ impl ResidentSeats<'_> {
         Ok(())
     }
 
-    /// Refuse a seated mandate outside the seat's own workspace. The seat's
-    /// name is its workspace, and only that workspace's admission boundary
-    /// and task store can judge its one live mandate.
-    pub(crate) fn ensure_seat_is_this_workspace(&self, seat: &str) -> Result<(), String> {
-        let seat = seat.trim();
-        if self.matches_current_workspace(seat) {
-            return Ok(());
-        }
-        Err(format!(
-            "mandate `seat` `{seat}` belongs to workspace `{seat}`; open it there, not in `{}`",
-            self.0.base().workspace_label()
-        ))
-    }
-
     /// Check mandate artifact bytes before attaching to `task_id` on a `resident`-tagged task.
     pub(crate) fn ensure_seat_mandate_bytes_allowed(
         &self,
@@ -195,8 +110,7 @@ impl ResidentSeats<'_> {
         let Some(seat) = mandate.seat.as_deref() else {
             return Ok(());
         };
-        self.ensure_seat_is_this_workspace(seat)
-            .map_err(OrbitError::PolicyDenied)?;
+        ensure_seat_is_this_workspace(self.0.base(), seat).map_err(OrbitError::PolicyDenied)?;
         self.ensure_seat_available(seat, Some(task_id))
     }
 
@@ -219,7 +133,7 @@ impl ResidentSeats<'_> {
         now: DateTime<Utc>,
     ) -> Result<Option<SeatStatus>, OrbitError> {
         let settings = self.0.host().current_resident_seats();
-        let Some(seat) = self.seat_for_workspace(&settings)? else {
+        let Some(seat) = seat_for_workspace(self.0.base(), &settings)? else {
             return Ok(None);
         };
         self.seat_status_at(&seat, settings.keeper_enabled, &Local, now)
@@ -250,7 +164,7 @@ impl ResidentSeats<'_> {
         now: DateTime<Utc>,
     ) -> Result<SeatStatus, OrbitError> {
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
-        let record = self.read_record(&seat.seat)?;
+        let record = self.state().read_record(&seat.seat)?;
         let (today_start, tomorrow_start) = seat.shift_window(tz, now);
 
         let base = SeatStatus::new(
@@ -379,11 +293,11 @@ impl ResidentSeats<'_> {
         if !settings.keeper_enabled {
             return Ok(None);
         }
-        let Some(seat) = self.seat_for_workspace(&settings)? else {
+        let Some(seat) = seat_for_workspace(self.0.base(), &settings)? else {
             return Ok(None);
         };
         let scan = self.scan_seat_mandates(&seat.seat, None)?;
-        let record = self.read_record(&seat.seat)?;
+        let record = self.state().read_record(&seat.seat)?;
         if record.paused || active_human_stop(&scan.latest, &record).is_some() {
             return Ok(None);
         }
@@ -472,7 +386,7 @@ impl ResidentSeats<'_> {
             else {
                 continue;
             };
-            let Ok(mandate) = check_resident_mandate(self.0, &artifact.content) else {
+            let Ok(mandate) = check_resident_mandate(self.0.host(), &artifact.content)? else {
                 continue;
             };
             if mandate.seat.as_deref().map(str::trim) != Some(seat.trim()) {
@@ -528,7 +442,7 @@ impl ResidentSeats<'_> {
             .ok_or_else(|| {
                 OrbitError::Store("live resident mandate disappeared during seat scan".into())
             })?;
-            entry.keeper_opened = self.keeper_opened(&entry.task_id, &artifact)?;
+            entry.keeper_opened = keeper_opened(self.0.stored(), &entry.task_id, &artifact)?;
         }
         Ok(SeatMandateScan { live, latest })
     }

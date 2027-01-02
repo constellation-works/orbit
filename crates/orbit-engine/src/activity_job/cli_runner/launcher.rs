@@ -38,12 +38,13 @@ pub(crate) fn resolve_provider_launcher(
     program: &str,
     cwd: Option<&Path>,
 ) -> Result<String, SpawnError> {
-    resolve_provider_launcher_with(
+    resolve_provider_launcher_with_extra_dirs(
         provider,
         program,
         settings.search_path.as_deref(),
         settings.home.as_deref(),
         cwd,
+        supported_system_bin_dirs(),
         settings.executable_extensions.as_deref(),
     )
 }
@@ -130,7 +131,7 @@ fn orbit_tool_env_with(
     }
     // Service/routine dispatch often inherits a PATH that omits cargo and
     // other login-shell bins. Backfill the same conventional home dirs and
-    // supported system prefixes `resolve_provider_launcher_with` already
+    // supported system prefixes `resolve_provider_launcher` already
     // searches so `cargo test` and Homebrew-installed tools inside the
     // spawned agent are not "command not found". [ORB-10909] [ORB-11808]
     if let Some(home) = home {
@@ -194,28 +195,8 @@ fn validated_launcher_lookup_path(path: PathBuf) -> Option<PathBuf> {
         .then_some(path)
 }
 
-// pub(crate) widened for sibling tests under the repository's enforced test layout.
-fn resolve_provider_launcher_with(
-    provider: &str,
-    program: &str,
-    path: Option<&OsStr>,
-    home: Option<&Path>,
-    cwd: Option<&Path>,
-    pathext: Option<&OsStr>,
-) -> Result<String, SpawnError> {
-    resolve_provider_launcher_with_extra_dirs(
-        provider,
-        program,
-        path,
-        home,
-        cwd,
-        supported_system_bin_dirs(),
-        pathext,
-    )
-}
-
 /// Test-injectable resolver: production calls
-/// [`resolve_provider_launcher_with`], which supplies the supported system
+/// [`resolve_provider_launcher`], which supplies the supported system
 /// prefixes. Tests pass a temporary Homebrew-style prefix rather than
 /// writing into `/opt/homebrew/bin`.
 fn resolve_provider_launcher_with_extra_dirs(

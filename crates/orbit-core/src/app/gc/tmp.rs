@@ -2,10 +2,10 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) mod filesystem {
+    use orbit_common::fs::io::dir_at;
     use std::ffi::{CStr, CString};
     use std::io;
-    use std::mem::MaybeUninit;
-    use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+    use std::os::fd::{AsRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
@@ -28,15 +28,6 @@ pub(super) mod filesystem {
         /// Newest `(seconds, nanoseconds)` mtime of the entry or anything
         /// beneath it, read from the link itself for a symlink.
         pub newest: (i64, i64),
-    }
-
-    struct DirectoryStream(*mut libc::DIR);
-
-    impl Drop for DirectoryStream {
-        fn drop(&mut self) {
-            // SAFETY: fdopendir created this stream and it is closed only here.
-            unsafe { libc::closedir(self.0) };
-        }
     }
 
     pub(super) fn collect(
@@ -152,62 +143,17 @@ pub(super) mod filesystem {
         parent: libc::c_int,
         name: &CStr,
     ) -> io::Result<OwnedFd> {
-        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        // SAFETY: name is NUL-terminated, and parent is AT_FDCWD or a live fd.
-        let fd = unsafe { libc::openat(parent, name.as_ptr(), flags) };
-        if fd < 0 {
-            Err(io::Error::last_os_error())
-        } else {
-            // SAFETY: openat returned a new descriptor owned by this caller.
-            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-        }
+        dir_at::open_dir_no_follow(parent, name)
     }
 
     pub(in crate::app::gc) fn names(directory: &OwnedFd) -> io::Result<Vec<CString>> {
-        // Opening `.` gives the stream its own offset, so subsequent walks
+        // Opening `.` gives the read its own offset, so subsequent walks
         // enumerate independently of earlier preview/measurement walks.
-        let fd = open_directory(directory.as_raw_fd(), c".")?;
-        // SAFETY: fd is owned and valid; on success fdopendir takes ownership.
-        let stream = unsafe { libc::fdopendir(fd.as_raw_fd()) };
-        if stream.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let _ = fd.into_raw_fd();
-        let stream = DirectoryStream(stream);
-        let mut names = Vec::new();
-        loop {
-            // SAFETY: errno is thread-local and stream is live. Copy the name
-            // before readdir invalidates its returned pointer on the next call.
-            unsafe {
-                *errno() = 0;
-                let entry = libc::readdir(stream.0);
-                if entry.is_null() {
-                    let error = *errno();
-                    return if error == 0 {
-                        Ok(names)
-                    } else {
-                        Err(io::Error::from_raw_os_error(error))
-                    };
-                }
-                let name = CStr::from_ptr((*entry).d_name.as_ptr());
-                if name != c"." && name != c".." {
-                    names.push(name.to_owned());
-                }
-            }
-        }
-    }
-
-    fn errno() -> *mut libc::c_int {
-        #[cfg(target_os = "linux")]
-        // SAFETY: libc returns this thread's errno storage.
-        unsafe {
-            libc::__errno_location()
-        }
-        #[cfg(target_os = "macos")]
-        // SAFETY: libc returns this thread's errno storage.
-        unsafe {
-            libc::__error()
-        }
+        dir_at::read_dir_names_at(
+            directory.as_raw_fd(),
+            c".",
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
     }
 
     pub(in crate::app::gc) fn walk(
@@ -241,26 +187,13 @@ pub(super) mod filesystem {
         skip_vanished: bool,
         after_listing: &mut impl FnMut(),
     ) -> io::Result<Option<Tally>> {
-        let mut metadata = MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: parent is live, name is NUL-terminated, and fstatat writes
-        // the stat only on success. AT_SYMLINK_NOFOLLOW measures the link itself.
-        if unsafe {
-            libc::fstatat(
-                parent.as_raw_fd(),
-                name.as_ptr(),
-                metadata.as_mut_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        } < 0
-        {
-            let error = io::Error::last_os_error();
-            if skip_vanished && error.kind() == io::ErrorKind::NotFound {
+        let metadata = match dir_at::fstat_at_no_follow(parent.as_raw_fd(), name) {
+            Ok(metadata) => metadata,
+            Err(error) if skip_vanished && error.kind() == io::ErrorKind::NotFound => {
                 return Ok(None);
             }
-            return Err(error);
-        }
-        // SAFETY: fstatat succeeded and initialized metadata.
-        let metadata = unsafe { metadata.assume_init() };
+            Err(error) => return Err(error),
+        };
         let is_directory = metadata.st_mode & libc::S_IFMT == libc::S_IFDIR;
         // The stat time fields are `i64` on 64-bit targets and narrower on
         // 32-bit ones; widen them without a cast either way.
@@ -308,12 +241,10 @@ pub(super) mod filesystem {
         }
         if delete {
             let flags = if is_directory { libc::AT_REMOVEDIR } else { 0 };
-            // SAFETY: unlinkat addresses a single entry of the pinned parent.
-            // It unlinks a symlink itself, never its target. A type swap fails
-            // rather than switching between file and directory removal.
-            if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            // Removal addresses one entry of the pinned parent. A symlink is
+            // removed itself, never its target. A type swap fails rather than
+            // switching between file and directory removal.
+            dir_at::unlink_at(parent.as_raw_fd(), name, flags)?;
         }
         Ok(Some(tally))
     }

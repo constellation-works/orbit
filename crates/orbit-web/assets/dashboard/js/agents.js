@@ -934,7 +934,11 @@ function render() {
   if (panel && scorecard.status === "ok" && ranking.length) nodes.push(rolePanelNode(panel));
   nodes.push(howNode(), stripNode());
   if (role === "implementers" && scorecard.status === "ok") nodes.push(executionSplitNode());
+  const vertexTerm = body.contains(document.activeElement)
+    ? document.activeElement.closest(".agents-radar-vertex")?.dataset.term
+    : null;
   syncNodes(body, nodes);
+  if (vertexTerm) body.querySelector(".agents-radar-plot")?.restoreVertex(vertexTerm);
   if (detailDialog?.open) updateDetailDialog();
 }
 
@@ -1260,6 +1264,41 @@ function noReviewedDeliveries(term, row) {
   return role === "implementers" && REVIEW_RATE_TERMS.has(term.key) && reviewedUnits(row) === 0;
 }
 
+// Holds the radar at its panel's width and redraws it when that width changes,
+// returning focus to the same vertex. The stylesheet reserves its height, so
+// the first drawing moves nothing below it.
+function radarPlotNode(buildPlot) {
+  const wrap = el("div", { class: "agents-radar-plot" });
+  let drawnWidth = 0;
+  const focusVertex = (term) => {
+    [...wrap.querySelectorAll(".agents-radar-vertex")].find((vertex) => vertex.dataset.term === term)?.focus({ preventScroll: true });
+  };
+  const draw = () => {
+    const width = Math.floor(wrap.clientWidth);
+    if (!width || width === drawnWidth) return;
+    drawnWidth = width;
+    const focused = wrap.contains(document.activeElement) ? document.activeElement.dataset.term : null;
+    wrap.replaceChildren(buildPlot(width));
+    if (focused) focusVertex(focused);
+  };
+  // A rebuilt detail is still empty when syncNodes restores focus, so the
+  // caller hands over the vertex the replaced plot held.
+  wrap.restoreVertex = (term) => {
+    draw();
+    if (document.activeElement === document.body) focusVertex(term);
+  };
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => {
+      if (!wrap.isConnected) { observer.disconnect(); return; }
+      draw();
+    });
+    observer.observe(wrap);
+    wrap.teardown = () => observer.disconnect();
+  }
+  requestAnimationFrame(draw);
+  return wrap;
+}
+
 // The radar compares each axis across the ranked fleet with outward as better.
 // When a scored axis supplies row.expected, rows are ranked by the score's
 // signed excess (`row.contributions`: weight × (rate − expected rate) at full
@@ -1401,38 +1440,11 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     if (text != null) node.textContent = text;
     return node;
   };
-  const point = (index, value) => {
-    const angle = -Math.PI / 2 + index * 2 * Math.PI / axes.length;
-    return [150 + Math.cos(angle) * 104 * value, 130 + Math.sin(angle) * 104 * value];
-  };
   const plotAria = allExpected
     ? `Agent profile for ${rowLabel(row)} versus tier/size expectation; outward is better`
     : anyExpected
       ? `Agent profile for ${rowLabel(row)} versus tier/size expectation on scored axes and fleet median on unscored axes; outward is better`
       : `Agent profile for ${rowLabel(row)} versus ranked fleet median; outward is better`;
-  const plot = svg("svg", { viewBox: "0 0 300 260", role: "group", "aria-label": plotAria });
-  for (const level of [0.25, 0.5, 0.75, 1]) {
-    plot.append(svg("polygon", { points: axes.map((_, axisIndex) => point(axisIndex, level).join(",")).join(" "), class: "agents-radar-grid" }));
-  }
-  values.forEach(({ axis, own }, axisIndex) => {
-    const [spokeX, spokeY] = point(axisIndex, 1);
-    plot.append(svg("line", { x1: 150, y1: 130, x2: spokeX, y2: spokeY, class: `agents-radar-spoke${axis.unscored ? " is-unscored" : ""}${own == null ? " is-gap" : ""}` }));
-  });
-  for (const series of ["fleet", "own"]) {
-    const points = values.map((value, axisIndex) => value[series] == null ? null : point(axisIndex, value[series]));
-    if (points.every(Boolean)) {
-      plot.append(svg("polygon", { points: points.map((coords) => coords.join(",")).join(" "), class: `agents-radar-${series}` }));
-    } else {
-      // Never close or fill across absent evidence, including the wraparound.
-      points.forEach((coords, pointIndex) => {
-        const next = points[(pointIndex + 1) % points.length];
-        if (coords && next) plot.append(svg("line", { x1: coords[0], y1: coords[1], x2: next[0], y2: next[1], class: `agents-radar-${series}` }));
-      });
-    }
-    points.forEach((coords) => {
-      if (coords) plot.append(svg("circle", { cx: coords[0], cy: coords[1], r: 3, class: `agents-radar-${series}` }));
-    });
-  }
   const tooltip = el("p", { id: tooltipId, class: "agents-radar-tooltip", role: "status", text: "Hover or focus a vertex for its evidence." });
   // Size the shared slot for every possible disclosure at the current width.
   const evidenceSlot = el("div", { class: "agents-radar-evidence" }, [tooltip]);
@@ -1443,7 +1455,8 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
     return node;
   };
   const labels = el("ol", { class: "agents-radar-axes" });
-  values.forEach(({ axis, usesExpected, referenceRate, expectedCount: expectedAxisCount, own, reason, axisContribution }, axisIndex) => {
+  const evidenceTexts = [];
+  values.forEach(({ axis, usesExpected, referenceRate, expectedCount: expectedAxisCount, reason, axisContribution }) => {
     const label = `${axis.label}${axis.weight < 0 ? " (fewer is better)" : " (more is better)"}${axis.unscored ? " · unscored" : ""}`;
     const ownText = reason ? "—" : `${number(rate(axis, row))} per 100 ${termUnit(axis)}`;
     const refBasis = usesExpected ? "expected" : "fleet median";
@@ -1460,25 +1473,7 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
       : "";
     const info = `${label}: agent ${ownText}; ${refBasis} ${refRateText}; weight ${weightText}; ${contribLabel} ${contributionText}; ${evidence}${provisionalNote}${reason ? `; gap: ${reason}` : ""}.`;
     evidenceSlot.append(el("p", { class: "agents-radar-tooltip is-evidence agents-radar-measure", "aria-hidden": "true", text: info }));
-    // A gap has no value, so it gets no marker on the scale: not the rim, where
-    // a best score sits, nor the centre, where a worst one does. Its hover and
-    // focus target is the numbered endpoint instead.
-    const hasValue = own != null;
-    const [anchorX, anchorY] = point(axisIndex, hasValue ? own : 1.16);
-    const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": tooltipId, class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
-    vertex.dataset.term = axis.key;
-    vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 12, class: "agents-radar-hit" }));
-    if (hasValue) vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 4, class: "agents-radar-marker" }));
-    // At the centre, several genuine zero-radius values can coincide. The
-    // numbered endpoint is another hover target for each of those vertices.
-    const [lx, ly] = point(axisIndex, 1.16);
-    vertex.append(svg("text", { x: lx, y: ly, "text-anchor": "middle", "dominant-baseline": "central", class: "agents-radar-label" }, String(axisIndex + 1)));
-    // No SVG <title>: the vertex is a button, and a native tooltip is refused
-    // (STD-07 §R41). The accessible name is aria-label; the status line below
-    // the plot shows the same evidence on hover and focus.
-    const disclose = () => { tooltip.textContent = info; tooltip.classList.add("is-evidence"); };
-    for (const event of ["mouseenter", "focus", "click"]) vertex.addEventListener(event, disclose);
-    plot.append(vertex);
+    evidenceTexts.push(info);
     labels.append(el("li", { class: axis.unscored ? "is-unscored" : "", text: label }));
     const tableRow = el("tr", {}, [
       heading(label, "row"),
@@ -1510,12 +1505,70 @@ function radarNode(row, tooltipId = "agents-radar-tooltip") {
       : "Outward is better. Each axis is the row's percentile in the ranked fleet; the dashed fleet median always sits on the middle ring. Weight and contribution vs the median explain each axis. Hover a vertex or its number, or focus it, for rates and evidence. Axes with no data have a dotted spoke and no marker.";
   const fleetKeyText = allExpected ? "Expected (tier/size)" : anyExpected ? "Expected / fleet median" : "Fleet median";
   const profile = el("div", { class: "visually-hidden" }, [table]);
+  // Coordinates are CSS pixels at the plot's measured width, so the axis
+  // numbers keep the page's type size at every panel width (STD-07 §R35).
+  const buildPlot = (width) => {
+    const height = Math.round(width * 260 / 300);
+    const [centreX, centreY, radius] = [width / 2, height / 2, width * 104 / 300];
+    const at = (index, distance) => {
+      const angle = -Math.PI / 2 + index * 2 * Math.PI / axes.length;
+      return [centreX + Math.cos(angle) * distance, centreY + Math.sin(angle) * distance];
+    };
+    const point = (index, value) => at(index, radius * value);
+    const plot = svg("svg", { width, height, role: "group", "aria-label": plotAria });
+    for (const level of [0.25, 0.5, 0.75, 1]) {
+      plot.append(svg("polygon", { points: axes.map((_, axisIndex) => point(axisIndex, level).join(",")).join(" "), class: "agents-radar-grid" }));
+    }
+    values.forEach(({ axis, own }, axisIndex) => {
+      const [spokeX, spokeY] = point(axisIndex, 1);
+      plot.append(svg("line", { x1: centreX, y1: centreY, x2: spokeX, y2: spokeY, class: `agents-radar-spoke${axis.unscored ? " is-unscored" : ""}${own == null ? " is-gap" : ""}` }));
+    });
+    for (const series of ["fleet", "own"]) {
+      const points = values.map((value, axisIndex) => value[series] == null ? null : point(axisIndex, value[series]));
+      if (points.every(Boolean)) {
+        plot.append(svg("polygon", { points: points.map((coords) => coords.join(",")).join(" "), class: `agents-radar-${series}` }));
+      } else {
+        // Never close or fill across absent evidence, including the wraparound.
+        points.forEach((coords, pointIndex) => {
+          const next = points[(pointIndex + 1) % points.length];
+          if (coords && next) plot.append(svg("line", { x1: coords[0], y1: coords[1], x2: next[0], y2: next[1], class: `agents-radar-${series}` }));
+        });
+      }
+      points.forEach((coords) => {
+        if (coords) plot.append(svg("circle", { cx: coords[0], cy: coords[1], r: 3, class: `agents-radar-${series}` }));
+      });
+    }
+    values.forEach(({ axis, own }, axisIndex) => {
+      const info = evidenceTexts[axisIndex];
+      // The number stands clear of the rim by its own size, not a share of it.
+      const [labelX, labelY] = at(axisIndex, radius + 17);
+      // A gap has no value, so it gets no marker on the scale: not the rim, where
+      // a best score sits, nor the centre, where a worst one does. Its hover and
+      // focus target is the numbered endpoint instead.
+      const hasValue = own != null;
+      const [anchorX, anchorY] = hasValue ? point(axisIndex, own) : [labelX, labelY];
+      const vertex = svg("g", { tabindex: 0, role: "button", "aria-label": info, "aria-describedby": tooltipId, class: `agents-radar-vertex${hasValue ? "" : " is-gap"}` });
+      vertex.dataset.term = axis.key;
+      vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 12, class: "agents-radar-hit" }));
+      if (hasValue) vertex.append(svg("circle", { cx: anchorX, cy: anchorY, r: 4, class: "agents-radar-marker" }));
+      // At the centre, several genuine zero-radius values can coincide. The
+      // numbered endpoint is another hover target for each of those vertices.
+      vertex.append(svg("text", { x: labelX, y: labelY, "text-anchor": "middle", "dominant-baseline": "central", class: "agents-radar-label" }, String(axisIndex + 1)));
+      // No SVG <title>: the vertex is a button, and a native tooltip is refused
+      // (STD-07 §R41). The accessible name is aria-label; the status line below
+      // the plot shows the same evidence on hover and focus.
+      const disclose = () => { tooltip.textContent = info; tooltip.classList.add("is-evidence"); };
+      for (const event of ["mouseenter", "focus", "click"]) vertex.addEventListener(event, disclose);
+      plot.append(vertex);
+    });
+    return plot;
+  };
   return el("section", { class: `agents-radar${below(row) ? " is-muted" : ""}`, "aria-label": "Agent profile" }, [
     el("h4", {}, ["Agent profile", common.pinnedInfoHint(hintText)]),
     ...(below(row) ? [el("p", { class: "agents-radar-note", text: row.unjudged
       ? role === "pilots" ? "No assessed tasks or supported term to compare." : "Nothing to compare: no unit of this row is judged yet."
       : "Too little evidence to compare: below minimum support." })] : []),
-    plot,
+    radarPlotNode(buildPlot),
     el("p", { class: "agents-radar-legend" }, [
       el("span", { class: "agents-radar-own-key", text: "Selected agent" }),
       el("span", { class: "agents-radar-fleet-key", text: fleetKeyText }),

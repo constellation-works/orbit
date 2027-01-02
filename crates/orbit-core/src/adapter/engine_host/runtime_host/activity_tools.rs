@@ -129,7 +129,7 @@ pub(super) fn resolve_activity_tool_denials(
         GrantedDenyLifts::default()
     };
     let resident_tools = run_id.map_or_else(Vec::new, |run_id| {
-        resident::resident_cycle_granted_tools(runtime, run_id, activity)
+        resident::resident_cycle_granted_tools(runtime.stored(), run_id, activity)
     });
     grants
         .lifted

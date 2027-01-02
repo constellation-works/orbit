@@ -220,7 +220,9 @@ pub struct RoutineBreakerRecord {
     /// RFC 3339 time the current trial was admitted; its first fire decides
     /// whether the breaker closes or re-opens.
     pub trial_started_at: Option<String>,
-    /// Why the current trial was admitted: `backoff`, `version` or `bypass`.
+    /// Why the current trial was admitted (`backoff`, `version` or `bypass`),
+    /// or `consumed` once a dispatched trial or bypass settled `skipped` or
+    /// `held` and no longer permits another fire.
     pub trial_reason: Option<String>,
     /// RFC 3339 time an operator asked for one fire now.
     pub bypass_requested_at: Option<String>,
@@ -236,7 +238,7 @@ pub struct RoutineBreakerRecord {
 pub struct RoutineBreakerEvent {
     /// Routine the event belongs to.
     pub routine_name: String,
-    /// `tripped`, `trial`, `closed`, `reopened`, `reset` or `bypass`.
+    /// `tripped`, `trial`, `trial_consumed`, `closed`, `reopened`, `reset` or `bypass`.
     pub event: String,
     /// Who acted: `sweep` for the scheduler, else the operator label.
     pub actor: String,

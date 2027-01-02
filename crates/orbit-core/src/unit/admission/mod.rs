@@ -25,12 +25,14 @@ pub(crate) use auto_admission::{
     select_admissions,
 };
 pub(crate) use backlog_exclusion::{
-    BacklogSnapshot, BacklogTaskExclusion, BacklogTaskExclusionReason, allowlist_from_input,
-    backlog_snapshot, backlog_snapshot_observed, human_crew_exclusion, list_backlog_tasks,
-    no_drain_exclusion, scheduled_exclusion_from_history, sort_tasks_for_automatic_dispatch,
-    workspace_ship_mode,
+    BacklogSnapshot, BacklogTaskExclusion, BacklogTaskExclusionReason, SharedBaseRepairWait,
+    allowlist_from_input, backlog_snapshot, backlog_snapshot_observed, human_crew_exclusion,
+    list_backlog_tasks, no_drain_exclusion, scheduled_exclusion_from_history,
+    sort_tasks_for_automatic_dispatch, workspace_ship_mode,
 };
+pub use claim_holder::BlockingClaim;
 pub(crate) use claim_holder::ClaimHolders;
+pub use cpu_light::LightBudgetReport;
 pub(crate) use cpu_light::{
     CPU_LIGHT_BUDGET_FULL, CPU_LIGHT_LEAVES, LightBudget, ResourceGate, is_cpu_light,
 };
@@ -42,7 +44,8 @@ pub(crate) use forecast::{
 };
 pub(crate) use gap_fit::{GapFit, GapFitMode, HeadWait, task_lookup};
 pub(crate) use job_port::JobPort;
-pub(crate) use leaf_occupancy::{occupancy_json, read_leaf_occupancy};
+pub use leaf_occupancy::LeafOccupancyReport;
+pub(crate) use leaf_occupancy::{leaf_occupancy_report, read_leaf_occupancy};
 pub(crate) use pass_error::PassError;
 pub(crate) use published_delivery::acquire_deferred_footprint;
 pub(crate) use scan_unresolved::scan_unresolved_work;

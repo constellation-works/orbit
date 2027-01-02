@@ -45,7 +45,7 @@ use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::{
-    DrainHoldFinding, DrainWaitingTask, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
+    DrainApprovalReport, DrainHoldFinding, DrainWaitingTask, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
 };
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -57,6 +57,7 @@ use super::pilot_coordination::{
     PilotChild, is_decision_neutral, live_pilot_run, pilot_children, read_pilots, record_report,
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
+use super::readiness::{ReadinessApprovalReport, ReadinessApprovals};
 use crate::app::port::TaskAutomation;
 use crate::app::task;
 use crate::app::task::pilot::{
@@ -556,7 +557,7 @@ pub(crate) fn select_proposed_approvals(
 
 /// Readiness's view of `--approve-proposed` for the status drain: what it
 /// has approved so far and why each remaining proposed task is held. A drain
-/// started without the flag reports only `enabled: false`.
+/// started without the flag is [`ReadinessApprovals::Off`].
 ///
 /// `population` is the readiness snapshot's task lookup. It already holds
 /// every open task, `proposed` included, so the held view classifies those
@@ -567,15 +568,15 @@ pub(super) fn readiness_approvals(
     drain_run_id: Option<&str>,
     drain_input: Option<&Value>,
     population: &BTreeMap<String, Task>,
-) -> Result<Value, OrbitError> {
+) -> Result<ReadinessApprovals, OrbitError> {
     let enabled = drain_input
         .and_then(|input| input.get("approve_proposed"))
         .and_then(Value::as_bool)
         == Some(true);
     let Some(run_id) = drain_run_id.filter(|_| enabled) else {
-        return Ok(json!({ "enabled": false }));
+        return Ok(ReadinessApprovals::Off);
     };
-    let report = runtime
+    let recorded = runtime
         .stored()
         .stores()
         .jobs()
@@ -599,13 +600,16 @@ pub(super) fn readiness_approvals(
         &pilot_children(runtime.stored(), run_id, false)?,
         false,
     )?;
-    let mut value = held_json(&snapshot);
-    value["closed"] = json!(report.closed);
-    value["closed_total"] = json!(report.closed_total);
-    value["enabled"] = json!(true);
-    value["drain_run_id"] = json!(run_id);
-    value["approved_total"] = json!(report.approved_total);
-    value["approved"] = json!(report.approved);
-    value["awaiting_pilot"] = json!(snapshot.candidates.len());
-    Ok(value)
+    Ok(ReadinessApprovals::On(ReadinessApprovalReport {
+        drain_run_id: run_id.to_string(),
+        report: DrainApprovalReport {
+            held_total: snapshot.held.len() as u64,
+            held_by_reason: snapshot.held_by_reason(),
+            held: snapshot.held.into_iter().take(REPORTED_TASKS).collect(),
+            ..recorded
+        },
+        awaiting_pilot: snapshot.candidates.len(),
+        awaiting_reuse_total: snapshot.reusable.len(),
+        awaiting_reuse: snapshot.reusable.into_iter().take(REPORTED_TASKS).collect(),
+    }))
 }

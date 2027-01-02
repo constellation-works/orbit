@@ -5,7 +5,7 @@ summary: Set up, check, tune and remove the opt-in host Rust compiler cache that
 reader: "an operator or contributor whose worker worktrees each recompile the same Rust crates"
 question: "how do I set up, check, tune or remove the shared Rust compiler cache, and when does it not help?"
 tags: [operations, rust, cache, worktrees, sandbox, linux]
-paths: ["scripts/build/rustc-compiler-cache.sh", "scripts/build/compiler-cache.sh", "scripts/build/test-compiler-cache.sh", "scripts/build/test-compiler-cache-namespaces.sh", "scripts/build/bench-compiler-cache.sh", "scripts/dev/cross-revision-check.sh", "scripts/dev/test-cross-revision-check.sh", "scripts/ci/ci-workspace-cache.py", "scripts/ci/ci-rust-dependency-cache-key.py", "scripts/ci/test-ci-workspace-cache.py", ".cargo/config.toml", ".github/workflows/ci.yml"]
+paths: ["scripts/build/rustc-compiler-cache.sh", "scripts/build/compiler-cache.sh", "scripts/build/sccache-release.sh", "scripts/build/test-compiler-cache.sh", "scripts/build/test-compiler-cache-namespaces.sh", "scripts/build/bench-compiler-cache.sh", "scripts/dev/cross-revision-check.sh", "scripts/dev/test-cross-revision-check.sh", "scripts/ci/ci-workspace-cache.py", "scripts/ci/ci-rust-dependency-cache-key.py", "scripts/ci/test-ci-workspace-cache.py", ".cargo/config.toml", ".github/workflows/ci.yml"]
 related_features: [policy-sandbox, executors]
 related_artifacts: [ORB-11259, ORB-11755, ORB-11981]
 last_validated: 2026-12-24
@@ -120,7 +120,7 @@ Run setup host-side, outside a managed implementer sandbox: those workers must n
 
 ### What setup installs
 
-Setup creates `$HOME/.orbit/cache/compiler`. With `--install`, it fetches sccache `v0.17.0` and verifies the archive against its SHA-256 digest pinned in the script, using `sha256sum` or macOS `shasum`. Then it extracts only the expected binary into `$CARGO_HOME/bin`.
+Setup creates `$HOME/.orbit/cache/compiler`. With `--install`, it fetches sccache `v0.17.0` and verifies the archive against its SHA-256 digest, using `sha256sum` or macOS `shasum`. The version and digests are pinned in `scripts/build/sccache-release.sh` (`SCCACHE_VERSION` and `sccache_asset`), which `compiler-cache.sh` sources. Then it extracts only the expected binary into `$CARGO_HOME/bin`.
 
 - A mismatch fails without installing or replacing the binary.
 - The temporary download directory is removed on success or failure.

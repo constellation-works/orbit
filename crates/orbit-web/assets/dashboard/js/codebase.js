@@ -194,14 +194,6 @@ function buildCodebaseHash(target = route) {
   return `#analytics/codebase${viewName === "hotspots" ? "" : `/${viewName}`}${qs ? `?${qs}` : ""}`;
 }
 
-function getCodebaseQuery() {
-  return { ...codebaseQuery };
-}
-
-function getCodebaseRoute() {
-  return { ...route };
-}
-
 function segmentButtons(id) {
   const group = $(id);
   return group ? Array.from(group.querySelectorAll("button")) : [];
@@ -1627,8 +1619,6 @@ export {
   applyCodebaseHashQuery,
   buildCodebaseHash,
   fetchAndRenderCodebase,
-  getCodebaseQuery,
-  getCodebaseRoute,
   renderCodebase,
   wireCodebaseControls,
 };

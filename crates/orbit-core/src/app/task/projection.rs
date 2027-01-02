@@ -20,7 +20,8 @@ use crate::app::task::DeliveryAttentionRead;
 use crate::app::task::pilot;
 use crate::app::task::{
     DashboardPageReads, job_run_is_locally_navigable, link_pull_requests, mark_readiness_preparing,
-    summary_status_transitions, task_detail_with_dashboard_extras, tasks_in_pilot_preparation,
+    schedule_hold_in, summary_status_transitions, task_detail_with_dashboard_extras,
+    tasks_in_pilot_preparation,
 };
 use crate::app::task::{PullRequestLinks, TaskOsReadout, TaskRow};
 use crate::app::task::{TASK_RISKINESS_ESTIMATOR_VERSION, TaskRiskinessEstimator};
@@ -163,15 +164,9 @@ impl TaskListProjection {
                 json!({"reason": hold.reason, "until": hold.until}),
             );
         }
-        if let Some(at) = task.not_before {
-            object.insert(
-                "scheduled_hold".into(),
-                json!(
-                    task.status == TaskStatus::Backlog
-                        && at > chrono::Utc::now()
-                        && !orbit_types::task::schedule_overridden(&row.history, at)
-                ),
-            );
+        if task.not_before.is_some() {
+            let hold = schedule_hold_in(task, chrono::Utc::now(), &|| Ok(row.history.as_slice()))?;
+            object.insert("scheduled_hold".into(), json!(hold.is_some()));
         }
         if row
             .history

@@ -14,6 +14,7 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+use super::admission_forecast::{ForecastOrigin, ForecastView, admission_lines};
 use super::drain_summary::{leaf_lines, pass_refusal_line, pass_throttle_line, pass_waiting_lines};
 use super::format::{
     WaitingTaskFormatter, agent_invocation_lines, catalog_layer_lines,
@@ -457,24 +458,25 @@ pub(crate) fn run_show_payload(
         }
     }
     if let Some(state) = &state {
-        let forecast = json!(
-            state
-                .pull_drain
-                .drain_last_pass
-                .as_ref()
-                .and_then(|pass| pass.admission_forecast.as_ref())
-        );
-        let last_forecast = json!(state.pull_drain.drain_last_forecast);
-        let origin = super::admission_forecast::ForecastOrigin {
+        let forecast = state
+            .pull_drain
+            .drain_last_pass
+            .as_ref()
+            .and_then(|pass| pass.admission_forecast.as_ref())
+            .map(ForecastView::recorded);
+        let last_forecast = state
+            .pull_drain
+            .drain_last_forecast
+            .as_ref()
+            .map(ForecastView::recorded);
+        let origin = ForecastOrigin {
             run_id: Some(&run.run_id),
             ended: run.state.is_terminal(),
             none_live: false,
         };
-        for line in
-            super::admission_forecast::admission_lines(&forecast, &last_forecast, &origin, |id| {
-                task_titles.get(id).cloned()
-            })
-        {
+        for line in admission_lines(forecast, last_forecast, &origin, |id| {
+            task_titles.get(id).cloned()
+        }) {
             header.push('\n');
             header.push_str(&line);
         }

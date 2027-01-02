@@ -14,9 +14,10 @@ use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::ResidentSeats;
+use super::workspace::seat_for_workspace;
+use super::{ResidentSeats, SeatStateStore};
 use crate::app::resident::control::{
-    RecordedMandateControl, ResidentControlAction, ResidentControlState,
+    RecordedMandateControl, ResidentControlAction, ResidentControlState, replay_recorded_mandate,
 };
 use crate::app::resident::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
@@ -115,67 +116,66 @@ impl ResidentSeats<'_> {
         // before releasing it. If it appears after this check, that writer
         // finishes it, or a later read recovers it if the writer fails.
         // Check only existence here: parsing and replay stay under the lock.
-        match fs::symlink_metadata(self.decision_path()) {
+        match fs::symlink_metadata(self.state().decision_path()) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
                 return Err(OrbitError::Io(format!(
                     "inspect '{}': {error}",
-                    redact_home_dir(&self.decision_path().display().to_string())
+                    redact_home_dir(&self.state().decision_path().display().to_string())
                 )));
             }
         }
         if self.0.stored().is_write_free() {
             return Err(OrbitError::Execution(format!(
                 "pending seat control decision '{}' requires recovery",
-                redact_home_dir(&self.decision_path().display().to_string())
+                redact_home_dir(&self.state().decision_path().display().to_string())
             )));
         }
-        self.lock_seat_state(|| self.finish_pending_while_locked())
+        self.state()
+            .lock_seat_state(|| self.finish_pending_while_locked())
     }
 
     /// Finish the decision. The caller holds the seat lock.
     pub(super) fn finish_pending_while_locked(
         &self,
     ) -> Result<Option<SeatControlDecision>, OrbitError> {
-        let Some(decision) = self.load_decision()? else {
+        let Some(decision) = self.state().load_decision()? else {
             return Ok(None);
         };
-        let doc = self.load_state_doc()?;
+        let doc = self.state().load_state_doc()?;
         let applied = doc
             .seats
             .get(&decision.seat)
             .and_then(|record| record.control_decision_id.as_deref())
             == Some(decision.id.as_str());
         if applied {
-            self.remove_decision()?;
+            self.state().remove_decision()?;
             return Ok(Some(decision));
         }
         self.apply_decision(&decision)?;
         Ok(Some(decision))
     }
 
-    /// Commit `decision` before either live effect. The caller holds the seat lock.
-    pub(super) fn commit_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
-        write_pretty_json(&self.decision_path(), "seat control decision", decision)
-    }
-
     /// Replay the mandate once and publish the seat record. The caller holds
     /// the seat lock. A seat-publication failure leaves the decision file.
     pub(super) fn apply_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
-        let overtaken = self.replay_recorded_mandate(&RecordedMandateControl {
-            task_id: decision.task_id.clone(),
-            action: decision.action,
-            reason: decision.reason.clone(),
-            writer: decision.by.clone(),
-            human_actor: decision.human_actor,
-            by_session: decision.by_session.clone(),
-            decision_id: decision.id.clone(),
-            at: decision.at,
-        })?;
+        let overtaken = replay_recorded_mandate(
+            self.0.host(),
+            &RecordedMandateControl {
+                task_id: decision.task_id.clone(),
+                action: decision.action,
+                reason: decision.reason.clone(),
+                writer: decision.by.clone(),
+                human_actor: decision.human_actor,
+                by_session: decision.by_session.clone(),
+                decision_id: decision.id.clone(),
+                at: decision.at,
+            },
+        )?;
         #[cfg(feature = "test-support")]
-        self.run_seat_control_gap_hook();
-        let mut doc = self.load_state_doc()?;
+        self.state().run_seat_control_gap_hook();
+        let mut doc = self.state().load_state_doc()?;
         let seat_entry = doc.seats.entry(decision.seat.clone()).or_default();
         // A newer direct pause or resume decides the seat's flag; the older
         // decision only settles. The seat then agrees with the mandate and a
@@ -212,8 +212,8 @@ impl ResidentSeats<'_> {
             }
         }
         seat_entry.control_decision_id = Some(decision.id.clone());
-        self.save_state_doc(&doc)?;
-        self.remove_decision()?;
+        self.state().save_state_doc(&doc)?;
+        self.state().remove_decision()?;
         Ok(())
     }
 
@@ -233,15 +233,7 @@ impl ResidentSeats<'_> {
         let Some(seat) = self.configured_seat_of_task(task_id)? else {
             return Ok(false);
         };
-        Ok(self.read_record(&seat)?.paused)
-    }
-
-    fn decision_path(&self) -> PathBuf {
-        self.0
-            .base()
-            .shared_root()
-            .join("state")
-            .join(DECISION_FILE)
+        Ok(self.state().read_record(&seat)?.paused)
     }
 
     fn configured_seat_of_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
@@ -262,13 +254,24 @@ impl ResidentSeats<'_> {
             return Ok(None);
         };
         let settings = self.0.host().current_resident_seats();
-        let Some(configured) = self.seat_for_workspace(&settings)? else {
+        let Some(configured) = seat_for_workspace(self.0.base(), &settings)? else {
             return Ok(None);
         };
         if configured.seat != seat {
             return Ok(None);
         }
         Ok(Some(configured.seat))
+    }
+}
+
+impl SeatStateStore<'_> {
+    /// Commit `decision` before either live effect. The caller holds the seat lock.
+    pub(super) fn commit_decision(&self, decision: &SeatControlDecision) -> Result<(), OrbitError> {
+        write_pretty_json(&self.decision_path(), "seat control decision", decision)
+    }
+
+    fn decision_path(&self) -> PathBuf {
+        self.0.shared_root().join("state").join(DECISION_FILE)
     }
 
     fn load_decision(&self) -> Result<Option<SeatControlDecision>, OrbitError> {

@@ -12,15 +12,23 @@
 // "Save and start" is two writes, so a refused start leaves the saved
 // draft open in the form and says so.
 //
-// The form lives in its own host above the polled panel body. An unchanged
-// authoring refresh keeps its nodes; changed choices rebuild from typed state.
-// Draft actions keep their state per experiment id across polls, too.
+// The form is a native modal <dialog> outside the polled panel, so opening it
+// moves nothing on the page. Escape, the esc control and leaving the page only
+// dismiss it: the typed definition comes back when the same form is opened
+// again. Cancel and a finished save discard it. An unchanged authoring refresh
+// keeps its nodes; changed choices rebuild from typed state.
+// A draft's Start confirmation is the shared one in experiment-lifecycle.js,
+// which keeps its state per experiment id across polls.
 // Every node is built with DOM calls, never markup strings.
 
-import { el, captureFocus, captureWorkspaceVisit, pinnedInfoHint, onWorkspaceChange, requestJson } from './common.js';
+import { el, captureFocus, captureWorkspaceVisit, pinnedInfoHint, onWorkspaceChange, requestJson, trapDialogFocus } from './common.js';
+import { confirmationGroup, confirmationState, openConfirmation, START } from './experiment-lifecycle.js';
 
 const ENDPOINT = "/api/diagnostics/experiments";
-const HOST = "experiments-form";
+const DIALOG = "experiments-form";
+const HOST = "experiments-form-body";
+const TITLE = "experiments-form-title";
+const CLOSE = "experiments-form-close";
 const OPEN = "experiments-new";
 const ROLES = ["implement", "review", "recovery"];
 const SURFACES = [
@@ -37,22 +45,17 @@ const POPULATION_LISTS = [
   ["origin", "Origin"],
 ];
 
+// The definition being edited. It outlives a dismissed dialog.
 let form = null;
 let authoring = null;
 let refresh = () => Promise.resolve();
 let renderDraftStartState = () => {};
 let nextKey = 1;
 let bound = false;
-// Draft Start confirmations by experiment id, so a poll that rebuilds a card
-// keeps an open confirmation and its typed reason.
-const starts = new Map();
 
 const $ = (id) => document.getElementById(id);
 
-onWorkspaceChange(() => {
-  syncExperimentAuthoring(null);
-  starts.clear();
-});
+onWorkspaceChange(() => syncExperimentAuthoring(null));
 
 /// Record what the latest list or detail payload says this session may do,
 /// and show the New experiment button only when create is authorized.
@@ -66,6 +69,7 @@ export function syncExperimentAuthoring(next, onSaved, onDraftStartStateChange) 
   if (button && !bound) {
     bound = true;
     button.addEventListener("click", () => openExperimentForm(null));
+    bindDialog();
   }
   const allowed = Boolean(authoring?.create?.authorized);
   if (button) button.hidden = !allowed;
@@ -78,34 +82,61 @@ export function syncExperimentAuthoring(next, onSaved, onDraftStartStateChange) 
   }
 }
 
-/// The draft Start state included in the experiments panel's render hash.
-export function draftStartRenderState() {
-  return [...starts.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .map(([id, state]) => [id, state.reason, state.pending, state.status]);
+function dismissForm() {
+  if ($(DIALOG)?.open) $(DIALOG).close();
 }
 
+/// Close the form and discard what it holds.
 export function closeExperimentForm() {
   form = null;
-  const host = $(HOST);
-  if (host) {
-    host.hidden = true;
-    host.replaceChildren();
-  }
-  $(OPEN)?.setAttribute("aria-expanded", "false");
+  dismissForm();
+  $(HOST)?.replaceChildren();
 }
 
-/// Open the form: a new draft when `experiment` is null, else that draft.
+function bindDialog() {
+  const dialog = $(DIALOG);
+  if (!dialog) return;
+  $(CLOSE).addEventListener("click", dismissForm);
+  // A request in flight keeps the form open for its answer, as Cancel does.
+  dialog.addEventListener("cancel", (event) => { if (form?.pending) event.preventDefault(); });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && form?.pending) event.preventDefault();
+    trapDialogFocus(dialog, event);
+  });
+  dialog.addEventListener("close", () => {
+    $(OPEN)?.setAttribute("aria-expanded", "false");
+    // The browser returns focus to the control that opened the dialog, unless a
+    // poll has rebuilt it.
+    const active = document.activeElement;
+    if (!active || active === document.body || dialog.contains(active)) $(OPEN)?.focus();
+  });
+  // Browser navigation must not leave the modal over another page.
+  window.addEventListener("hashchange", dismissForm);
+}
+
+// What a draft's form edits, to tell whether a dismissed form is still current.
+function definitionOf(experiment) {
+  return JSON.stringify(["name", "hypothesis", "mode", "population", "arms", "guardrails", "primary_metric", "min_sample", "max_days"]
+    .map((name) => experiment[name] ?? null));
+}
+
+/// Open the form: a new draft when `experiment` is null, else that draft. A
+/// dismissed form for the same definition opens as it was left.
 export function openExperimentForm(experiment) {
   if (!(experiment ? authoring?.update : authoring?.create)?.authorized) return;
-  form = experiment ? editState(experiment) : createState();
+  const dialog = $(DIALOG);
   const host = $(HOST);
-  if (!host) return;
-  host.hidden = false;
-  $(OPEN)?.setAttribute("aria-expanded", experiment ? "false" : "true");
+  if (!dialog || !host) return;
+  const resumed = form && (experiment
+    ? form.mode === "edit" && form.id === experiment.id && definitionOf(form.original) === definitionOf(experiment)
+    : form.mode === "create");
+  if (!resumed) form = experiment ? editState(experiment) : createState();
+  else if (!form.pending) form.confirming = false;
   renderForm();
+  if (!dialog.open) dialog.showModal();
+  $(OPEN)?.setAttribute("aria-expanded", experiment ? "false" : "true");
   host.querySelector("input")?.focus();
-  host.scrollIntoView?.({ block: "start" });
+  dialog.scrollTop = 0;
 }
 
 // ---- state ------------------------------------------------------------------
@@ -535,7 +566,7 @@ export function draftActions(experiment, payloadAuthoring) {
   const host = el("div", { class: "exf-draft-actions" });
   host.dataset.key = `draft-actions-${experiment.id}`;
   const paint = () => {
-    const state = starts.get(experiment.id) || null;
+    const state = confirmationState(experiment.id, START);
     const nodes = [];
     const buttons = el("div", { class: "exf-buttons" });
     if (canEdit) {
@@ -547,61 +578,30 @@ export function draftActions(experiment, payloadAuthoring) {
     if (canStart && !state) {
       const start = el("button", { class: "action ship exf-start", type: "button", text: "Start" });
       start.addEventListener("click", () => {
-        starts.set(experiment.id, { reason: "", pending: false, status: "" });
+        openConfirmation(experiment.id, START);
         paint();
         host.querySelector("button.exf-confirm-start")?.focus();
       });
       buttons.append(start);
     }
     nodes.push(buttons);
-    if (state) nodes.push(startConfirmation(experiment, state, paint));
+    if (state) {
+      nodes.push(confirmationGroup(experiment, START, state, {
+        paint,
+        refresh,
+        rerender: () => renderDraftStartState(experiment.id),
+        summary: startSummary({
+          name: experiment.name,
+          arms: (experiment.arms || []).filter((arm) => arm.retired_segment == null),
+          population: experiment.population,
+          mode: experiment.mode,
+        }),
+      }));
+    }
     host.replaceChildren(...nodes);
   };
   paint();
   return host;
-}
-
-function startConfirmation(experiment, state, paint) {
-  const reason = el("textarea", { class: "exf-control", "aria-label": "Reason for starting" });
-  reason.rows = 2;
-  reason.value = state.reason;
-  reason.disabled = state.pending;
-  reason.addEventListener("input", () => { state.reason = reason.value; });
-  const confirm = el("button", { class: "action ship exf-confirm-start", type: "button", text: state.pending ? "Starting…" : "Confirm start" });
-  confirm.disabled = state.pending;
-  const back = el("button", { class: "action cancel", type: "button", text: "Cancel" });
-  back.disabled = state.pending;
-  back.addEventListener("click", () => { starts.delete(experiment.id); paint(); });
-  confirm.addEventListener("click", async () => {
-    const visit = captureWorkspaceVisit();
-    state.pending = true;
-    state.status = "";
-    paint();
-    try {
-      const why = state.reason.trim();
-      await requestJson(`${ENDPOINT}/${encodeURIComponent(experiment.id)}/start`, "POST", why ? { reason: why } : {}, visit);
-    } catch (error) {
-      if (!visit.isCurrent() || starts.get(experiment.id) !== state) return;
-      state.pending = false;
-      state.status = error?.message || "Start failed.";
-      renderDraftStartState(experiment.id);
-      return;
-    }
-    if (!visit.isCurrent()) return;
-    starts.delete(experiment.id);
-    await refresh();
-  });
-  return el("div", { class: "exf-confirm", role: "group", "aria-label": `Start ${experiment.name}` }, [
-    ...startSummary({
-      name: experiment.name,
-      arms: (experiment.arms || []).filter((arm) => arm.retired_segment == null),
-      population: experiment.population,
-      mode: experiment.mode,
-    }),
-    el("label", { class: "exf-field" }, [el("span", { text: "Reason (recorded with the start)" }), reason]),
-    el("div", { class: "exf-buttons" }, [confirm, back]),
-    state.status ? el("p", { class: "exf-error", role: "alert", text: state.status }) : null,
-  ]);
 }
 
 /// For a started experiment in a session that may edit drafts: why there is
@@ -620,8 +620,14 @@ function renderForm() {
   const host = $(HOST);
   if (!host || !form) return;
   const restore = captureFocus(host);
+  $(TITLE).textContent = formTitle(form);
+  $(CLOSE).disabled = form.pending;
   host.replaceChildren(formView(form));
   restore();
+}
+
+function formTitle(state) {
+  return state.mode === "create" ? "New experiment" : `Edit draft ${state.original?.name || state.id}`;
 }
 
 // A structural edit (a row added or removed, a choice that shows or hides a
@@ -693,16 +699,14 @@ function rolePicker(roles, label) {
 
 function formView(state) {
   const fields = state.fields;
-  const title = state.mode === "create" ? "New experiment" : `Edit draft ${state.original?.name || state.id}`;
-  const root = el("form", { class: "card mx-card exf", "aria-label": title });
+  const root = el("form", { class: "exf", "aria-labelledby": TITLE });
   root.dataset.key = "experiment-form";
   root.noValidate = true;
   root.setAttribute("aria-busy", String(state.pending));
   root.addEventListener("submit", (event) => { event.preventDefault(); submit(false); });
   const metrics = authoring?.metrics || [];
   const stepLocal = new Set(authoring?.step_local_metrics || []);
-  root.append(
-    el("div", { class: "mx-card-head" }, [el("h2", { class: "mx-card-title", text: title })]),
+  root.append(el("div", { class: "dialog-body exf-body" }, [
     el("p", { class: "mx-blurb", text: state.mode === "create"
       ? "Saving creates a draft; nothing is assigned until the experiment starts."
       : "Only a draft is editable. Saving replaces its arms, population and guardrails with what this form holds." }),
@@ -723,8 +727,7 @@ function formView(state) {
     guardrailsView(state, metrics, stepLocal),
     field("Reason", input(fields.reason, (value) => { fields.reason = value; }, { multiline: true }), errorSlot(state, "reason"),
       "Recorded with the event."),
-    actionsView(state),
-  );
+  ]), actionsView(state));
   return root;
 }
 
@@ -937,9 +940,11 @@ function actionsView(state) {
     confirm.addEventListener("click", () => submit(true));
     const back = el("button", { class: "action cancel", type: "button", text: "Back to editing" });
     back.addEventListener("click", () => { state.confirming = false; rerender(); });
-    return el("div", { class: "exf-confirm", role: "group", "aria-label": "Confirm start" }, [
-      ...startSummary(state.confirming),
-      el("div", { class: "exf-buttons" }, [confirm, back]),
+    return el("div", { class: "dialog-actions exf-footer" }, [
+      el("div", { class: "exf-confirm", role: "group", "aria-label": "Confirm start" }, [
+        ...startSummary(state.confirming),
+        el("div", { class: "exf-buttons" }, [confirm, back]),
+      ]),
     ]);
   }
   const save = el("button", { class: "action save exf-save", type: "submit", text: state.mode === "create" ? "Save draft" : "Save changes" });
@@ -957,16 +962,15 @@ function actionsView(state) {
           return;
         }
       }
-      state.confirming = confirmationOf(state); rerender();
+      state.confirming = confirmationOf(state);
+      rerender();
+      $(HOST)?.querySelector("button.exf-confirm-start")?.focus();
     });
   }
   const cancel = el("button", { class: "action cancel exf-cancel", type: "button", text: "Cancel" });
   cancel.disabled = state.pending;
-  cancel.addEventListener("click", () => {
-    closeExperimentForm();
-    $(OPEN)?.focus();
-  });
-  return el("div", { class: "exf-footer" }, [
+  cancel.addEventListener("click", closeExperimentForm);
+  return el("div", { class: "dialog-actions exf-footer" }, [
     errorSlot(state, "form"),
     el("div", { class: "exf-buttons" }, [save, start, cancel]),
     el("p", { class: "exf-status", role: "status", text: state.status }),

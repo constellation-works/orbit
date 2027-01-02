@@ -179,6 +179,7 @@ pub(crate) use port::pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub(crate) use port::review_hook::ReviewAdmissionHook;
 pub(crate) use port::review_layer::{review_layer_json, review_layer_json_for_run};
 pub use read::RunRead;
+pub use record::BuildBudgetWarning;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use record::watchdog_diagnostic_step;
 pub use record::{
@@ -268,12 +269,12 @@ pub(crate) use resume::{
     submit_delivery_recovery, unbound_publication_on_record_with, validate_source_repair_admission,
 };
 pub(crate) use resume::{DrainResume, PublishedResume, ResumePlan, task_ids_from_input};
+pub use resume::{LiveOutOfRunAutoFix, TaskAutoFixError, TaskAutoFixRefusal};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub(crate) use resume::{
     STALE_BASE_REFUSAL, has_admitted_local_setup_after_hold, retain_local_host_runs,
     stale_base_hold, stale_owner_base_cleared,
 };
-pub use resume::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use resume::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
     admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,
@@ -293,11 +294,11 @@ pub(crate) use review_hold::{
     settle_merged_command,
 };
 pub use show::{RunDetail, ShownRun, WaitingTasks};
-pub use submit::DashboardScriptGrant;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::standing_drain_keeper_view;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use submit::submit_explicit_task_pilot;
+pub use submit::{DashboardScriptGrant, StandingDrainKeeperView};
 pub use submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
 pub use submit::{JobRunCancelOptions, JobRunCancelRequest};
 pub(crate) use submit::{
@@ -311,6 +312,7 @@ pub(crate) use submit::{escalation_triage_eligibility_json, submit_explicit_esca
 pub(crate) use submit::{live_task_pilot_run, validate_pilot_string_task_ids_input};
 pub(crate) use task_port::TaskPort;
 pub(crate) use task_port::job_run_stage;
+pub use task_port::{DeliveryHold, DeliveryHoldReadError};
 pub(crate) use task_port::{
     LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
     landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,

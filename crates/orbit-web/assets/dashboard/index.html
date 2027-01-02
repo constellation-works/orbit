@@ -101,7 +101,7 @@
           <button class="tab" data-tab="fleet" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3" width="6" height="10" rx="1"/><rect x="12" y="3" width="6" height="10" rx="1"/><path d="M5 13v4h10v-4M5 7h0M15 7h0"/></svg><span class="rail-label">Fleet</span></button>
           <button class="tab" data-tab="diagnostics" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12l4-6 3 4 3-6 4 8"/><path d="M2 16h14"/></svg><span class="rail-label">Health</span><span class="rail-count" id="rail-count-diagnostics"></span><span class="rail-count alert" id="rail-count-routine-failures" hidden></span></button>
             <nav class="subtabs rail-subtabs dimmed" id="diag-subtabs" aria-label="Health views">
-              <button class="subtab" data-subtab="incidents" type="button"><span class="rail-label">Incidents</span><span class="rail-count" id="rail-count-diag-incidents"></span></button>
+              <button class="subtab" data-subtab="incidents" type="button"><span class="rail-label">Incidents</span></button>
               <button class="subtab" data-subtab="doctor" type="button"><span class="rail-label">Doctor</span></button>
             </nav>
           <button class="tab" data-tab="analytics" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16V10M10 16V4M15 16v-8"/><path d="M2.5 16.5h15"/></svg><span class="rail-label">Analytics</span></button>
@@ -119,16 +119,16 @@
 
           <div class="rail-group">
             <div class="rail-group-label">Manage</div>
-          <button class="tab" data-tab="operations" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg><span class="rail-label">Automation</span><span class="rail-count" id="rail-count-operations"></span></button>
+          <button class="tab" data-tab="operations" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg><span class="rail-label">Automation</span></button>
             <nav class="subtabs rail-subtabs dimmed" id="operations-subtabs" aria-label="Automation views">
               <button class="subtab active" data-subtab="routines" type="button"><span class="rail-label">Routines</span><span class="rail-count" id="rail-count-ops-routines"></span></button>
               <button class="subtab" data-subtab="auto-tasks" type="button"><span class="rail-label">Auto-tasks</span><span class="rail-count" id="rail-count-ops-auto-tasks"></span></button>
               <button class="subtab" data-subtab="scripts" type="button"><span class="rail-label">Scripts</span><span class="rail-count" id="rail-count-ops-scripts"></span></button>
             </nav>
-          <button class="tab" data-tab="knowledge" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h5a2 2 0 0 1 2 2v10a2 2 0 0 0-2-2H4z"/><path d="M16 4h-5a2 2 0 0 0-2 2v10a2 2 0 0 1 2-2h5z"/></svg><span class="rail-label">Knowledge</span><span class="rail-count" id="rail-count-knowledge"></span></button>
-          <button class="tab" data-tab="plugins" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v3M13 3v3"/><rect x="4" y="6" width="12" height="7" rx="1.5"/><path d="M10 13v4"/></svg><span class="rail-label">Plugins</span><span class="rail-count" id="rail-count-plugins"></span></button>
+          <button class="tab" data-tab="knowledge" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h5a2 2 0 0 1 2 2v10a2 2 0 0 0-2-2H4z"/><path d="M16 4h-5a2 2 0 0 0-2 2v10a2 2 0 0 1 2-2h5z"/></svg><span class="rail-label">Knowledge</span></button>
+          <button class="tab" data-tab="plugins" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v3M13 3v3"/><rect x="4" y="6" width="12" height="7" rx="1.5"/><path d="M10 13v4"/></svg><span class="rail-label">Plugins</span></button>
             <nav class="subtabs rail-subtabs dimmed" id="plugins-rail-subtabs" aria-label="Plugins views"></nav>
-          <button class="tab" data-tab="config" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="14" r="1.6"/></svg><span class="rail-label">Settings</span><span class="rail-count" id="rail-count-config"></span></button>
+          <button class="tab" data-tab="config" type="button"><svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/><circle cx="8" cy="6" r="1.6"/><circle cx="13" cy="10" r="1.6"/><circle cx="7" cy="14" r="1.6"/></svg><span class="rail-label">Settings</span></button>
             <nav class="subtabs rail-subtabs dimmed" id="config-subtabs" aria-label="Settings views">
               <button class="subtab active" data-subtab="workflow" type="button"><span class="rail-label">Workflow</span></button>
               <button class="subtab" data-subtab="execution" type="button"><span class="rail-label">Execution</span></button>
@@ -670,10 +670,9 @@
             <span>Experiments</span>
             <span class="ex-head-end">
               <span class="count" id="experiments-count">-</span>
-              <button type="button" id="experiments-new" class="action ship" aria-controls="experiments-form" aria-expanded="false" hidden>New experiment</button>
+              <button type="button" id="experiments-new" class="action ship" aria-haspopup="dialog" aria-controls="experiments-form" aria-expanded="false" hidden>New experiment</button>
             </span>
           </header>
-          <div class="ex-form-host" id="experiments-form" hidden></div>
           <div class="body experiments-body" id="experiments-body" tabindex="0" role="region" aria-label="Experiments"></div>
         </section>
       </main>
@@ -1037,39 +1036,46 @@
     <div id="gantt-tooltip" role="tooltip" aria-hidden="true"></div>
     <dialog id="resident-start-dialog" class="resident-start-dialog dialog-surface" aria-labelledby="resident-start-heading"></dialog>
     <dialog id="resident-detail-dialog" class="resident-detail-dialog dialog-surface" aria-labelledby="resident-detail-heading"></dialog>
+    <!-- The New experiment and edit-draft form (experiment-form.js fills the body). -->
+    <dialog id="experiments-form" class="ex-form-dialog dialog-surface" aria-labelledby="experiments-form-title">
+      <header class="dialog-header"><h3 id="experiments-form-title">New experiment</h3><button type="button" id="experiments-form-close" class="esc-close" aria-label="Close experiment form (Esc)">esc</button></header>
+      <div id="experiments-form-body"></div>
+    </dialog>
     <!-- Posting is a modal dialog in the top layer, outside the dock pane so a
          hidden tab cannot keep it from opening. Severity defaults to the one
          kind that raises no banner, and the options keep the server's defaults. -->
     <dialog id="notices-post-dialog" class="notice-post" aria-labelledby="notices-post-heading">
-      <h3 id="notices-post-heading">Post a notice</h3>
+      <header class="dialog-header"><h3 id="notices-post-heading">Post a notice</h3><button type="button" id="notices-post-close" class="esc-close" aria-label="Close new notice (Esc)">esc</button></header>
       <form id="notices-post-form">
-        <label for="notices-post-title">Title</label>
-        <input id="notices-post-title" class="notice-post-title" required maxlength="120" autocomplete="off" />
-        <fieldset class="notice-post-severity">
-          <legend>Severity</legend>
-          <label><input type="radio" name="notices-post-kind" value="warn" /> Warn</label>
-          <label><input type="radio" name="notices-post-kind" value="incident" /> Incident</label>
-          <label><input type="radio" name="notices-post-kind" value="maintenance" /> Maintenance</label>
-          <label><input type="radio" name="notices-post-kind" value="info" checked /> Info</label>
-        </fieldset>
-        <label for="notices-post-body">Body</label>
-        <textarea id="notices-post-body" class="notice-post-body" rows="4"></textarea>
-        <details class="notice-post-options" id="notices-post-options">
-          <summary>Options <span id="notices-post-summary"></span></summary>
-          <div class="notice-post-option-fields">
-            <label for="notices-post-scope">Scope</label>
-            <select id="notices-post-scope" class="notice-post-scope">
-              <option value="workspace">This workspace</option>
-              <option value="global">Global</option>
-            </select>
-            <label for="notices-post-linked">Linked task</label>
-            <input id="notices-post-linked" class="notice-post-linked" autocomplete="off" />
-            <label for="notices-post-expires">Expires in hours</label>
-            <input id="notices-post-expires" class="notice-post-expires" type="number" min="1" placeholder="Default" />
-          </div>
-        </details>
-        <p id="notices-post-feedback" class="notice-feedback" role="status" aria-live="polite"></p>
-        <div class="notice-post-actions">
+        <div class="dialog-body">
+          <label for="notices-post-title">Title</label>
+          <input id="notices-post-title" class="notice-post-title" required maxlength="120" autocomplete="off" />
+          <fieldset class="notice-post-severity">
+            <legend>Severity</legend>
+            <label><input type="radio" name="notices-post-kind" value="warn" /> Warn</label>
+            <label><input type="radio" name="notices-post-kind" value="incident" /> Incident</label>
+            <label><input type="radio" name="notices-post-kind" value="maintenance" /> Maintenance</label>
+            <label><input type="radio" name="notices-post-kind" value="info" checked /> Info</label>
+          </fieldset>
+          <label for="notices-post-body">Body</label>
+          <textarea id="notices-post-body" class="notice-post-body" rows="4"></textarea>
+          <details class="notice-post-options" id="notices-post-options">
+            <summary>Options <span id="notices-post-summary"></span></summary>
+            <div class="notice-post-option-fields">
+              <label for="notices-post-scope">Scope</label>
+              <select id="notices-post-scope" class="notice-post-scope">
+                <option value="workspace">This workspace</option>
+                <option value="global">Global</option>
+              </select>
+              <label for="notices-post-linked">Linked task</label>
+              <input id="notices-post-linked" class="notice-post-linked" autocomplete="off" />
+              <label for="notices-post-expires">Expires in hours</label>
+              <input id="notices-post-expires" class="notice-post-expires" type="number" min="1" placeholder="Default" />
+            </div>
+          </details>
+          <p id="notices-post-feedback" class="notice-feedback" role="status" aria-live="polite"></p>
+        </div>
+        <div class="dialog-actions">
           <button type="submit" id="notices-post-submit" class="action save">Post notice</button>
           <button type="button" id="notices-post-cancel" class="action cancel">Cancel</button>
         </div>

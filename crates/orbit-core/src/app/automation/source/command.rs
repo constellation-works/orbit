@@ -228,10 +228,7 @@ impl<'a> Source<'a> {
         env: &[(&str, &str)],
         budget: Duration,
     ) -> Result<Admission, AutomationError> {
-        let remaining_source_before = SOURCE_DEADLINE
-            .checked_sub(self.elapsed())
-            .filter(|remaining| !remaining.is_zero())
-            .ok_or(AutomationError::Deferred(DeferredReason::SourceDeadline))?;
+        let remaining_source_before = self.remaining_budget()?;
 
         #[cfg(feature = "test-support")]
         let frozen_clock = self.started.is_frozen();
@@ -584,10 +581,7 @@ impl<'a> Source<'a> {
         args: &[&str],
         keep: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, AutomationError> {
-        let budget = match SOURCE_DEADLINE.checked_sub(self.elapsed()) {
-            Some(budget) if !budget.is_zero() => budget,
-            _ => return Err(AutomationError::Deferred(DeferredReason::SourceDeadline)),
-        };
+        let budget = self.remaining_budget()?;
         let mut file = self.capture("git", args, &[], None, budget, LISTING_LIMIT)?;
         file.seek(SeekFrom::Start(0))
             .map_err(|e| AutomationError::Deferred(DeferredReason::SourceIo(e.into())))?;
@@ -650,10 +644,7 @@ impl<'a> Source<'a> {
         args: &[&str],
         input: Option<&[u8]>,
     ) -> Result<String, AutomationError> {
-        let budget = match SOURCE_DEADLINE.checked_sub(self.elapsed()) {
-            Some(budget) if !budget.is_zero() => budget,
-            _ => return Err(AutomationError::Deferred(DeferredReason::SourceDeadline)),
-        };
+        let budget = self.remaining_budget()?;
         self.command_with("git", args, &[], input, budget)
     }
 }

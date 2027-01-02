@@ -9,6 +9,8 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::utility_warning;
+
 /// Description marker a template uses when the pass depends on the corpus.
 const CORPUS_MARKER: &str = "[workflow.agent_corpus]";
 
@@ -110,13 +112,7 @@ pub(in crate::app::task::pilot) fn drop_unestablished_mapping_warnings(
     if mapping.is_none() {
         return;
     }
-    let Some(warnings) = assessment
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    warnings.retain(|warning| {
+    utility_warning::retain(assessment, |warning| {
         super::promotion::warning_text(warning)
             .is_none_or(|text| !unestablished_mapping_warning(text))
     });

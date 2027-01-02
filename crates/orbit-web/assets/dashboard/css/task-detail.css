@@ -118,7 +118,6 @@
 }
 .task-block-next { white-space: pre-line; }
 .task-attention-body .mono { font-family: var(--font-mono); font-size: var(--text-sm); color: var(--fg-strong); }
-.task-attention-test { word-break: break-all; }
 .task-attention-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-12); }
 .attention-action {
   display: inline-flex;

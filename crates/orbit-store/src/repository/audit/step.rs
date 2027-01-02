@@ -411,43 +411,6 @@ impl<Access> AuditStepRepository<'_, Access> {
     }
 }
 
-/// Delete the steps of the calls whose rows fall before `cutoff`, ahead of
-/// pruning those rows: a call's steps go with its final row. Steps of a call
-/// still reserved have no row and are never removed, and a row kept from
-/// pruning (by a prepared step or a standing plugin load refusal) keeps its
-/// row and its steps.
-pub(crate) fn delete_steps_of_rows_before(
-    conn: &Connection,
-    cutoff: &str,
-) -> Result<usize, OrbitError> {
-    let held = super::held_from_pruning(conn)?;
-    conn.execute(
-        &format!(
-            "DELETE FROM audit_steps WHERE execution_id IN (
-                 SELECT execution_id FROM audit_events
-                 WHERE timestamp < ?1 AND NOT {held})"
-        ),
-        [cutoff],
-    )
-    .map_err(sqlite_store_error)
-}
-
-/// Delete the steps of the calls whose final rows were just pruned.
-pub(crate) fn delete_steps_of(
-    conn: &Connection,
-    execution_ids: &[String],
-) -> Result<(), OrbitError> {
-    let mut statement = conn
-        .prepare("DELETE FROM audit_steps WHERE execution_id = ?1")
-        .map_err(sqlite_store_error)?;
-    for execution_id in execution_ids {
-        statement
-            .execute([execution_id])
-            .map_err(sqlite_store_error)?;
-    }
-    Ok(())
-}
-
 /// A resolution for a call that holds no reservation: marked on its row
 /// when an effect it began has no receipt, and otherwise accepted once more
 /// only when the owner already settled it with the same finding.

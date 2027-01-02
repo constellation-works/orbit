@@ -37,6 +37,7 @@ mod shift_handoff;
 mod standing_warn;
 #[cfg(unix)]
 mod task_write;
+pub(crate) mod unreadable_record;
 mod wake_scope;
 mod warn_recheck;
 mod would_wake;

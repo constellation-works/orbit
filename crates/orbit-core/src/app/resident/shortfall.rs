@@ -344,7 +344,7 @@ impl ShortfallHolds<'_> {
             if already_posted_in_streak || streak > threshold {
                 continue;
             }
-            if let Err(error) = ResidentNoticeClient(self.0).post_shortfall_warn(
+            if let Err(error) = ResidentNoticeClient(self.0.host()).post_shortfall_warn(
                 mandate_id,
                 run_id,
                 task_id,

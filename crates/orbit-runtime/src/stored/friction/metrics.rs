@@ -2,7 +2,7 @@
 
 use chrono::{Datelike, TimeZone, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contract::FrictionCounts;
+use orbit_store::contract::{FrictionCounts, FrictionReadFilter};
 use orbit_types::identity::{
     all_agent_families, infer_agent_family_from_model, normalize_optional_attribution_label,
 };
@@ -59,22 +59,13 @@ impl WorkspaceFrictions {
         tasks_done: &CompletedTasks,
     ) -> Result<Value, OrbitError> {
         let (month_start, next_month_start) = current_month()?;
-        let snapshot = self.store.read()?;
-        let records = snapshot.friction();
-        Ok(render_stats(
-            FrictionCounts {
-                by_status: records.counts_by_status(&self.workspace_id)?,
-                resolved_this_month: records.resolved_in_window(
-                    &self.workspace_id,
-                    month_start,
-                    next_month_start,
-                )?,
-                by_model: records.counts_by_model(&self.workspace_id)?,
-                by_tag_and_model: records.counts_by_tag_and_model(&self.workspace_id)?,
-                tag_exclusions: records.tag_exclusions(&self.workspace_id)?,
-            },
-            Some(tasks_done),
-        ))
+        let counts = self.store.read()?.friction().visible_counts(
+            std::slice::from_ref(&self.workspace_id),
+            &FrictionReadFilter::default(),
+            month_start,
+            next_month_start,
+        )?;
+        Ok(render_stats(counts, Some(tasks_done)))
     }
 }
 

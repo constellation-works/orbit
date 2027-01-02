@@ -96,6 +96,31 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+  /* An icon alone is ambiguous, so its name, and nothing more, shows beside it
+     on hover and keyboard focus (STD-07 R41). The bubble is fixed, so the
+     rail's scroll box does not clip it; rail-toggle.js keeps it level with the
+     icon. An open views popover already names its destination. */
+  .shell.rail-icon-mode .rail .tab:is(:hover, :focus-visible):not([aria-expanded="true"]) > .rail-label {
+    position: fixed;
+    top: var(--rail-name-top, auto);
+    left: 60px;
+    z-index: 55;
+    transform: translateY(-50%);
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: var(--space-4) var(--space-8);
+    overflow: visible;
+    clip-path: none;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elev);
+    box-shadow: 0 8px 24px var(--shadow);
+    color: var(--fg);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    pointer-events: none;
+  }
   .shell.rail-icon-mode .rail .tab:has(> .rail-count.alert:not([hidden]):not(:empty))::after {
     content: "";
     position: absolute;
@@ -644,7 +669,6 @@
   --meter: var(--status-done);
 }
 .host-resource .v { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums; }
-.host-resource .unit { font-weight: 400; }
 .host-resource-bar { flex: none; width: 36px; height: 4px; margin-left: auto; border-radius: var(--radius-2xs); background: var(--border-strong); overflow: hidden; }
 .host-resource-fill { display: block; height: 100%; background: var(--meter); }
 .host-resource.elevated { --meter: var(--warn-fg); color: var(--warn-fg); }

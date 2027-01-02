@@ -1,7 +1,7 @@
 //! The brief a resident cycle's agent reads, and the open requests it carries.
 
 use chrono::{DateTime, Utc};
-use orbit_common::OrbitError;
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::record::Notice;
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 use orbit_types::workflow::{
@@ -251,7 +251,7 @@ pub(super) fn resident_brief(
     let in_scope_notices = match notices {
         Some(notices) => notices,
         None => {
-            resolved_notices = resident_notices(rt.stored(), mandate).unwrap_or_default();
+            resolved_notices = resident_notices(rt.stored(), mandate)?;
             &resolved_notices
         }
     };
@@ -356,8 +356,16 @@ fn rebuild_resumed_condition_brief(
         .rev()
         .find(|checkpoint| checkpoint.cycle != grant.cycle)
         .and_then(|checkpoint| resident_wake_baseline(history, &checkpoint.cycle));
-    let Ok(attention) = ResidentWouldWake(rt).qualifying_attention_at(effective, now) else {
-        return ConditionWakeBrief::default();
+    let attention = match ResidentWouldWake(rt).qualifying_attention_at(effective, now) {
+        Ok(attention) => attention,
+        Err(error) => {
+            tracing::warn!(
+                cycle = %grant.cycle,
+                %error,
+                "a resumed resident brief could not read qualifying attention"
+            );
+            return ConditionWakeBrief::default();
+        }
     };
     let mut scratch = ResidentWakeObservation::default();
     apply_condition_wakes(
@@ -408,8 +416,17 @@ pub(in crate::app::resident) fn resident_open_requests(
     let mut entries = Vec::new();
     let mut matched_decision_ids = std::collections::BTreeSet::new();
     for id in task_ids {
-        let Ok(requests) = task::get_task_decision_requests(rt, &id) else {
-            continue;
+        let requests = match task::get_task_decision_requests(rt, &id) {
+            Ok(requests) => requests,
+            // A request may name a task another workspace holds, or no task.
+            Err(
+                OrbitError::NotFound {
+                    kind: NotFoundKind::Task,
+                    ..
+                }
+                | OrbitError::InvalidInput(_),
+            ) => continue,
+            Err(error) => return Err(error),
         };
         for request in requests {
             let resident_request = resident_requests

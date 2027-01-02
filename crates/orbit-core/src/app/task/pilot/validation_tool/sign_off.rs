@@ -9,6 +9,7 @@ use super::prose::{ClauseToken, normalize_prose, prose_clause_tokens};
 use crate::app::task::pilot::VALIDATION_TOOL_WARNINGS;
 use crate::app::task::pilot::admission::invoked_operator_requirements;
 use crate::app::task::pilot::promotion::warning_text;
+use crate::app::task::pilot::utility_warning;
 use crate::app::task::validation_tool::names_tool;
 
 /// Wording that asks for a sign-off or approval only a person can give.
@@ -418,15 +419,9 @@ pub(in crate::app::task::pilot) fn drop_false_artifact_warnings(
     let Some(granted) = lane.granted_names(required_tools) else {
         return;
     };
-    let Some(warnings) = assessment
-        .get_mut("utility_warnings")
-        .and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    warnings.retain(|warning| match warning_text(warning) {
-        Some(text) => !false_artifact_attachment_warning(text, lane, &granted),
-        None => true,
+    utility_warning::retain(assessment, |warning| {
+        warning_text(warning)
+            .is_none_or(|text| !false_artifact_attachment_warning(text, lane, &granted))
     });
 }
 

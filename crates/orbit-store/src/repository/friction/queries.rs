@@ -16,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use super::FrictionRepository;
 use crate::contract::{
     FrictionListFilter, FrictionReadFilter, IdentifiedFriction, StoredFrictionRecord,
 };
@@ -34,6 +35,153 @@ pub(super) const IDENTITY_JOIN: &str = "LEFT JOIN friction_identity i \
 pub(super) struct RecordPredicate {
     pub(super) sql: String,
     pub(super) params: Vec<SqlValue>,
+}
+
+impl<Access> FrictionRepository<'_, Access> {
+    /// Reads one page of friction records. Ordering matches the retired scan
+    /// (`created_at`, then id), reversed when the filter asks for newest first,
+    /// so pagination is stable across calls.
+    pub fn list(
+        &self,
+        workspace_id: &str,
+        filter: &FrictionListFilter,
+    ) -> Result<Vec<StoredFrictionRecord>, OrbitError> {
+        let filter = FrictionReadFilter {
+            page: filter.clone(),
+            ..Default::default()
+        };
+        list_page(self.conn, &[workspace_id], &filter, false)
+            .map(|rows| rows.into_iter().map(|row| row.stored).collect())
+    }
+
+    /// One ordered page over explicitly authorized origin partitions.
+    pub fn list_visible(
+        &self,
+        workspace_ids: &[String],
+        filter: &FrictionReadFilter,
+    ) -> Result<Vec<IdentifiedFriction>, OrbitError> {
+        let workspaces = workspace_ids.iter().map(String::as_str).collect::<Vec<_>>();
+        list_page(self.conn, &workspaces, filter, true)
+    }
+
+    /// Oldest row in `workspace_id` matching `dedupe_key`.
+    ///
+    /// Current rows match on the typed `automatic_dedupe_key` column directly.
+    /// Legacy rows whose typed column is `NULL` fall back to the full
+    /// `dedupe-key:` marker line (including its trailing newline, so a longer key
+    /// sharing this prefix stays distinct). Ordering stays `(created_at,
+    /// friction_id)` across coexisting typed and legacy rows. Callers hold the
+    /// write transaction when this result decides whether to insert.
+    pub fn first_with_dedupe_key(
+        &self,
+        workspace_id: &str,
+        dedupe_key: &FrictionDedupeKey,
+    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+        let legacy_marker = dedupe_key.legacy_body_marker_line();
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {RECORD_COLUMNS} FROM friction_records r \
+                 WHERE r.workspace_id = ?1 \
+                   AND ( \
+                       r.automatic_dedupe_key = ?2 \
+                       OR (r.automatic_dedupe_key IS NULL AND instr(r.body, ?3) > 0) \
+                   ) \
+                 ORDER BY r.created_at ASC, r.friction_id ASC \
+                 LIMIT 1"
+            ))
+            .map_err(sqlite_store_error)?;
+        let mut rows = statement
+            .query(rusqlite::params![
+                workspace_id,
+                dedupe_key.as_str(),
+                legacy_marker
+            ])
+            .map_err(sqlite_store_error)?;
+        match rows.next().map_err(sqlite_store_error)? {
+            Some(row) => Ok(Some(decode_record(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Persisted typed automatic dedupe key for one friction row, if any.
+    pub fn dedupe_key(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<Option<FrictionDedupeKey>, OrbitError> {
+        let raw = self
+            .conn
+            .query_row(
+                "SELECT automatic_dedupe_key FROM friction_records
+                 WHERE workspace_id = ?1 AND friction_id = ?2",
+                rusqlite::params![workspace_id, id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(sqlite_store_error)?
+            .flatten();
+        match raw {
+            Some(value) => FrictionDedupeKey::new(value).map(Some).map_err(|error| {
+                OrbitError::Store(format!(
+                    "friction record {id} has invalid automatic_dedupe_key: {error}"
+                ))
+            }),
+            None => Ok(None),
+        }
+    }
+
+    /// One friction row by its workspace-local ID.
+    pub fn get(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<Option<StoredFrictionRecord>, OrbitError> {
+        let mut statement = self
+            .conn
+            .prepare(&format!(
+                "SELECT {RECORD_COLUMNS} FROM friction_records r \
+                 WHERE r.workspace_id = ?1 AND r.friction_id = ?2"
+            ))
+            .map_err(sqlite_store_error)?;
+        let mut rows = statement
+            .query(rusqlite::params![workspace_id, id])
+            .map_err(sqlite_store_error)?;
+        match rows.next().map_err(sqlite_store_error)? {
+            Some(row) => Ok(Some(decode_record(row)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Workspace IDs outside this partition that already hold `id`.
+    ///
+    /// Friction IDs are workspace-local (ORB-11078). This lookup is the
+    /// ownership probe that distinguishes a dangling local miss from a
+    /// cross-workspace ID that must not count as coverage.
+    pub fn foreign_owners_of(
+        &self,
+        workspace_id: &str,
+        id: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT workspace_id FROM friction_records \
+                 WHERE friction_id = ?1 AND workspace_id != ?2 \
+                 ORDER BY workspace_id",
+            )
+            .map_err(sqlite_store_error)?;
+        let rows = statement
+            .query_map(rusqlite::params![id, workspace_id], |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(sqlite_store_error)?;
+        let mut owners = Vec::new();
+        for row in rows {
+            owners.push(row.map_err(sqlite_store_error)?);
+        }
+        Ok(owners)
+    }
 }
 
 /// Canonical, fixed-width, lexicographically ordered timestamp encoding.
@@ -176,31 +324,6 @@ pub(super) fn build_predicate(workspaces: &[&str], read: &FrictionReadFilter) ->
     }
 }
 
-/// Reads one page of records. Ordering matches the retired scan
-/// (`created_at`, then id), reversed when the filter asks for newest first,
-/// so pagination is stable across calls.
-pub(super) fn list_records(
-    conn: &Connection,
-    workspace_id: &str,
-    filter: &FrictionListFilter,
-) -> Result<Vec<StoredFrictionRecord>, OrbitError> {
-    let filter = FrictionReadFilter {
-        page: filter.clone(),
-        ..Default::default()
-    };
-    list_page(conn, &[workspace_id], &filter, false)
-        .map(|rows| rows.into_iter().map(|row| row.stored).collect())
-}
-
-pub(super) fn list_visible(
-    conn: &Connection,
-    workspace_ids: &[String],
-    filter: &FrictionReadFilter,
-) -> Result<Vec<IdentifiedFriction>, OrbitError> {
-    let workspaces = workspace_ids.iter().map(String::as_str).collect::<Vec<_>>();
-    list_page(conn, &workspaces, filter, true)
-}
-
 fn list_page(
     conn: &Connection,
     workspaces: &[&str],
@@ -251,120 +374,6 @@ fn list_page(
         records.push(row.map_err(sqlite_store_error)??);
     }
     Ok(records)
-}
-
-/// Oldest record in `workspace_id` matching `dedupe_key`.
-///
-/// Current rows match on the typed `automatic_dedupe_key` column directly.
-/// Legacy rows whose typed column is `NULL` fall back to the full
-/// `dedupe-key:` marker line (including its trailing newline, so a longer key
-/// sharing this prefix stays distinct). Ordering stays `(created_at,
-/// friction_id)` across coexisting typed and legacy rows. Callers hold the
-/// write transaction when this result decides whether to insert.
-pub(super) fn find_by_dedupe_key(
-    conn: &Connection,
-    workspace_id: &str,
-    dedupe_key: &FrictionDedupeKey,
-) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-    let legacy_marker = dedupe_key.legacy_body_marker_line();
-    let mut statement = conn
-        .prepare(&format!(
-            "SELECT {RECORD_COLUMNS} FROM friction_records r \
-             WHERE r.workspace_id = ?1 \
-               AND ( \
-                   r.automatic_dedupe_key = ?2 \
-                   OR (r.automatic_dedupe_key IS NULL AND instr(r.body, ?3) > 0) \
-               ) \
-             ORDER BY r.created_at ASC, r.friction_id ASC \
-             LIMIT 1"
-        ))
-        .map_err(sqlite_store_error)?;
-    let mut rows = statement
-        .query(rusqlite::params![
-            workspace_id,
-            dedupe_key.as_str(),
-            legacy_marker
-        ])
-        .map_err(sqlite_store_error)?;
-    match rows.next().map_err(sqlite_store_error)? {
-        Some(row) => Ok(Some(decode_record(row)?)),
-        None => Ok(None),
-    }
-}
-
-/// Persisted typed automatic dedupe key for one friction row, if any.
-pub(super) fn record_dedupe_key(
-    conn: &Connection,
-    workspace_id: &str,
-    id: &str,
-) -> Result<Option<FrictionDedupeKey>, OrbitError> {
-    let raw = conn
-        .query_row(
-            "SELECT automatic_dedupe_key FROM friction_records
-             WHERE workspace_id = ?1 AND friction_id = ?2",
-            rusqlite::params![workspace_id, id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()
-        .map_err(sqlite_store_error)?
-        .flatten();
-    match raw {
-        Some(value) => FrictionDedupeKey::new(value).map(Some).map_err(|error| {
-            OrbitError::Store(format!(
-                "friction record {id} has invalid automatic_dedupe_key: {error}"
-            ))
-        }),
-        None => Ok(None),
-    }
-}
-
-pub(super) fn show_record(
-    conn: &Connection,
-    workspace_id: &str,
-    id: &str,
-) -> Result<Option<StoredFrictionRecord>, OrbitError> {
-    let mut statement = conn
-        .prepare(&format!(
-            "SELECT {RECORD_COLUMNS} FROM friction_records r \
-             WHERE r.workspace_id = ?1 AND r.friction_id = ?2"
-        ))
-        .map_err(sqlite_store_error)?;
-    let mut rows = statement
-        .query(rusqlite::params![workspace_id, id])
-        .map_err(sqlite_store_error)?;
-    match rows.next().map_err(sqlite_store_error)? {
-        Some(row) => Ok(Some(decode_record(row)?)),
-        None => Ok(None),
-    }
-}
-
-/// Workspace IDs other than `workspace_id` that already hold `friction_id`.
-///
-/// Friction IDs are workspace-local (ORB-11078). This lookup is the
-/// ownership probe that distinguishes a dangling local miss from a
-/// cross-workspace ID that must not count as coverage.
-pub(super) fn foreign_owners_of(
-    conn: &Connection,
-    workspace_id: &str,
-    friction_id: &str,
-) -> Result<Vec<String>, OrbitError> {
-    let mut statement = conn
-        .prepare(
-            "SELECT workspace_id FROM friction_records \
-             WHERE friction_id = ?1 AND workspace_id != ?2 \
-             ORDER BY workspace_id",
-        )
-        .map_err(sqlite_store_error)?;
-    let rows = statement
-        .query_map(rusqlite::params![friction_id, workspace_id], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(sqlite_store_error)?;
-    let mut owners = Vec::new();
-    for row in rows {
-        owners.push(row.map_err(sqlite_store_error)?);
-    }
-    Ok(owners)
 }
 
 fn decode_record(row: &Row<'_>) -> Result<StoredFrictionRecord, OrbitError> {

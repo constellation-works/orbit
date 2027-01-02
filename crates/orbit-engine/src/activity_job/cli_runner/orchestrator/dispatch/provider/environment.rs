@@ -23,8 +23,8 @@ use crate::activity_job::cli_runner::orchestrator::policy::{
 };
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{
-    HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,
-    default_python_cache_prefix, provenance_env,
+    HostEnvironment, ResolvedActivityTools, RunLifecycle, default_python_cache_prefix,
+    provenance_env,
 };
 
 /// Scratch subdirectory holding this run's cargo-deny advisory database.
@@ -136,20 +136,14 @@ pub(super) fn prepare_provider_environment<H: HostEnvironment + RunLifecycle + ?
     // ADR-0182: external CLI agents get the same active-task hook binding as
     // direct-agent executions. The AGENT_* fields preserve ORB-10342's
     // commit-telemetry contract and omit unknown model/task values.
-    let mut dispatch_env = provenance_env(ProvenanceEnv {
-        orbit_run_id: inspection.is_none().then_some(run_id),
-        orbit_managed_run_context: true,
-        orbit_agent_name: tool_ctx.agent_name.as_deref(),
-        orbit_agent_model: tool_ctx.model_name.as_deref(),
-        // A source inspection is an Orbit-dispatched invocation without a
-        // job run. Give its nested MCP child a separate managed identity.
-        orbit_session_id: inspection.as_ref().map(|_| run_id),
-        orbit_task_id: task_id,
-        orbit_active_task: true,
-        agent_run_id: Some(run_id),
-        agent_model: model.as_deref(),
-        agent_task_id: task_id,
-    });
+    let mut dispatch_env = provenance_env(
+        run_id,
+        inspection.is_some(),
+        tool_ctx.agent_name.as_deref(),
+        tool_ctx.model_name.as_deref(),
+        model.as_deref(),
+        task_id,
+    );
     if let Some(crew) = &spec.crew_name {
         dispatch_env.push((env_vars::ORBIT_AGENT_CREW.into(), crew.clone()));
     }

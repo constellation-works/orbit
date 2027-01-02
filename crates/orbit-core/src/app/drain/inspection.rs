@@ -12,6 +12,7 @@ use crate::unit::distributed::LeafSettlement;
 use crate::unit::distributed::hydrate_leaf_run_evidence;
 use crate::unit::distributed::leaf_settlements;
 use crate::unit::distributed::{FollowerRunObserver, LeafHydrationReport, LeafHydrationRequest};
+use crate::unit::workspace_auto::ReadinessReport;
 use crate::unit::workspace_auto::forecast_accuracy_selected;
 use crate::unit::workspace_auto::workspace_auto_readiness_with_statuses;
 
@@ -38,22 +39,22 @@ pub fn settlements<'a>(
     )
 }
 
-/// Read the backlog admission report and its task statuses.
+/// Read the typed backlog admission report and its task statuses.
 pub fn readiness<'a>(
     ids: &'a [String],
     concurrency: Option<u32>,
     limit: usize,
     crews: &'a [String],
-) -> Command<'a, (serde_json::Value, WaitingTasks)> {
+) -> Command<'a, (ReadinessReport, WaitingTasks)> {
     Command::new(
         Operation::command("run", "readiness")
             .target(Some("workspace"), Some("auto_readiness".into())),
         move |core| {
             let rt = core.run()?;
-            let (payload, statuses) =
+            let (report, statuses) =
                 workspace_auto_readiness_with_statuses(rt, ids, concurrency, limit, crews)?;
             Ok((
-                payload,
+                report,
                 WaitingTasks {
                     statuses,
                     host_fleet: std::collections::BTreeMap::new(),

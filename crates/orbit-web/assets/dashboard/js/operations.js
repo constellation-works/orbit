@@ -19,7 +19,7 @@ import { fetchAndRenderScripts } from './operations-scripts.js';
 import { lastJobs, renderJobs } from './operations-jobs.js';
 import { startFleetIndicatorRefresh } from './operations-fleet.js';
 
-export { OPERATION_FEEDBACK_CLEAR_MS, initOperations, triggerFeedbackClear } from './operations-shared.js';
+export { OPERATION_FEEDBACK_CLEAR_MS, initOperations } from './operations-shared.js';
 export { startFleetIndicatorRefresh };
 export { fetchAndRenderAutoDrainPane } from './operations-drain.js';
 export { peekRoutineFailures } from './operations-routines.js';

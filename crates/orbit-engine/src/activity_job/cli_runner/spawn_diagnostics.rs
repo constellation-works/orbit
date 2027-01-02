@@ -179,23 +179,13 @@ pub(super) fn copilot_model_unavailable_diagnostic(
 /// recommend re-authentication: the other cases are Orbit's own denial, which
 /// no amount of re-logging in outside the sandbox will clear. [ORB-10931]
 /// [ORB-12261]
+// Callers pass HOME explicitly instead of reading process-global state, which
+// the compiler's carve-out also depends on.
 pub(super) fn macos_keychain_auth_diagnostic(
-    home: Option<&std::ffi::OsStr>,
-    provider: &str,
-    sandbox: Option<&ResolvedSandbox>,
-    output: &str,
-) -> Option<String> {
-    macos_keychain_auth_diagnostic_with(provider, sandbox, output, home)
-}
-
-/// Test-friendly variant: callers pass HOME explicitly instead of reading
-/// process-global state, which the compiler's carve-out also depends on.
-// The parent module visibility lets the mirrored sibling test supply HOME.
-pub(super) fn macos_keychain_auth_diagnostic_with(
-    provider: &str,
-    sandbox: Option<&ResolvedSandbox>,
-    output: &str,
     home: Option<&OsStr>,
+    provider: &str,
+    sandbox: Option<&ResolvedSandbox>,
+    output: &str,
 ) -> Option<String> {
     let sandbox = sandbox?;
     let marker = keychain_auth_failure_marker(provider)?;

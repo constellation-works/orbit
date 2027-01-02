@@ -40,9 +40,8 @@ impl V2JobCatalog {
             .map(|_| errors)
     }
 
-    /// Load an explicit list of job files as one lower-precedence layer, for
-    /// the same reason [`V2ActivityCatalog::load_files_prefer_existing`]
-    /// exists: a plugin contributes files, not a directory.
+    /// Load an explicit list of job files as one lower-precedence layer: a
+    /// plugin contributes files, not a directory.
     pub fn load_files_prefer_existing(&mut self, files: &[PathBuf]) -> Result<(), CatalogError> {
         self.inner
             .load_files(files, &JobCatalogAdapter, &BTreeSet::new())

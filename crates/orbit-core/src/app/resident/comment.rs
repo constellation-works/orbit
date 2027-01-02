@@ -17,12 +17,13 @@ use crate::app::run::get_job_run_backend;
 use crate::app::task;
 use crate::app::task::TaskUpdateParams;
 use crate::app::task::update_task_for_process;
+use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
 const MAX_CHECKPOINT_REFUSAL_CHARS: usize = 500;
 
-pub(super) fn ensure_resident_comment_assignment(rt: &Run, task: &Task) -> Result<(), OrbitError> {
+pub(super) fn ensure_resident_comment_assignment(rt: &Host, task: &Task) -> Result<(), OrbitError> {
     if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
         return Err(invalid(
             "resident records belong on a resident mandate's assignment task",
@@ -40,7 +41,7 @@ pub(super) fn ensure_resident_comment_assignment(rt: &Run, task: &Task) -> Resul
 
 /// Called under the task lock, before any part of a task update writes.
 pub(crate) fn validate_resident_comment_write(
-    rt: &Run,
+    rt: &Host,
     task: &Task,
     message: Option<&str>,
     human_writer: bool,
@@ -200,7 +201,7 @@ fn try_append_resident_checkpoint(
             "checkpoint requires a resident.checkpoint record",
         ));
     };
-    if let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt, task_id) {
+    if let Ok(Ok(mandate)) = super::resident_mandate_from_artifact(rt.host(), task_id) {
         let history = task::get_task_history(rt.stored(), task_id)?;
         let comments = task::get_task_comments(rt.stored(), task_id)?;
         let prior = super::due::checkpoints(task_id, &comments);

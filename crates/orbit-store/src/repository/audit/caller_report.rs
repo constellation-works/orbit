@@ -10,10 +10,10 @@ use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::AuditEventStatus;
-use rusqlite::types::ToSql;
 use rusqlite::{Connection, Row, params};
 use std::marker::PhantomData;
 
+use super::{param_refs, since_tool_filter, where_clause};
 use crate::contract::{CallerReport, CallerReportFilter, CallerReportParams, CallerReportStored};
 use crate::now_string;
 use crate::store::{Snapshot, Tx};
@@ -109,7 +109,7 @@ impl<Access> CallerReportRepository<'_, Access> {
     /// Reports `filter` selects, newest first.
     pub fn list(&self, filter: &CallerReportFilter) -> Result<Vec<CallerReport>, OrbitError> {
         let (mut conditions, mut values) =
-            since_tool(filter.since.as_ref(), filter.tool_name.as_deref());
+            since_tool_filter(filter.since.as_ref(), filter.tool_name.as_deref());
         if let Some(before_id) = filter.before_id {
             conditions.push(format!("id < ?{}", values.len() + 1));
             values.push(Box::new(before_id));
@@ -125,7 +125,7 @@ impl<Access> CallerReportRepository<'_, Access> {
             values.len() + 1
         );
         values.push(Box::new(limit));
-        let refs: Vec<&dyn ToSql> = values.iter().map(AsRef::as_ref).collect();
+        let refs = param_refs(&values);
         let mut statement = self.conn.prepare(&sql).map_err(sqlite_store_error)?;
         let rows = statement
             .query_map(refs.as_slice(), report_from_row)
@@ -140,39 +140,15 @@ impl<Access> CallerReportRepository<'_, Access> {
         since: Option<&DateTime<Utc>>,
         tool: Option<&str>,
     ) -> Result<i64, OrbitError> {
-        let (conditions, values) = since_tool(since, tool);
+        let (conditions, values) = since_tool_filter(since, tool);
         let sql = format!(
             "SELECT COUNT(*) FROM caller_reports {}",
             where_clause(&conditions)
         );
-        let refs: Vec<&dyn ToSql> = values.iter().map(AsRef::as_ref).collect();
+        let refs = param_refs(&values);
         self.conn
             .query_row(&sql, refs.as_slice(), |row| row.get(0))
             .map_err(sqlite_store_error)
-    }
-}
-
-type SqlParams = Vec<Box<dyn ToSql>>;
-
-fn since_tool(since: Option<&DateTime<Utc>>, tool: Option<&str>) -> (Vec<String>, SqlParams) {
-    let mut conditions = Vec::new();
-    let mut values: SqlParams = Vec::new();
-    if let Some(since) = since {
-        conditions.push(format!("timestamp >= ?{}", values.len() + 1));
-        values.push(Box::new(since.to_rfc3339()));
-    }
-    if let Some(tool) = tool {
-        conditions.push(format!("tool_name = ?{}", values.len() + 1));
-        values.push(Box::new(tool.to_string()));
-    }
-    (conditions, values)
-}
-
-fn where_clause(conditions: &[String]) -> String {
-    if conditions.is_empty() {
-        String::new()
-    } else {
-        format!("WHERE {}", conditions.join(" AND "))
     }
 }
 

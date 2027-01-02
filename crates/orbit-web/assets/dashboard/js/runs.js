@@ -2,7 +2,7 @@
 // Pure vanilla JS, split into ES module with no build step.
 //
 // Extracted from app.js (ORB-00180). Owns the runSort state, all friction-row
-// classification helpers (coerce*, first*, frictionRow*, empty*, add*), merge*,
+// classification helpers (coerce*, friction*, empty*, add*), merge*,
 // sort*, header/cell renderers, and the table renderer.
 // Also owns the action button builders and cancel/replay/resume fns (used by both the
 // runs table and run-detail.js).
@@ -705,68 +705,27 @@ function coerceNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function firstNumericField(row, keys) {
-  for (const key of keys) {
-    const value = coerceNumber(row && row[key]);
-    if (value != null) return value;
-  }
-  return null;
-}
-
-function firstBooleanField(row, keys) {
-  for (const key of keys) {
-    const value = row && row[key];
-    if (typeof value === "boolean") return value;
-    if (typeof value === "string") {
-      const normalized = value.trim().toLowerCase();
-      if (normalized === "true") return true;
-      if (normalized === "false") return false;
-    }
-  }
-  return false;
-}
-
 function frictionRunId(row) {
-  return (
-    (row && (row.run_id || row.job_run || row.runId || row.jobRun)) ||
-    ""
-  );
+  return (row && row.job_run) || "";
 }
 
 function frictionRowText(row) {
-  return [
-    row && (row.kind || row.body_kind || row.event_kind || row.type || row.category),
-    row && (row.command || row.tool || row.tool_name || row.status || row.outcome),
-    row && (row.stderr || row.message || row.reason || row.error),
-  ]
+  return [row && row.command, row && row.stderr]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
 }
 
 function frictionRowLooksLongRun(row) {
-  if (firstBooleanField(row, ["long_run", "is_long_run", "long_running"])) return true;
   const text = frictionRowText(row).replace(/[_-]/g, " ");
   return text.includes("long run") || text.includes("long running");
 }
 
-function emptyRunFrictionSummary(run) {
-  return {
-    durationMs: coerceNumber(run && run.duration_ms),
-    longRun: false,
-  };
+function emptyRunFrictionSummary() {
+  return { longRun: false };
 }
 
 function addFrictionRowToSummary(summary, row) {
-  const durationMs = firstNumericField(row, [
-    "duration_ms",
-    "run_duration_ms",
-    "wall_clock_ms",
-    "elapsed_ms",
-  ]);
-  if (durationMs != null) {
-    summary.durationMs = Math.max(summary.durationMs || 0, durationMs);
-  }
   summary.longRun = summary.longRun || frictionRowLooksLongRun(row);
 }
 
@@ -776,7 +735,7 @@ export function mergeRunsWithFriction(runs, frictionRows) {
   if (frictionRows === null) {
     return (runs || []).map((run) => ({
       ...run,
-      diagnostics_friction: { ...emptyRunFrictionSummary(run), unavailable: true },
+      diagnostics_friction: { ...emptyRunFrictionSummary(), unavailable: true },
     }));
   }
   const byRun = new Map();
@@ -788,18 +747,12 @@ export function mergeRunsWithFriction(runs, frictionRows) {
   }
   return (runs || []).map((run) => ({
     ...run,
-    diagnostics_friction: mergeRunFrictionSummary(run, byRun.get(run.run_id)),
+    diagnostics_friction: mergeRunFrictionSummary(byRun.get(run.run_id)),
   }));
 }
 
-function mergeRunFrictionSummary(run, friction) {
-  const base = emptyRunFrictionSummary(run);
-  if (!friction) return base;
-  return {
-    ...base,
-    ...friction,
-    durationMs: friction.durationMs == null ? base.durationMs : friction.durationMs,
-  };
+function mergeRunFrictionSummary(friction) {
+  return friction || emptyRunFrictionSummary();
 }
 
 function runTimestampValue(run) {
@@ -809,12 +762,12 @@ function runTimestampValue(run) {
 }
 
 function runFriction(run) {
-  return run.diagnostics_friction || emptyRunFrictionSummary(run);
+  return run.diagnostics_friction || emptyRunFrictionSummary();
 }
 
 function runDurationInfo(run) {
   const friction = runFriction(run);
-  return { ...elapsedDurationInfo(run, friction.durationMs), longRun: friction.longRun };
+  return { ...elapsedDurationInfo(run, coerceNumber(run.duration_ms)), longRun: friction.longRun };
 }
 
 function runSortValue(run, key) {

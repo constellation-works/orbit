@@ -13,8 +13,7 @@ use super::report::{
 use super::subjects::{Report, SubjectState, subject_tree};
 use crate::app::automation::condition::facts;
 use crate::app::automation::condition::{
-    Host, condition_definition_for, condition_status, optional_condition_consumer,
-    unregistered_condition_consumer,
+    Host, condition_definition_for, condition_status_from_loaded, load_condition_state,
 };
 use crate::app::automation::resolve_delivery_ownership;
 use crate::runtime::Run;
@@ -65,21 +64,7 @@ fn explain_automation_condition(
             ))
         })?;
     let now = Utc::now();
-    let (consumer, state) =
-        match optional_condition_consumer(rt.stored(), found.carrier, &found.name)? {
-            Some(consumer) => {
-                let state = rt
-                    .stored()
-                    .sqlite_store()?
-                    .read()
-                    .and_then(|snapshot| snapshot.condition().state(&consumer))?;
-                (consumer, state)
-            }
-            None => (
-                unregistered_condition_consumer(found.carrier, &found.name),
-                None,
-            ),
-        };
+    let (consumer, state) = load_condition_state(rt.stored(), found.carrier, &found.name)?;
     let host = Host {
         runtime: rt,
         checked: &checked,
@@ -89,7 +74,14 @@ fn explain_automation_condition(
     };
     let (own, gathered) = host.prepare_facts(state.as_ref(), now)?;
     let evaluator = ConditionEvaluator::new(&gathered.facts);
-    let tracking = condition_status(rt.host(), &condition, now)?;
+    let tracking = condition_status_from_loaded(
+        rt.host(),
+        &condition,
+        consumer.clone(),
+        state.as_ref(),
+        Some(&checked),
+        now,
+    )?;
     let subject_state = SubjectState {
         state: state.as_ref(),
         hold: Duration::minutes(i64::try_from(condition.condition.for_minutes).unwrap_or(0)),

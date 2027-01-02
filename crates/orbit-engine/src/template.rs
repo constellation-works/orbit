@@ -16,19 +16,6 @@ pub struct TemplateContext {
 }
 
 pub fn render(template: &str, ctx: &TemplateContext) -> Result<String, OrbitError> {
-    render_with_tokens(template, ctx, |output, value| {
-        output.push_str(value);
-    })
-}
-
-fn render_with_tokens<F>(
-    template: &str,
-    ctx: &TemplateContext,
-    mut write_token: F,
-) -> Result<String, OrbitError>
-where
-    F: FnMut(&mut String, &str),
-{
     let mut output = String::with_capacity(template.len());
     let mut remaining = template;
 
@@ -40,7 +27,7 @@ where
         })?;
         let token = after_start[..end].trim();
         let value = resolve_token(token, ctx)?;
-        write_token(&mut output, &value);
+        output.push_str(&value);
         remaining = &after_start[end + 2..];
     }
 
@@ -98,12 +85,7 @@ fn resolve_token(token: &str, ctx: &TemplateContext) -> Result<String, OrbitErro
                             "step '{step_id}' has no '{sub_namespace}' data"
                         ))
                     })?;
-                    if path.len() == 2 {
-                        // steps.<id>.state or steps.<id>.output — return the whole sub-object
-                        resolve_input_path(Some(sub_value), &[], token)
-                    } else {
-                        resolve_input_path(Some(sub_value), &path[2..], token)
-                    }
+                    resolve_input_path(Some(sub_value), &path[2..], token)
                 }
                 "files" => resolve_step_files(step_id, step_value, &path[2..], token),
                 other => Err(OrbitError::InvalidInput(format!(

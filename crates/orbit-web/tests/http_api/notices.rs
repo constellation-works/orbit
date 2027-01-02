@@ -32,7 +32,7 @@ fn operator_caller() -> NoticeCaller {
 
 fn post(runtime: &Run, kind: NoticeKind, title: &str, dedupe_key: &str) -> String {
     orbit_core::app::notice::post_notice(
-        runtime,
+        runtime.host(),
         &operator_caller(),
         NoticePostRequest {
             kind,
@@ -610,7 +610,7 @@ fn linked_task_workspace_id_maps_partition_id_to_dashboard_workspace_id() {
             )
             .unwrap();
             let posted = orbit_core::app::notice::post_notice(
-                &second_runtime,
+                second_runtime.host(),
                 &operator_caller(),
                 NoticePostRequest {
                     kind: NoticeKind::Incident,
@@ -775,7 +775,7 @@ fn linked_task_workspace_id_on_shared_explicit_root_resolves_to_owning_workspace
 
             let post_linked = |runtime: &Run, task_id: &str, title: &str, dedupe_key: &str| {
                 orbit_core::app::notice::post_notice(
-                    runtime,
+                    runtime.host(),
                     &operator_caller(),
                     NoticePostRequest {
                         kind: NoticeKind::Incident,

@@ -5,7 +5,6 @@ use serde_json::{Map, Value};
 use std::fs;
 use std::path::Path;
 
-use crate::contract::SkillMeta;
 use crate::json_schema::validate_schema_document;
 
 const META_NAME: &str = "name";
@@ -16,14 +15,7 @@ const META_TAGS: &str = "tags";
 
 const META_VERSION: &str = "version";
 
-#[derive(Debug)]
-pub(super) struct ParsedMetaJson {
-    pub(super) meta: Option<SkillMeta>,
-    pub(super) meta_raw: Option<Value>,
-    pub(super) output_schema: Option<Value>,
-}
-
-pub(super) fn parse_meta_json(path: &Path) -> Result<ParsedMetaJson, OrbitError> {
+pub(super) fn parse_meta_json(path: &Path) -> Result<(), OrbitError> {
     let raw = fs::read_to_string(path).map_err(|e| OrbitError::Io(e.to_string()))?;
     let value: Value = serde_json::from_str(&raw).map_err(|e| {
         OrbitError::SkillValidation(format!("invalid meta.json at '{}': {e}", path.display()))
@@ -36,30 +28,14 @@ pub(super) fn parse_meta_json(path: &Path) -> Result<ParsedMetaJson, OrbitError>
     })?;
 
     let mut schema_obj = obj.clone();
-    let name = parse_optional_string(&mut schema_obj, META_NAME)?;
-    let summary = parse_optional_string(&mut schema_obj, META_SUMMARY)?;
-    let tags = parse_optional_tags(&mut schema_obj)?;
-    let version = parse_optional_semver(&mut schema_obj, META_VERSION)?;
-    let meta = if name.is_some() || summary.is_some() || !tags.is_empty() || version.is_some() {
-        Some(SkillMeta {
-            name,
-            summary,
-            tags,
-            version,
-        })
-    } else {
-        None
-    };
-
+    parse_optional_string(&mut schema_obj, META_NAME)?;
+    parse_optional_string(&mut schema_obj, META_SUMMARY)?;
+    parse_optional_tags(&mut schema_obj)?;
+    parse_optional_semver(&mut schema_obj, META_VERSION)?;
     let output_schema = Value::Object(schema_obj);
     let schema_context = format!("meta.json at '{}'", path.display());
     let _ = validate_schema_document(&output_schema, &schema_context)?;
-
-    Ok(ParsedMetaJson {
-        meta,
-        meta_raw: Some(value),
-        output_schema: Some(output_schema),
-    })
+    Ok(())
 }
 
 fn parse_optional_string(

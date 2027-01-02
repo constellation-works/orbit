@@ -116,6 +116,45 @@ fn readiness_and_doctor_warn_for_local_and_pull_drain_capacity() {
     }
 }
 
+// APFS refuses a name that is not valid UTF-8, so only Linux can host this one.
+#[cfg(target_os = "linux")]
+fn readiness_warns_when_the_settings_path_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::init();
+    ship_admission_wrapper(&fixture.work);
+    let budget = fixture
+        .home
+        .join(std::ffi::OsStr::from_bytes(b"build-budget-\xff"));
+    fs::create_dir_all(&budget).unwrap();
+    fs::write(budget.join("slots"), "2\n").unwrap();
+    seed_running_drains(&fixture, 3);
+    let settings_file = budget.join("slots").display().to_string();
+    let readiness = |args: &[&str]| {
+        let output = fixture
+            .orbit()
+            .env("ORBIT_BUILD_BUDGET_DIR", &budget)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let snapshot: Value =
+        serde_json::from_slice(&readiness(&["run", "readiness", "--json"])).unwrap();
+    let warnings = snapshot["capacity"]["build_budget_warnings"]
+        .as_array()
+        .unwrap();
+    assert_eq!(warnings.len(), 2, "{snapshot}");
+    for warning in warnings {
+        assert_eq!(warning["settings_file"], settings_file);
+    }
+    let text = readiness(&["run", "readiness"]);
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("Build-budget warning"), "{text}");
+    assert!(text.contains(&settings_file), "{text}");
+}
+
 fn readiness_and_doctor_stay_silent_for_a_checkout_outside_the_admission_wrapper() {
     // Without the wrapper, builds never wait for a slot, so the default two
     // slots govern none of them and a concurrency of four is not a mismatch.
@@ -298,6 +337,11 @@ fn build_capacity_contracts() {
         (
             "readiness_and_doctor_warn_for_local_and_pull_drain_capacity",
             readiness_and_doctor_warn_for_local_and_pull_drain_capacity as fn(),
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "readiness_warns_when_the_settings_path_is_not_utf8",
+            readiness_warns_when_the_settings_path_is_not_utf8 as fn(),
         ),
         (
             "readiness_and_doctor_stay_silent_for_a_checkout_outside_the_admission_wrapper",

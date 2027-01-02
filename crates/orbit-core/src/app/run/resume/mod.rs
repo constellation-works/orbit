@@ -70,7 +70,7 @@ pub(crate) use plan::{
     reconcile_resume_task_ownership,
 };
 pub(super) use plan::{plan_completion_repair_resume, resume_lineage_run_ids};
-pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
+pub use pr_repair::{LiveOutOfRunAutoFix, TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use pr_repair::{
     admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
     admit_pr_infrastructure, live_out_of_run_auto_fixes, pr_auto_fix_spent,

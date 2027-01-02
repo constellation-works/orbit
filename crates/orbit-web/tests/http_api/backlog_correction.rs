@@ -258,11 +258,11 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                     .map(|id| stored_task(id, "medium", 100.0, false))
                     .collect(),
             );
-            record(&fixture, now - Duration::days(12), 27, eligible);
+            record(&fixture, now - Duration::days(12), 28, eligible);
             record(
                 &fixture,
                 now - Duration::days(9),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 100.0, true))
@@ -273,7 +273,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
             let response = initial_work_forecast_baseline(json_ok(
                 server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
             ));
-            assert_eq!(response["model_version"], 27);
+            assert_eq!(response["model_version"], 28);
             assert_eq!(response["inputs"]["history_deliveries"], 5, "{response}");
             assert_eq!(
                 response["assumptions"]["residual_correction"],
@@ -352,7 +352,7 @@ fn biased_history_corrects_quantiles_and_does_not_train_on_itself() {
                 older["task_level"]["hours"]["n"].as_u64().unwrap() >= 8,
                 "version 14 must still be scored on its own measure: {older}"
             );
-            let current = version(27);
+            let current = version(28);
             assert_eq!(
                 current["task_level"]["hours"]["n"], 10,
                 "each done task counts once, and a forecast made after done is not in the population: {current}"
@@ -414,7 +414,7 @@ fn repeated_snapshots_count_one_residual_per_task() {
                 record(
                     &fixture,
                     now - Duration::days(days_ago),
-                    27,
+                    28,
                     training.clone(),
                 );
             }
@@ -512,7 +512,7 @@ fn correction_applies_p50_shift_to_the_full_script_total() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_spread(id, "medium"))
@@ -679,9 +679,9 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 };
             // Oldest first: the first not-started forecast, a later
             // not-started one, then one taken after work started.
-            record(&fixture, now - Duration::days(14), 27, row(1.0, false));
-            record(&fixture, now - Duration::days(13), 27, row(100.0, false));
-            record(&fixture, now - Duration::days(12), 27, row(0.01, true));
+            record(&fixture, now - Duration::days(14), 28, row(1.0, false));
+            record(&fixture, now - Duration::days(13), 28, row(100.0, false));
+            record(&fixture, now - Duration::days(12), 28, row(0.01, true));
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -733,7 +733,7 @@ fn fit_and_calibration_read_the_first_not_started_forecast_per_task() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|row| row["model_version"] == 27)
+                .find(|row| row["model_version"] == 28)
                 .unwrap();
             assert_eq!(
                 current["task_population"],
@@ -798,7 +798,7 @@ fn snapshot_residuals_align_with_first_not_started_tasks() {
                 if let Some(index) = fast_index {
                     tasks.push(stored_task_state(&fast[index], "medium", 2.0, 2.0, false));
                 }
-                record(&fixture, now - Duration::days(days_ago), 27, tasks);
+                record(&fixture, now - Duration::days(days_ago), 28, tasks);
             }
 
             let server = fixture.server(false);
@@ -888,7 +888,7 @@ fn heavy_tailed_work_hours_corrects_the_median_without_losing_p90_coverage() {
                 &[],
                 &[],
             );
-            record(&fixture, now - Duration::days(12), 27, rows);
+            record(&fixture, now - Duration::days(12), 28, rows);
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -963,7 +963,7 @@ fn cohort_withheld_when_holdout_p90_falls_below_base() {
             record(
                 &fixture,
                 now - Duration::days(80),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 2.0, 20.0, false))
@@ -1049,7 +1049,7 @@ fn audit_scale_task_tokens_p50_is_not_clamped_to_ten_times_base() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_audit(id, "medium"))
@@ -1122,7 +1122,7 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_state(id, "medium", 1.0, 100.0, false))
@@ -1222,7 +1222,7 @@ fn cohort_withheld_when_holdout_p50_error_worsens() {
                 &[],
                 &[],
             );
-            record(&fixture, now - Duration::days(65), 27, drift_rows);
+            record(&fixture, now - Duration::days(65), 28, drift_rows);
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
@@ -1300,7 +1300,7 @@ fn equal_weight_upper_rank_is_the_finite_sample_rank() {
             record(
                 &fixture,
                 now - Duration::days(20),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task(id, "medium", 20.0, true))
@@ -1388,7 +1388,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             record(
                 &fixture,
                 now - Duration::days(12),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_all_metrics(id, "medium", 1.0, 50.0, false))
@@ -1397,7 +1397,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             record(
                 &fixture,
                 now - Duration::days(11),
-                27,
+                28,
                 medium
                     .iter()
                     .map(|id| stored_task_all_metrics(id, "medium", 100.0, 5000.0, true))
@@ -1407,7 +1407,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
                 record(
                     &fixture,
                     now - Duration::hours(hours_ago),
-                    27,
+                    28,
                     vec![stored_task_state(&pending, "medium", 1.0, 1.0, false)],
                 );
             }
@@ -1416,7 +1416,7 @@ fn tasks_first_forecast_before_newest_60_rows_are_scored_and_corrected() {
             let response = initial_work_forecast_baseline(json_ok(
                 server.get(&format!("{ENDPOINT}&history_tasks=5&concurrency=1")),
             ));
-            assert_eq!(response["model_version"], 27);
+            assert_eq!(response["model_version"], 28);
 
             let task_level = &response["calibration"]["task_level"];
             for metric in ["hours", "tokens", "usd"] {
@@ -1473,12 +1473,12 @@ fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
                 record(
                     &fixture,
                     now - Duration::days(4) - Duration::hours(hour),
-                    27,
+                    28,
                     vec![stored_task_state(&done_task, "medium", 1.0, 1.0, false)],
                 );
             }
             for hour in (1..=60).rev() {
-                record(&fixture, now - Duration::hours(hour), 27, Vec::new());
+                record(&fixture, now - Duration::hours(hour), 28, Vec::new());
             }
 
             let server = fixture.server(false);
@@ -1537,12 +1537,12 @@ fn scored_window_load_is_bounded_by_first_not_started_and_row_cap() {
                 record(
                     &fixture,
                     now - Duration::hours(320 - index as i64),
-                    27,
+                    28,
                     tasks,
                 );
             }
             for hour in (1..=60).rev() {
-                record(&fixture, now - Duration::hours(hour), 27, Vec::new());
+                record(&fixture, now - Duration::hours(hour), 28, Vec::new());
             }
 
             let server = fixture.server(false);
@@ -1630,7 +1630,7 @@ fn biased_token_cohort_applies_when_p50_coverage_and_bias_improve_within_toleran
                 &[],
                 &[],
             );
-            record(&fixture, now - Duration::days(12), 27, rows);
+            record(&fixture, now - Duration::days(12), 28, rows);
 
             let server = fixture.server(false);
             let response = initial_work_forecast_baseline(json_ok(
