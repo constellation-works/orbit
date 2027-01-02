@@ -9,7 +9,9 @@ use orbit_runtime::run::cost::IMPLEMENT_INVOCATION_IDS;
 use orbit_store::V2AuditEventFilter;
 use orbit_store::contract::{ExperimentAssignment, InvocationQuery, JobRunQuery};
 use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus, complexity_bucket};
-use orbit_types::workflow::{ReviewVerdict, TagInstructionRole, V2AuditEvent, V2AuditEventKind};
+use orbit_types::workflow::{
+    AuditRecovery, ReviewVerdict, TagInstructionRole, V2AuditEvent, V2AuditEventKind,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,9 +40,6 @@ const EXPLORER_DELEGATION: &[&str] = &["orbit.agent.invoke", "orbit_agent_invoke
 
 /// Audit rows read per page.
 const AUDIT_PAGE: usize = 2_000;
-
-/// The step recovery activity that resolves rebase conflicts.
-const CONFLICT_RECOVERY_ACTIVITY: &str = "pr_conflict_recovery";
 
 /// The `step_finished` outcome of a step that completed.
 const STEP_SUCCESS: &str = "success";
@@ -626,18 +625,11 @@ fn run_audit(
                     *pick(events.entry(task.clone()).or_default()) += 1;
                 }
             };
-            match field("body_kind") {
-                Some("step_recovery_attempted") => {
-                    if field("recovery_activity") == Some(CONFLICT_RECOVERY_ACTIVITY) {
-                        bump(|e| &mut e.merge_conflicts);
-                    } else {
-                        bump(|e| &mut e.step_recoveries);
-                    }
-                }
-                Some("final_recovery_attempted") if field("outcome") != Some("skipped") => {
-                    bump(|e| &mut e.final_recoveries);
-                }
-                Some("experiment_overlay_applied") => {
+            match AuditRecovery::from_payload(&payload) {
+                Some(AuditRecovery::MergeConflict { .. }) => bump(|e| &mut e.merge_conflicts),
+                Some(AuditRecovery::StepRecovery { .. }) => bump(|e| &mut e.step_recoveries),
+                Some(AuditRecovery::FinalRecovery { .. }) => bump(|e| &mut e.final_recoveries),
+                None if field("body_kind") == Some("experiment_overlay_applied") => {
                     let Ok(event) = serde_json::from_value::<V2AuditEvent>(payload) else {
                         continue;
                     };
@@ -664,7 +656,7 @@ fn run_audit(
                         }
                     }
                 }
-                _ => {}
+                None => {}
             }
         }
         if fetched < AUDIT_PAGE {

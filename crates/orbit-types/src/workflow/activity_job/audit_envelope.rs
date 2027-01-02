@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::tool_allowlist::ActivityToolPolicyMode;
+use crate::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
 
 /// Schema version for the §7 v2 audit envelope. Per §12 Q10 resolution,
 /// versioning is PER EVENT TYPE — each variant of `V2AuditEventKind` can be
@@ -698,6 +699,79 @@ pub struct StepRecoveryDecisionRecord {
 pub struct BranchOutcome {
     pub branch_id: String,
     pub outcome: String,
+}
+
+/// A recovery one stored audit event records, as the readouts count it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditRecovery {
+    /// A step recovery that ran [`PR_CONFLICT_RECOVERY_ACTIVITY`].
+    MergeConflict { succeeded: bool },
+    /// Any other step recovery.
+    StepRecovery { succeeded: bool },
+    /// A final recovery hook that ran.
+    FinalRecovery { outcome: AuditFinalRecoveryOutcome },
+}
+
+impl AuditRecovery {
+    /// The recovery a stored event payload records; `None` for a skipped
+    /// final recovery and for any other event.
+    ///
+    /// Reads single fields instead of decoding a [`V2AuditEvent`], so older and
+    /// newer records still count: a missing `recovery_succeeded` is a failure,
+    /// and an unknown final outcome is [`AuditFinalRecoveryOutcome::Other`].
+    #[must_use]
+    pub fn from_payload(payload: &serde_json::Value) -> Option<Self> {
+        let field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
+        match field("body_kind")? {
+            "step_recovery_attempted" => {
+                let succeeded = payload
+                    .get("recovery_succeeded")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                Some(
+                    if field("recovery_activity") == Some(PR_CONFLICT_RECOVERY_ACTIVITY) {
+                        Self::MergeConflict { succeeded }
+                    } else {
+                        Self::StepRecovery { succeeded }
+                    },
+                )
+            }
+            "final_recovery_attempted" => {
+                let outcome = match field("outcome") {
+                    Some("skipped") => return None,
+                    Some("resume") => AuditFinalRecoveryOutcome::Resume,
+                    Some("settled") => AuditFinalRecoveryOutcome::Settled,
+                    Some("escalated") => AuditFinalRecoveryOutcome::Escalated,
+                    _ => AuditFinalRecoveryOutcome::Other,
+                };
+                Some(Self::FinalRecovery { outcome })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// How a final recovery that ran ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditFinalRecoveryOutcome {
+    Resume,
+    Settled,
+    Escalated,
+    /// An outcome this build does not know, or none recorded.
+    Other,
+}
+
+impl AuditFinalRecoveryOutcome {
+    /// The stable token readouts report.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Resume => "resume",
+            Self::Settled => "settled",
+            Self::Escalated => "escalated",
+            Self::Other => "other",
+        }
+    }
 }
 
 /// Column `event_type` stored for `body_kind`, when this crate writes that kind.

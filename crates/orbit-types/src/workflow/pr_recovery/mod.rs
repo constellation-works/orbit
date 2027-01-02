@@ -19,7 +19,7 @@ pub use auto_fix::{
     PR_AUTO_FIX_HEAD_FAILURE_EVENT, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PR_AUTO_FIX_OUT_OF_RUN_EVENT,
     PR_AUTO_FIX_PUSHED_EVENT, PR_AUTO_FIX_READ_DEFERRED_EVENT, PrAutoFixAttempt, PrAutoFixBaseRed,
     PrAutoFixBlocker, PrAutoFixClaim, PrAutoFixDecision, PrAutoFixFailedCheck,
-    PrAutoFixHeadFailure, PrAutoFixNoEditRerun, PrAutoFixOutOfRunStart,
+    PrAutoFixHeadFailure, PrAutoFixNoEditRerun, PrAutoFixObservation, PrAutoFixOutOfRunStart,
     PrAutoFixOutOfRunStartError, PrAutoFixPush, PrAutoFixReadDeferral, PrAutoFixReadReset,
     decide_pr_auto_fix, decide_pr_auto_fix_settled, is_pr_auto_fix_check_repair,
     pr_auto_fix_attempts, pr_auto_fix_head_chain, pr_auto_fix_no_edit_reruns,

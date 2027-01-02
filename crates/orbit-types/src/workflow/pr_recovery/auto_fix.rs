@@ -524,6 +524,37 @@ impl PrAutoFixAttempt {
     }
 }
 
+/// The pull request, head and blocker one auto-fix history entry observed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrAutoFixObservation {
+    pub pr_number: String,
+    pub head_sha: String,
+    pub blocker: PrAutoFixBlocker,
+}
+
+impl PrAutoFixObservation {
+    /// Read an admitted attempt or an out-of-run start, for a reader that only
+    /// reports. `None` for another event, for an entry that cannot be read,
+    /// and for a held hand-back: it names no blocker, so it saw no check fail.
+    #[must_use]
+    pub fn from_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event == PR_AUTO_FIX_ADMITTED_EVENT {
+            let attempt = PrAutoFixAttempt::from_entry(entry)?;
+            return Some(Self {
+                pr_number: attempt.pr_number,
+                head_sha: attempt.head_sha,
+                blocker: attempt.blocker,
+            });
+        }
+        let start = PrAutoFixOutOfRunStart::from_entry(entry).ok().flatten()?;
+        Some(Self {
+            pr_number: start.pr_number,
+            head_sha: start.head_sha,
+            blocker: start.blocker?,
+        })
+    }
+}
+
 /// One repaired head the watcher published, as recorded in task history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrAutoFixPush {
