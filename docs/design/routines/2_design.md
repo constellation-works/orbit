@@ -1132,7 +1132,9 @@ logs every transition to `routine_breaker_events` (`tripped`, `trial`,
   nothing and leaves the trial admitted; a dispatched trial or bypass run that
   ends `skipped` or `held` (`run_id` set) neither closes nor re-opens the
   breaker, uses up that trial or bypass, and holds the routine `breaker_open`
-  until a new bypass request or reset.
+  until a new bypass request or reset. If a replacement fire was already
+  dispatched before an upgrade under the same trial marker after a skipped first
+  dispatch, that non-ignored fire is still selected and honored.
 - **Operator controls.** `orbit routine breaker reset <name>` closes the breaker
   (older failures no longer count); `orbit routine breaker bypass <name>` lets
   one fire through on the next sweep. A cron routine fires then even between

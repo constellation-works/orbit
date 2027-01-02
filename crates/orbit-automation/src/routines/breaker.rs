@@ -503,25 +503,33 @@ fn is_event_driven(routine: &LoadedRoutine) -> bool {
     trigger.deliveries_landed.is_some() || trigger.state.is_some() || trigger.condition.is_some()
 }
 
-/// The first fire that counts for an admitted trial, created at or after the
-/// trial was admitted; the pass that admits a trial stamps its fire with the
-/// same instant. A dispatched run that settled `skipped` or `held` (`run_id`
-/// set) counts and uses up the trial or bypass; a slot consumed without
-/// dispatch (`run_id` absent) is ignored so the trial stays admitted.
+/// The fire that counts for an admitted trial, created at or after the trial
+/// was admitted; the pass that admits a trial stamps its fire with the same
+/// instant. Prefer the first non-ignored fire so a replacement already
+/// dispatched before an upgrade under the same marker after a skipped first
+/// dispatch is still honored. Otherwise return the first dispatched run that
+/// settled `skipped` or `held` (`run_id` set), which uses up the trial or
+/// bypass; a slot consumed without dispatch (`run_id` absent) is ignored so
+/// the trial stays admitted.
 /// `fires` must be ordered newest first.
 fn select_trial_fire(
     fires: &[ObservedFire],
     trial_started_at: DateTime<Utc>,
 ) -> Option<&ObservedFire> {
-    fires
+    let mut first_dispatched_ignored = None;
+    for fire in fires
         .iter()
         .rev()
         .filter(|fire| fire.created_at >= trial_started_at)
-        .find(|fire| is_trial_fire(fire))
-}
-
-fn is_trial_fire(fire: &ObservedFire) -> bool {
-    fire.outcome != ObservedOutcome::Ignored || fire.run_id.is_some()
+    {
+        if fire.outcome != ObservedOutcome::Ignored {
+            return Some(fire);
+        }
+        if fire.run_id.is_some() && first_dispatched_ignored.is_none() {
+            first_dispatched_ignored = Some(fire);
+        }
+    }
+    first_dispatched_ignored
 }
 
 /// Compute the server-side trial phase and expected fire instant (for an armed
