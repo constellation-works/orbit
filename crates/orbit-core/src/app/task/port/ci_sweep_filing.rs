@@ -2,7 +2,8 @@
 //!
 //! Legacy step input is deliberately lenient. Decode its fields once, then
 //! validate only when admission reaches each field, preserving refusal order.
-//! Raw values are retained solely for verbatim serialization and source echoes.
+//! Raw values are kept only for the verbatim `ref_kinds` and `head_branches`
+//! echoes.
 
 use orbit_engine::DispatchError;
 use orbit_types::workflow::{CiEvidenceId, CiFailureRow};
@@ -37,18 +38,6 @@ impl CiSweepFilingSource {
             actual_checkout_shas: serde_json::json!(row.run.actual_checkout_shas),
         }
     }
-
-    /// Project a legacy run snapshot into its fixed filing row, including nulls.
-    // compat-until: 2026-11-28 (7fde8f7b3e58, ORB-19994)
-    pub(crate) fn decode_legacy(run: &Value) -> Self {
-        Self {
-            run_id: CiSweepFilingScalar::decode_legacy(&run["run_id"]),
-            job_id: CiSweepFilingScalar::decode_legacy(&run["job_id"]),
-            workflow: CiSweepFilingScalar::decode_legacy(&run["workflow"]),
-            failed_jobs: run["failed_jobs"].clone(),
-            actual_checkout_shas: run["actual_checkout_shas"].clone(),
-        }
-    }
 }
 
 /// Source identifiers preserve GitHub's numeric and textual spellings.
@@ -66,14 +55,6 @@ impl CiSweepFilingScalar {
             Some(CiEvidenceId::Number(number)) => Self::Number(number.clone()),
             Some(CiEvidenceId::Text(text)) => Self::Text(text.clone()),
             None => Self::Opaque(Value::Null),
-        }
-    }
-
-    fn decode_legacy(value: &Value) -> Self {
-        match value {
-            Value::String(text) => Self::Text(text.clone()),
-            Value::Number(number) => Self::Number(number.clone()),
-            value => Self::Opaque(value.clone()),
         }
     }
 
@@ -114,7 +95,9 @@ impl Serialize for FailedOperatorCover {
 }
 
 /// A filing's identities and source evidence; validation remains admission-owned.
-#[derive(Clone, Default)]
+///
+/// Field order is the filed JSON's key order.
+#[derive(Clone, Default, Serialize)]
 pub(crate) struct CiSweepFilingEvidence {
     pub(crate) task_id: String,
     pub(crate) failure_key: String,
@@ -131,12 +114,14 @@ pub(crate) struct CiSweepFilingEvidence {
     pub(crate) ref_kinds: CiSweepFilingRefKinds,
     /// Echoed without interpretation, including malformed legacy values.
     pub(crate) head_branches: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) runner_os: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) os_tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) failed_covers: Option<Vec<FailedOperatorCover>>,
+    #[serde(skip)]
     pub(crate) run_urls_error: Option<CiSweepFilingRunUrlsError>,
-    /// Never used for field decisions.
-    pub(crate) legacy_echo: Option<Value>,
 }
 
 impl CiSweepFilingEvidence {
@@ -147,25 +132,14 @@ impl CiSweepFilingEvidence {
         }
     }
 
-    /// Compatibility decoder for persisted step inputs, never an eager refusal.
+    /// Lenient decoder for persisted step inputs; it never refuses. Keys admission
+    /// never reads (`cluster_key`, `jobs`, `sources`, `run_ids`) are ignored.
     fn decode_legacy(raw: Value) -> Self {
         let text = |key| {
             raw.get(key)
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string()
-        };
-        let strings = |key| {
-            raw.get(key)
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default()
         };
         let (run_urls, run_urls_error) = match raw.get("run_urls").and_then(Value::as_array) {
             None => (Vec::new(), Some(CiSweepFilingRunUrlsError::NotArray)),
@@ -181,27 +155,10 @@ impl CiSweepFilingEvidence {
         Self {
             task_id: text("task_id"),
             failure_key: text("failure_key"),
-            cluster_key: text("cluster_key"),
             workflow: text("workflow"),
             job: text("job"),
             step: text("step"),
-            jobs: strings("jobs"),
             tested_commit: text("tested_commit"),
-            sources: raw
-                .get("sources")
-                .and_then(Value::as_array)
-                .map(|sources| {
-                    sources
-                        .iter()
-                        .map(CiSweepFilingSource::decode_legacy)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            run_ids: raw
-                .get("run_ids")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
             run_urls,
             ref_kinds: CiSweepFilingRefKinds::decode_legacy(
                 raw.get("ref_kinds").cloned().unwrap_or_else(|| json!([])),
@@ -210,13 +167,9 @@ impl CiSweepFilingEvidence {
                 .get("head_branches")
                 .cloned()
                 .unwrap_or_else(|| json!([])),
-            // These are opaque augmentations, not admission inputs. The raw
-            // filing preserves their exact presence and shape when echoed.
-            runner_os: None,
-            os_tags: None,
-            failed_covers: None,
             run_urls_error,
-            legacy_echo: Some(raw),
+            // Opaque augmentations the sweep adds after decoding; admission never reads them.
+            ..Self::default()
         }
     }
 
@@ -273,44 +226,6 @@ impl<'de> Deserialize<'de> for CiSweepFilingEvidence {
     }
 }
 
-impl Serialize for CiSweepFilingEvidence {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if let Some(raw) = &self.legacy_echo {
-            return raw.serialize(serializer);
-        }
-        // Preserve json!'s insertion order, followed by optional augmentations.
-        let mut record = serializer.serialize_struct(
-            "CiSweepFilingEvidence",
-            13 + usize::from(self.runner_os.is_some())
-                + usize::from(self.os_tags.is_some())
-                + usize::from(self.failed_covers.is_some()),
-        )?;
-        record.serialize_field("task_id", &self.task_id)?;
-        record.serialize_field("failure_key", &self.failure_key)?;
-        record.serialize_field("cluster_key", &self.cluster_key)?;
-        record.serialize_field("workflow", &self.workflow)?;
-        record.serialize_field("job", &self.job)?;
-        record.serialize_field("step", &self.step)?;
-        record.serialize_field("jobs", &self.jobs)?;
-        record.serialize_field("tested_commit", &self.tested_commit)?;
-        record.serialize_field("sources", &self.sources)?;
-        record.serialize_field("run_ids", &self.run_ids)?;
-        record.serialize_field("run_urls", &self.run_urls)?;
-        record.serialize_field("ref_kinds", self.ref_kinds_echo())?;
-        record.serialize_field("head_branches", &self.head_branches)?;
-        if let Some(value) = &self.runner_os {
-            record.serialize_field("runner_os", value)?;
-        }
-        if let Some(value) = &self.os_tags {
-            record.serialize_field("os_tags", value)?;
-        }
-        if let Some(value) = &self.failed_covers {
-            record.serialize_field("failed_covers", value)?;
-        }
-        record.end()
-    }
-}
-
 /// The only ref-kind distinction admission needs, alongside its verbatim echo.
 #[derive(Clone, Default)]
 pub(crate) struct CiSweepFilingRefKinds {
@@ -334,6 +249,12 @@ impl CiSweepFilingRefKinds {
             release,
             integration,
         }
+    }
+}
+
+impl Serialize for CiSweepFilingRefKinds {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.echo.serialize(serializer)
     }
 }
 
