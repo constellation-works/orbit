@@ -419,6 +419,21 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
     fs::remove_dir(&customized[3]).expect("clear shipped path");
     fs::rename(root.join("claude-aside.yaml"), &customized[3]).expect("restore executor");
 
+    // So may a directory at a retired executor's path, which the reset would
+    // otherwise remove.
+    let retired_executor = root.join("resources/executors/cursor.yaml");
+    fs::create_dir(&retired_executor).expect("directory at a retired path");
+    fs::write(retired_executor.join("notes.md"), b"operator notes").expect("operator file");
+    let before = snapshot(&root);
+    let refused = fixture.run(&["--force", "--non-interactive"]);
+    assert!(!refused.status.success(), "retired path: {refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("cursor.yaml"), "{stderr}");
+    assert!(snapshot(&root) == before, "a refusal must change nothing");
+    fs::remove_dir_all(&retired_executor).expect("clear retired path");
+    // A retired executor stored as a file is stale and leaves with the reset.
+    fs::write(&retired_executor, b"stale").expect("retired executor file");
+
     let output = fixture.run(&["--force", "--non-interactive"]);
     assert!(output.status.success(), "defaults reset: {output:?}");
     for (index, path) in added.iter().enumerate() {
@@ -449,6 +464,7 @@ fn force_keeps_operator_added_definitions_and_restores_shipped_ones() {
 
     // Files an earlier release shipped are not operator-added: they leave the
     // catalog, and an edited one is set aside.
+    assert!(!retired_executor.exists());
     let jobs = root.join("resources/jobs");
     assert!(!jobs.join("retired-clean.yaml").exists());
     assert!(!jobs.join("retired-edited.yaml").exists());

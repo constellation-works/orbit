@@ -1,9 +1,9 @@
 //! Which paths `orbit init --force` replaces or retires in a global root.
 //!
-//! The plan names only paths Orbit owns: the staged shipped defaults, and
-//! files the managed-asset manifests record as shipped by an earlier release.
-//! Every other file under the default directories belongs to the operator, so
-//! the swap never moves it.
+//! The plan names only paths Orbit owns: the staged shipped defaults, files the
+//! managed-asset manifests record as shipped by an earlier release, and the
+//! retired provider executors. Every other file under the default directories
+//! belongs to the operator, so the swap never moves it.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
@@ -63,15 +63,7 @@ pub(super) fn plan_defaults_reset(
             _ => {}
         }
     }
-    // Executors have no manifest. Seeding always drops these removed provider
-    // lanes, so a reset does too.
-    for retired in RETIRED_PROVIDER_IDS {
-        let relative = PathBuf::from(format!("resources/executors/{retired}.yaml"));
-        if fs::symlink_metadata(orbit_root.join(&relative)).is_ok() {
-            plan.remove.push(relative);
-        }
-    }
-
+    plan_retired_executors(orbit_root, &mut plan.remove)?;
     plan_installs(orbit_root, stage_root, Path::new(""), &mut plan.install)?;
     // Provenance records and the defaults stamp land after the files they
     // describe.
@@ -80,6 +72,37 @@ pub(super) fn plan_defaults_reset(
             .is_some_and(|name| name.to_string_lossy().starts_with(".orbit-"))
     });
     Ok(plan)
+}
+
+/// Plan the removal of the retired provider executors. Executors have no
+/// manifest, and seeding always drops these removed provider lanes, so a reset
+/// does too. A directory at one of their paths is the operator's, so it refuses
+/// the reset.
+fn plan_retired_executors(orbit_root: &Path, remove: &mut Vec<PathBuf>) -> Result<(), OrbitError> {
+    for retired in RETIRED_PROVIDER_IDS {
+        let relative = PathBuf::from(format!("resources/executors/{retired}.yaml"));
+        let live = orbit_root.join(&relative);
+        match fs::symlink_metadata(&live) {
+            Ok(metadata) if metadata.is_dir() => {
+                return Err(OrbitError::InvalidInput(format!(
+                    "cannot reset defaults: '{}' is a directory where Orbit removes a retired executor file; move it aside, then rerun `orbit init --force`. Nothing was modified",
+                    live.display()
+                )));
+            }
+            Ok(_) => remove.push(relative),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(OrbitError::io_with_context(
+                    &error,
+                    format!(
+                        "cannot reset defaults: inspect '{}': {error}",
+                        live.display()
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Plan the removal of every file `dir`'s live manifest records but this
