@@ -45,8 +45,9 @@ under `~/.orbit/`; see [Scoping](/reference/scoping/).
 
 `orbit init` writes the global file when it is absent and never rewrites an
 existing one. `orbit init --force` atomically resets shipped defaults,
-including `config.toml` outside `[machine]`, and preserves the machine identity
-and operator state such as `tasks/`, `hosts.toml` and `orbit.db`. Only
+including `config.toml` outside `[machine]` and shipped files you customized.
+It keeps definitions you added, the machine identity and operator state such as
+`tasks/`, `hosts.toml` and `orbit.db`. Only
 `orbit init --wipe-all --confirm` with `--machine-name` and `--task-prefix`
 replaces the entire global root and the machine identity. A new global
 `config.toml` sets these values explicitly. Several differ from the built-in

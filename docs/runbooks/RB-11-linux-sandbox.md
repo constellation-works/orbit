@@ -342,7 +342,7 @@ This setting applies to future worker launches using that executor across **work
 
 `spec.sandbox: off` survives fresh runtime opens, ordinary `orbit init` (without `--force`), repeated default seeding, and normal `orbit workspace sync`.
 
-`orbit init --force` atomically resets shipped defaults, including executor sandbox settings, restoring the sandboxed default. It preserves operator state (`bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db` and plugins) and the `[machine]` identity.
+`orbit init --force` atomically resets shipped defaults, including executor sandbox settings, restoring the sandboxed default. It replaces customized shipped files and keeps definitions an operator added. It also preserves operator state (`bin/`, `tasks/`, `hosts.toml`, `workspaces.json`, `orbit.db` and plugins) and the `[machine]` identity.
 
 Only `orbit init --wipe-all --confirm` with `--machine-name` and `--task-prefix` replaces the entire global root and creates a new machine ID. It reads no stdin; missing or invalid flags are refused before anything is replaced.
 
