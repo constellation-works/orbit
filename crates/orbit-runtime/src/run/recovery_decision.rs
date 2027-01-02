@@ -101,7 +101,9 @@ pub fn allocate(
                         path.display()
                     ))
                 }
-                _ => OrbitError::InvalidInput(error.to_string()),
+                orbit_common::fs::io::PrivateDirError::ForeignOwner { .. } => {
+                    OrbitError::InvalidInput(error.to_string())
+                }
             },
         )?;
     let nonce = fresh_nonce()?;
