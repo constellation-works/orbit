@@ -22,8 +22,8 @@ use crate::driver::file::task_bundle::{
     EnvelopeSettlement, ManifestBlobReadFailure, PENDING_WRITE_FILE_NAME, acknowledged_loss_error,
     bundle_lock_target, bundle_writer_holds, check_envelope_pending_write, is_unpublished_stub,
     manifest_payload_fault_message, read_artifact_manifest_at, read_bundle_at,
-    read_bundle_lightweight_at, read_comments_at, read_envelope_at, read_events_at,
-    read_search_docs_at, read_task_search_fields_at, read_verified_manifest_blob,
+    read_bundle_for_owner_at, read_bundle_lightweight_at, read_comments_at, read_envelope_at,
+    read_events_at, read_search_docs_at, read_task_search_fields_at, read_verified_manifest_blob,
     verify_manifest_blob_entry,
 };
 #[cfg(feature = "test-support")]
@@ -43,7 +43,19 @@ impl TaskBundleStoreV2 {
     /// Canonical full-bundle read: hashes every artifact payload.
     pub(crate) fn read_bundle(&self, task_id: &str) -> Result<TaskBundleV2, OrbitError> {
         let bundle_dir = self.bundle_path(task_id)?;
-        read_bundle_consistently(&bundle_dir)
+        read_bundle_consistently(&bundle_dir, None)
+    }
+
+    /// Canonical full-bundle read for a task owned by another registered
+    /// workspace, carrying `owning_workspace` (`(partition_id, cli_selector)`)
+    /// into missing-blob recovery guidance.
+    pub(crate) fn read_bundle_for_owner(
+        &self,
+        task_id: &str,
+        owning_workspace: (&str, &str),
+    ) -> Result<TaskBundleV2, OrbitError> {
+        let bundle_dir = self.bundle_path(task_id)?;
+        read_bundle_consistently(&bundle_dir, Some(owning_workspace))
     }
 
     /// Registration is the creation commit point, after the complete bundle and
@@ -146,6 +158,7 @@ impl TaskBundleStoreV2 {
                             fault,
                             &artifact_dir.join(&file.blob),
                             task_id,
+                            None,
                         ))
                         .to_string(),
                         payload_fault: Some(fault),
@@ -184,6 +197,7 @@ impl TaskBundleStoreV2 {
                             fault,
                             &artifact_dir.join(&file.blob),
                             task_id,
+                            None,
                         ))
                         .to_string(),
                         payload_fault: Some(fault),
@@ -392,7 +406,10 @@ impl TaskBundleStoreV2 {
 /// Envelope-only reads stay lock-free on purpose: `task.yaml` is renamed into
 /// place atomically, so one file is always self-consistent, and the index
 /// validation that reads it on every listing pays nothing here.
-pub(super) fn read_bundle_consistently(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
+pub(super) fn read_bundle_consistently(
+    bundle_dir: &Path,
+    owning_workspace: Option<(&str, &str)>,
+) -> Result<TaskBundleV2, OrbitError> {
     let _span = orbit_common::tracing::trace_span!(
         target: "orbit.store.task_query", "task_bundle_canonical_read",
     )
@@ -400,7 +417,10 @@ pub(super) fn read_bundle_consistently(bundle_dir: &Path) -> Result<TaskBundleV2
     // A missing bundle cannot be in a lifecycle transition. Avoid asking the
     // shared-lock helper to create a stable lock target for a filtered miss.
     if !bundle_dir.try_exists()? {
-        return read_bundle_at(bundle_dir);
+        return match owning_workspace {
+            Some(owner) => read_bundle_for_owner_at(bundle_dir, owner),
+            None => read_bundle_at(bundle_dir),
+        };
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -408,7 +428,10 @@ pub(super) fn read_bundle_consistently(bundle_dir: &Path) -> Result<TaskBundleV2
     hold_step(BUNDLE_READ_STEP, || {
         with_shared_file_lock(&bundle_lock_target(bundle_dir), "task artifact v2", || {
             refuse_interrupted_commit(bundle_dir)?;
-            read_bundle_at(bundle_dir)
+            match owning_workspace {
+                Some(owner) => read_bundle_for_owner_at(bundle_dir, owner),
+                None => read_bundle_at(bundle_dir),
+            }
         })
     })
 }
