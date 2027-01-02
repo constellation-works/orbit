@@ -531,8 +531,9 @@ run_ns() {
     ' >"$logfile" 2>"$logfile.err"
 }
 
-# Owner namespace for the shared-daemon hazard: compile, signal ready, hold
-# until the sibling finishes so the TCP daemon stays in this mount ns.
+# A namespace that may own the shared TCP daemon: compile, signal ready, and
+# hold until DONE_FILE exists, because the daemon ends with its namespace. A
+# failed build signals and holds too, then returns its status.
 run_ns_hold() {
   local tree="$1" target="$2" logfile="$3" ready="$4" done="$5"
   shift 5
@@ -572,21 +573,18 @@ run_ns_hold() {
     -- \
     /bin/bash -c '
       set -euo pipefail
-      cargo run --offline --locked --quiet
+      build_status=0
+      cargo run --offline --locked --quiet || build_status=$?
       printf "\n__SCCACHE_STATS__\n"
       SCCACHE_DIR="$SCCACHE_DIR" SCCACHE_SERVER_PORT="$SCCACHE_SERVER_PORT" \
         "$ORBIT_COMPILER_CACHE_BIN" --show-stats || true
       : >"$READY_FILE"
-      python3 -c "import os, sys, time
-path = sys.argv[1]
-deadline = time.monotonic() + 300.0
-while not os.path.isfile(path):
-    if time.monotonic() >= deadline:
-        sys.exit(124)
-    time.sleep(0.05)
-" "$DONE_FILE"
+      printf "namespace build ended with status %s; holding its daemon\n" "$build_status" >&2
+      # The supervisor deadline bounds this hold.
+      until [[ -f "$DONE_FILE" ]]; do sleep 0.05; done
       SCCACHE_DIR="$SCCACHE_DIR" SCCACHE_SERVER_PORT="$SCCACHE_SERVER_PORT" \
         "$ORBIT_COMPILER_CACHE_BIN" --stop-server >/dev/null 2>&1 || true
+      exit "$build_status"
     ' >"$logfile" 2>"$logfile.err"
 }
 
@@ -678,7 +676,8 @@ if ! has_rust_hit "$WORKDIR/logs/ok-e"; then
   fail "identical second worktree did not report Rust cache hits"
 fi
 
-# Shared TCP daemon + client-side compile: rustc runs in each namespace.
+# Shared TCP daemon + client-side compile: rustc runs in each namespace. Either
+# participant may start the daemon, so each holds until both builds have ended.
 STAGE=client-side-shared-tcp
 PARTICIPANTS=(C D)
 LOGFILES=("$WORKDIR/logs/cs-c" "$WORKDIR/logs/cs-d")
@@ -689,12 +688,14 @@ alloc_port; cs_port="$ALLOC_PORT"
 release_port
 rm -rf "$WORKDIR/tgt-c" "$WORKDIR/tgt-d"
 mkdir -p "$WORKDIR/tgt-c" "$WORKDIR/tgt-d"
-run_ns "$WORKDIR/src-c" "$WORKDIR/tgt-c" "$WORKDIR/logs/cs-c" \
+ended_c="$WORKDIR/sync/cs-c-ended"
+ended_d="$WORKDIR/sync/cs-d-ended"
+run_ns_hold "$WORKDIR/src-c" "$WORKDIR/tgt-c" "$WORKDIR/logs/cs-c" "$ended_c" "$ended_d" \
   --setenv SCCACHE_CLIENT_SIDE 1 \
   --setenv SCCACHE_SERVER_PORT "$cs_port" \
   --setenv SCCACHE_ERROR_LOG "$SERVER_LOG" &
 PIDS+=($!)
-run_ns "$WORKDIR/src-d" "$WORKDIR/tgt-d" "$WORKDIR/logs/cs-d" \
+run_ns_hold "$WORKDIR/src-d" "$WORKDIR/tgt-d" "$WORKDIR/logs/cs-d" "$ended_d" "$ended_c" \
   --setenv SCCACHE_CLIENT_SIDE 1 \
   --setenv SCCACHE_SERVER_PORT "$cs_port" \
   --setenv SCCACHE_ERROR_LOG "$SERVER_LOG" &

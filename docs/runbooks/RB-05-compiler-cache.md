@@ -663,6 +663,8 @@ The fixtures use real offline Cargo lockfile generation for standalone probe wor
 
 Every namespace participant, including warm reuse and the shared-daemon owner, has a deadline measured from its launch. Set `ORBIT_COMPILER_CACHE_NS_WAIT_SECONDS` to a positive integer to override the 300-second default. Timeout produces participant status 124; it cannot count as the shared-daemon control's expected compilation failure.
 
+In `client-side-shared-tcp`, either participant may start the shared daemon, and the daemon ends with its namespace. So each holds its namespace until both builds have ended, whether they passed or failed. A participant that reaches the deadline can take its waiting peer to status 124 too; the peer's stderr says that its build had ended, and with which status.
+
 ### How a participant is stopped and reaped
 
 - Termination allows one second for SIGTERM, escalates to SIGKILL, and allows one more second to reap. Failure cleanup uses the same supervision.
