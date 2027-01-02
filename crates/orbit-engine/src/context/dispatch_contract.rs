@@ -484,6 +484,34 @@ impl DispatchError {
         }
     }
 
+    /// Rewrite the inner `message` field in place for variants that carry one,
+    /// leaving all other fields untouched.
+    pub(crate) fn with_message(mut self, rewrite: impl FnOnce(&str) -> String) -> Self {
+        let message = match &mut self {
+            DispatchError::DeterministicActionFailed { message, .. }
+            | DispatchError::WorktreeSetupFailed { message, .. }
+            | DispatchError::WorktreeMetadataUnavailable { message, .. }
+            | DispatchError::CompletionCoreQuota { message, .. }
+            | DispatchError::PrOpenGraphqlQuota { message, .. }
+            | DispatchError::OwnerRouteUnavailable { message, .. }
+            | DispatchError::LocalShellFailed { message, .. }
+            | DispatchError::CompletionObservationUnavailable { message, .. }
+            | DispatchError::CandidateAbsorbed { message, .. }
+            | DispatchError::DeterministicActionRefused { message, .. }
+            | DispatchError::ReviewGateRefused { message, .. }
+            | DispatchError::DeliveryRefused { message, .. }
+            | DispatchError::ChildRunCancelled { message }
+            | DispatchError::ScriptRefused { message, .. }
+            | DispatchError::ScriptOutputInvalid { message, .. }
+            | DispatchError::ScriptOutputFiles { message, .. } => Some(message),
+            _ => None,
+        };
+        if let Some(message) = message {
+            *message = rewrite(message);
+        }
+        self
+    }
+
     /// Structured failure detail, independently redacted before persistence.
     pub fn error_diagnostic(&self) -> Option<Value> {
         let (code, diagnostic) = match self {
@@ -678,6 +706,59 @@ impl DispatchError {
             self,
             DispatchError::WorktreeIntegrity { .. } | DispatchError::RecoverableVcsConflict(_)
         )
+    }
+
+    /// Audit event outcome label for this error, shared by `activity.finished`,
+    /// `step.finished`, and `step.post_recovery_attempt`.
+    ///
+    /// Exhaustive with no wildcard so every new variant decides its label here.
+    pub(crate) fn audit_outcome(&self) -> &'static str {
+        match self {
+            DispatchError::ReviewEvidenceHold(_)
+            | DispatchError::ForgeUnavailableHold(_)
+            | DispatchError::GitObjectLinkEscape(_)
+            | DispatchError::SourceInspectionFetchTimeout(_)
+            | DispatchError::DeliveryRefused { .. }
+            | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
+            | DispatchError::FootprintUnavailable(_) => "held",
+            DispatchError::ChildRunCancelled { .. } | DispatchError::RunTerminal { .. } => {
+                "cancelled"
+            }
+            DispatchError::AutoTaskParked(_) => "parked",
+            DispatchError::HostRequired(_)
+            | DispatchError::DeterministicActionNotRegistered(_)
+            | DispatchError::DeterministicActionUnavailable { .. }
+            | DispatchError::DeterministicActionFailed { .. }
+            | DispatchError::WorktreeSetupFailed { .. }
+            | DispatchError::WorktreeMetadataUnavailable { .. }
+            | DispatchError::CompletionCoreQuota { .. }
+            | DispatchError::PrOpenGraphqlQuota { .. }
+            | DispatchError::OwnerRouteUnavailable { .. }
+            | DispatchError::LocalShellFailed { .. }
+            | DispatchError::CompletionObservationUnavailable { .. }
+            | DispatchError::CandidateAbsorbed { .. }
+            | DispatchError::ProtocolSkew(_)
+            | DispatchError::DeterministicActionRefused { .. }
+            | DispatchError::ReviewGateRefused { .. }
+            | DispatchError::TaskCompletionLiveRun { .. }
+            | DispatchError::CliInvocationFailed(_)
+            | DispatchError::CliInvocationPermanent(_)
+            | DispatchError::InspectionToolsUnavailable { .. }
+            | DispatchError::ImageInputUnavailable { .. }
+            | DispatchError::GitTimeout { .. }
+            | DispatchError::WorktreeIntegrity { .. }
+            | DispatchError::RecoverableVcsConflict(_)
+            | DispatchError::ToolDenied { .. }
+            | DispatchError::RequiredToolAdmission { .. }
+            | DispatchError::ScriptRefused { .. }
+            | DispatchError::ScriptOutputInvalid { .. }
+            | DispatchError::ScriptOutputFiles { .. }
+            | DispatchError::JobValidation(_)
+            | DispatchError::InspectionCrewUnavailable(_)
+            | DispatchError::RetryConfigInvalid { .. }
+            | DispatchError::JobExecution(_)
+            | DispatchError::AuditFailed(_) => "error",
+        }
     }
 }
 

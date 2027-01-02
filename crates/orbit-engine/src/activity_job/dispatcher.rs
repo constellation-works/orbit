@@ -162,17 +162,7 @@ fn dispatch_v2_activity_inner(
     let outcome_str = match &result {
         Ok(o) if o.success => "success",
         Ok(_) => "failed",
-        Err(
-            DispatchError::ReviewEvidenceHold(_)
-            | DispatchError::ForgeUnavailableHold(_)
-            | DispatchError::GitObjectLinkEscape(_)
-            | DispatchError::SourceInspectionFetchTimeout(_)
-            | DispatchError::DeliveryRefused { .. }
-            | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
-            | DispatchError::FootprintUnavailable(_),
-        ) => "held",
-        Err(DispatchError::ChildRunCancelled { .. }) => "cancelled",
-        Err(_) => "error",
+        Err(error) => error.audit_outcome(),
     };
     input.audit.emit_lossy(
         orbit_types::workflow::activity_job::V2AuditEventKind::ActivityFinished {
