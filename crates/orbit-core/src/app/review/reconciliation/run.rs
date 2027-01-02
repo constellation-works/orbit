@@ -10,6 +10,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::required_string;
+use orbit_common::security::redaction::redact_all_and_home_json;
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::review_gate::{self, RequiredValidationRun, ScratchHostTarget};
 use orbit_types::task::{TaskArtifact, TaskComplexity, TaskRelation, TaskRelationType, TaskType};
@@ -308,7 +309,7 @@ fn persist_run(
     run: &RequiredValidationRun,
 ) -> Result<ReconciledCommandRun, OrbitError> {
     let passed = run.passed && run.exit_code == 0 && run.failure_kind.is_none();
-    let mut log = json!({
+    let log = redact_all_and_home_json(json!({
         "schema_version": 1,
         "reconciliation_id": admitted.record.reconciliation_id,
         "run_id": admitted.run_id,
@@ -320,8 +321,7 @@ fn persist_run(
         "failure_kind": run.failure_kind,
         "validation_env": run.environment,
         "output": run.output,
-    });
-    super::redact_reconciliation_report(&mut log);
+    }));
     let log = write_artifact(runtime, admitted, path, &log)?;
     Ok(ReconciledCommandRun {
         commit: commit.to_string(),

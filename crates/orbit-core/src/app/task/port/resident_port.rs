@@ -164,9 +164,24 @@ pub(crate) trait TaskResidentTicket {
         landed_commit: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Option<ShortfallAcceptanceRecord>, OrbitError>;
 
+    /// Pre-resolve `archive_superseded` commit evidence against the workspace's
+    /// base branch before acquiring the task write lock, so no `git`
+    /// subprocess executes while the lock is held.
+    ///
+    /// Returns `Some(Ok(commit))` when `evidence` names a hexadecimal commit
+    /// revision present on the base branch, `Some(Err(reason))` when it names
+    /// a hexadecimal commit revision that could not be verified on the base
+    /// branch, or `None` when `evidence` is absent or names a task ID.
+    fn resolve_archive_commit(
+        &self,
+        rt: &crate::runtime::Base,
+        evidence: Option<&str>,
+    ) -> Option<Result<String, String>>;
+
     /// Check the resident's authority to move the locked `task` to
     /// `archived`. `evidence` is the call's `archive_superseded` (a commit
-    /// on the base branch or a `done` task ID) and `reason` its `note`.
+    /// on the base branch or a `done` task ID), `reason` its `note`, and
+    /// `resolved_commit` the pre-resolved result of [`Self::resolve_archive_commit`].
     /// Return the archive note: the verified evidence, the reason and the
     /// call's action key.
     fn task_archive_audit(
@@ -175,6 +190,7 @@ pub(crate) trait TaskResidentTicket {
         task: &Task,
         evidence: Option<&str>,
         reason: Option<&str>,
+        resolved_commit: Option<Result<String, String>>,
     ) -> Result<String, OrbitError>;
 }
 

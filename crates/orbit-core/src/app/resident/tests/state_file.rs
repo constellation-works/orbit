@@ -77,5 +77,28 @@ fn a_written_file_round_trips_and_ends_in_a_newline() {
     write_pretty_json(&path, "test doc", &doc).expect("write");
     let text = std::fs::read_to_string(&path).expect("read text");
     assert!(text.ends_with("}\n"), "{text:?}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "state file must be owner-only");
+
+        let target = dir.path().join("outside.json");
+        std::fs::write(&target, "keep-me").expect("write target");
+        let link = dir.path().join("linked.json");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(
+            write_pretty_json(&link, "test doc", &doc).is_err(),
+            "symlink destination must be refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read target"),
+            "keep-me"
+        );
+    }
     assert_eq!(read(&path, false).expect("read"), Some(doc));
 }

@@ -5,7 +5,7 @@
 //! here so the three files cannot drift apart.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow};
+use orbit_common::fs::io::{atomic_write_private_text_no_follow, open_read_only_no_follow};
 use orbit_common::security::redaction::redact_home_dir;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -55,7 +55,7 @@ pub(super) fn read_versioned_json<T: DeserializeOwned>(
 }
 
 /// Write `value` to `path` as pretty JSON and a trailing newline, replacing
-/// the file atomically.
+/// the file atomically with private permissions and refusing a symlink leaf.
 pub(super) fn write_pretty_json<T: Serialize>(
     path: &Path,
     noun: &str,
@@ -63,7 +63,7 @@ pub(super) fn write_pretty_json<T: Serialize>(
 ) -> Result<(), OrbitError> {
     let content = serde_json::to_string_pretty(value)
         .map_err(|error| OrbitError::Execution(format!("serialize {noun}: {error}")))?;
-    atomic_write_text(path, &format!("{content}\n")).map_err(|error| {
+    atomic_write_private_text_no_follow(path, &format!("{content}\n")).map_err(|error| {
         OrbitError::io_with_context(
             &error,
             format!(

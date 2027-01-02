@@ -10,8 +10,8 @@ use orbit_common::security::operator_env::{
 };
 use orbit_common::security::redaction::{
     argv_redactor, is_high_confidence_single_token_credential, is_sensitive_env_name, redact_all,
-    redact_all_json_with_keys, redact_home_dir, redact_secret_values_text,
-    redact_secret_values_with_redactor, redact_sensitive_env_json,
+    redact_all_and_home_json, redact_all_json_with_keys, redact_home_dir,
+    redact_secret_values_text, redact_secret_values_with_redactor, redact_sensitive_env_json,
     redact_sensitive_env_response_json, redact_sensitive_env_text, register_process_secret,
 };
 use orbit_common::security::release::{
@@ -1556,6 +1556,47 @@ fn home_dir_redaction_covers_delimited_and_trailing_separator_homes_but_not_sibl
     ] {
         assert_eq!(redact_home_dir(input), expected, "input: {input}");
     }
+
+    let report = redact_all_and_home_json(json!({
+        "command": "cargo test --manifest-path /home/alice/repo/Cargo.toml",
+        "exit_code": 0,
+        "passed": true,
+        "validation_env": {
+            "HOME": "/home/alice",
+            "api_key": "plain-secret-value",
+            "authorization": "Basic dXNlcjpwYXNz",
+            "claim_token": "claim-token-value",
+            "nested": ["/home/alice/work", "Bearer tok_1234567890abcdef"]
+        }
+    }));
+    assert_eq!(
+        report["command"],
+        json!("cargo test --manifest-path ~/repo/Cargo.toml")
+    );
+    assert_eq!(report["exit_code"], json!(0));
+    assert_eq!(report["passed"], json!(true));
+    assert_eq!(report["validation_env"]["HOME"], json!("~"));
+    assert_eq!(
+        report["validation_env"]["api_key"],
+        json!("[REDACTED_AUTH]")
+    );
+    assert_eq!(
+        report["validation_env"]["authorization"],
+        json!("[REDACTED_AUTH]")
+    );
+    assert_eq!(
+        report["validation_env"]["claim_token"],
+        json!("[REDACTED_AUTH]")
+    );
+    assert_eq!(report["validation_env"]["nested"][0], json!("~/work"));
+    assert!(
+        !report.to_string().contains("tok_1234567890abcdef"),
+        "{report}"
+    );
+    assert!(
+        !report.to_string().contains("plain-secret-value"),
+        "{report}"
+    );
 }
 
 #[cfg(unix)]

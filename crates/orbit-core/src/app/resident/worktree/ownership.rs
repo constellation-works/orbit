@@ -5,6 +5,8 @@ use orbit_common::security::token;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use super::lifecycle::path_text;
+
 const OWNER_RECORD_VERSION: &str = "resident-cycle-worktree-owner/v1";
 
 const OWNER_RECORD_DIR: &str = "resident-cycle-worktree-owners";
@@ -131,7 +133,7 @@ pub(super) fn record_created_directory(
     let Some(created) = directory_identity(path).map_err(|error| {
         OrbitError::Execution(format!(
             "inspect new cycle worktree {}: {error}",
-            path.display()
+            path_text(path)
         ))
     })?
     else {
@@ -162,21 +164,21 @@ pub(super) fn record_checkout_owner(
             orbit_common::fs::io::create_private_dir(&denied_root).map_err(|error| {
                 OrbitError::Execution(format!(
                     "prepare cycle worktree deny root {}: {error}",
-                    denied_root.display()
+                    path_text(&denied_root)
                 ))
             })?;
         }
         Err(error) => {
             return Err(OrbitError::Execution(format!(
                 "prepare cycle worktree deny root {}: {error}",
-                denied_root.display()
+                path_text(&denied_root)
             )));
         }
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Ok(_) => {
             return Err(OrbitError::Execution(format!(
                 "prepare cycle worktree deny root {}: not a directory",
-                denied_root.display()
+                path_text(&denied_root)
             )));
         }
     }
@@ -185,25 +187,25 @@ pub(super) fn record_checkout_owner(
     orbit_common::fs::io::write_new_private_text(&nonce_path, &nonce).map_err(|error| {
         OrbitError::Execution(format!(
             "record cycle worktree owner nonce {}: {error}",
-            nonce_path.display()
+            path_text(&nonce_path)
         ))
     })?;
     let read_back = read_exact_limited(&nonce_path, OWNER_NONCE_HEX_LEN).ok_or_else(|| {
         OrbitError::Execution(format!(
             "read cycle worktree owner nonce {}",
-            nonce_path.display()
+            path_text(&nonce_path)
         ))
     })?;
     if read_back.as_slice() != nonce.as_bytes() {
         return Err(OrbitError::Execution(format!(
             "cycle worktree owner nonce {} did not match what this run wrote",
-            nonce_path.display()
+            path_text(&nonce_path)
         )));
     }
     let identity = directory_identity(path).map_err(|error| {
         OrbitError::Execution(format!(
             "inspect cycle worktree {}: {error}",
-            path.display()
+            path_text(path)
         ))
     })?;
     let created = match read_record_file(&owner_record_path(state_dir, run_id)) {
@@ -250,12 +252,13 @@ fn write_owner_record(
     record: &OwnerRecord,
 ) -> Result<(), OrbitError> {
     let path = owner_record_path(state_dir, run_id);
-    orbit_common::fs::io::atomic_write_text(&path, &render_owner_record(record)).map_err(|error| {
-        OrbitError::Execution(format!(
-            "record resident cycle worktree owner {}: {error}",
-            path.display()
-        ))
-    })
+    orbit_common::fs::io::atomic_write_private_text_no_follow(&path, &render_owner_record(record))
+        .map_err(|error| {
+            OrbitError::Execution(format!(
+                "record resident cycle worktree owner {}: {error}",
+                path_text(&path)
+            ))
+        })
 }
 
 pub(super) fn clear_owner_record(state_dir: &Path, run_id: &str) -> Result<(), OrbitError> {
@@ -263,7 +266,7 @@ pub(super) fn clear_owner_record(state_dir: &Path, run_id: &str) -> Result<(), O
     orbit_common::fs::io::remove_path_if_exists(&path).map_err(|error| {
         OrbitError::Execution(format!(
             "clear resident cycle worktree owner record {}: {error}",
-            path.display()
+            path_text(&path)
         ))
     })
 }
