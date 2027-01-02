@@ -243,7 +243,6 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
@@ -657,7 +656,6 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         )
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
-        f.wait(id);
         let run = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["review"]["timing"], timing);
         assert_eq!(
@@ -972,7 +970,6 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         )
         .unwrap();
         let id = result["run_id"].as_str().unwrap();
-        f.wait(id);
         f.start_actions(id);
         let setup = f.action(
             "worktree_setup",

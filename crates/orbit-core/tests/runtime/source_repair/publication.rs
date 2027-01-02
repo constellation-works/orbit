@@ -28,7 +28,6 @@ fn same_pr_publication_retains_each_refused_observation() {
     )
     .unwrap();
     let id = submitted["run_id"].as_str().unwrap();
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",
@@ -345,7 +344,6 @@ impl Publication {
         )
         .unwrap();
         let id = submitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&id);
         f.start_actions(&id);
         let setup = f.action(
             "worktree_setup",

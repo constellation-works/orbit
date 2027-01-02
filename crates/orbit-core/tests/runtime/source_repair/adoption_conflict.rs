@@ -191,7 +191,6 @@ pub(super) fn conflict_incident_after(
     )
     .unwrap();
     let repair_run_id = first["run_id"].as_str().unwrap().to_string();
-    f.wait(&repair_run_id);
 
     // Advance `origin/main` with a conflicting edit to `source.txt`.
     git(&f.repo, &["checkout", "-q", "main"]);
@@ -589,7 +588,6 @@ fn blocked_adoption_conflict_recovers_by_targeting_failed_repair_run() {
     assert_eq!(admitted["retry_source_run_id"], repair_run_id);
     assert_eq!(admitted["completion"], "review");
     let recovery_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&recovery_id);
 
     // Idempotent replay of the new request_key returns the same run.
     let replayed = orbit_core::adapter::tool_execution::run_tool_as_human(

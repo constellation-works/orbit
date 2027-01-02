@@ -693,7 +693,6 @@ fn require_current_requeue_source_and_held_publication_agree_on_held_successor()
         "submitting source_repair supersedes the open block_triage decision"
     );
 
-    fx.f.wait(repair_id);
     fx.f.start_actions(repair_id);
     let setup = fx.f.action(
         "worktree_setup",

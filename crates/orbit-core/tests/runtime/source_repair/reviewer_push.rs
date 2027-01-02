@@ -547,7 +547,6 @@ fn a_failed_landing_source_repair_admits_and_applies_preserved_fix() {
         )
         .unwrap();
         let id = submitted["run_id"].as_str().unwrap();
-        f.wait(id);
         f.start_actions(id);
 
         let setup = f.action(

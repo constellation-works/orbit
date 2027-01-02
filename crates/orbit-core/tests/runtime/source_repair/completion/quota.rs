@@ -390,7 +390,6 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
         "{refusal}"
     );
     let run_id = submission["run_id"].as_str().unwrap();
-    f.wait(run_id);
     f.start_actions(run_id);
     f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), run_id).unwrap();
     let seeded = orbit_core::app::run::read_run_state(f.runtime.stored(), run_id)
@@ -465,7 +464,6 @@ fn adopt_recovery(f: &mut Fixture, pass: &Value) -> String {
         .as_str()
         .unwrap_or_else(|| panic!("{pass}"))
         .to_string();
-    f.wait(&run_id);
     f.start_actions(&run_id);
     f.source = orbit_core::app::run::show_job_run_observed(f.runtime.stored(), &run_id).unwrap();
     run_id

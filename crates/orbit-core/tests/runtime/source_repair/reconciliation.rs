@@ -135,14 +135,12 @@ fn refuse(f: &Fixture, input: Value, case: &str) -> String {
     error
 }
 
-fn count_worker_starts(marker: &std::path::Path) {
-    orbit_core::test_support::install_substitute_pipeline_worker([
-        "sh".to_string(),
-        "-c".into(),
-        r#"printf 'started\n' >> "$1""#.into(),
-        "source-repair-worker".into(),
-        marker.to_string_lossy().into_owned(),
-    ]);
+fn count_worker_starts(root: &std::path::Path, marker: &std::path::Path) {
+    super::fixture::install_held_worker_after(
+        root,
+        r#"printf 'started\n' >> "$3"; "#,
+        &marker.to_string_lossy(),
+    );
 }
 
 fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
@@ -178,7 +176,7 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         assert!(refuse(&f, old, "old consent").contains("stale"));
         let request = reconcile(&f, &original);
         let worker_starts = f._root.path().join("repair-worker-starts");
-        count_worker_starts(&worker_starts);
+        count_worker_starts(f._root.path(), &worker_starts);
         let barrier = std::sync::Barrier::new(2);
         let results = std::thread::scope(|scope| {
             let submit = || {
@@ -196,7 +194,6 @@ fn legacy_plan_correction_gets_one_fresh_same_pr_authorization() {
         });
         assert_eq!(results.0["run_id"], results.1["run_id"]);
         let id = results.0["run_id"].as_str().unwrap();
-        f.wait(id);
         let again = orbit_core::adapter::tool_execution::run_tool_as_human(
             &f.runtime,
             "orbit.workflow.run.resume",
@@ -315,7 +312,7 @@ fn reconciliation_lost_spawn_answer_does_not_admit_twice() {
         .unwrap()
         .len();
     let worker_starts = f._root.path().join("unexpected-replay-worker");
-    count_worker_starts(&worker_starts);
+    count_worker_starts(f._root.path(), &worker_starts);
     let result = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -602,7 +599,7 @@ fn fresh_submit_and_reconcile_record_typed_source_repair_decisions() {
             "Repair the observed compiler defect and validate the existing PR",
         );
         let worker_starts = f._root.path().join("typed-submit-worker-starts");
-        count_worker_starts(&worker_starts);
+        count_worker_starts(f._root.path(), &worker_starts);
         let request = super::inline_publication::rework(&f);
         let submitted = orbit_core::adapter::tool_execution::run_tool_as_human(
             &f.runtime,
@@ -734,7 +731,7 @@ fn fresh_submit_and_reconcile_record_typed_source_repair_decisions() {
         reconcile_req["source_repair"]["action"] = json!("reconcile");
         reconcile_req["source_repair"]["reservation_digest"] = json!(expected_digest);
         let worker_starts_2 = f2._root.path().join("typed-reconcile-worker-starts");
-        count_worker_starts(&worker_starts_2);
+        count_worker_starts(f2._root.path(), &worker_starts_2);
         let reconciled_run = orbit_core::adapter::tool_execution::run_tool_as_human(
             &f2.runtime,
             "orbit.workflow.run.resume",
@@ -785,7 +782,6 @@ fn a_reservation_without_policy_is_not_policy_drift() {
         input.clone(),
     )
     .unwrap();
-    f.wait(result["run_id"].as_str().unwrap());
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     let record = source_repair_reservations(&history).unwrap().remove(0);
     assert!(record.policy_digest.is_none());

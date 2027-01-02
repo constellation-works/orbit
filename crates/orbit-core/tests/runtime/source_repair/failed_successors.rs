@@ -181,7 +181,6 @@ pub(super) fn failed_pre_adoption_chain_rebinds_the_original_publication() {
     .unwrap();
     assert_eq!(result["retry_source_run_id"], f.source.run_id);
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",

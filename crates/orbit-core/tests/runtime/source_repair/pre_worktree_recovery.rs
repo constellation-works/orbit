@@ -429,13 +429,22 @@ fn stale_pilot_preflight_refuses_before_reservation_and_review_repilot_recovers(
 }
 
 fn pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stranding() {
+    assert_pre_worktree_stop_restores_review(JobRunState::Failed);
+}
+
+/// An interrupted run whose task is coupled only by its source-repair link
+/// returns to review as a failed one does, and charges nothing more.
+fn interrupted_pre_worktree_run_returns_to_review_with_its_hold_and_budget() {
+    assert_pre_worktree_stop_restores_review(JobRunState::Interrupted);
+}
+
+fn assert_pre_worktree_stop_restores_review(state: JobRunState) {
     let (f, _, _) = supported_incident();
     let hold = canon_security_hold(&f.source.run_id);
     seed_completion_hold_and_explicit_hold(&f, &hold);
 
     let admitted = run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&repair_run_id);
     f.start_actions(&repair_run_id);
 
     // While in-progress pre-worktree, pending `completion_hold` is exposed on the task.
@@ -453,12 +462,18 @@ fn pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stra
         "pending completion_hold must be exposed during in-progress source_repair: {in_flight_show}"
     );
 
+    let charged =
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+            .unwrap()
+            .len();
+    assert_eq!(charged, 1);
+
     // Simulate pre-worktree worktree_setup failure while live, then finalize the run.
     record_failed_pre_worktree_step(&f, &repair_run_id);
     finalize_job_run_with_reservation_cleanup(
         &f.runtime,
         &repair_run_id,
-        JobRunState::Failed,
+        state,
         Utc::now(),
         Some(1),
         TaskReservationReleaseReason::RunTerminal,
@@ -470,9 +485,14 @@ fn pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stra
     assert_eq!(
         restored.status,
         TaskStatus::Review,
-        "pre-worktree failure must not strand task in-progress"
+        "a {state} pre-worktree run must not strand the task in-progress"
     );
     assert!(restored.hold.is_some(), "explicit hold must stay intact");
+    let reservations =
+        source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
+            .unwrap();
+    assert_eq!(reservations.len(), charged, "the stop must charge nothing");
+    assert_eq!(reservations[0].attempt, 1);
     assert_eq!(restored.github_pr_number(), Some("17"));
     let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
     assert_eq!(
@@ -493,7 +513,7 @@ fn pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stra
     finalize_job_run_with_reservation_cleanup(
         &f.runtime,
         &repair_run_id,
-        JobRunState::Failed,
+        state,
         Utc::now(),
         Some(1),
         TaskReservationReleaseReason::RunTerminal,
@@ -848,5 +868,6 @@ crate::scenario_table!(
     pre_worktree_recovery_scenarios,
     stale_pilot_preflight_refuses_before_reservation_and_review_repilot_recovers,
     pre_worktree_failure_auto_restores_review_and_completion_hold_instead_of_stranding,
+    interrupted_pre_worktree_run_returns_to_review_with_its_hold_and_budget,
     recover_914_and_stranded_states_with_budget_and_post_worktree_guards,
 );

@@ -73,7 +73,6 @@ fn publish_generation(
     generation: Option<usize>,
     failed_open: bool,
 ) -> String {
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",
@@ -172,6 +171,9 @@ fn publish_generation(
         JobRunState::Cancelled
     };
     run.finished_at = Some(Utc::now());
+    // A finalized run records its duration; one left empty is filled by a later
+    // read and would change the evidence a newer repair was bound to.
+    run.duration_ms = Some(1);
     run.pid = None;
     f.runtime
         .stored()

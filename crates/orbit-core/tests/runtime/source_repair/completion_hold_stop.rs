@@ -156,7 +156,6 @@ fn publishing_handoff(conflict: bool) -> Fixture {
     hold_source_txt(&mut f);
     let admitted = run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
     let run_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&run_id);
     f.start_actions(&run_id);
 
     let setup = f.action(

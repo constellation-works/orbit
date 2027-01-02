@@ -299,7 +299,6 @@ fn stopped_resumed_repair_is_recovered_under_its_checkpoint_owner() {
     )
     .unwrap();
     let id = result["run_id"].as_str().unwrap();
-    f.wait(id);
     let replay = orbit_core::adapter::tool_execution::run_tool_as_human(
         &f.runtime,
         "orbit.workflow.run.resume",
@@ -565,9 +564,7 @@ fn stopped_resumed_repair_refuses_unauthenticated_lineage() {
     });
     let admitted: std::collections::BTreeSet<_> = ids.iter().flatten().collect();
     assert_eq!(admitted.len(), 1, "{ids:?}");
-    for id in &admitted {
-        f.wait(id);
-    }
+    for id in &admitted {}
     assert_eq!(
         task::get_task_history(f.runtime.stored(), &f.task)
             .unwrap()

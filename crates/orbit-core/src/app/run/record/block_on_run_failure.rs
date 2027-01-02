@@ -571,7 +571,10 @@ fn block_tasks_for_terminal_run(
             // instead of stranding it `in-progress` or dropping its completion hold.
             if matches!(
                 state,
-                JobRunState::Failed | JobRunState::Timeout | JobRunState::Cancelled
+                JobRunState::Failed
+                    | JobRunState::Timeout
+                    | JobRunState::Cancelled
+                    | JobRunState::Interrupted
             ) && hold.is_none()
                 && provider_failure.is_none()
                 && !upgrade_pending
@@ -803,7 +806,10 @@ fn task_coupled_to_run(
     if coupled_run != Some(run.run_id.as_str()) {
         let source_repair_coupled = matches!(
             state,
-            JobRunState::Failed | JobRunState::Timeout | JobRunState::Cancelled
+            JobRunState::Failed
+                | JobRunState::Timeout
+                | JobRunState::Cancelled
+                | JobRunState::Interrupted
         ) && task.status == TaskStatus::InProgress
             && task.job_run_id.as_deref().is_some_and(|owner| {
                 is_source_repair_linked_coupling(&history, owner, &run.run_id)

@@ -98,7 +98,6 @@ fn published_completion_hold_starts_repair_at_published_head() {
     let id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(admitted["completion"], "review");
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",
@@ -744,8 +743,9 @@ fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::p
 
     let repair_yaml = "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_pr_pipeline\nspec:\n  state: enabled\n  task_delivery: {}\n  steps:\n    - {id: worktree, target: 'activity:worktree_setup', default_input: {task_ids: '{{ input.task_ids }}', base: '{{ input.base_branch }}', base_sync: '{{ input.base_sync }}'}}\n    - {id: resume_candidate, target: 'activity:candidate_resume', default_input: {job_run_id: '{{ steps.worktree.output.job_run_id }}', task_ids: '{{ input.task_ids }}', workspace_path: '{{ steps.worktree.output.workspace_path }}', base_sha: '{{ steps.worktree.output.base_sha }}', prior_job_run_id: '{{ steps.worktree.output.prior_job_run_id }}'}}\n    - id: implement_bundle\n      when: \"{{ steps.resume_candidate.output.implement }} == true\"\n      loop:\n        items: \"{{ input.task_ids }}\"\n        max_iterations: 1\n        steps:\n          - id: implement_one\n            target: activity:agent_implement\n            default_input:\n              task_id: \"{{ item }}\"\n              workspace_path: \"{{ steps.worktree.output.workspace_path }}\"\n              repo_root: \"{{ steps.worktree.output.workspace_path }}\"\n              base_sha: \"{{ steps.worktree.output.base_sha }}\"\n              resume_candidate: \"{{ steps.resume_candidate.output.repair }}\"\n";
     std::fs::write(jobs_dir.join("task_pr_pipeline.yaml"), repair_yaml).unwrap();
-    // Stub out the spawned worker launcher with exit 0; the test runs the worker in-process.
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
+    // The test runs the worker in-process. The spawned stand-in stays alive, so
+    // the run is not interrupted before then.
+    super::fixture::install_held_worker(f._root.path());
 }
 
 fn execute_pending_repair_worker(f: &Fixture, run_id: &str) {
@@ -846,7 +846,6 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
     )
     .unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap();
-    f.wait(repair_run_id);
 
     // Posting another comment after submission must not alter the admitted repair.
     task::update_task_as_human(
@@ -1145,7 +1144,6 @@ fn held_completion_retry_on_review_task_carries_diagnosis_and_follows_pushed_hea
     )
     .unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap();
-    f.wait(repair_run_id);
 
     let reservations =
         source_repair_reservations(&task::get_task_history(f.runtime.stored(), &f.task).unwrap())
@@ -1620,7 +1618,6 @@ fn resident_starts_preserved_delivery_on_current_base() {
         format!("{refused:?}").contains("resident_recovery_limit"),
         "{refused:?}"
     );
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action("worktree_setup", json!({
         "job_run_id": id, "run_id": id, "task_ids": [f.task], "base": "main", "base_sync": "remote",
@@ -1687,7 +1684,6 @@ fn drive_resident_leaf_publication(
 ) -> (PathBuf, Value, String) {
     use super::published_owner::checkpoint;
 
-    f.wait(id);
     f.start_actions(id);
     let setup = f.action(
         "worktree_setup",

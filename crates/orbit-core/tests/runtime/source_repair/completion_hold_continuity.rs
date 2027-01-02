@@ -238,7 +238,6 @@ fn orb44948_fresh_pilot_held_review_source_repair_same_protected_paths_and_repla
     let admitted = run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
     assert_eq!(admitted["completion"], "review");
     let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&repair_run_id);
     f.start_actions(&repair_run_id);
 
     // During repair, the pending gate must be visible and historical evidence preserved.
@@ -375,7 +374,6 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let new_head = commit_candidate_branch(
@@ -417,7 +415,6 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let clean_head = commit_candidate_branch(
@@ -469,7 +466,6 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         run_pr_promote(
@@ -491,9 +487,8 @@ fn orb44948_changed_paths_reassesses_new_protected_path_cleared_path_and_fail_cl
 }
 
 fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
-    // Subcase A: Pre-worktree Cancelled auto-restores review + hold; pre-worktree
-    // Interrupted preserves the pending gate while in-progress and restores review
-    // + hold cleanly via `recover`.
+    // Subcase A: a repair that stopped before its worktree, cancelled or
+    // interrupted, auto-restores review with its hold.
     for state in [JobRunState::Cancelled, JobRunState::Interrupted] {
         let (mut f, _, _) = supported_incident();
         configure_completion_hold_rules(
@@ -512,7 +507,6 @@ fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         finalize_job_run_with_reservation_cleanup(
@@ -525,46 +519,18 @@ fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
         )
         .unwrap();
 
-        if state == JobRunState::Cancelled {
-            let task = get_task(&f, &f.task);
-            assert_eq!(
-                task.status,
-                TaskStatus::Review,
-                "pre-worktree Cancelled must auto-restore review"
-            );
-            let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-            assert_eq!(
-                current_completion_hold(task.status, &history),
-                Some(&hold),
-                "pre-worktree Cancelled must restore completion_hold"
-            );
-        } else {
-            let task = get_task(&f, &f.task);
-            assert_eq!(task.status, TaskStatus::InProgress);
-            let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-            assert_eq!(
-                current_completion_hold(task.status, &history),
-                Some(&hold),
-                "pre-worktree Interrupted must preserve active pending gate"
-            );
-            // Returning an interrupted repair task to review preserves/re-evaluates hold.
-            task::update_task_as_human(
-                &f.runtime,
-                &f.task,
-                TaskUpdateParams {
-                    status: Some(TaskStatus::Review),
-                    ..Default::default()
-                },
-                "operator".into(),
-            )
-            .unwrap();
-            let after_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
-            assert_eq!(
-                current_completion_hold(TaskStatus::Review, &after_history),
-                Some(&hold),
-                "returning pre-worktree Interrupted to review must restore completion_hold"
-            );
-        }
+        let task = get_task(&f, &f.task);
+        assert_eq!(
+            task.status,
+            TaskStatus::Review,
+            "pre-worktree {state} must auto-restore review"
+        );
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            current_completion_hold(task.status, &history),
+            Some(&hold),
+            "pre-worktree {state} must restore completion_hold"
+        );
     }
 
     // Subcase B: Post-worktree cancelled/failed repair moves task to Blocked ->
@@ -587,7 +553,6 @@ fn cancelled_interrupted_and_failed_source_repair_preserve_hold() {
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         // Mark post-worktree step + workflow_run_cancelled -> Blocked.
@@ -759,7 +724,6 @@ fn unheld_review_task_source_repair_stays_unaffected() {
 
     let admitted = run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
     let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-    f.wait(&repair_run_id);
     f.start_actions(&repair_run_id);
 
     // During repair: previously unheld task has NO completion_hold.
@@ -951,7 +915,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -1115,7 +1078,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -1254,7 +1216,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2068,7 +2029,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2182,7 +2142,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2275,7 +2234,6 @@ fn landing_push_pending_gate_survives_interruption_and_reconciles_idempotently()
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2349,7 +2307,6 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2451,7 +2408,6 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2529,7 +2485,6 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         let branch = f.branch.clone();
@@ -2629,7 +2584,6 @@ fn stopped_repair_and_cancelled_delivery_authenticate_actual_candidate_or_fail_c
         let admitted =
             run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", rework(&f)).unwrap();
         let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
-        f.wait(&repair_run_id);
         f.start_actions(&repair_run_id);
 
         // Create the merged replacement commit in a separate clone and push to origin so

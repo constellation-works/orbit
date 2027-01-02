@@ -270,7 +270,6 @@ pub(super) fn verified_base_only_merge_admits_review_only_repair_under_exact_rem
     .unwrap();
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["completion"], "review");
-    f.wait(repair_id);
     let repair_run =
         orbit_core::app::run::show_job_run_observed(f.runtime.stored(), repair_id).unwrap();
     let run_input = repair_run.input.as_ref().unwrap();
@@ -1043,7 +1042,6 @@ pub(super) fn orb_31886_held_pre_adoption_successor_and_base_only_merge() {
     let repair_id = admitted["run_id"].as_str().unwrap();
     assert_eq!(admitted["retry_source_run_id"], f.source.run_id);
     assert_eq!(admitted["completion"], "review");
-    f.wait(repair_id);
 
     // Worker adopts P onto the newer conflicting base -> conflict trigger for implementer.
     f.start_actions(repair_id);
