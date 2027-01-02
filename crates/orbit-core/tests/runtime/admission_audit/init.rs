@@ -1788,6 +1788,80 @@ fn absent_root_destructive_init_holds_exclusive_lock_from_creation_through_swap(
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_new_product_marker_is_owner_only_whatever_the_umask() {
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "a_new_product_marker_is_owner_only_whatever_the_umask",
+    ) {
+        return;
+    }
+
+    use std::os::unix::fs::PermissionsExt;
+
+    const CHILD_MARKER: &str = "ORBIT_TEST_PRODUCT_MARKER_MODE";
+    if std::env::var_os(CHILD_MARKER).is_none() {
+        const TEST: &str =
+            "admission_audit::init::a_new_product_marker_is_owner_only_whatever_the_umask";
+        let mut command = std::process::Command::new("sh");
+        orbit_common::test_env::clear_inherited_authority(|key| {
+            command.env_remove(key);
+        });
+        let output = command
+            .args(["-c", "umask 000; exec \"$@\"", "sh"])
+            .arg(std::env::current_exe().expect("current test executable"))
+            .args(["--exact", TEST])
+            .env(CHILD_MARKER, "1")
+            .output()
+            .expect("run test under permissive umask");
+        orbit_common::test_env::assert_child_test_passed(
+            TEST,
+            output.status,
+            &output.stdout,
+            &output.stderr,
+        );
+        return;
+    }
+
+    let temp = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("tempdir");
+    let global_root = temp.path().join("global/.orbit");
+    let init = || {
+        init_workspace_at_root(
+            &orbit_common::Env::capture(),
+            &global_root,
+            InitOptions {
+                global_only: true,
+                refresh_defaults: true,
+                config_seed: Some(ConfigSeed::default()),
+                ..Default::default()
+            },
+        )
+    };
+    init().expect("initialize global root");
+
+    let marker = global_root.join(".orbit-product");
+    let mode = fs::metadata(&marker)
+        .expect("product marker metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "a new product marker is owner-only");
+    assert_eq!(
+        fs::read_to_string(&marker).expect("product marker identity"),
+        "orbit:v1\n"
+    );
+
+    // A marker already in place is accepted and left unchanged.
+    init().expect("re-initialization accepts the existing marker");
+    let mode = fs::metadata(&marker)
+        .expect("product marker metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "re-initialization leaves the marker unchanged");
+}
+
 #[test]
 fn prepare_destructive_init_root_rejects_trailing_slash_dot_and_product_mismatch() {
     if !crate::admission_audit::isolate(
