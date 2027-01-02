@@ -193,6 +193,33 @@ pub struct ReconciledCommandRun {
     pub log: ReconciliationLog,
 }
 
+impl ReconciledCommandRun {
+    /// True only when the command exited cleanly with no failure or
+    /// environment/deferred-coverage classification, including when reading a
+    /// persisted record whose raw `passed` flag disagreed with `exit_code` or
+    /// `failure_kind`.
+    pub fn conclusively_passed(&self) -> bool {
+        self.passed && self.exit_code == Some(0) && self.failure_kind.is_none()
+    }
+
+    /// True when the run failed against the candidate rather than stopping
+    /// inconclusively on an environment or deferred-coverage condition.
+    pub fn candidate_failed(&self) -> bool {
+        !self.conclusively_passed()
+            && matches!(
+                self.failure_kind,
+                Some(RequiredValidationFailureKind::Candidate)
+            )
+    }
+
+    /// True when the run neither passed conclusively nor failed against the
+    /// candidate (for example missing tool, infrastructure stop, deferred
+    /// required coverage, or unknown persisted failure kind).
+    pub fn inconclusive(&self) -> bool {
+        !self.conclusively_passed() && !self.candidate_failed()
+    }
+}
+
 /// A required command's result at the merged head and, when it failed there,
 /// its reproduction at the base.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,18 +235,11 @@ impl ReconciledCommand {
     /// A failure the base already had: the head's failure is attributable to
     /// the baseline rather than to this delivery.
     pub fn reproduced_on_base(&self) -> bool {
-        !self.head.passed
-            && matches!(
-                self.head.failure_kind,
-                Some(RequiredValidationFailureKind::Candidate)
-            )
-            && self.baseline.as_ref().is_some_and(|run| {
-                !run.passed
-                    && matches!(
-                        run.failure_kind,
-                        Some(RequiredValidationFailureKind::Candidate)
-                    )
-            })
+        self.head.candidate_failed()
+            && self
+                .baseline
+                .as_ref()
+                .is_some_and(ReconciledCommandRun::candidate_failed)
     }
 }
 
@@ -233,6 +253,19 @@ pub struct ReconciledValidation {
     /// operator disposition never sets it.
     pub complete: bool,
     pub recorded_at: DateTime<Utc>,
+}
+
+impl ReconciledValidation {
+    /// True only when `complete` holds and every recorded command passed
+    /// conclusively at the merged head.
+    pub fn is_conclusively_complete(&self) -> bool {
+        self.complete
+            && !self.commands.is_empty()
+            && self
+                .commands
+                .iter()
+                .all(|command| command.head.conclusively_passed())
+    }
 }
 
 /// The independent read-only review of the merged head.
@@ -367,7 +400,21 @@ impl ReviewReconciliation {
     /// Whether this record lets the desktop consumer complete its task.
     pub fn accepts_completion(&self) -> bool {
         match &self.outcome {
-            Some(ReconciliationOutcome::Accepted) => true,
+            Some(ReconciliationOutcome::Accepted) => {
+                let Some(validation) = &self.validation else {
+                    return false;
+                };
+                validation.is_conclusively_complete()
+                    && !self.contract.required_commands.is_empty()
+                    && self.contract.required_commands.iter().all(|required| {
+                        validation.commands.iter().any(|command| {
+                            command.command == *required
+                                && command.head.commit
+                                    == self.binding.pull_request.merged_head.commit
+                                && command.head.conclusively_passed()
+                        })
+                    })
+            }
             Some(ReconciliationOutcome::AcceptedWithDisposition)
                 if self.schema_version == REVIEW_RECONCILIATION_SCHEMA_VERSION =>
             {
@@ -403,9 +450,7 @@ impl ReviewReconciliation {
                                             && check.remediation_commit
                                                 == disposition.remediation_commit
                                             && check.landed_commit.as_deref() == landed
-                                            && check.run.passed
-                                            && check.run.exit_code == Some(0)
-                                            && check.run.failure_kind.is_none()
+                                            && check.run.conclusively_passed()
                                             && check.run.commit == disposition.remediation_commit
                                             && check.run.log.path == log.path
                                             && check.run.log.sha256 == log.sha256

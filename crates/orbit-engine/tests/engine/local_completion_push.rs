@@ -453,6 +453,28 @@ impl_test_host! {
 
 impl_test_host! {
     impl RunLifecycle for Host {
+        fn get_job_run(
+            &self,
+            run_id: &str,
+        ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
+            if run_id != RUN {
+                return Ok(None);
+            }
+            let now = chrono::Utc::now();
+            let run = serde_json::from_value(json!({
+                "run_id": RUN,
+                "job_id": "task_local_pipeline",
+                "attempt": 1,
+                "state": "running",
+                "scheduled_at": now,
+                "started_at": now,
+                "created_at": now,
+                "input": {"task_ids": ["FIXTURE"]},
+            }))
+            .expect("recorded local pipeline run");
+            Ok(Some(run))
+        }
+
         fn get_task(&self, _: &str) -> Result<orbit_types::task::Task, OrbitError> {
             Ok(self.task.lock().expect("task").clone())
         }

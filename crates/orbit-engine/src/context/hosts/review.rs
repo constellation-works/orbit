@@ -47,6 +47,10 @@ pub struct ReviewerInvocationRequest {
 pub struct ReviewReportCorrectionRequest {
     /// The run executing the reviewer step.
     pub run_id: String,
+    /// The run that created the reused worktree (`steps.worktree.output.job_run_id`),
+    /// when supplied. Differs from `run_id` on a generic same-job resume so the
+    /// gate can authenticate the original checkpoint owner's task binding.
+    pub job_run_id: Option<String>,
     pub lineage_key: String,
     pub attempt_id: String,
     /// Every task of the reviewed bundle.

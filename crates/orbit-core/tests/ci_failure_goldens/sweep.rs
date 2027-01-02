@@ -127,8 +127,7 @@ const HELPER_MERGE_COMMIT: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 const HELPER_MERGE_PARENT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-const RESOLUTION_CONFIG: &str =
-    "[workflow]\nbase_branch = \"agent-main\"\nci_sweep_resolution_runs = 3\n";
+const RESOLUTION_CONFIG: &str = "[workflow]\nbase_branch = \"agent-main\"\n";
 
 const COVERAGE_RUN: u64 = 48_666_297_911;
 
@@ -606,12 +605,7 @@ fn backlogged_repair() -> (Workspace, String, String) {
 fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     isolate_with_fake_gh!("admission_archives_repair_only_after_consecutive_passing_base_jobs");
     let (mut workspace, id, log) = backlogged_repair();
-    for (run, conclusion) in [
-        (8101, "success"),
-        (8102, "skipped"),
-        (8103, "success"),
-        (8104, "success"),
-    ] {
+    for (run, conclusion) in [(8101, "success"), (8102, "skipped"), (8103, "success")] {
         workspace.push_job_result(run, conclusion);
     }
     workspace.sweep().1.unwrap();
@@ -628,7 +622,7 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
     admission(&workspace.runtime);
     assert_status(&workspace.runtime, &id, TaskStatus::Backlog);
 
-    workspace.push_job_result(8105, "success");
+    workspace.push_job_result(8104, "success");
     workspace.sweep().1.unwrap();
     let output = admission(&workspace.runtime);
     assert!(
@@ -642,7 +636,6 @@ fn admission_archives_repair_only_after_consecutive_passing_base_jobs() {
         &workspace.head,
         "run 8103",
         "run 8104",
-        "run 8105",
         "resolved elsewhere",
     ] {
         assert!(evidence.contains(expected), "{evidence}");

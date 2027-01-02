@@ -386,7 +386,7 @@ pub(in crate::app::review::gate) fn review_fixes_section(
     let sections = [
         fixes_section(certificate, withhold_text),
         validation_section(certificate, withhold_text),
-        limits_section(&certificate.validation),
+        limits_section(certificate),
     ]
     .into_iter()
     .flatten()
@@ -441,16 +441,37 @@ fn required_commands_line(commands: Option<&[String]>) -> String {
     }
 }
 
-fn limits_section(records: &[ReviewValidation]) -> Option<String> {
-    let limitations = validation_limitations(records);
+fn limits_section(certificate: &ReviewCertificate) -> Option<String> {
+    let limitations = validation_limitations(&certificate.validation);
     if limitations.is_empty() {
         return None;
     }
-    let mut section = String::from(
-        "## Review validation limits\n\nEvery required check passed on the reviewed head. \
-         These diagnostics were observed outside the task's scope, kept as observed, and are \
-         not covered by this review:\n",
-    );
+    let lead = if !certificate.known_red.is_empty() {
+        let commands = certificate
+            .known_red
+            .iter()
+            .map(|entry| format!("`{}`", one_line(&entry.validation.command)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Required checks passed except for host-verified known-red failure(s) in {commands} \
+             (kept `failed`, failing only tests the pinned base fails too). These diagnostics \
+             were observed outside the task's scope, kept as observed, and are not covered by \
+             this review:"
+        )
+    } else if certificate.validation.iter().any(|record| {
+        record.role == orbit_types::workflow::ValidationRole::Required
+            && record.outcome != orbit_types::workflow::ValidationOutcome::Passed
+    }) {
+        "Not every required check passed on the reviewed head. These diagnostics were observed \
+         outside the task's scope, kept as observed, and are not covered by this review:"
+            .to_string()
+    } else {
+        "Every required check passed on the reviewed head. These diagnostics were observed \
+         outside the task's scope, kept as observed, and are not covered by this review:"
+            .to_string()
+    };
+    let mut section = format!("## Review validation limits\n\n{lead}\n");
     for limitation in limitations {
         section.push_str(&format!("\n- {}", one_line(&limitation)));
     }

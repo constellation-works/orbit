@@ -456,7 +456,9 @@ fn settle(
         // reviewed candidate outside the agent sandbox; its results decide
         // those checks, not the reviewer's sandboxed records.
         let gates = admitted_host_gates(admitted, &reviewed.head.commit);
-        judgement.adopt_host_gates(&gates, &reviewed.base.commit, repair.is_some());
+        let host_os =
+            orbit_types::workflow::EvidenceHostOs::of_host(crate::runtime::host_os(runtime.base()));
+        judgement.adopt_host_gates(&gates, &reviewed.base.commit, repair.is_some(), host_os);
     }
     // A claimed leaf or owner landing host runs the sandbox-gated checks
     // its reviewer named, before the verdict counts the evidence.

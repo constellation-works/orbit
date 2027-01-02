@@ -72,41 +72,53 @@ pub(crate) fn local_validation_gates(rt: &Base) -> ValidationGates {
 /// resolves them.
 pub(crate) fn local_pull_request_settings(rt: &Base) -> PullRequestSettings {
     let config = rt.pr_config();
-    PullRequestSettings::of(
-        &config.conventions,
-        config.task_url_template.as_deref(),
-        rt.settings().pr_settings().publish_held_task_text,
-    )
+    PullRequestSettings::of(&config.conventions, config.task_url_template.as_deref())
 }
 
 /// The pull request configuration this process delivers under. A claimed leaf
-/// takes the keys its owner decides from its claim; every other key, and every
-/// key of a claim an older owner admitted, is this host's own.
+/// takes the keys its owner decides from its claim. Without them, because an
+/// older owner captured none or the claim cannot be read, this host's own keys
+/// shape the pull request and no task's text is published: this host's hold
+/// tags do not say which of the owner's tasks are held.
 pub(crate) fn delivery_pr_config(rt: &Run) -> orbit_engine::PrConfig {
     let mut config = rt.base().pr_config().clone();
     if !rt.base().role().is_worker() {
         return config;
     }
-    match current_claimed_leaf(rt) {
-        Ok(leaf) => {
-            if let Some(settings) = leaf
-                .admission
-                .receipt
-                .and_then(|receipt| receipt.pull_request_settings)
-            {
-                let unread = settings.apply(&mut config.conventions, &mut config.task_url_template);
-                if !unread.is_empty() {
-                    tracing::warn!(
-                        "claimed leaf cannot read the owner's {}; it uses this replica's own",
-                        unread.join(", ")
-                    );
-                }
+    let owner = current_claimed_leaf(rt).map(|leaf| {
+        leaf.admission
+            .receipt
+            .and_then(|receipt| receipt.pull_request_settings)
+    });
+    match owner {
+        Ok(Some(settings)) => {
+            let unread = settings.apply(&mut config.conventions, &mut config.task_url_template);
+            if !unread.is_empty() {
+                tracing::warn!(
+                    "claimed leaf cannot read the owner's {}; it uses this replica's own",
+                    unread.join(", ")
+                );
+            }
+            if config.conventions.withhold_all_task_text {
+                tracing::warn!(
+                    "the owner still sets the removed `pr.publish_held_task_text`, so its hold \
+                     tags are unknown here; this delivery publishes no task's description, \
+                     acceptance criteria or review findings"
+                );
             }
         }
-        Err(error) => tracing::warn!(
-            "claimed leaf delivers under this replica's own `[pr]` settings, which may differ \
-             from the owner's: its admission could not be read: {error}"
-        ),
+        missing => {
+            config.conventions.withhold_all_task_text = true;
+            let reason = match missing {
+                Err(error) => format!("its admission could not be read: {error}"),
+                Ok(_) => "its admission captured none (an older owner)".to_string(),
+            };
+            tracing::warn!(
+                "claimed leaf has no `[pr]` settings from its owner: {reason}; it delivers under \
+                 this replica's own, which may differ, and publishes no task's description, \
+                 acceptance criteria or review findings"
+            );
+        }
     }
     config
 }

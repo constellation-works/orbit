@@ -597,7 +597,9 @@ orbit clock tick --json
 orbit doctor
 ```
 
-`orbit clock status` prints the unit's program path and `--version` beside `platform:`. Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields and `program` (`path`, `version`, `verdict`).
+`orbit clock status` prints the unit's program path and `--version` beside `platform:` and a separate `launch readiness:` line (`ready`, `degraded` or `unknown`). Version skew shows as `mismatch: running <version> at <path>`, and units still invoking the hidden legacy `orbit sweep` compatibility alias for `orbit clock tick` show as stale (the remedy is `orbit clock repair`). `orbit clock status --format json` returns one JSON object with `state` (`enabled`, `paused` or `unhealthy`), cadence, platform, health fields, `program` (`path`, `version`, `verdict`), and name-only `launch_readiness` (`status`, `checked_env_vars`, `missing_env_vars`, `unverified_env_vars`, `login_auth_providers`, `clock_env`, `service_env`, `summary`). Scheduler `enabled`/`running`/`schedulable` reflect only the native timer unit and are never altered by missing launch-env variables; providers declared in `execution.env.login_auth` and omitted optional variables are not flagged as degraded.
+
+For an idle Linux service, Orbit applies the unit's settings in systemd's order: `Environment=`, each `EnvironmentFile=`, then `UnsetEnvironment=`. The answer is `unknown` when names alone cannot settle it, for example with a file over 64 KB, a file pattern, a value that spans lines, `PassEnvironment=` or `UnsetEnvironment=NAME=value`.
 
 ### Read the pass timing line
 

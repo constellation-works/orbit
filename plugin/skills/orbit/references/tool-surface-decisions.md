@@ -72,9 +72,9 @@ ties), each with `id`, `title`, `workspace` (its `id` and `name`), `linked_task`
 
 Only readable, effective-open `warn` notices in this workspace or globally
 qualify, excluding operator-authored and resident status-line notices, once open
-for `notice_after` (60 minutes by default). Standing notices are listed whether or
+for 60 minutes. Standing notices are listed whether or
 not the transport already notified the human. The field is omitted when none
-qualify or when `notice_after` is `off`.
+qualify.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,

@@ -517,7 +517,7 @@ fn admit_review_request(
             layer,
         )));
     }
-    resolve(runtime, Some(layer))?;
+    resolve_admission(runtime, Some(layer), false)?;
     let object = input.as_object_mut().ok_or_else(|| {
         OrbitError::InvalidInput("pipeline run input must be a JSON object".to_string())
     })?;
@@ -539,14 +539,26 @@ pub(crate) fn resolve(
     runtime: &Base,
     request: Option<ReviewLayer>,
 ) -> Result<ReviewAdmission, OrbitError> {
+    resolve_admission(runtime, request, true)
+}
+
+fn resolve_admission(
+    runtime: &Base,
+    request: Option<ReviewLayer>,
+    emit_warning: bool,
+) -> Result<ReviewAdmission, OrbitError> {
     let mut admission = snapshot(runtime)?;
     let Some(layer) = request else {
-        warn_before_pr_policy(&admission);
+        if emit_warning {
+            warn_before_pr_policy(&admission);
+        }
         return Ok(admission);
     };
     if admission.timing == layer.timing() {
         require_reviewer_crew(&admission, layer, Some(&admission.timing_source))?;
-        warn_before_pr_request(&admission, layer, true);
+        if emit_warning {
+            warn_before_pr_request(&admission, layer, true);
+        }
         return Ok(admission);
     }
     if let Some(applied) = ReviewLayer::from_timing(admission.timing) {
@@ -564,7 +576,9 @@ pub(crate) fn resolve(
     require_reviewer_crew(&admission, layer, None)?;
     admission.timing = layer.timing();
     admission.timing_source = REVIEW_RUN_OPTION_SOURCE.to_string();
-    warn_before_pr_request(&admission, layer, false);
+    if emit_warning {
+        warn_before_pr_request(&admission, layer, false);
+    }
     Ok(admission)
 }
 
@@ -837,7 +851,8 @@ fn resume_admissions(
         }),
         Err(error) => return Err(error.to_string()),
     };
-    let mut current = resolve(runtime.base(), request).map_err(|error| error.to_string())?;
+    let mut current =
+        resolve_admission(runtime.base(), request, false).map_err(|error| error.to_string())?;
     if run.job_id == workflow::TASK_PR_PIPELINE_JOB
         && delivery_requires_security_state_review(
             runtime,

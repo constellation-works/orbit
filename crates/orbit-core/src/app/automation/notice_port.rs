@@ -19,12 +19,6 @@ pub(crate) trait AutomationNoticePort {
     fn effective_notices(&self) -> Result<Vec<Notice>, OrbitError>;
 
     /// The standing notices of `notices` at `now`, oldest first: open
-    /// warns that a non-operator posted and that have waited `wait` seconds.
-    /// `None` selects none.
-    fn standing_notices(
-        &self,
-        notices: Vec<Notice>,
-        now: DateTime<Utc>,
-        wait: Option<u64>,
-    ) -> Vec<Notice>;
+    /// warns that a non-operator posted and that have waited an hour.
+    fn standing_notices(&self, notices: Vec<Notice>, now: DateTime<Utc>) -> Vec<Notice>;
 }

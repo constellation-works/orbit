@@ -30,7 +30,6 @@ pub struct Opening {
     access: StateAccess,
     layout: orbit_store::migrate::layout::LayoutUpgradeReport,
     task_prefix: Option<String>,
-    id_start: Option<u32>,
     location: Option<ExecutionLocation>,
     catalog: Option<Arc<dyn WorkspaceCatalog>>,
     coordinator: Option<Arc<dyn orbit_tools::OwnerCoordinator>>,
@@ -43,14 +42,12 @@ impl Opening {
         access: StateAccess,
         layout: orbit_store::migrate::layout::LayoutUpgradeReport,
         task_prefix: Option<&str>,
-        id_start: Option<u32>,
     ) -> Self {
         Self {
             base,
             access,
             layout,
             task_prefix: task_prefix.map(str::to_owned),
-            id_start,
             location: None,
             catalog: None,
             coordinator: None,
@@ -400,15 +397,6 @@ impl Opening {
             self.layout.clone(),
         )?
         .with_automation_execution_location(self.location.clone());
-        // Only a writable open issues ids. The one above adopted the machine's
-        // prefix, which a raised counter would fix.
-        if self.access == StateAccess::Write {
-            super::runtime::apply_id_start(
-                &self.base.global_root(),
-                self.task_prefix.is_some(),
-                self.id_start,
-            )?;
-        }
         // Where another process owns the stores, this one reports its audit
         // rows to it.
         #[cfg(unix)]

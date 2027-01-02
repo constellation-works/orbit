@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use super::ClaimSteeringRecord;
 use crate::contract::{
     AdmissionShipContract, ClaimEvidence, ClaimRun, ExecutionClaimPhase, ExecutionLocation,
-    ExecutorCensusEntry, TaskCoordinationRow,
+    ExecutorCensusEntry, LeafObservation, TaskCoordinationRow,
 };
 
 /// A claimed leaf ended because its crew's provider could not be used on the
@@ -155,6 +155,16 @@ pub enum ClaimMutation {
         /// replays its recorded recovery after the claim has since moved.
         #[serde(skip)]
         observed_updated_at: Option<String>,
+        /// The claim's separate leaf-observation row inspected before deciding
+        /// the claim abandoned. `None` omits the check (direct operator
+        /// recovery and local task closure). `Some(observed)` pins the
+        /// snapshot: a fresh recovery is refused as stale when the stored
+        /// observation changed since inspection or is currently fresh for the
+        /// bound run, even when the claim's own `updated_at` did not change.
+        /// Never part of the receipt identity, so an identical request replays
+        /// its recorded recovery.
+        #[serde(skip)]
+        observed_leaf_observation: Option<Option<LeafObservation>>,
     },
     /// Durable guard for the later external merge consumer. Only operators can record
     /// or reconcile intent; revocation cannot race past an unresolved intent.

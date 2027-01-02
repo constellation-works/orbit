@@ -725,8 +725,11 @@ pub(super) fn batch_pr_signature(tasks: &[Task], pr_opener_model: Option<&str>) 
 }
 
 /// Name flaky tests and make their passing isolated replay evidence reviewable.
+/// The replay's raw output can repeat task text, so `withhold_output` leaves
+/// it on the task.
 pub(super) fn render_flaky_section(
     records: &[orbit_types::workflow::FlakyValidation],
+    withhold_output: bool,
 ) -> Option<String> {
     if records.is_empty() {
         return None;
@@ -734,20 +737,27 @@ pub(super) fn render_flaky_section(
     let entries = records.iter().map(|record| {
         let tests = record.failures.iter().map(|test| format!("`{}`", test.strip_prefix("test ").unwrap_or(test)))
             .collect::<Vec<_>>().join(", ");
-        const RERUN_BYTES: usize = 4096;
-        let rerun_output = if record.rerun_output.len() > RERUN_BYTES {
-            format!("{}…", truncate_utf8(&record.rerun_output, RERUN_BYTES - "…".len()))
+        let evidence = if withhold_output {
+            "The rerun output is on the task.".to_string()
         } else {
-            record.rerun_output.clone()
-        }.replace("```", "` ` `");
+            const RERUN_BYTES: usize = 4096;
+            let rerun_output = if record.rerun_output.len() > RERUN_BYTES {
+                format!("{}…", truncate_utf8(&record.rerun_output, RERUN_BYTES - "…".len()))
+            } else {
+                record.rerun_output.clone()
+            }.replace("```", "` ` `");
+            format!(
+                "<details><summary>Captured rerun evidence</summary>\n\n\
+                 ```text\n{rerun_output}\n```\n\n</details>"
+            )
+        };
         format!(
-            "- `{}` initially failed (exit {}) on `{}`: {tests}. Base `{}` passed; one serial isolated replay passed ({} executed tests).\n\n<details><summary>Captured rerun evidence</summary>\n\n```text\n{}\n```\n\n</details>",
+            "- `{}` initially failed (exit {}) on `{}`: {tests}. Base `{}` passed; one serial isolated replay passed ({} executed tests).\n\n{evidence}",
             record.command,
             record.original_exit_code,
             record.tested_head,
             record.base_sha,
             record.rerun_tests_run,
-            rerun_output,
         )
     }).collect::<Vec<_>>().join("\n\n");
     Some(format!("## Flaky-test validation\n\n{entries}"))

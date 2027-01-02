@@ -194,13 +194,6 @@ impl Base {
         self.settings().task_types()
     }
 
-    /// How long a warn notice stands before a `notice_standing` routine
-    /// observes it, in seconds. `None` is `off` and observes nothing.
-    /// Unset configuration is 3600 seconds (60 minutes).
-    pub fn decision_channel_notice_after(&self) -> Option<u64> {
-        self.settings().decision_channel_notice_after()
-    }
-
     /// `[workflow.review_skip_tags]` as admitted.
     pub fn review_skip_settings(&self) -> &orbit_config::ReviewSkipSettings {
         self.settings().review_skip_tags()
@@ -280,11 +273,6 @@ impl Base {
     /// completion-authorized run's task in `review`, in configured order.
     pub fn completion_hold_rules(&self) -> &[orbit_types::workflow::CompletionHoldRule] {
         self.settings().completion_hold()
-    }
-
-    /// Hours a final-recovery wait may stand before requesting a decision.
-    pub fn final_recovery_wait_hours(&self) -> u32 {
-        self.settings().final_recovery_wait_hours()
     }
 
     /// The names a runtime default such as `clock.env` may supply: the

@@ -228,7 +228,7 @@ The operator can read eligible standing warns in the decision-channel digest now
 `[decision_channel] enabled = true` and the named channel registered,
 `orbit decision digest --channel <name>` includes effective-open `warn` notices from
 non-operator authors, excluding resident status lines, once their age since `opened_at` reaches
-`[decision_channel] notice_after` (default `60m`; `off` disables selection). Automatic delivery
+60 minutes. Automatic delivery
 through the registered channel is future work. The message carries no token and a reply answers
 nothing. The selection, the `NoticeStanding` trigger, the message and the noise rules are specified
 in [human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer).

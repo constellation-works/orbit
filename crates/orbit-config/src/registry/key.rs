@@ -6,7 +6,65 @@ use super::*;
 /// with the migration note instead of a did-you-mean, so the operator learns
 /// the key is gone rather than misspelled. Delete an entry together with its
 /// load warning once the release window has passed.
-pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[];
+pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[
+    // compat-until: 2027-02-01 (ORB-44889)
+    (
+        "tasks.id_start",
+        "the task registry keeps the task-id floor. If config.toml sets this key, run `orbit \
+         doctor --fix-retired-config-keys` on this machine: until it saves that floor, new tasks \
+         may take lower numbers. Set a new floor with `orbit init --task-id-start <N>`",
+    ),
+    // compat-until: 2027-02-01 (ORB-44895)
+    (
+        "machine.github_quota.agent_reserve_percent",
+        GITHUB_QUOTA_NOTE,
+    ),
+    (
+        "machine.github_quota.background_reserve_percent",
+        GITHUB_QUOTA_NOTE,
+    ),
+    (
+        "machine.github_quota.delivery_reserve_percent",
+        GITHUB_QUOTA_NOTE,
+    ),
+    (
+        "machine.github_quota.refresh_interval_seconds",
+        GITHUB_QUOTA_NOTE,
+    ),
+    ("machine.script_timeout_max_seconds", SCRIPT_CEILING_NOTE),
+    ("machine.script_scratch_max_bytes", SCRIPT_CEILING_NOTE),
+    (
+        "workflow.ci_infrastructure_retry.max_attempts",
+        CI_RETRY_NOTE,
+    ),
+    (
+        "workflow.ci_infrastructure_retry.backoff_seconds",
+        CI_RETRY_NOTE,
+    ),
+    (
+        "workflow.ci_sweep_resolution_runs",
+        "fixed at 2 consecutive passing base runs",
+    ),
+    ("workflow.final_recovery_wait_hours", "fixed at 24 hours"),
+    (
+        "decision_channel.notice_after",
+        "fixed at 60 minutes; \"off\" has no replacement",
+    ),
+    (
+        "pr.publish_held_task_text",
+        "the text of a task with a tag from workflow.approval_hold_tags always stays off its \
+         pull request",
+    ),
+];
+
+const GITHUB_QUOTA_NOTE: &str = "the GitHub quota reserves are fixed at 20% for agents, 10% for \
+     background reads and 2% for delivery, refreshed at most every 60 seconds";
+
+const SCRIPT_CEILING_NOTE: &str =
+    "every script is capped at 3600 seconds and 1 GiB of scratch, whatever its grant records";
+
+const CI_RETRY_NOTE: &str = "CI infrastructure failures get 3 reruns per pull request head, with \
+     a delay that starts at 60 seconds and doubles";
 
 /// Keys retired from the registry that still load: loading translates each
 /// into its replacement ([`crate::alias`]) or, where its note says so,

@@ -891,7 +891,7 @@ own kind, `act.council_call`, written first; a call that cannot be audited is no
 call's writer and the holder's are `act:council`. A council-approved `free_form` line runs
 through `decision_act_pipeline` under the script profile with `[acts.council_ceiling]` as its
 whole capability set, the workspace's `.orbit/` and the global root masked, its timeout and
-scratch also capped by the host's `machine.script_*` ceilings
+scratch also capped by the fixed script ceilings
 ([script-steps configuration](../script-steps/2_design.md#configuration)), or unconfined with
 `council_runs = "host"`. Under `shadow` the ballots are recorded and nothing else changes.
 `orbit decision council-report`, an operator command, compares the council with the operator

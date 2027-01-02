@@ -49,12 +49,15 @@ fn render_conflict_path(path: &str) -> String {
     format!("- `{escaped}`")
 }
 
+/// The `[BLOCKED]` pull request's body. The failure message can repeat task
+/// text, so `withhold_message` replaces it with where to read it.
 pub(super) fn blocked_pr_body(
     task_id: &str,
     failure: PipelineFailure<'_>,
     original_base_sha: &str,
     target_base_sha: &str,
     conflicting_paths: &[String],
+    withhold_message: bool,
 ) -> String {
     let PipelineFailure {
         run_id,
@@ -84,13 +87,21 @@ pub(super) fn blocked_pr_body(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    // The failure diagnostic can also contain a raw conflict path.
-    let longest_backtick_run = error_message
-        .split(|character| character != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or_default();
-    let fence = "`".repeat((longest_backtick_run + 1).max(3));
+    let message = if withhold_message {
+        format!(
+            "The failure message is kept off this PR because it can repeat the task's text. \
+             Read it with `orbit run show {run_id} --json` on the host that ran it."
+        )
+    } else {
+        // The failure diagnostic can also contain a raw conflict path.
+        let longest_backtick_run = error_message
+            .split(|character| character != '`')
+            .map(str::len)
+            .max()
+            .unwrap_or_default();
+        let fence = "`".repeat((longest_backtick_run + 1).max(3));
+        format!("{fence}text\n{error_message}\n{fence}")
+    };
     format!(
         "## {heading}\n\n{summary}\n\n\
          - Task: `{task_id}`\n\
@@ -100,6 +111,6 @@ pub(super) fn blocked_pr_body(
          - Original base: `{original_base_sha}`\n\
          - Target base: `{target_base_sha}`\n\n\
          ## Conflicting paths\n\n{conflicts}\n\n\
-         ## Failure\n\n{fence}text\n{error_message}\n{fence}"
+         ## Failure\n\n{message}"
     )
 }

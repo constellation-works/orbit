@@ -159,9 +159,13 @@ pub(crate) fn merged_head_completion_refusal(
 fn next_step(record: &ReviewReconciliation, task_id: &str) -> String {
     let rid = &record.reconciliation_id;
     match &record.outcome {
-        Some(ReconciliationOutcome::Accepted) => {
+        Some(ReconciliationOutcome::Accepted) if record.accepts_completion() => {
             "the merged head is reconciled; complete the task from review".to_string()
         }
+        Some(ReconciliationOutcome::Accepted) => format!(
+            "reconciliation {rid} has inconclusive validation at the merged head; inspect the \
+             merged head and submit a new request key to establish conclusive evidence"
+        ),
         Some(ReconciliationOutcome::AcceptedWithDisposition) if record.accepts_completion() => {
             "the merged head is reconciled; complete the task from review".to_string()
         }

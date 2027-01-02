@@ -69,16 +69,11 @@ pub struct PrSettings {
     /// Log-line prefixes that mark a failed CI job as an infrastructure failure
     /// (`workflow.ci_infrastructure_signatures`). Empty declares none.
     pub ci_infrastructure_signatures: Vec<String>,
-    /// Bounded, backed-off retries of logged infrastructure failures.
-    pub ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy,
     /// Failed-step name patterns of dependency handoffs
     /// (`workflow.ci_infrastructure_retry.handoff_steps`). Empty declares none.
     pub ci_handoff_steps: Vec<String>,
     /// `pr.awaiting_approval_label`, or `None` to label nothing.
     pub awaiting_approval_label: Option<String>,
-    /// `pr.publish_held_task_text`, as configured. What it leaves unpublished
-    /// is in `conventions`.
-    pub publish_held_task_text: bool,
     /// The `pr.*`, `commit.*` and `branch.*` templates and switches that
     /// shape what a delivery publishes.
     pub conventions: orbit_types::workflow::DeliveryConventions,
@@ -119,10 +114,6 @@ pub struct ResolvedConfig {
     /// Resolved review preferences with per-field provenance (built-in: no
     /// before-PR review) [ORB-11333] [ORB-13992].
     pub operation: OperationPolicy,
-    /// Optional floor for the local task-id allocator (`[tasks] id_start`).
-    /// Applied forward-only on runtime build so machines can hold disjoint id
-    /// ranges. `None` leaves the allocator untouched.
-    pub tasks_id_start: Option<u32>,
     /// Optional crew tunables ignored at admission (warn-and-unset).
     pub ignored_crew_properties: Vec<IgnoredCrewProperty>,
     /// Required crew models rejected by their provider at admission
@@ -160,7 +151,6 @@ impl ResolvedConfig {
             auto_concurrency,
             default_crew,
             complexity_crews,
-            tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
         let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot);
@@ -178,7 +168,6 @@ impl ResolvedConfig {
             default_crew,
             complexity_crews,
             operation: OperationPolicy::built_in(),
-            tasks_id_start,
             ignored_crew_properties: Vec::new(),
             invalid_crew_models: Vec::new(),
             plugins: BTreeMap::new(),
@@ -382,7 +371,6 @@ impl ResolvedConfig {
             auto_concurrency,
             default_crew,
             complexity_crews,
-            tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
         let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot)
@@ -401,7 +389,6 @@ impl ResolvedConfig {
             default_crew,
             complexity_crews,
             operation,
-            tasks_id_start,
             ignored_crew_properties,
             invalid_crew_models,
             plugins,
@@ -488,7 +475,6 @@ struct SnapshotProjection {
     auto_concurrency: crate::registry::AutoConcurrencySettings,
     default_crew: Option<String>,
     complexity_crews: crate::ComplexityCrewPools,
-    tasks_id_start: Option<u32>,
     codex_execution: CodexExecutionPolicy,
 }
 
@@ -501,15 +487,10 @@ impl SnapshotProjection {
                 ci_infrastructure_signatures: snapshot
                     .workflow_ci_infrastructure_signatures
                     .clone(),
-                ci_infrastructure_retry: orbit_types::workflow::CiInfrastructureRetryPolicy {
-                    max_attempts: snapshot.workflow_ci_infrastructure_retry_max_attempts,
-                    backoff_seconds: snapshot.workflow_ci_infrastructure_retry_backoff_seconds,
-                },
                 ci_handoff_steps: snapshot
                     .workflow_ci_infrastructure_retry_handoff_steps
                     .clone(),
                 awaiting_approval_label: snapshot.pr_awaiting_approval_label.clone(),
-                publish_held_task_text: snapshot.pr_publish_held_task_text,
                 conventions: snapshot.delivery_conventions(),
             },
             workflow_base_branch: snapshot.workflow_base_branch.clone(),
@@ -522,7 +503,6 @@ impl SnapshotProjection {
                 hard: Some(snapshot.workflow_hard_complexity_crews.clone()),
                 xhard: Some(snapshot.workflow_xhard_complexity_crews.clone()),
             },
-            tasks_id_start: snapshot.tasks_id_start,
             codex_execution: CodexExecutionPolicy::from_snapshot(snapshot),
         }
     }

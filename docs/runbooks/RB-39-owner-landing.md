@@ -139,7 +139,9 @@ the owner then rechecks eligibility and completion rules.
 
 Orbit checks every delivered task again immediately before sending a merge,
 including an operator's manual landing, and stops on a hold or an
-unreadable task. A hold set after that read comes too late. Orbit cannot
+unreadable task. It also stops when the delivery's run has no record on this
+host; [merge and settle that pull request yourself](../config/30-validation-holds.md#delivery_task_held).
+A hold set after that read comes too late. Orbit cannot
 cancel a merge the forge has already accepted or prevent a merge made
 directly on the forge, including GitHub auto-merge.
 
@@ -157,7 +159,7 @@ When a pull request's hosted check fails, landing classifies each failed job fro
 | Class | When it applies | What landing does |
 |---|---|---|
 | **inherited** | Same signature fails on the base, or passes on a newer landing-branch tip | Stops without updating an approved held handoff; otherwise updates the PR branch (no agent runs) or waits for the base |
-| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to `max_attempts` with backoff |
+| **transient** | Log shows the network or runner giving out | Reruns failed jobs up to 3 times per PR head, with backoff |
 | **base-suspect** | Log cites repo files all outside the candidate's changed paths, with no matching base failure | Runs one unchanged-head rerun if a base push passed, or holds to recheck |
 | **candidate** | Any other failure, or an aggregate check citing only candidate-changed files | Returns the task to `backlog` with its candidate for repair |
 
@@ -185,7 +187,7 @@ The owner merges that head only when it is a clean merge of the accepted candida
 
 ### Transient failures
 
-When the log shows the network or runner giving out, landing reruns the failed jobs within `workflow.ci_infrastructure_retry.max_attempts` (default 3) with exponential backoff from `workflow.ci_infrastructure_retry.backoff_seconds` (default 60). Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
+When the log shows the network or runner giving out, landing reruns the failed jobs up to 3 times per PR head, with exponential backoff from 60 seconds. Reservations survive restarts. Exhaustion records a transient-class hold with its attempt count; candidate failures never use this path.
 
 ### Base-suspect failures
 

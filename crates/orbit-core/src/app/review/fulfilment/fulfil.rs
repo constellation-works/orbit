@@ -514,9 +514,13 @@ fn admit_requirement(
     owner_required: &[String],
 ) -> Result<AdmittedCommand, (FulfilmentRefusal, String)> {
     match requirement.kind {
-        ReviewEvidenceKind::CodeQl => admitted_codeql_args(&requirement.command)
-            .map(AdmittedCommand::Codeql)
-            .map_err(|detail| (FulfilmentRefusal::CommandNotAllowed, detail)),
+        ReviewEvidenceKind::CodeQl
+            if requirement.os.is_none_or(|os| os == EvidenceHostOs::Linux) =>
+        {
+            admitted_codeql_args(&requirement.command)
+                .map(AdmittedCommand::Codeql)
+                .map_err(|detail| (FulfilmentRefusal::CommandNotAllowed, detail))
+        }
         ReviewEvidenceKind::HostSandboxTest if requirement.os == Some(EvidenceHostOs::Linux) => {
             HostSandboxCommand::admit(&requirement.command, owner_required)
                 .map(AdmittedCommand::HostSandboxTest)

@@ -34,38 +34,6 @@ macro_rules! assemble_config_settings {
         allowed: each_of(&["claude", "codex"]),
         resolve: |raw: Option<Vec<String>>| normalize_login_auth(raw.unwrap_or_default()),
     },
-    machine_github_quota_agent_reserve_percent: u8 => u8 {
-        key: "machine.github_quota.agent_reserve_percent", value_type: "integer",
-        description: "Share of the host's GitHub API quota per resource that agent `github.*` reads may not spend; 0 disables their refusal.",
-        section: ConfigSection::Machine, order: 37,
-        allowed: integers(0, 100, "%"),
-        resolve: |raw: Option<u8>| resolve_bounded_range(raw, 20, "machine.github_quota.agent_reserve_percent"),
-    },
-    machine_github_quota_background_reserve_percent: u8 => u8 {
-        key: "machine.github_quota.background_reserve_percent", value_type: "integer",
-        description: "Share of the host's GitHub API quota per resource that background reads (sweeps, sources) may not spend; 0 disables their refusal.",
-        section: ConfigSection::Machine, order: 38,
-        allowed: integers(0, 100, "%"),
-        resolve: |raw: Option<u8>| resolve_bounded_range(raw, 10, "machine.github_quota.background_reserve_percent"),
-    },
-    machine_github_quota_delivery_reserve_percent: u8 => u8 {
-        key: "machine.github_quota.delivery_reserve_percent", value_type: "integer",
-        description: "Share of the host's GitHub API core quota reserved for delivery \
-                      mutations; agent and background reads with a zero class reserve may spend \
-                      it, and the exhaustion hold still refuses all callers.",
-        section: ConfigSection::Machine, order: 39,
-        allowed: integers(0, 100, "%"),
-        resolve: |raw: Option<u8>|
-            resolve_bounded_range(raw, 2, "machine.github_quota.delivery_reserve_percent"),
-    },
-    machine_github_quota_refresh_interval_seconds: u32 => u32 {
-        key: "machine.github_quota.refresh_interval_seconds", value_type: "integer",
-        description: "Shortest interval between two reads of GitHub's rate-limit endpoint on this host.",
-        section: ConfigSection::Machine, order: 39,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(10, 3600, "seconds"),
-        resolve: |raw: Option<u32>| resolve_bounded_range(raw, 60, "machine.github_quota.refresh_interval_seconds"),
-    },
     machine_id: Option<String> => String {
         key: "machine.id", value_type: "string",
         description: "Stable generated identity of this machine, written once by orbit init.",
@@ -156,32 +124,6 @@ macro_rules! assemble_config_settings {
         tier: ConfigKeyTier::Advanced,
         resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw.unwrap_or(0)),
     },
-    machine_script_timeout_max_seconds: u64 => u64 {
-        key: "machine.script_timeout_max_seconds", value_type: "integer",
-        description: "Longest timeout any script runs with on this host, whatever its grant \
-            records.",
-        section: ConfigSection::Machine, order: 80,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers(1, u32::MAX as u64, "seconds"),
-        resolve: |raw: Option<u64>| resolve_bounded_range(
-            raw,
-            ScriptGrantLimits::default().timeout_max_seconds,
-            "machine.script_timeout_max_seconds",
-        ),
-    },
-    machine_script_scratch_max_bytes: u64 => u64 {
-        key: "machine.script_scratch_max_bytes", value_type: "integer",
-        description: "Largest scratch directory any script gets on this host, whatever its grant \
-            records.",
-        section: ConfigSection::Machine, order: 81,
-        tier: ConfigKeyTier::Advanced,
-        allowed: integers_from(1, "bytes"),
-        resolve: |raw: Option<u64>| resolve_bounded_range(
-            raw,
-            ScriptGrantLimits::default().scratch_max_bytes,
-            "machine.script_scratch_max_bytes",
-        ),
-    },
     github_auth: String => String {
         key: "github.auth", value_type: "string",
         description: "GitHub authentication for this workspace: gh or app.",
@@ -246,14 +188,6 @@ macro_rules! assemble_config_settings {
         allowed: format("\"repo\" or a repository-relative path"),
         detail: "A path is read at the delivery base.",
         resolve: |raw: Option<String>| resolve_pr_body_template(raw, "pr.body_template"),
-    },
-    pr_publish_held_task_text: bool => bool {
-        key: "pr.publish_held_task_text", value_type: "bool",
-        description: "Publish the full text of a task with an approval hold tag.",
-        section: ConfigSection::Delivery, order: 172,
-        tier: ConfigKeyTier::Advanced,
-        detail: "Description, criteria and review findings; tags: `workflow.approval_hold_tags`.",
-        resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
     },
     pr_agent_sections: Vec<String> => Vec<String> {
         key: "pr.agent_sections", value_type: "array<string>",
@@ -459,12 +393,6 @@ macro_rules! assemble_config_settings {
         section: ConfigSection::Review, order: 30,
         allowed: format("shell commands"),
         resolve: resolve_unlocked_path_validation_commands,
-    },
-    tasks_id_start: Option<u32> => u32 {
-        key: "tasks.id_start", value_type: "integer",
-        description: "Floor for this machine's local task-id allocator.",
-        section: ConfigSection::Housekeeping, order: 60,
-        resolve: |raw: Option<u32>| Ok::<_, OrbitError>(raw),
     },
 }
     };
