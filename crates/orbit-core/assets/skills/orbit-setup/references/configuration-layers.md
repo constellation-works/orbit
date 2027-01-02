@@ -146,9 +146,9 @@ out; JSON carries `seeding.routines`, `seeding.auto_tasks` and
 describe policy; check `orbit routine list`, `orbit auto-task list` and sync
 warnings for actual definitions and enablement.
 
-`orbit doctor` does not report excluded defaults as missing. Its
-`seeding-policy` row explains non-default policies and is absent when both
-keys are `all`.
+`orbit doctor --all` does not report excluded defaults as missing. Its
+`seeding-policy` row explains non-default policies and is absent when both keys
+are `all`.
 
 To apply policy with config and plugin enables from a reviewed file, use the
 [workspace preset procedure](first-run-workspace.md#workspace-presets).
