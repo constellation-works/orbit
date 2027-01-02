@@ -187,10 +187,13 @@ tags = ["ops"]
 
 **Supported keys and restrictions.** Besides `kind`, only `description` and
 `tags`. An agent key (`provider`, `model`, `effort`, `env`, `vision`,
-`enabled`, `backend`) fails load naming the crew. The name must not match an
+`enabled`) fails load naming the crew. The name must not match an
 agent crew, built-ins included. Human crews are kept apart from agent crews,
 so a `[crews]` table of only human crews still gets the built-in agent crews.
 Names normalize to lowercase letters, digits, `_` and `-`.
+
+A leftover `backend` key is an unknown setting: load ignores it with the
+unknown-key warning, and `orbit doctor --fix-retired-config-keys` removes it.
 
 **Seeding and adding another.** When the global config has no human crew, `orbit
 init` adds one named after the OS user: offered as the default at a terminal,

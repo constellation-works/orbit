@@ -13,10 +13,10 @@ pub(super) fn read_config_document(path: &Path) -> Result<Option<ConfigDocument>
     parse_config_document(path, &raw).map(Some)
 }
 
-/// Parse one file. Deprecated spellings are not translated here: a
-/// workspace file's translation needs the global file beneath it, so the
-/// loader translates each document once it knows its layer
-/// ([`crate::alias::translate_deprecated_keys`]).
+/// Parse one file. Retired spellings are not translated here. The loader checks
+/// each document against its layer, and only the deprecated
+/// `machine.worker_containment_strict` is translated, by
+/// [`crate::alias::translate_worker_containment_strict`].
 pub(super) fn parse_config_document(path: &Path, raw: &str) -> Result<ConfigDocument, OrbitError> {
     let value = toml::from_str(raw)
         .map_err(|err| crate::config_document::invalid_runtime_config(path, err))?;

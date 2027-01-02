@@ -1,7 +1,8 @@
 //  Public review and machine config admission, provenance and migration.
-//  `review.timing` [ORB-16775] is the one review layer before landing; the
-//  deprecated `review.before_pr` and `review.before_landing` booleans still
-//  load into it with the per-key layering they had.
+//  `review.timing` [ORB-16775] is the one review layer before landing. The
+//  retired `review.before_pr` and `review.before_landing` booleans are not read
+//  into it: an enabled one fails load unless the same file sets `review.timing`,
+//  and every other one is an unknown setting that load ignores.
 
 fn review_layers_write_config(root: &Path, body: &str) {
     std::fs::write(root.join("config.toml"), body).expect("write config");

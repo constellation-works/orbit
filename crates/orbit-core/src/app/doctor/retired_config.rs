@@ -226,7 +226,10 @@ pub(super) fn doctor_check_retired_scripts(runtime: &Base) -> Vec<WorkspaceDocto
     }
 }
 
-/// Back up and remove retired configuration keys, preserving translated settings.
+/// Back up and remove retired and unknown configuration keys. Nothing is
+/// translated or rewritten, so no replacement value is written. The one value
+/// kept is the `tasks.id_start` floor, saved to the task registry before either
+/// file changes.
 pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepair, OrbitError> {
     let layers = config_layers(runtime);
     with_config_locks(&layers, || {
@@ -364,9 +367,11 @@ fn save_retired_id_start(
     })
 }
 
-/// Plan one file's repair. `lower` is the global file as written when
-/// `layer` is the workspace file, so a deprecated switch the workspace states
-/// alone is rewritten with the half it inherits there.
+/// Plan one file's repair: refuse it when removing an enabled retired gate or
+/// containment key would change policy, or when the file holds
+/// `operation.review_policy = "after-landing"`. Otherwise delete the file's
+/// retired and unknown keys. No replacement value is written, so the repair
+/// reads no other layer; `_lower` is unused.
 fn prepare_layer<'a>(
     runtime: &Base,
     layer: &'a ConfigLayer,

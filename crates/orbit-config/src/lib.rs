@@ -71,8 +71,8 @@
 //! - `operation` — typed review preferences (`[review]` and
 //!   `workflow.purpose_crews.review`, one crew or a pool) and their layered
 //!   resolution [ORB-11333] [ORB-13992] [ORB-15195].
-//! - `aliases` — read-time translation of deprecated spellings into their
-//!   replacement keys [ORB-16775].
+//! - `aliases` — read-time translation of the one deprecated spelling still
+//!   translated, `machine.worker_containment_strict` [ORB-16775].
 //! - `resolved` — the consumer-facing [`ResolvedConfig`] views, assembled in
 //!   `resolved/config.rs` with crew admission, compatibility checks and environment
 //!   projection in sibling named modules.

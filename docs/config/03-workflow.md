@@ -302,7 +302,7 @@ Init never writes `[crews.system]`, `[crews.custom]` or `[crews.qa]`.
 
 ## Keys that no longer work
 
-These keys are gone, deprecated or retired. Delete each from your `config.toml`. `orbit doctor --fix-retired-config-keys` rewrites or removes the ones it knows, and backs up each affected file first.
+These keys are gone, deprecated or retired. Delete each from your `config.toml`. `orbit doctor --fix-retired-config-keys` removes the ones it knows, without translating or rewriting any value, and backs up each affected file first.
 
 | Key | State | What to do |
 |---|---|---|
