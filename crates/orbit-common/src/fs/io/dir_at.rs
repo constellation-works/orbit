@@ -1,10 +1,9 @@
 //! Descriptor-relative directory operations.
 //!
-//! This is the one Unix home for `openat`, `fstatat` with
-//! `AT_SYMLINK_NOFOLLOW`, `fstat`, `unlinkat`, and directory entry reads
-//! (`fdopendir`, `readdir`, `closedir`, and the thread-local errno slot
-//! `__errno_location` / `__error`). It replaces the copied `DirectoryStream`
-//! and `DirStream` wrappers.
+//! This module provides helpers for descriptor-relative operations and
+//! implements directory entry reads with `fdopendir`, `readdir`, `closedir`,
+//! and the thread-local errno slot (`__errno_location` / `__error`). It
+//! replaces the copied `DirectoryStream` and `DirStream` wrappers.
 //!
 //! Callers keep their own flags and policy: which directories may be opened,
 //! whether a symlink is a hard error or a permitted system root, identity
@@ -22,7 +21,7 @@ use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 const DIR_NOFOLLOW_FLAGS: libc::c_int =
     libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
 
-/// Why [`read_dir_entry_names`] failed.
+/// Why [`read_dir_entry_names_before`] failed.
 ///
 /// Duplicating the directory descriptor and reading its entries fail
 /// separately, so a caller can keep the wording it already shows for each.
@@ -212,18 +211,13 @@ pub fn read_dir_names_at(
     stream.read_entry_names()
 }
 
-/// Entry names of `dir` other than `.` and `..`, in directory order.
+/// Entry names of `dir` other than `.` and `..`, in directory order, with a
+/// callback that can fail a read after a chosen number of entries.
 ///
 /// The read duplicates `dir` with `F_DUPFD_CLOEXEC` and rewinds that
 /// duplicate. The duplicate shares `dir`'s open-file offset, so the rewind
 /// also sets `dir`'s offset to zero. A caller that must leave the original
 /// offset alone opens `.` with [`open_at`] and reads that [`DirectoryStream`].
-pub fn read_dir_entry_names(dir: &impl AsRawFd) -> Result<Vec<CString>, DirEntryReadError> {
-    read_dir_entry_names_before(dir, |_| None)
-}
-
-/// [`read_dir_entry_names`] with the injection callback of
-/// [`DirectoryStream::read_entry_names_before`].
 pub fn read_dir_entry_names_before(
     dir: &impl AsRawFd,
     before_read: impl FnMut(usize) -> Option<libc::c_int>,
