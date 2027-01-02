@@ -92,7 +92,7 @@ confirmation mail, transport-down behaviour).
 |---|---|---|
 | `[decision_channel] enabled` | `false` | Master opt-in, per workspace; nothing is raised or sent while off |
 | Channel registrations (state, not config) | — | Registered channel name → human identity mapping in `<global_root>/state/decision-channels/channels.json`, written by `orbit decision channel register`; there is no `[decision_channel] channel` key |
-| Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model.rs`; there is no `[decision_channel] request_ttl_hours` key |
+| Request TTL | `72h` | Hardcoded `DEFAULT_DECISION_REQUEST_TTL_HOURS = 72` in `crates/orbit-types/src/task/decision/request/model/constant.rs`; there is no `[decision_channel] request_ttl_hours` key |
 | `[plugins.decision-mail] …` | — | SMTP/IMAP endpoints, mailbox, sender allowlist (plugin config schema; secrets via `orbit plugin secret set`) |
 
 ### Surfaces
@@ -238,7 +238,7 @@ the plugin stays a pure transport.
 
 ### 2.1 Fields
 
-`DecisionRequest` (new, `crates/orbit-types/src/task/decision/request/model.rs`):
+`DecisionRequest` (new, `crates/orbit-types/src/task/decision/request/model/request.rs`):
 
 | Field | Meaning |
 |---|---|
