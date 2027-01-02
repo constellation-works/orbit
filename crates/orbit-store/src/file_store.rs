@@ -163,7 +163,7 @@ impl FileSnapshot<'_, SessionLogDir> {
 
 impl FileSnapshot<'_, SkillDirs> {
     /// Read-only access to skills.
-    pub fn skill(&self) -> SkillRepository<'_, Self> {
+    pub fn skill(&self) -> SkillRepository<'_> {
         SkillRepository::for_snapshot(self)
     }
 }
@@ -204,13 +204,6 @@ impl FileTx<'_, SessionLogDir> {
     /// Read-write access to the workspace session log.
     pub fn session_log(&self) -> SessionLogRepository<'_, Self> {
         SessionLogRepository::for_tx(self)
-    }
-}
-
-impl FileTx<'_, SkillDirs> {
-    /// Access to skills inside a write scope.
-    pub fn skill(&self) -> SkillRepository<'_, Self> {
-        SkillRepository::for_tx(self)
     }
 }
 
