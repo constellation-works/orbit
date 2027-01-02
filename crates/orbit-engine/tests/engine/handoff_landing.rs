@@ -5056,6 +5056,7 @@ scenario_family! {
         a_failed_rerun_request_records_error_and_settles_without_blaming_base,
         an_unattributed_classification_failed_rerun_recovers_under_same_reservation,
         review_owed_checks_are_judged_on_the_newest_read,
+        a_pending_poll_does_not_reuse_an_earlier_polls_owed_check_failure,
 }
 
 #[cfg(unix)]
@@ -7006,5 +7007,29 @@ fn review_owed_checks_are_judged_on_the_newest_read() {
             "{label}: poll 1 verdict + poll 2 verdict & base guard"
         );
         f.assert_sent("pr.merge", 1, label);
+    }
+}
+
+/// A poll that fetches no required checks is judged on its own status: the
+/// earlier BLOCKED poll's failing answer for the same head is not newer.
+fn a_pending_poll_does_not_reuse_an_earlier_polls_owed_check_failure() {
+    for (merge_state, status, conclusion) in [
+        ("PENDING", "COMPLETED", "SUCCESS"),
+        ("UNKNOWN", "IN_PROGRESS", ""),
+    ] {
+        let (_sb, forge, head, _) = forge_fixture(true, false);
+        forge.job(&head, failed(1, 11, NETWORK_FLAKE));
+        forge.set_after_rerun(passed(1, 12));
+        let second = json!([check_run("clippy", "CI", status, conclusion)]);
+        forge.with_state(|s| {
+            s.merge_states = ["BLOCKED", merge_state, "CLEAN"].into();
+            // Only the second poll overrides what the forge's job reports.
+            s.observations = [json!({}), json!({"statusCheckRollup": second}), json!({})].into();
+            s.job_times.insert(11, (at("14:00"), at("14:01")));
+        });
+        assert_landed(land_poll(&forge, 30, 5).0, merge_state);
+        forge.assert_sent("ci.rerun_failed", 1, merge_state);
+        forge.assert_sent("pr.merge", 1, merge_state);
+        assert!(!forge.steps().iter().any(is_stop), "{merge_state}");
     }
 }
