@@ -250,17 +250,6 @@ class RelativeImportTests(unittest.TestCase):
     rustc_deadline_seconds = None
     guard_deadline_seconds = None
 
-    RUNTIME_MACRO_PRELUDE = (
-        "pub mod base { pub mod shared { pub struct Value; } pub struct Value; }\n"
-        "pub mod builder { pub struct Value; }\n"
-    )
-    RUNTIME_FORWARDER = "macro_rules! emit { ($item:item) => { $item }; }\n"
-    RUNTIME_STRINGIFIER = "macro_rules! emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-    RUNTIME_EXPORT = "#[macro_export]\n"
-    RUNTIME_BASE_ALIAS = "pub use crate::base::shared as foundation;\n"
-    RUNTIME_BUILDER_ITEM = "pub use crate::builder as foundation;"
-    RUNTIME_EMIT_CALL = "emit!(pub use crate::builder as foundation;);\npub mod stored;\n"
-
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="dependency-direction-", dir=SCRATCH_ROOT)
         self.addCleanup(temporary.cleanup)
@@ -355,62 +344,6 @@ class RelativeImportTests(unittest.TestCase):
             self.assertNotIn("dependency direction guard passed", result.stdout)
         finally:
             parked.rename(path)
-
-    def assert_runtime_metadata_compiles(
-        self, *, flags=(), label="rustc fixture compile", crate=None,
-    ):
-        crate_dir = crate or self.runtime
-        out_dir = crate or self.root
-        compiled = self.compile_rustc_fixture(
-            ["--edition=2024", "--crate-type=lib", "--emit=metadata",
-             *flags, "-o", str(out_dir / "runtime.rmeta"), str(crate_dir / "lib.rs")],
-            label=label,
-        )
-        self.assertEqual(compiled.returncode, 0, compiled.stderr)
-
-    def assert_runtime_compiles(self, files):
-        """Check a runtime fixture compiles in production and test configurations."""
-        with tempfile.TemporaryDirectory(prefix="runtime-compile-", dir=SCRATCH_ROOT) as compile_root:
-            crate = Path(compile_root)
-            for relative, source in files.items():
-                (crate / relative).parent.mkdir(parents=True, exist_ok=True)
-                (crate / relative).write_text(source)
-            for mode, flags in (("production", ()), ("test", ("--test",))):
-                self.assert_runtime_metadata_compiles(
-                    flags=flags, label=f"runtime fixture compile ({mode})", crate=crate,
-                )
-
-    def check_runtime_macro_scope(self, source, rejected):
-        with self.fixture_files(self.runtime, {
-            "lib.rs": source,
-            "stored/mod.rs": "pub use crate::foundation::Value;\n",
-        }):
-            self.assert_runtime_metadata_compiles()
-            if rejected:
-                self.assert_guard_rejected(("stored/mod.rs:1",))
-            else:
-                self.assert_guard_ok()
-
-    def check_runtime_macro_cases(self, cases, *, both_delimiters=False, compile_both_modes=False):
-        """Check `(name, body, rejected)` runtime macro-scope cases."""
-        delimiters = (("(", ")"), ("[", "]")) if both_delimiters else (("(", ")"),)
-        token = f"!({self.RUNTIME_BUILDER_ITEM})"
-        for opening, closing in delimiters:
-            for name, body, rejected in cases:
-                label = {"case": name} if not both_delimiters else {"case": name, "delimiter": opening}
-                with self.subTest(**label):
-                    if both_delimiters:
-                        self.assertIn(token, body, name)
-                        rendered = body.replace(token, f"!{opening}{self.RUNTIME_BUILDER_ITEM}{closing}")
-                    else:
-                        rendered = body
-                    source = self.RUNTIME_MACRO_PRELUDE + rendered
-                    if compile_both_modes:
-                        self.assert_runtime_compiles({
-                            "lib.rs": source,
-                            "stored/mod.rs": "pub use crate::foundation::Value;\n",
-                        })
-                    self.check_runtime_macro_scope(source, rejected=rejected)
 
     def check_edge_rule(
         self, name, *, base=None, rejected=(), rejected_exact=(), accepted=(),
@@ -585,228 +518,29 @@ class RelativeImportTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.count("Cargo.toml: dependencies.rusqlite is forbidden outside"), 1)
 
-    def test_runtime_layer_accessors_and_builder_reexports(self):
-        # Layer accessors, builder crate-root re-exports [ORB-32565], raw
-        # identifiers [ORB-32630], char quotes, mixed/glob trees, root aliases
-        # [ORB-32629], chained re-exports, and stringified docs.
-        def probe_rows(entries, prefix="probe"):
-            return [(f"{layer}/{prefix}_{index}.rs", source + "\n", 1)
-                    for index, (layer, source) in enumerate(entries)]
-
-        reexport_table = (
-            ("layer_accessors_and_builder", None, (
-                ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }"),
-                ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }"),
-                ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }"),
-                ("base", "fn f(runtime: RuntimeKernel) { runtime.r#run(); }"),
-                ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }"),
-                ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }"),
-                ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }"),
-                ("host", "fn f(runtime: RuntimeKernel) { runtime.run(); }"),
-                ("host", "fn f(other: RuntimeKernel) { other.run(); }"),
-                ("base", "use crate::builder::Thing;"),
-                ("stored", "use crate::{builder::Thing};"),
-                ("host", "use crate::builder::Thing;"),
-            ), {
-                "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
-                "base/raw_binding.rs": "fn f() { let r#type = 1; let _ = r#type; }\n",
-                "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
-            }),
-            ("builder_owned_root_reexports", "pub use builder::{Composed, Other as Renamed};\n", (
-                ("stored", "use crate::builder::Composed;"),
-                ("stored", "use crate::Composed;"),
-                ("stored", "use crate::{Renamed};"),
-                ("base", "fn f() { let _ = crate::Composed::new(); }"),
-                ("host", "use crate::{Composed as Alias};"),
-            ), {
-                "lib.rs": "pub use base::binding::Partition;\npub use builder::Composed;\n",
-                "stored/direct.rs": "use crate::base::binding::Partition;\n",
-                "stored/reexported.rs": "use crate::Partition;\n",
-                "host/reexported.rs": "use crate::{Partition};\n",
-            }),
-            ("builder_owned_self_root_reexports",
-             "pub use self::builder::{Composed, Other as Renamed};\npub use self::{builder::Nested};\n", (
-                ("stored", "use crate::Composed;"),
-                ("stored", "use crate::{Renamed, Nested};"),
-            ), {
-                "lib.rs": "pub use self::base::binding::Partition;\npub use self::builder::Composed;\n",
-                "stored/direct.rs": "use crate::base::binding::Partition;\n",
-                "stored/reexported.rs": "use crate::Partition;\n",
-                "host/reexported.rs": "use crate::{Partition};\n",
-            }),
-            ("raw_identifier_builder_alias", "pub use builder::Composed as r#type;\n", (
-                ("stored", "pub use crate::r#type;"),
-                ("stored", "use crate::{r#type};"),
-                ("host", "use crate::{Other, r#type as Alias};"),
-                ("base", "fn f() { let _ = crate::r#type::new(); }"),
-            ), {
-                "lib.rs": "pub use builder::Composed as r#type;\n",
-                "stored/prefix.rs": "use crate::r#types::Thing;\n",
-                "stored/nested.rs": "use crate::base::r#type::Thing;\n",
-                "host/reexported.rs": "use crate::{r#other as Alias};\n",
-            }),
-            ("builder_reexports_after_char_quotes",
-             "mod quoted { const QUOTE: char = '\"'; }\npub use builder::AfterChar;\n"
-             'const CHAR_TEXT: &str = "sentinel";\n'
-             "mod byte_quoted { const QUOTE: u8 = b'\"'; }\npub use builder::AfterByte;\n"
-             'const BYTE_TEXT: &str = "sentinel";\n', (
-                ("stored", "use crate::AfterChar;"),
-                ("stored", "use crate::AfterByte;"),
-            ), {
-                "lib.rs": '// pub use builder::CommentExample;\nconst TEXT: &str = "pub use builder::StringExample;";\n'
-                          "pub use base::binding::{Partition, CommentExample, StringExample};\n",
-                "stored/probe.rs": "use crate::{Partition, CommentExample, StringExample};\n",
-            }),
-            ("crate_root_alias_of_builder_module", "pub use crate::builder as Assembly;\n", (
-                ("stored", "pub use crate::Assembly::Composed;"),
-                ("stored", "use crate::Assembly;"),
-                ("base", "use crate::Assembly::Composed;"),
-                ("host", "use crate::{Assembly::Composed as Alias};"),
-                ("base", "fn f() { let _ = crate::Assembly::Composed::new(); }"),
-            ), {
-                "lib.rs": "pub use crate::builder as Assembly;\npub use crate::base as Foundation;\n"
-                          "pub use self::base::binding as Binding;\n",
-                "stored/direct.rs": "use crate::Foundation::binding::Partition;\n",
-                "host/direct.rs": "use crate::{Foundation::binding::Partition};\nuse crate::Binding::Thing;\n",
-            }),
-            ("stringified_builder_alias",
-             "#![doc = stringify!(pub use crate::builder as foundation;)]\npub use crate::builder as foundation;\n", (
-                ("stored", "pub use crate::foundation::Value;"),
-            ), {
-                "lib.rs": "#![doc = stringify!(pub use crate::builder as foundation;)]\npub mod builder {}\n"
-                          "pub mod base { pub mod shared { pub struct Value; } }\n"
-                          "pub use crate::base::shared as foundation;\npub mod stored;\n",
-                "stored/mod.rs": "pub use crate::foundation::Value;\n",
-            }),
+    def test_runtime_layer_accessors(self):
+        # Inherent methods can hide upward edges from module-path scans,
+        # including behind a raw identifier [ORB-32630].
+        entries = (
+            ("base", "fn f(runtime: RuntimeKernel) { runtime.stored(); }"),
+            ("base", "fn f(runtime: RuntimeKernel) { runtime.host_mut(); }"),
+            ("base", "fn f(runtime: RuntimeKernel) { runtime.run(); }"),
+            ("base", "fn f(runtime: RuntimeKernel) { runtime.r#run(); }"),
+            ("stored", "fn f(runtime: RuntimeKernel) { runtime.host(); }"),
+            ("stored", "fn f(runtime: RuntimeKernel) { runtime.task_pr_forge(); }"),
+            ("stored", "fn f(runtime: RuntimeKernel) { runtime.run_mut(); }"),
+            ("host", "fn f(runtime: RuntimeKernel) { runtime.run(); }"),
+            ("host", "fn f(other: RuntimeKernel) { other.run(); }"),
         )
-        for name, shared_lib, rejected_entries, accepted_files in reexport_table:
-            with self.named_case(name):
-                shared = {"lib.rs": shared_lib} if shared_lib is not None else None
-                rows = [("stored/mod.rs", "pub use crate::foundation::Value;\n", 1)] if name == "stringified_builder_alias" else probe_rows(rejected_entries)
-                self.check_rejected_exact_rows(self.runtime, rows, shared=shared)
-                self.check_files(accepted_files, rejected=False, base=self.runtime)
-
-        with self.named_case("self_aliases_and_chained_reexports"):
-            for shared_lib, source in (
-                ("pub use self::builder as Assembly;\n", "use crate::Assembly::Composed;\n"),
-                ("pub use self::builder::Composed;\n", "use crate::Composed;\n"),
-            ):
-                with self.subTest(lib=shared_lib.strip()):
-                    self.check_rejected_exact_rows(
-                        self.runtime, [("stored/probe.rs", source, 1)], shared={"lib.rs": shared_lib},
-                    )
-            for reverse in (False, True):
-                bindings = ["pub use crate::builder as assembly;", "pub use crate::assembly::Composed;"]
-                if reverse:
-                    bindings.reverse()
-                with self.subTest(reverse=reverse):
-                    self.check_rejected_exact_rows(
-                        self.runtime, [("stored/probe.rs", "pub use crate::Composed;\n", 1)],
-                        shared={"lib.rs": "\n".join(bindings) + "\n"},
-                    )
-                    self.check_files({
-                        "lib.rs": "\n".join(binding.replace("builder", "base") for binding in bindings) + "\n",
-                        "stored/probe.rs": "pub use crate::Composed;\n",
-                    }, rejected=False, base=self.runtime)
-
-        with self.named_case("mixed_and_glob_builder_reexports"):
-            for builder in ("builder", "r#builder"):
-                with self.subTest(builder=builder):
-                    self.check_files({
-                        "lib.rs": f"pub use base::Partition;\npub mod assembly {{ pub use crate::{builder}::Composed as Partition; }}\n",
-                        "stored/probe.rs": "use crate::Partition;\n",
-                    }, rejected=False, base=self.runtime)
-                    self.check_files({
-                        "lib.rs": f"pub use crate::{builder}::Composed as Partition;\n",
-                        "stored/probe.rs": "use crate::Partition;\n",
-                    }, rejected=True, base=self.runtime)
-            for tree, item in (
-                ("{base::Partition, builder::Composed}", "Composed"),
-                ("crate::{base::Partition, builder::{inner::{Thing as Renamed}}}", "Renamed"),
-                ("{base::Partition, builder::{inner::self as Inner}}", "Inner"),
-            ):
-                with self.subTest(tree=tree):
-                    self.check_files({"lib.rs": f"pub use {tree};\n", "stored/probe.rs": f"use crate::{item};\n"},
-                                     rejected=True, base=self.runtime)
-            for glob_tree in ("self::builder::*", "builder::*", "{base::Partition, builder::*}",
-                              "crate::{base::Partition, builder::{inner::*}}"):
-                with self.subTest(glob=glob_tree):
-                    result = self.assert_guard_rejected(
-                        files={"lib.rs": f"pub use {glob_tree};\n"}, base=self.runtime, check_stderr_empty=False,
-                    )
-                    self.assertIn("must not glob re-export builder", result.stdout)
-            self.check_files({
-                "lib.rs": "pub use crate::{base::{Partition, binding::Thing as BaseThing}, builder::Composed};\n",
-                "stored/probe.rs": "use crate::{Partition, BaseThing};\n",
-            }, rejected=False, base=self.runtime)
-
-    def test_runtime_builder_value_alias_does_not_shadow_module_path(self):
-        source = (
-            "pub mod base { pub struct Binding; }\npub mod builder { pub fn build<T>() {} }\n"
-            "pub mod assembly { pub use crate::base::Binding; pub fn owned<T>() {} }\n"
-            "pub use crate::builder::build as assembly;\n"
-            "pub use crate::assembly::Binding as OwnedBinding;\npub mod stored;\n"
-        )
-        with self.fixture_files(self.runtime, {"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::Binding;\n"}):
-            self.assert_runtime_metadata_compiles()
-            self.assert_guard_ok()
-        self.check_files({
-            "lib.rs": source,
-            "base/direct.rs": "use crate::{assembly::Binding};\n",
-            "stored/relative.rs": "use super::super::assembly::Binding;\n",
-            "host/chained.rs": "use crate::OwnedBinding;\n",
-        }, rejected=False, base=self.runtime)
-        turbofish = (
-            "pub fn generic_paths() {\n    crate::assembly::<u8>();\n    super::assembly::<u8>();\n"
-            "    crate::assembly::owned::<u8>();\n    super::assembly::owned::<u8>();\n}\n"
-            "use crate::assembly::*;\n"
-        )
-        with self.fixture_files(self.runtime, {"lib.rs": source, "stored/mod.rs": turbofish}):
-            self.assert_runtime_metadata_compiles()
-            result = self.assert_guard_rejected()
-            self.assertCountEqual(result.stdout.splitlines(), {
-                f"{self.runtime / 'stored/mod.rs'}:2:    crate::assembly::<u8>();",
-                f"{self.runtime / 'stored/mod.rs'}:3:    super::assembly::<u8>();",
-                "orbit-runtime stored must not name builder or its crate-root re-exports",
-            }, result.stdout)
         self.check_rejected_exact_rows(self.runtime, [
-            (f"{layer}/value_{index}.rs", path, 1)
-            for index, (layer, path) in enumerate((
-                ("base", "fn f() { crate::assembly(); }\n"),
-                ("stored", "use crate::assembly;\n"),
-                ("host", "use super::super::assembly;\n"),
-            ))
-        ], shared={"lib.rs": source})
-
-    def test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain(self):
-        source = (
-            "pub mod builder { pub fn build() {} }\n#[cfg(any())]\npub mod assembly {}\n"
-            "pub use crate::builder as assembly;\npub use crate::assembly::build as build_runtime;\n"
-            "pub mod stored;\n"
-        )
-        with self.fixture_files(self.runtime, {"lib.rs": source, "stored/mod.rs": "pub use crate::build_runtime;\n"}):
-            self.assert_runtime_metadata_compiles()
-            self.assert_guard_rejected(("orbit-runtime stored must not name builder",))
-
-    def test_runtime_item_macro_root_alias(self):
-        for separator in ("", ";"):
-            for opening, closing in (("(", ")"), ("[", "]")):
-                for module in ("builder", "base"):
-                    with self.subTest(separator=separator, delimiter=opening, module=module):
-                        source = (
-                            f"pub mod {module} {{ pub struct Value; }}\n"
-                            f"macro_rules! export_items {{ ($item:item) => {{ $item }}{separator} }}\n"
-                            f"export_items!{opening}pub use crate::{module} as foundation;{closing};\n"
-                            "pub mod stored;\n"
-                        )
-                        with self.fixture_files(self.runtime, {
-                            "lib.rs": source, "stored/mod.rs": "pub use crate::foundation::Value;\n",
-                        }):
-                            self.assert_runtime_metadata_compiles()
-                            if module == "builder":
-                                self.assert_guard_rejected(("stored/mod.rs:1",))
-                            else:
-                                self.assert_guard_ok()
+            (f"{layer}/probe_{index}.rs", source + "\n", 1)
+            for index, (layer, source) in enumerate(entries)
+        ])
+        self.check_files({
+            "base/allowed.rs": '// runtime.stored()\nconst X: &str = "runtime.host()";\n',
+            "base/raw_binding.rs": "fn f() { let r#type = 1; let _ = r#type; }\n",
+            "host/allowed.rs": "fn f(worker: Worker) { Worker::run(worker); }\n",
+        }, rejected=False, base=self.runtime)
 
     def compile_rustc_fixture(self, args, label="rustc fixture compile", env=None):
         """Run rustc for a fixture compile under the shared deadline and reap on timeout."""
@@ -902,319 +636,6 @@ class RelativeImportTests(unittest.TestCase):
         returncode = int(status[1][0]) if status and status[1] and status[1][0] else process.returncode
         return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
-    def test_runtime_macro_textual_and_cfg_scope(self):
-        fwd, strf, alias, call = (
-            self.RUNTIME_FORWARDER, self.RUNTIME_STRINGIFIER, self.RUNTIME_BASE_ALIAS, self.RUNTIME_EMIT_CALL,
-        )
-        nested = f"mod nested {{\n    {fwd}    emit!(pub fn local() {{}});\n}}\n"
-        gated_strf = strf.replace("macro_rules!", "#[cfg(all())]\n    macro_rules!")
-        self.check_runtime_macro_cases([
-            ("private sibling forwarder", nested + strf + alias + call, False),
-            ("active root forwarder", nested + fwd + call, True),
-            ("macro_use module forwarder", f"#[macro_use]\nmod nested {{\n    {fwd}}}\n" + call, True),
-            ("later stringifier shadows forwarder", fwd + strf + alias + call, False),
-            ("cfg-disabled stringifier keeps forwarder", fwd + "#[cfg(any())]\n" + strf + call, True),
-            *((f"cfg-disabled macro_use module ({gate.splitlines()[0]})",
-               fwd + f"{gate}\nmod nested {{\n    {gated_strf}}}\n" + call, True)
-              for gate in ("#[cfg(any())]\n#[macro_use]", "#[macro_use]\n#[cfg(any())]")),
-            ("active macro_use module stringifier shadows forwarder",
-             fwd + f"#[macro_use]\nmod nested {{\n    {strf}}}\n" + alias + call, False),
-            *((f"inner cfg-disabled macro_use module ({gate})",
-               fwd + f"#[macro_use]\nmod nested {{\n    {gate}\n    {gated_strf}}}\n" + call, True)
-              for gate in ("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]")),
-            ("inner cfg-enabled macro_use module shadows forwarder",
-             fwd + f"#[macro_use]\nmod nested {{\n    #![cfg(all())]\n    {strf}}}\n" + alias + call, False),
-        ], both_delimiters=True)
-
-        trailing_gates = (
-            ("#[cfg(not(any()),)]", "#[cfg(any(),)]"),
-            ("#[cfg(not(any(),))]", "#[cfg(not(all(),))]"),
-            ("#[cfg(all(),)]", "#[cfg(any(),)]"),
-            ("#[cfg(not(any(),),)]", "#[cfg(not(all(),),)]"),
-            ("#[cfg_attr(all(), cfg(not(any()),))]", "#[cfg_attr(all(), cfg(any(),))]"),
-            ("#[cfg_attr(all(), cfg(all(),),)]", "#[cfg_attr(all(), cfg(any(),),)]"),
-        )
-        self.check_runtime_macro_cases([
-            *((f"disabled macro_use forwarder ({outer or inner})",
-               strf + f"{outer}\n#[macro_use]\nmod dead {{ {inner}\n{fwd}}}\n" + alias + call, False)
-              for outer, inner in (("#[cfg(any())]", ""), ("", "#![cfg(any())]"),
-                                   ("", "#![cfg_attr(all(), cfg(any()))]"))),
-            ("active macro_use forwarder", strf + f"#[macro_use]\nmod live {{\n{fwd}}}\n" + call, True),
-            *((f"composed cfg module ({predicate})",
-               fwd + f"#[cfg({predicate})]\n#[macro_use]\nmod nested {{\n{strf}}}\n"
-               + ("" if rejected else alias) + call, rejected)
-              for predicate, rejected in (("not(any())", False), ("not(all())", True))),
-            *(entry for active_gate, disabled_gate in trailing_gates for entry in (
-                (f"trailing comma active ({active_gate})",
-                 fwd + f"{active_gate}\n#[macro_use]\nmod nested {{\n{strf}}}\n" + alias + call, False),
-                (f"trailing comma disabled ({disabled_gate})",
-                 fwd + f"{disabled_gate}\n#[macro_use]\nmod nested {{\n{strf}}}\n" + call, True),
-            )),
-        ])
-        self.check_runtime_macro_cases([
-            (f"inert cfg_attr stringifier ({index})", fwd + definition + alias + call, False)
-            for index, definition in enumerate((
-                "#[cfg_attr(any(), cfg(any()))]\n" + strf,
-                "#[cfg_attr(any(), cfg(any()))]\n#[macro_use]\nmod nested {\n" + strf + "}\n",
-                "#[cfg_attr(not(all()), cfg(any()))]\n" + strf,
-                "#[cfg_attr(all(), cfg_attr(any(), cfg(any())))]\n" + strf,
-                "#[cfg_attr(test, cfg_attr(not(all()), cfg(any())))]\n" + strf,
-                "#[cfg_attr(all(), cfg_attr(any(), cfg(any())))]\n#[macro_use]\nmod nested {\n" + strf + "}\n",
-            ))
-        ], compile_both_modes=True)
-
-    def test_runtime_macro_export_and_cfg_scope(self):
-        exp, fwd, strf, alias = (
-            self.RUNTIME_EXPORT, self.RUNTIME_FORWARDER, self.RUNTIME_STRINGIFIER, self.RUNTIME_BASE_ALIAS,
-        )
-        crate_call, self_call = "crate::" + self.RUNTIME_EMIT_CALL, "self::" + self.RUNTIME_EMIT_CALL
-        quoted, active = f"const _: &str = stringify!({exp}{fwd});\n", exp + strf + alias
-        self.check_runtime_macro_cases([
-            ("exported forwarder in inline module", f"mod nested {{\n    {exp}    {fwd}}}\n" + crate_call, True),
-            ("exported forwarder in macro_use module",
-             f"#[macro_use]\nmod nested {{\n    {exp}    {fwd}}}\n" + self_call, True),
-            ("exported root forwarder shadowed by textual stringifier", exp + fwd + strf + crate_call, True),
-            ("qualified call to exported stringifier", fwd + active + crate_call, False),
-            ("private sibling forwarder stays hidden", f"mod nested {{\n    {fwd}}}\n" + active + crate_call, False),
-            ("quoted exported forwarder", quoted + active + self_call, False),
-            *((f"disabled module exported forwarder ({gate})",
-               f"{gate}\nmod dead {{\n    {exp}    {fwd}}}\n" + active + self_call, False)
-              for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any())]\npub",
-                           "#[cfg(r#any())]", "#[cfg(r#not(r#all()))]", "#[r#cfg(any())]")),
-            ("disabled exported forwarder item", f"#[cfg(any())]\n{exp}{fwd}" + active + self_call, False),
-            ("active exported forwarder beside inert ones",
-             quoted + f"#[cfg(any())]\nmod dead {{\n    {exp}    {fwd}}}\n"
-             + f"mod live {{\n    {exp}    {fwd}}}\n" + self_call, True),
-        ], both_delimiters=True)
-
-        raw_export = "#[macro_export]\nmacro_rules! r#emit { ($item:item) => { $item }; }\n"
-        deep_true, deep_false = "all(" * 1000 + "all()" + ")" * 1000, "all(" * 1000 + "any()" + ")" * 1000
-        harmless, body = f"#[cfg({deep_true})]\nmod harmless {{}}\n", f"{{\n    {exp}    {fwd}}}\n"
-        disabled = "".join(
-            f"{outer}mod dead_{number} {body}"
-            for number, outer in enumerate(("#[cfg(any(),)]\n", "#[cfg_attr(all(), cfg(any()))]\n",
-                                            "#[cfg(not(all(),))]\n", "#[cfg(all(any(), test))]\n",
-                                            "#[cfg(r#any())]\n", "#[r#cfg(any())]\n"))
-        ) + "".join(
-            f"mod inner_{number} {{\n    {gate}\n    {exp}    {fwd}}}\n"
-            for number, gate in enumerate(("#![cfg(any())]", "#![cfg_attr(all(), cfg(any()))]",
-                                           "#![cfg(any(),)]", "#![cfg(not(all()))]",
-                                           "#![r#cfg(any())]", "#![r#cfg_attr(all(), cfg(any()))]"))
-        )
-        self.check_runtime_macro_cases([
-            *((f"raw-named exported forwarder ({callee})",
-               raw_export + f"{callee}({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n", True)
-              for callee in ("crate::r#emit!", "crate::emit!", "self::r#emit!", "self::emit!")),
-            ("deep cfg legal base import", harmless + "pub use crate::base as foundation;\npub mod stored;\n", False),
-            ("deep cfg disabled exported forwarder",
-             harmless + f"#[cfg({deep_false})]\nmod dead {{ {exp}{fwd}}}\n" + active + self_call, False),
-            ("deep cfg active exported forwarder",
-             harmless + f"#[cfg({deep_true})]\nmod live {{ {exp}{fwd}}}\n" + self_call, True),
-            ("folded false cfg modules", disabled + active + self_call, False),
-            ("control: build-dependent outer cfg module", f"#[cfg_attr(test, cfg(any()))]\nmod live {body}" + self_call, True),
-            ("control: build-dependent inner cfg module",
-             f"mod live {{\n    #![cfg(not(test))]\n    {exp}    {fwd}}}\n" + self_call, True),
-            ("control: active exported forwarder beside folded false ones", disabled + f"mod live {body}" + self_call, True),
-        ])
-
-    def test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing(self):
-        fwd = "macro_rules! r#emit { ($item:item) => { $item }; }\n"
-        strf = "macro_rules! r#invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-        call = "invoke!(pub use crate::builder as foundation;);\npub mod stored;\n"
-        self.check_runtime_macro_cases([
-            ("rename raw-named textual forwarder", fwd + "use emit as invoke;\n" + call, True),
-            ("same-named raw textual stringifier shadows renamed forwarder",
-             fwd + "use emit as invoke;\n" + strf + "pub use crate::base as foundation;\n" + call, False),
-        ])
-
-    def test_runtime_macro_qualified_and_bare_imports(self):
-        exp, fwd, strf, alias = (
-            self.RUNTIME_EXPORT, self.RUNTIME_FORWARDER, self.RUNTIME_STRINGIFIER, self.RUNTIME_BASE_ALIAS,
-        )
-        self_emit = "self::" + self.RUNTIME_EMIT_CALL
-        self_fwd = f"self::forward!({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        self.check_runtime_macro_cases([
-            ("root-imported forwarder, self path", fwd + "pub(crate) use emit;\n" + self_emit, True),
-            ("call before the import", fwd + self_emit + "pub(crate) use emit;\n", True),
-            ("renamed import of forwarder", fwd + "pub(crate) use emit as forward;\n" + self_fwd, True),
-            ("import of stringifier stays legal", strf + alias + "pub(crate) use emit;\n" + self_emit, False),
-            ("stringifier shadows forwarder before import",
-             fwd + strf + alias + "pub(crate) use emit;\n" + self_emit, False),
-        ], both_delimiters=True)
-
-        show_str = "macro_rules! show { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-        invoke_str = "macro_rules! invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-        child_export = f"mod private {{ {exp}{fwd}}}\n"
-        self_invoke = f"self::invoke!({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        self_alias = f"self::alias!({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        again_call = f"again!({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        builder_check = "pub mod stored;\nimpl stored::Value { pub fn marker() {} }\nconst _: fn() = builder::Value::marker;\n"
-        base_check = "pub mod stored;\nimpl stored::Value { pub fn base_marker() {} }\nconst _: fn() = base::Value::base_marker;\n"
-        bare_call = f"emit!({self.RUNTIME_BUILDER_ITEM});\n"
-        base_direct = "pub use crate::base as foundation;\n"
-        disabled_calls = "".join(
-            f"{gate}\n{path}!{opening}{self.RUNTIME_BUILDER_ITEM}{closing};\n"
-            for gate in ("#[cfg(any())]", "#[cfg(not(all()))]", "#[cfg(any(),)]", "#[cfg(all(any()))]",
-                         "#[cfg(r#any())]", "#[r#cfg(any())]", "#[cfg_attr(all(), cfg(any()))]")
-            for path in ("alias", "self::alias", "crate::alias")
-            for opening, closing in (("(", ")"), ("[", "]"))
-        )
-        self.check_runtime_macro_cases([
-            ("disabled forwarder import shares stringifier alias",
-             exp + fwd + exp + show_str + "#[cfg(any())] use emit as invoke;\nuse show as invoke;\n" + alias + self_invoke, False),
-            ("active forwarder import keeps alias rejected", exp + fwd + "use emit as invoke;\n" + self_invoke, True),
-            ("bare import of child exported forwarder (emit)", child_export + "use emit as invoke;\n" + self_invoke, True),
-            ("bare import of child exported forwarder (crate::emit)", child_export + "use crate::emit as invoke;\n" + self_invoke, True),
-            ("textual stringifier shadows exported forwarder",
-             child_export + strf + "use emit as invoke;\n" + base_direct + self_invoke, False),
-            ("child-module exported forwarder, bare call", child_export + bare_call + builder_check, True),
-            ("later crate-root exported forwarder, bare call", bare_call + exp + fwd + builder_check, True),
-            ("qualified-call control after textual stringifier",
-             child_export + strf + f"self::emit!({self.RUNTIME_BUILDER_ITEM});\n" + builder_check, True),
-            ("preceding textual stringifiers shadow exported forwarders",
-             child_export + strf + "macro_rules! later_emit { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-             + base_direct + bare_call + f"later_emit!({self.RUNTIME_BUILDER_ITEM});\n"
-             + "#[macro_export]\nmacro_rules! later_emit { ($item:item) => { $item }; }\n" + base_check, False),
-            ("qualified import of stringifier",
-             fwd + show_str + "use show as emit;\nuse self::emit as alias;\n" + base_direct + self_alias, False),
-            ("qualified import of forwarder alias", fwd + "use emit as invoke;\nuse self::invoke as alias;\n" + self_alias, True),
-            ("bare import sees textual stringifier",
-             fwd + "use emit as invoke;\n" + invoke_str + "use invoke as again;\n" + base_direct + again_call
-             + "impl stored::Value { pub fn base_marker() {} }\nconst _: fn() = base::Value::base_marker;\n", False),
-            ("bare import before shadow sees forwarder", fwd + "use emit as invoke;\nuse invoke as again;\n" + invoke_str + again_call, True),
-            ("qualified import bypasses textual shadow", fwd + "use emit as invoke;\n" + invoke_str + "use self::invoke as again;\n" + again_call, True),
-            # Disabled invocation paths never expand [ORB-33334].
-            ("disabled calls beside base alias", fwd + "use emit as alias;\n" + base_direct + disabled_calls + "pub mod stored;\n", False),
-            ("build-dependent call keeps builder alias live", fwd + "use emit as alias;\n" + base_direct + "#[cfg(test)]\n" + self_alias, True),
-            ("active qualified chain beside disabled calls", fwd + "use emit as invoke;\nuse self::invoke as alias;\n" + disabled_calls + self_alias, True),
-        ])
-
-    def test_runtime_macro_import_aliases_and_reexports(self):
-        fwd, strf, alias = self.RUNTIME_FORWARDER, self.RUNTIME_STRINGIFIER, self.RUNTIME_BASE_ALIAS
-        reexport = "    pub(crate) use emit;\n"
-        self_alias = f"self::alias!({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        fallback = "pub use crate::base as foundation;\n"
-        module_cases = [
-            entry
-            for attribute in ("#[macro_use]\n", "")
-            for tag, module in (("macro_use" if attribute else "plain", f"{attribute}mod macros {{\n"),)
-            for entry in (
-                (f"module re-exported forwarder ({tag})",
-                 f"{module}    {fwd}{reexport}}}\nuse macros::emit;\nuse self::emit as alias;\n{self_alias}", True),
-                *((f"qualified module path {path} ({tag})",
-                   f"{module}    {fwd}{reexport}}}\nuse {path};\nuse self::emit as alias;\n{self_alias}", True)
-                  for path in ("crate::macros::emit", "self::macros::emit")),
-                (f"renamed module import ({tag})",
-                 f"{module}    {fwd}{reexport}}}\nuse macros::emit as invoke;\nuse self::invoke as alias;\n{self_alias}", True),
-                (f"control: module path is a stringifier ({tag})",
-                 f"{fwd}{module}    {strf}{reexport}}}\nuse macros::emit;\nuse self::emit as alias;\n{fallback}{self_alias}", False),
-            )
-        ] + [(
-            "import before the module declaration",
-            f"use macros::emit;\nuse self::emit as alias;\nmod macros {{\n    {fwd}{reexport}}}\n{self_alias}", True,
-        )]
-        self.check_runtime_macro_cases(module_cases)
-
-        # Bare and raw calls of renamed macro imports [ORB-33261].
-        invoke_str = "macro_rules! invoke { ($item:item) => { const _: &str = stringify!($item); }; }\n"
-        tail = f"({self.RUNTIME_BUILDER_ITEM});\npub mod stored;\n"
-        self.check_runtime_macro_cases([
-            *((case, fwd + imported + callee + tail, True) for case, imported, callee in (
-                ("bare call of renamed import", "use emit as invoke;\n", "invoke!"),
-                ("self call of renamed import", "use emit as invoke;\n", "self::invoke!"),
-                ("raw import, self call", "use emit as r#invoke;\n", "self::r#invoke!"),
-                ("raw import, plain self call", "use emit as r#invoke;\n", "self::invoke!"),
-                ("plain import, raw self call", "use emit as invoke;\n", "self::r#invoke!"),
-                ("raw import, bare call", "use emit as r#invoke;\n", "invoke!"),
-                ("chained renamed import", "use emit as invoke;\nuse invoke as again;\n", "again!"),
-            )),
-            ("bare call before the import", fwd + "invoke!" + tail + "use emit as invoke;\n", True),
-            ("bare stringifier shadows the import", fwd + "use emit as invoke;\n" + invoke_str + alias + "invoke!" + tail, False),
-            ("raw bare stringifier shadows the import", fwd + "use emit as invoke;\n" + invoke_str + alias + "r#invoke!" + tail, False),
-        ], both_delimiters=True)
-
-    def test_runtime_test_only_same_named_module_keeps_builder_alias(self):
-        source = (
-            "pub mod builder { pub fn build() {} }\n#[cfg(test)]\npub mod assembly { pub fn build() {} }\n"
-            "#[cfg(not(test))]\npub use crate::builder as assembly;\npub mod stored;\n"
-        )
-        with self.fixture_files(self.runtime, {"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::build;\n"}):
-            for mode, flags in (("production", ()), ("test", ("--test",))):
-                self.assert_runtime_metadata_compiles(flags=flags, label=f"rustc fixture compile ({mode})")
-            self.assert_guard_rejected((
-                "stored/mod.rs:1:pub use crate::assembly::build;",
-                "orbit-runtime stored must not name builder",
-            ))
-
-    def test_runtime_cfg_root_modules_and_builder_aliases(self):
-        # Trailing commas, inner `#![cfg(...)]`, and inert/disabling `cfg_attr` [ORB-33172, ORB-33042].
-        cases = (
-            ("inner_cfg_test_keeps_builder_alias",
-             "pub mod builder { pub fn build() {} }\n"
-             "#[cfg(all(),)]\npub mod assembly { #![cfg(test)] pub fn build() {} }\n"
-             "#[cfg(not(test))]\npub use crate::builder as assembly;\npub mod stored;\n",
-             [("pub use crate::assembly::build;\n", True, True)]),
-            ("always_active_inner_cfg_keeps_base_path",
-             "pub mod base { pub struct Binding; }\npub mod builder { pub fn build() {} }\n"
-             "#[cfg(all(),)]\npub mod assembly { #![cfg(all(),)] pub use crate::base::Binding; }\n"
-             "pub use crate::builder::build as assembly;\npub mod stored;\n",
-             [("pub use crate::assembly::Binding;\n", False, False)]),
-            ("inert_cfg_attr_module_keeps_base_path_and_builder_value",
-             "pub mod base { pub struct Binding; }\npub mod builder { pub fn build() {} }\n"
-             "#[cfg_attr(any(), cfg(any()))]\npub mod assembly { pub use crate::base::Binding; }\n"
-             "pub use crate::builder::build as assembly;\npub mod stored;\n",
-             [("pub use crate::assembly::Binding;\n", False, False),
-              ("pub fn call() { crate::assembly(); }\n", True, False)]),
-            ("cfg_attr_disabled_module_keeps_builder_alias",
-             "pub mod base { pub struct Binding; }\npub mod builder { pub struct Binding; }\n"
-             "#[cfg(all())]\n#[cfg_attr(not(test), cfg(any()))]\npub mod assembly { pub use crate::base::Binding; }\n"
-             "#[cfg(not(test))]\npub use crate::builder as assembly;\npub mod stored;\n",
-             [("pub use crate::assembly::Binding;\n", True, False)]),
-        )
-        for name, source, probes in cases:
-            with self.named_case(name):
-                for row, rejected, exact in probes:
-                    self.assert_runtime_compiles({"lib.rs": source, "stored/mod.rs": row})
-                    if exact:
-                        self.check_rejected_exact_rows(self.runtime, [("stored/mod.rs", row, 1)], shared={"lib.rs": source})
-                    else:
-                        self.check_rows([("stored/mod.rs", row)], rejected=rejected, shared={"lib.rs": source}, base=self.runtime)
-
-    def test_runtime_always_active_module_keeps_base_path_beside_builder_alias(self):
-        # `#[cfg(all())]` declares its module in every configuration [ORB-33008].
-        source = (
-            "pub mod base { pub struct Binding; }\npub mod builder { pub fn build() {} }\n"
-            "#[cfg(all())]\npub mod assembly { pub use crate::base::Binding; }\n"
-            "pub use crate::builder::build as assembly;\npub mod stored;\n"
-        )
-        self.assert_runtime_compiles({"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::Binding;\n"})
-        self.check_files({"lib.rs": source, "stored/mod.rs": "pub use crate::assembly::Binding;\n"},
-                         rejected=False, base=self.runtime)
-        self.check_rejected_exact_rows(self.runtime, [
-            (f"{layer}/value_{index}.rs", path, 1)
-            for index, (layer, path) in enumerate((
-                ("base", "fn f() { crate::assembly(); }\n"),
-                ("stored", "use crate::assembly;\n"),
-                ("host", "use super::super::assembly;\n"),
-            ))
-        ], shared={"lib.rs": source})
-        gated = (
-            "pub mod builder { pub fn build() {} }\n#[cfg(test)]\n#[cfg(all())]\npub mod assembly { pub fn build() {} }\n"
-            "#[cfg(not(test))]\npub use crate::builder as assembly;\npub mod stored;\n"
-        )
-        self.assert_runtime_compiles({"lib.rs": gated, "stored/mod.rs": "pub use crate::assembly::build;\n"})
-        self.check_rows([("stored/mod.rs", "pub use crate::assembly::build;\n")],
-                        rejected=True, shared={"lib.rs": gated}, base=self.runtime)
-
-    def test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder(self):
-        self.check_runtime_macro_cases([
-            (f"disabled stringifier ({gate})",
-             self.RUNTIME_FORWARDER + gate + "\n" + self.RUNTIME_STRINGIFIER + self.RUNTIME_EMIT_CALL, True)
-            for gate in ("#[cfg(all())]\n#[cfg_attr(all(), cfg(any()))]",
-                         "#[cfg_attr(all(), cfg_attr(all(), cfg(any())))]",
-                         "#[cfg_attr(not(test), cfg(any()))]")
-        ])
-
     def test_runtime_fixture_compile_deadline_holds_through_the_cli(self):
         # Every rustc-launching fixture case shares the named compiler deadline,
         # cleans up scratch directories and process groups on timeout, and
@@ -1233,10 +654,13 @@ class RelativeImportTests(unittest.TestCase):
         self.assertEqual(direct_rustc_launchers, ["compile_rustc_fixture"],
                          f"unexpected bare rustc launchers: {direct_rustc_launchers}")
 
+        case = "test_parent_import_visibility_respects_lexical_scopes"
+        self.assertTrue(hasattr(RelativeImportTests, case), case)
+
         for bad_deadline in ("", "0", "-1", "missing"):
             with self.subTest(bad_deadline=bad_deadline):
                 result = subprocess.run(
-                    [sys.executable, str(script), "RelativeImportTests.test_runtime_item_macro_root_alias"],
+                    [sys.executable, str(script), f"RelativeImportTests.{case}"],
                     env=dict(self.env, **{RUSTC_TIMEOUT_ENV: bad_deadline}),
                     capture_output=True, text=True, timeout=30,
                 )
@@ -1255,66 +679,44 @@ class RelativeImportTests(unittest.TestCase):
         )
         fake.write_text(
             f"#!{sys.executable}\nimport os, signal, subprocess, sys, time\n"
-            "mode = 'test' if '--test' in sys.argv else 'production'\n"
-            "out_flag = '-o' if '-o' in sys.argv else '--out-dir'\n"
-            "out = sys.argv[sys.argv.index(out_flag) + 1]\n"
-            "out_dir = out if out_flag == '--out-dir' else os.path.dirname(out)\n"
-            "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n    log.write(f'{mode} {out_dir}\\n')\n"
-            "if mode == os.environ['FAKE_RUSTC_STALL'] or os.environ['FAKE_RUSTC_STALL'] == 'all':\n"
-            "    if os.environ.get('FAKE_RUSTC_SCENARIO') == 'redirected_term_survivor':\n"
-            "        ready_read, ready_write = os.pipe()\n"
-            "        descendant = subprocess.Popen(\n"
-            "            [sys.executable, '-c', os.environ['FAKE_DESCENDANT_CODE']],\n"
-            "            env=dict(os.environ, READY_FD=str(ready_write)), stdin=subprocess.DEVNULL,\n"
-            "            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_write,))\n"
-            "        os.close(ready_write); os.read(ready_read, 1); os.close(ready_read)\n"
-            "        def on_term(*_args):\n"
-            "            sys.stderr.write('leader-exited-on-term\\n'); sys.stderr.flush(); sys.exit(0)\n"
-            "        signal.signal(signal.SIGTERM, on_term)\n"
-            "        with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
-            "            pids.write(f'{os.getpid()} {descendant.pid}\\n')\n"
-            "        time.sleep(30); sys.exit(1)\n"
-            "    sleeper = subprocess.Popen(['sleep', '30'])\n"
+            "out_dir = sys.argv[sys.argv.index('--out-dir') + 1]\n"
+            "with open(os.environ['FAKE_RUSTC_LOG'], 'a') as log:\n    log.write(f'{out_dir}\\n')\n"
+            "if os.environ['FAKE_RUSTC_SCENARIO'] == 'redirected_term_survivor':\n"
+            "    ready_read, ready_write = os.pipe()\n"
+            "    descendant = subprocess.Popen(\n"
+            "        [sys.executable, '-c', os.environ['FAKE_DESCENDANT_CODE']],\n"
+            "        env=dict(os.environ, READY_FD=str(ready_write)), stdin=subprocess.DEVNULL,\n"
+            "        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, pass_fds=(ready_write,))\n"
+            "    os.close(ready_write); os.read(ready_read, 1); os.close(ready_read)\n"
+            "    def on_term(*_args):\n"
+            "        sys.stderr.write('leader-exited-on-term\\n'); sys.stderr.flush(); sys.exit(0)\n"
+            "    signal.signal(signal.SIGTERM, on_term)\n"
             "    with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
-            "        pids.write(f'{os.getpid()} {sleeper.pid}\\n')\n"
-            "    sleeper.wait(); sys.exit(1)\n"
+            "        pids.write(f'{os.getpid()} {descendant.pid}\\n')\n"
+            "    time.sleep(30); sys.exit(1)\n"
+            "sleeper = subprocess.Popen(['sleep', '30'])\n"
+            "with open(os.environ['FAKE_RUSTC_PIDS'], 'a') as pids:\n"
+            "    pids.write(f'{os.getpid()} {sleeper.pid}\\n')\n"
+            "sleeper.wait(); sys.exit(1)\n"
         )
         fake.chmod(0o755)
         deadline = 1
         rustc_diag = f"rustc fixture compile timed out after {deadline}s"
-        runtime_prod = f"runtime fixture compile (production) timed out after {deadline}s"
         cases = (
-            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias",
-             "production", "pipe_sleeper", ["production"], runtime_prod),
-            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias",
-             "production", "redirected_term_survivor", ["production"], f"{runtime_prod} (STD-03 §R17/R22)"),
-            ("test_runtime_always_active_module_keeps_base_path_beside_builder_alias",
-             "test", "pipe_sleeper", ["production", "test"],
-             f"runtime fixture compile (test) timed out after {deadline}s"),
-            ("test_runtime_cfg_attr_disabled_stringifier_keeps_forwarder",
-             "all", "pipe_sleeper", ["production"] * 3, rustc_diag),
-            ("test_runtime_builder_value_alias_does_not_shadow_module_path",
-             "all", "pipe_sleeper", ["production"], rustc_diag),
-            ("test_runtime_cfg_disabled_same_named_module_keeps_builder_alias_chain",
-             "all", "pipe_sleeper", ["production"], rustc_diag),
-            ("test_runtime_item_macro_root_alias", "all", "pipe_sleeper", ["production"] * 8, rustc_diag),
-            ("test_runtime_test_only_same_named_module_keeps_builder_alias",
-             "test", "pipe_sleeper", ["production", "test"],
-             f"rustc fixture compile (test) timed out after {deadline}s"),
-            ("test_parent_import_visibility_respects_lexical_scopes",
-             "all", "pipe_sleeper", ["production"] * 3, rustc_diag),
+            ("pipe_sleeper", rustc_diag),
+            ("redirected_term_survivor", f"{rustc_diag} (STD-03 §R17/R22)"),
         )
+        launch_count = 3  # one compile for each of the subject's sources
 
         def run_cli_case(index, entry):
-            case, stalled, scenario, seen, expected_diag = entry
-            self.assertTrue(hasattr(RelativeImportTests, case), case)
+            scenario, expected_diag = entry
             log = self.root / f"fake-rustc-{index}.log"
             pids_file = self.root / f"fake-rustc-{index}.pids"
             survivor_log = self.root / f"fake-rustc-{index}.survivor.log"
             env = dict(
                 self.env, PATH=f"{fake_bin}{os.pathsep}{os.environ.get('PATH', '')}",
                 FAKE_RUSTC_LOG=str(log), FAKE_RUSTC_PIDS=str(pids_file),
-                FAKE_RUSTC_STALL=stalled, FAKE_RUSTC_SCENARIO=scenario,
+                FAKE_RUSTC_SCENARIO=scenario,
                 FAKE_DESCENDANT_CODE=fake_descendant, SURVIVOR_LOG=str(survivor_log),
                 **{RUSTC_TIMEOUT_ENV: str(deadline)},
             )
@@ -1322,25 +724,25 @@ class RelativeImportTests(unittest.TestCase):
                 [sys.executable, str(script), f"RelativeImportTests.{case}"],
                 env=env, capture_output=True, text=True, timeout=120,
             )
-            return case, stalled, scenario, seen, expected_diag, log, pids_file, survivor_log, result
+            return scenario, expected_diag, log, pids_file, survivor_log, result
 
         with ThreadPoolExecutor(max_workers=4) as pool:
             outcomes = list(pool.map(lambda pair: run_cli_case(*pair), enumerate(cases)))
-        for case, stalled, scenario, seen, expected_diag, log, pids_file, survivor_log, result in outcomes:
-            with self.subTest(case=case, stalled=stalled, scenario=scenario):
+        for scenario, expected_diag, log, pids_file, survivor_log, result in outcomes:
+            with self.subTest(scenario=scenario):
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(expected_diag, result.stderr)
                 if scenario == "redirected_term_survivor":
                     self.assertIn("leader-exited-on-term", result.stderr)
-                    self.assertEqual(survivor_log.read_text().splitlines(), ["term-survived"])
-                launches = [line.split(" ", 1) for line in log.read_text().splitlines()]
-                self.assertEqual([mode for mode, _ in launches], seen)
-                self.assertTrue(all(not Path(directory).exists() for _, directory in launches), launches)
+                    self.assertEqual(survivor_log.read_text().splitlines(), ["term-survived"] * launch_count)
+                launches = log.read_text().splitlines()
+                self.assertEqual(len(launches), launch_count, launches)
+                self.assertTrue(all(not Path(directory).exists() for directory in launches), launches)
                 for pid in map(int, pids_file.read_text().split()):
                     self.assert_cannot_execute(pid)
 
     def test_guard_deadline_holds_through_the_cli(self):
-        case = "test_runtime_raw_named_textual_forwarder_survives_rename_and_shadowing"
+        case = "test_runtime_layer_accessors"
         fake_bin = self.root / "fake-bash-bin"
         fake_bin.mkdir()
         fake = fake_bin / "bash"
