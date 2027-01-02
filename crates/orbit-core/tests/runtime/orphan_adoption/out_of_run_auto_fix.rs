@@ -16,6 +16,7 @@
 mod inherited_failure;
 #[cfg(unix)]
 mod refreshed_head;
+mod shared_repair;
 mod support;
 
 use orbit_core::app::run::TaskAutoFixError;

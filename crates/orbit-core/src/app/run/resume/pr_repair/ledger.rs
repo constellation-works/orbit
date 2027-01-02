@@ -5,8 +5,8 @@ use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_OUT_OF_RUN_EVENT, PrAutoFixBlocker, PrAutoFixClaim,
-    PrAutoFixDecision, PrAutoFixOutOfRunStart, decide_pr_auto_fix_settled, pr_auto_fix_attempts,
-    pr_auto_fix_out_of_run_starts,
+    PrAutoFixDecision, PrAutoFixOutOfRunStart, PrAutoFixSharedRepairHold,
+    decide_pr_auto_fix_settled, pr_auto_fix_attempts, pr_auto_fix_out_of_run_starts,
 };
 
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
@@ -88,7 +88,8 @@ fn unavailable_budget_note(error: &OrbitError) -> String {
 /// resumed delivery for it without recording an attempt, or for as many heads
 /// as the budget allows. A repair that published nothing leaves its head
 /// repairable while the budget lasts: the next run's watcher admits another
-/// attempt on it. A held hand-back without a blocker repairs nothing, so it
+/// attempt on it. A start whose run only waited for another pull request's
+/// repair counts for neither. A held hand-back without a blocker repairs nothing, so it
 /// spends none of this budget (`held` bounds those). A ledger entry that
 /// cannot be read is the skip `store_unreadable`.
 pub(super) fn ledger_admits(
@@ -131,6 +132,16 @@ pub(super) fn ledger_admits(
         .map_err(unreadable)?
         .into_iter()
         .filter(|start| start.blocker.is_some())
+        .filter(|start| {
+            !history
+                .iter()
+                .filter_map(PrAutoFixSharedRepairHold::from_entry)
+                .any(|hold| {
+                    hold.run_id == start.resumed_run_id
+                        && hold.pr_number == pr_number
+                        && hold.failed_head == start.head_sha
+                })
+        })
         .collect();
     // A resume that admitted an attempt on this head and blocker repaired (or
     // tried to); only one that died before admitting any must not be repeated.

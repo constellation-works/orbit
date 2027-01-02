@@ -103,6 +103,12 @@
 //! `held_successor`. Resume never takes over the held successor's claim,
 //! so a conflict it holds is skipped as `successor_bound`.
 //!
+//! A head held for another pull request's repair of the same failure
+//! (`pr_auto_fix_shared_repair`) waits (`shared_repair`) while that repair's
+//! run is live and spends nothing. Once it landed or ended the head is handed
+//! back like any other: completion refreshes it onto the base that now holds
+//! the repair, or repairs it.
+//!
 //! The dashboard's Fix PR action starts the same repair for one task through
 //! [`crate::app::run::start_task_pr_auto_fix`] (`task_auto_fix`): the same
 //! verdict, plan, start and history record, with no drain behind it.

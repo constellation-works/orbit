@@ -43,6 +43,15 @@
 //!   ordinary repair path. Once the current base proves the held checks
 //!   green, a guarded base merge refreshes the PR; a conflict takes the
 //!   ordinary conflict repair path. Repeated holds are recorded per base head.
+//!   A recorded hold keeps the failures it was recorded for, so it stands
+//!   until the base passes them, even when a later read of the same red tip
+//!   would not match them again [ORB-45275].
+//!   A failure that cites no file the candidate changed can be the same one
+//!   other pull requests have: while another pull request's admitted repair
+//!   was handed the same diagnostic on the same base, this head records a
+//!   typed hold and waits for it without spending an attempt. The head is
+//!   refreshed onto the base once that repair landed; when it ended without
+//!   landing, one waiting pull request repairs the failure [ORB-45275].
 //!
 //! An optional-only failure first passes the narrowly evidenced prerequisite
 //! recovery in `infrastructure`: one durable rerun, no crew or source repair.
@@ -90,12 +99,13 @@ mod ledger;
 mod publication;
 mod published_head;
 mod read_deferral;
+mod red_base;
 mod verdict;
 
 pub(super) use admission::{AutoFix, admit};
 pub(super) use checks::{
-    AutoFixPull, CheckRepair, CiRerunRecovery, RedBaseWaitError, RequiredCheckGap, base_tip_checks,
-    failed_no_edit_rerun, recover_ci_rerun, red_base_wait, repair_failed_checks, resolve_base,
+    AutoFixPull, CheckRepair, CiRerunRecovery, failed_no_edit_rerun, recover_ci_rerun,
+    repair_failed_checks, resolve_base,
 };
 pub(super) use inherited_refresh::{InheritedRefresh, refresh_inherited_failure};
 pub(super) use ledger::{
@@ -109,6 +119,7 @@ pub(crate) use published_head::{
     provider_authenticated_published_head, recovery_published_head,
 };
 pub(super) use read_deferral::{defer_throttled_read, owed_read_wait};
+pub(super) use red_base::{RedBaseWaitError, RequiredCheckGap, base_tip_checks, red_base_wait};
 pub(super) use verdict::{
     BlockedStopReason, BlockedVerdict, blocked_verdict, check_repair_handoff, hold_auto_fix_stop,
     stopped, stopped_by,

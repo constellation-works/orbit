@@ -235,6 +235,13 @@ pub struct PrAutoFixRequest {
     pub blocker: orbit_types::workflow::PrAutoFixBlocker,
     /// The run's `allowed_crews`, which the repair crew's draw honours.
     pub allowed_crews: serde_json::Value,
+    /// The failure the repair would be handed, when its log was read. The
+    /// host records it with an admitted attempt, and compares it with the
+    /// repairs other pull requests run.
+    pub failure: Option<orbit_types::workflow::PrAutoFixHeadFailure>,
+    /// The head cannot be refreshed onto a landed shared repair: it already
+    /// contains the base, or its base update is spent.
+    pub landed_repair_applied: bool,
 }
 
 /// What the host decided for a [`PrAutoFixRequest`].
@@ -248,6 +255,9 @@ pub enum PrAutoFixAdmission {
         /// Source-repair reservations charged to the same PR budget.
         source_repairs: u32,
     },
+    /// Another pull request's repair covers this failure. Nothing was
+    /// admitted or recorded, and no budget was spent.
+    Shared(orbit_types::workflow::PrAutoFixSharedRepair),
     /// No repair may run here, for this reason: no usable crew, or a host
     /// that does not own the task's record.
     Refused(String),

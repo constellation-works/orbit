@@ -5,8 +5,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{
     COMPLETION_HOLD_KEY, DEFAULT_BRANCH_PREFIX, DeliveryRefusal, JobRun, JobRunState,
-    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, RunCompletion,
-    current_completion_hold, is_claimed_run, pr_auto_fix_head_chain, run_completion,
+    PR_AUTO_FIX_PUSHED_EVENT, PipelineState, PrAutoFixBlocker, PrAutoFixLeadState,
+    PrAutoFixSharedRepairHold, RunCompletion, current_completion_hold, is_claimed_run,
+    pr_auto_fix_head_chain, run_completion,
 };
 use serde_json::{Value, json};
 
@@ -21,6 +22,7 @@ use crate::app::run::resume::pr_repair::held::{
     held_handbacks, held_refusal, stale_check_answer_hold, unrepaired_check_repair,
 };
 use crate::app::run::resume::pr_repair::ledger::{budget_note, ledger_admits};
+use crate::app::run::resume::pr_repair::shared::lead_state;
 use crate::app::run::resume_lineage_run_ids;
 use crate::app::run::shelving_run_id;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
@@ -682,6 +684,10 @@ fn guard_publication_identity(
 /// the tip gets a refresh. A conflict behind a held successor or a head
 /// already containing the tip goes to the repair ledger (`Ok(true)`).
 /// `Ok(false)` leaves `pull` to the ordinary path.
+///
+/// A head held for another pull request's repair of the same failure waits
+/// while that repair runs. Once it landed or ended the ordinary path hands the
+/// head back, and completion refreshes or repairs it.
 fn route_inherited(
     rt: &Host,
     task_id: &str,
@@ -695,6 +701,14 @@ fn route_inherited(
     } else {
         (!pull.blockers.failed_required_checks.is_empty()).then_some(PrAutoFixBlocker::FailedChecks)
     };
+    if blocker == Some(PrAutoFixBlocker::FailedChecks)
+        && let Some(hold) =
+            PrAutoFixSharedRepairHold::latest(&leaf.history, &pull.number, &pull.blockers.head_sha)
+        && lead_state(rt.stored(), &hold.leader) == PrAutoFixLeadState::Repairing
+    {
+        observation.blocker = blocker;
+        return Err(skip("shared_repair", hold.reason()));
+    }
     let successor = leaf.successor.as_deref();
     let route = inherited_route(
         rt,

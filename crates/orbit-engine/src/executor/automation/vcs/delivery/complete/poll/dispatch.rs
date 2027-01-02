@@ -14,7 +14,7 @@ use crate::executor::automation::vcs::delivery::auto_fix::{
 };
 use crate::executor::automation::vcs::delivery::complete::base_advance_note::base_advance_note;
 use crate::executor::automation::vcs::delivery::complete::base_refresh::{
-    LandedRefresh, refresh_landed_base,
+    LandedEvidence, LandedRefresh, refresh_landed_base,
 };
 use crate::executor::automation::vcs::delivery::complete::conflict::{
     admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
@@ -87,25 +87,34 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             .map_err(|error| evidence.reconciliation_error(diagnostic, error))
     }
 
-    /// Hand the failed checks to the repair path.
-    fn repair_checks(
+    fn ask_check_repair(
         &self,
         auto_fix: &AutoFix,
         status: &PullRequestStatus,
         failed: &[(Option<String>, String)],
-    ) -> Result<DispatchFlow, OrbitError>
+        landed_repair_applied: bool,
+    ) -> CheckRepair
     where
         H: RunLifecycle + ReviewGate + HostEnvironment,
     {
-        match repair_failed_checks(
+        repair_failed_checks(
             self.scope.host,
-            auto_fix,
-            self.scope.workspace_path,
-            self.scope.pr_number,
-            status,
+            self.scope.pull(auto_fix, status),
             failed,
             self.budget.observation_budget(),
-        ) {
+            landed_repair_applied,
+        )
+    }
+
+    fn repair_flow(
+        &self,
+        auto_fix: &AutoFix,
+        repair: CheckRepair,
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle,
+    {
+        match repair {
             CheckRepair::Ended(error) => Err(error),
             // Wait out the provider's throttle within the original
             // deadline, then observe the pull request again before
@@ -114,6 +123,11 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
                 self.context()
                     .repoll_after_throttled_read(auto_fix, &deferred)?;
                 Ok(DispatchFlow::ContinuePoll)
+            }
+            // The host shares no landed repair once it was told the head
+            // cannot take it, so a second answer like it only waits.
+            CheckRepair::Shared(hold) | CheckRepair::SharedLanded(hold) => {
+                Ok(DispatchFlow::WaitForLeader(hold))
             }
         }
     }
@@ -187,6 +201,84 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             PrMergeState::Mergeable => self.dispatch_mergeable(status),
             PrMergeState::Pending => self.dispatch_pending(status),
         }
+    }
+
+    /// Hand the failed checks to the repair path, unless another pull request
+    /// already repairs the same failure: then wait for it, and refresh onto
+    /// the base once it landed.
+    fn repair_checks(
+        &mut self,
+        auto_fix: &AutoFix,
+        status: PullRequestStatus,
+        failed: &[(Option<String>, String)],
+    ) -> Result<DispatchFlow, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
+    {
+        let refreshed = self.refresh.landed_attempted;
+        match self.ask_check_repair(auto_fix, &status, failed, refreshed) {
+            CheckRepair::SharedLanded(hold) => {
+                if let Some(evidence) = LandedEvidence::of_shared_repair(&self.scope, &hold)?
+                    && let Some(flow) = self.refresh_landed(auto_fix, &status, &evidence)?
+                {
+                    return Ok(flow);
+                }
+                let repair = self.ask_check_repair(auto_fix, &status, failed, true);
+                self.repair_flow(auto_fix, repair)
+            }
+            repair => self.repair_flow(auto_fix, repair),
+        }
+    }
+
+    /// Merge the base `evidence` names into the failed head, once per
+    /// completion. `None` when that changes nothing, or a shared repair's
+    /// refresh may not run, so the failed checks are repaired instead.
+    fn refresh_landed(
+        &mut self,
+        auto_fix: &AutoFix,
+        status: &PullRequestStatus,
+        evidence: &LandedEvidence,
+    ) -> Result<Option<DispatchFlow>, OrbitError>
+    where
+        H: RunLifecycle + ReviewGate + HostEnvironment + Recovery,
+    {
+        let landed = refresh_landed_base(
+            &self.scope,
+            auto_fix,
+            status,
+            self.refresh.base_candidate.as_ref(),
+            evidence,
+            &self.budget,
+        )?;
+        Ok(match landed {
+            LandedRefresh::Conflicting => Some(self.dispatch_conflict(status.clone())?),
+            LandedRefresh::AlreadyUpToDate => None,
+            LandedRefresh::NotReserved(reason) if !evidence.shared_repair => {
+                return Err(stopped(self.scope.pr_number, &reason));
+            }
+            LandedRefresh::NotReserved(reason) => {
+                tracing::info!(
+                    pr_number = self.scope.pr_number,
+                    reason,
+                    "pr_complete: the base refresh of a failed head was not reserved"
+                );
+                None
+            }
+            LandedRefresh::ForReview(rebased) => {
+                self.refresh.landed_attempted = true;
+                Some(DispatchFlow::Deliver(Box::new(
+                    Delivery::RebasedForReview {
+                        rebased,
+                        reason: "auto_fix_landed_check_repair",
+                    },
+                )))
+            }
+            LandedRefresh::Published(to) => {
+                self.pin.adopt_refreshed_candidate(Some(&to));
+                self.refresh.landed_attempted = true;
+                Some(DispatchFlow::ContinuePoll)
+            }
+        })
     }
 
     /// The permitted merge, resolved once until the base moves.
@@ -333,31 +425,9 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
         if !self.refresh.landed_attempted
             && let Some(evidence) = base_evidence
         {
-            let landed = refresh_landed_base(
-                scope,
-                auto_fix,
-                &status,
-                self.refresh.base_candidate.as_ref(),
-                &evidence,
-                &self.budget,
-            )?;
-            return match landed {
-                LandedRefresh::Conflicting => self.dispatch_conflict(status),
-                LandedRefresh::AlreadyUpToDate => self.repair_checks(auto_fix, &status, failed),
-                LandedRefresh::ForReview(rebased) => {
-                    self.refresh.landed_attempted = true;
-                    Ok(DispatchFlow::Deliver(Box::new(
-                        Delivery::RebasedForReview {
-                            rebased,
-                            reason: "auto_fix_landed_check_repair",
-                        },
-                    )))
-                }
-                LandedRefresh::Published(to) => {
-                    self.pin.adopt_refreshed_candidate(Some(&to));
-                    self.refresh.landed_attempted = true;
-                    Ok(DispatchFlow::ContinuePoll)
-                }
+            return match self.refresh_landed(auto_fix, &status, &(&evidence).into())? {
+                Some(flow) => Ok(flow),
+                None => self.repair_checks(auto_fix, status, failed),
             };
         }
         match self.context().red_base_step(auto_fix, &status, failed)? {
@@ -365,7 +435,7 @@ impl<'a, H: ?Sized> PollDriver<'a, H> {
             RedBaseStep::Red(reason) => return Ok(DispatchFlow::WaitPoll(Some(reason))),
             RedBaseStep::Clear => {}
         }
-        self.repair_checks(auto_fix, &status, failed)
+        self.repair_checks(auto_fix, status, failed)
     }
 
     fn dispatch_conflict(&mut self, status: PullRequestStatus) -> Result<DispatchFlow, OrbitError>
