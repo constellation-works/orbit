@@ -469,6 +469,19 @@ fn record_run_without_live_worker(jobs: &JobRuns, run_id: &str) {
         .unwrap();
 }
 
+#[cfg(unix)]
+fn record_run_owner(jobs: &JobRuns, run_id: &str, pid: u32, pid_start_time: Option<String>) {
+    jobs.store()
+        .write(|tx| {
+            let runs = tx.job_run();
+            let mut run = runs.get(jobs.workspace_id(), run_id)?.unwrap();
+            run.pid = Some(pid);
+            run.pid_start_time = pid_start_time.clone();
+            runs.put(jobs.workspace_id(), &run, None)
+        })
+        .unwrap();
+}
+
 /// Keep `orbit_clock::clock_status` probes off the real host service
 /// manager (STD-03 §R20): drop the session-bus environment and, on Unix,
 /// shadow `systemctl`/`launchctl` with stubs that report the Orbit clock
@@ -2127,6 +2140,58 @@ fn the_clock_resumes_a_pr_open_graphql_quota_hold_once_after_reset_and_not_befor
     // A later tick must not resume the source run a second time.
     fx.tick_at(reset_at + Duration::minutes(5));
     assert_eq!(fx.retries(&held_run), 1, "must resume at most once");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_quota_clock_resumes_only_a_confirmed_stopped_worker() {
+    if run_isolated_test(
+        "forge_hold_resume::the_quota_clock_resumes_only_a_confirmed_stopped_worker",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let held_at = Utc::now() - Duration::minutes(2);
+    let reset_at = held_at + Duration::minutes(1);
+    let hold = || PrOpenGraphqlQuotaHold {
+        reset_epoch_seconds: u64::try_from(reset_at.timestamp()).unwrap(),
+        held_at,
+        delivery_task_ids: Vec::new(),
+    };
+    let held = || {
+        fx.held_pr_open_quota_delivery(
+            Default::default(),
+            Some(hold()),
+            DeliveryRefusal::ForgeObservationUnavailable,
+        )
+        .1
+    };
+    let (stopped, live, unknown) = (held(), held(), held());
+
+    // This test process is a worker that is certainly still running.
+    record_run_owner(&fx.jobs, &live, std::process::id(), None);
+    // A token from another PID namespace is unobservable from here, whatever
+    // the PID names locally.
+    let namespace = match orbit_common::process::identity::current_pid_namespace() {
+        Some("999999999999") => "999999999998",
+        _ => "999999999999",
+    };
+    record_run_owner(
+        &fx.jobs,
+        &unknown,
+        std::process::id(),
+        Some(format!("ps-lstart-utc-v2:pidns={namespace}:1")),
+    );
+
+    fx.tick_at(reset_at);
+
+    assert_eq!(fx.retries(&stopped), 1, "stopped worker resumes");
+    assert_eq!(fx.retries(&live), 0, "live worker stays held");
+    assert_eq!(fx.retries(&unknown), 0, "unknown liveness stays held");
+
+    orbit_core::app::run::submit_resume_run(&fx.runtime, &unknown, Some("operator"), None)
+        .expect("manual resume does not require a confirmed exit");
+    assert_eq!(fx.retries(&unknown), 1);
 }
 
 #[test]
