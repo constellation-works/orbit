@@ -796,9 +796,15 @@ fn a_change_before_the_decision_merge_refuses_the_landing() {
 fn a_held_task_refuses_the_decision_landing() {
     let (f, forge, request) = green_landing();
     crate::task_hold_fixture::set(&f.runtime, &f.task);
-    let refused = land(&f, &request).expect_err("held").to_string();
-    assert!(refused.contains("Wait for the vendor"), "{refused}");
-    assert_eq!(forge.merges(), 0);
+    let refused = press_land(&f, &request, true).expect_err("held");
+    assert!(
+        matches!(&refused, OrbitError::DecisionRefused { code, message }
+            if code.as_str() == "delivery_task_held"
+                && message.contains("Wait for the vendor")
+                && message.contains("the request stays open")),
+        "{refused:?}"
+    );
+    assert_eq!((forge.merges(), forge.state().sends), (0, 0));
     assert_status(&f, TaskStatus::Blocked, "held");
     assert_eq!(decision(&f, &request).state, DecisionRequestState::Open);
     crate::task_hold_fixture::release(&f.runtime, &f.task);

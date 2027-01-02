@@ -6,8 +6,8 @@ use orbit_types::task::{
     DecisionRequest, DecisionRequestState, DecisionResolution, DecisionRiskTier, ExternalRef, Task,
     TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus, push_external_ref_if_missing,
 };
-use orbit_types::workflow::COMPLETION_HELD_EVENT;
 use orbit_types::workflow::handoff::ExternalMergeSettlementEvidence;
+use orbit_types::workflow::{COMPLETION_HELD_EVENT, DeliveryRefusal};
 
 use super::answering::{
     DerivedAnswer, admit_derived_answer, decision_comment, with_derived_answer,
@@ -173,7 +173,8 @@ impl AdmittedHandoffLanding<'_> {
         let fresh = confirm_forge_merge_base(forge, repo, number, &pull.blockers)
             .map_err(handoff_answer_refused)?;
         check_handoff_landing_blockers(&fresh, &head_sha, &branch)?;
-        let clearance = clear_delivery_merge(rt, &task.id, Some(&run_id))?;
+        let clearance =
+            clear_delivery_merge(rt, &task.id, Some(&run_id)).map_err(handoff_clearance_refused)?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,
@@ -550,8 +551,25 @@ fn check_handoff_landing_blockers(
 }
 
 pub(super) fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
+    handoff_refused(DecisionRefusalCode::AnswerNotApplicable, reason)
+}
+
+/// A task hold keeps its own code: the answer still applies once the hold is
+/// released or the delivery can be read.
+fn handoff_clearance_refused(error: OrbitError) -> OrbitError {
+    match error {
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::TaskHeld,
+            message,
+            ..
+        } => handoff_refused(DecisionRefusalCode::DeliveryTaskHeld, message),
+        other => other,
+    }
+}
+
+fn handoff_refused(code: DecisionRefusalCode, reason: impl std::fmt::Display) -> OrbitError {
     OrbitError::decision_refused(
-        DecisionRefusalCode::AnswerNotApplicable,
+        code,
         format!(
             "the handoff cannot land ({reason}); nothing was applied and the request stays open"
         ),

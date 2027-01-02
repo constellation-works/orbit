@@ -36,7 +36,11 @@ A refusal applies nothing. The refusal codes are `channel_not_registered`,
 `dkim_verification_unavailable`, `dkim_verification_required`,
 `raw_message_too_large`, `token_invalid`, `token_consumed`, `request_expired`,
 `request_superseded`, `answer_not_allowed`, `answer_not_applicable`,
-`request_not_found` and `decision_channel_disabled`.
+`delivery_task_held`, `request_not_found` and `decision_channel_disabled`.
+
+`delivery_task_held` refuses an **Approve and land** answer, from any surface,
+when the task is held or its delivery cannot be read. Nothing is merged and the
+request stays open.
 
 A parse-level
 refusal does not consume the token. Only `dkim_verification_unavailable` is
