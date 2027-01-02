@@ -94,6 +94,10 @@ pub(in crate::executor::automation::vcs) struct UnreportedChecks {
     /// `observed_policy` comes from an earlier poll's required-check answer,
     /// so the current `pr.status` is the newer read.
     pub(super) required_read_reused: bool,
+    /// The latest `checked_pr_state` observation fetched and head-verified
+    /// `cached_required_checks` itself. Unset when it returned before that
+    /// read, leaving an earlier poll's answer in the cache.
+    pub(super) required_read_fresh: bool,
 }
 
 impl UnreportedChecks {
@@ -114,6 +118,7 @@ impl UnreportedChecks {
             forge_holds_pending: false,
             observed_policy: ObservedCheckPolicy::NotCollected,
             required_read_reused: false,
+            required_read_fresh: false,
         }
     }
 
@@ -129,7 +134,7 @@ impl UnreportedChecks {
         &self,
         head_sha: Option<&str>,
     ) -> Option<&RequiredChecks> {
-        if self.required_read_reused {
+        if !self.required_read_fresh {
             return None;
         }
         let head = head_sha?;
@@ -425,6 +430,7 @@ impl UnreportedChecks {
     /// advances, so the next completion poll rereads everything afresh.
     pub(in crate::executor::automation::vcs) fn invalidate_base_evidence(&mut self) {
         self.merge_base = None;
+        self.required_read_fresh = false;
         self.cached_required_checks = None;
         self.cached_required_observation = json!({"state":"not_collected"});
     }

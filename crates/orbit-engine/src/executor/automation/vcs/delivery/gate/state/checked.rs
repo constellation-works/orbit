@@ -184,6 +184,7 @@ fn reset_per_poll_unreported(unreported: &mut UnreportedChecks) {
     unreported.policy_observation = json!({"state":"not_collected"});
     unreported.observed_policy = ObservedCheckPolicy::NotCollected;
     unreported.required_read_reused = false;
+    unreported.required_read_fresh = false;
 }
 
 /// [ORB-24403] A required check still pending on the same head answers
@@ -289,6 +290,7 @@ fn fetch_verified_required_checks(
     unreported.required_observation["head_matches"] = json!(true);
     // Only a head-verified answer may answer a later poll.
     unreported.cached_required_checks = Some(required.clone());
+    unreported.required_read_fresh = true;
     unreported.cached_required_observation = unreported.required_observation.clone();
     if !required.checks.is_empty() {
         unreported.note_branch_rule_policy(required.clone(), Vec::new());
