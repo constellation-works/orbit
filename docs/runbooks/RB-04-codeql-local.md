@@ -1,8 +1,8 @@
 ---
 id: RB-04-codeql-local
 type: runbook
-summary: Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction.
-reader: "a contributor or agent whose task requires a local Rust CodeQL run before handoff, or an owner whose held review waits for one"
+summary: Run local Rust CodeQL once per release, and once per delivery for code-scanning repairs and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction.
+reader: "a release operator, a contributor or agent whose task requires a local Rust CodeQL run before handoff, or an owner whose held review waits for one"
 question: "how do I run local Rust CodeQL, and how do I tell whether the result counts as evidence?"
 tags: [rust, codeql, security, validation]
 paths: ["scripts/codeql-rust-local.sh", ".github/codeql/**"]
@@ -10,7 +10,7 @@ last_validated: 2026-11-14
 created_date: 2026-10-05
 ---
 
-# Run local Rust CodeQL for code-scanning repairs and security changes
+# Run local Rust CodeQL for releases and code-scanning repairs
 
 Run Rust CodeQL (GitHub's code-scanning engine) once on the final candidate to get a results file to inspect. Run it only when the agent guide (`AGENTS.md`, "Local Rust CodeQL") requires it.
 
@@ -44,19 +44,15 @@ Hosted CodeQL analyses `main` pushes and runs daily on `agent-main`, the branch 
 
 A docs-only push skips the analysis jobs when its parent already has a successful completed run of that workflow. A non-docs path, a parent without that proof, `workflow_dispatch` and the daily schedule still run every analysis job.
 
-Run CodeQL locally before handoff only when the agent guide requires it:
+Run CodeQL locally in these cases only:
 
-- a code-scanning or CodeQL repair;
-- a task tagged `security` or `security-review`;
-- a change to `.github/codeql/**` or `scripts/codeql-rust-local.sh`.
+- once per release, on the final candidate, with the full suite above ([RELEASING.md §9b](../../RELEASING.md#9b-confirm-the-test-jobs-ran-on-the-release-commit));
+- before handoff of a code-scanning or CodeQL repair;
+- before handoff of a change to `.github/codeql/**` or `scripts/codeql-rust-local.sh`.
 
-For a code-scanning repair, check the identified rule at every affected location. In the other cases, run a relevant Rust query or suite.
+For a code-scanning repair, check the identified rule at every affected location. For a setup change, run a relevant Rust query or suite.
 
-For a security-tagged delivery that changes no Rust source, the choice of a sufficient single query is pending [the security owner's decision](#non-rust-security-query-decision). The local CodeQL requirement still applies.
-
-### Non-Rust security query decision
-
-Decision `dr-33633f5bf46b99e8` on task `ORB-42896` is open. Inspect it with `orbit decision show dr-33633f5bf46b99e8` before selecting the query; until it is answered, use the existing relevant-query-or-suite rule above.
+A `security` or `security-review` tag alone owes no run. List Linux CodeQL as not run in the handoff, never as passed. The security review of such a task is still required.
 
 ## Check what you need first
 
@@ -416,7 +412,7 @@ An item gated on a different platform inside an included module does not trigger
 
 ### Declare the owed Linux evidence
 
-A claimed leaf does not depend on its reviewer to name the check. A claimed leaf is a follower's delivery run for a task the owner holds. The owner declares a workspace rule that a Rust change owes it:
+A claimed leaf does not depend on its reviewer to name the check. A claimed leaf is a follower's delivery run for a task the owner holds. Where a workspace wants the run for each delivery, its owner declares a rule like this one. This repository runs the suite once per release instead, so it needs no such rule:
 
 ```toml
 [[review.host_evidence]]
@@ -429,7 +425,7 @@ command = "scripts/codeql-rust-local.sh --ram 16384 codeql/rust-queries:codeql-s
 artifact = "evidence/codeql-rust-linux.json"
 ```
 
-A non-Linux follower owes this requirement in either case:
+With that rule, a non-Linux follower owes the requirement in either case:
 
 - a candidate changes a matching path;
 - a task is tagged `security` or `security-review`, whatever it changed, such as an npm-only dependency update.
