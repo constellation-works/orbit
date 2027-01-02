@@ -1388,6 +1388,46 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
             "q24:don\u{2019}t",
             "q24:don\u{2019}t",
         ),
+        (
+            "U+034F combining grapheme joiner between curly quotes",
+            "q25:a\u{2019}\u{034f}\u{2019}b",
+            "q25:a\u{2019}\u{fffd}\u{2019}b",
+        ),
+        (
+            "U+FE0E text variation selector between ASCII quotes",
+            "q26:a'\u{fe0e}'b",
+            "q26:a'\u{fffd}'b",
+        ),
+        (
+            "U+FE0F variation selector between curly quotes",
+            "q27:a\u{2018}\u{fe0f}\u{2019}b",
+            "q27:a\u{2018}\u{fffd}\u{2019}b",
+        ),
+        (
+            "U+E0100 variation selector supplement between curly quotes",
+            "q28:a\u{2019}\u{e0100}\u{2019}b",
+            "q28:a\u{2019}\u{fffd}\u{2019}b",
+        ),
+        (
+            "U+3164 hangul filler between curly quotes",
+            "q29:a\u{2019}\u{3164}\u{2019}b",
+            "q29:a\u{2019}\u{fffd}\u{2019}b",
+        ),
+        (
+            "U+FFA0 halfwidth hangul filler between ASCII quotes",
+            "q30:a'\u{ffa0}'b",
+            "q30:a'\u{fffd}'b",
+        ),
+        (
+            "U+115F hangul choseong filler between curly quotes",
+            "q31:a\u{2019}\u{115f}\u{2019}b",
+            "q31:a\u{2019}\u{fffd}\u{2019}b",
+        ),
+        (
+            "U+180B mongolian variation selector between curly quotes",
+            "q32:a\u{2019}\u{180b}\u{2019}b",
+            "q32:a\u{2019}\u{fffd}\u{2019}b",
+        ),
     ];
     let dirty_question = format!(
         "Approve   hotfix?   {}",
@@ -1405,14 +1445,18 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
             .collect::<Vec<_>>()
             .join(" ")
     );
+    let dirty_consequence = concat!(
+        "Closes\u{02ba}   the\u{275e} superseded   task",
+        "\u{2019}\u{034f}\u{2019}.",
+    );
     let raise_one = serde_json::json!({
         "action": "raise",
         "model": "gemini",
         "question": dirty_question,
         "options": [
             {
-                "label": "Yes",
-                "consequence": "Closes\u{02ba}   the\u{275e} superseded   task.",
+                "label": "Yes\u{fe0e}",
+                "consequence": dirty_consequence,
                 "recommended": true,
                 "acts": [
                     {
@@ -1451,7 +1495,10 @@ fn the_card_shows_recorded_option_text_above_exact_calls_and_omits_core_leave_it
         );
     }
     let label_pos = single_summary
-        .find("  Reject task: “Yes” “Closes' the' superseded task.”")
+        .find(concat!(
+            "  Reject task: “Yes\u{fffd}” ",
+            "“Closes' the' superseded task\u{2019}\u{fffd}\u{2019}.”",
+        ))
         .unwrap_or_else(|| panic!("Yes label missing in:\n{single_summary}"));
     assert!(
         q_pos < label_pos,

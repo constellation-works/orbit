@@ -2102,12 +2102,19 @@ refresh ran:
   changed the cited lockfile fails the citation check and holds.
 
 **Evidence recorded.** Before the write, the run reserves the PR's one provider
-base update in the shared `pr_base_update_reserved` ledger on the owning task
-(`PrBaseUpdateReservation`, `evidence.cause = "base_inherited_refresh"`), with the
-rerun's failure reason, the fork point and the per-check base evidence (failed
-job, passing base job and base commit). The refresh operation itself records its
-`pr_refresh` audit rows (`requested`, then `updated`, `already_up_to_date`,
-`refused` or `failed`), naming the run as actor.
+base update in the shared `pr_base_update_reserved` ledger on the owning task as
+`TaskDecision::PrBaseUpdateReserved(PrBaseUpdateReservation)` beside the JSON
+note (`evidence.cause = "base_inherited_refresh"`), with the rerun's failure
+reason, the fork point and the per-check base evidence (failed job, passing base
+job and base commit); readers prefer the typed decision, fall back to the JSON
+note only for legacy decisionless entries, and refuse mismatched or unreadable
+reservations. Workflow infrastructure recovery persists its one-rerun
+`pr_infrastructure_reserved` reservation under the same owner task lock as
+`TaskDecision::PrInfrastructureReserved(Box<PrInfrastructureReservation>)` beside its
+JSON note with the same precedence and fail-closed read rules. The refresh
+operation itself records its `pr_refresh` audit rows (`requested`, then
+`updated`, `already_up_to_date`, `refused` or `failed`), naming the run as
+actor.
 
 **Reuse: one implementation.** The engine asks the host through
 `RuntimeHost::refresh_delivery_pull_request`. Core answers it with the same

@@ -32,8 +32,9 @@ file under a checkout's `.orbit/resources/` does not replace it.
 Plain `orbit init` keeps a file you customized. It only applies narrow
 migrations to a shipped default, such as adding a new shipped `host_os` to a
 file that omits the field or re-aligning a sandbox that does not match the
-platform. `orbit init --force` atomically resets shipped defaults, including
-these files, and preserves operator state and the `[machine]` identity. Only
+platform. `orbit init --force` atomically resets shipped defaults: it replaces
+the shipped files, including ones you customized, and keeps executor files you
+added, operator state and the `[machine]` identity. Only
 `orbit init --wipe-all --confirm` with `--machine-name` and `--task-prefix`
 replaces the entire global root, including the machine identity.
 

@@ -50,7 +50,7 @@ or `skipped`), the message of the check behind it, and the fix command when that
 check names one. `owner-host` judges the `hosts` check for the selected owner's
 host entry alone.
 
-`orbit doctor`'s `hosts` row judges every registered host, so the two can
+`orbit doctor --check hosts` judges every registered host, so the two can
 disagree. `forge`, `providers`, `clock` and `pull` read the matching `orbit
 doctor` rows (`forge-remote`, `provider-auth`, `clock-unit` and `pull-*`);
 `owner-probe` is the owner preflight `orbit run auto --pull` runs.

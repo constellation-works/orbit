@@ -53,15 +53,44 @@ pub const PR_AUTO_FIX_READ_DEFERRED_EVENT: &str = "pr_auto_fix_read_deferred";
 /// started.
 pub const PR_AUTO_FIX_OUT_OF_RUN_EVENT: &str = "pr_auto_fix_out_of_run";
 
-/// One no-edit check repair, as recorded in task history. The repair attempt
-/// that produced it already spent one auto-fix attempt for the head; the
-/// rerun it triggers additionally reserves the head's shared CI rerun budget.
+/// One no-edit check repair, recorded on [`PR_AUTO_FIX_NO_EDIT_RERUN_EVENT`] as
+/// [`TaskDecision::PrAutoFixNoEditRerun`] beside the same fields as a JSON
+/// note. The repair attempt that produced it already spent one auto-fix
+/// attempt for the head; the rerun it triggers additionally reserves the
+/// head's shared CI rerun budget.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrAutoFixNoEditRerun {
     pub pr_number: String,
     pub head_sha: String,
     pub run_id: String,
     pub attempt: u32,
+}
+
+impl PrAutoFixNoEditRerun {
+    /// Decode a [`PR_AUTO_FIX_NO_EDIT_RERUN_EVENT`] history entry; `Ok(None)`
+    /// for another event.
+    ///
+    /// A matching decision is authoritative even when the note disagrees. The
+    /// JSON note is read only from an entry with no decision, written before
+    /// the decision existed.
+    ///
+    /// # Errors
+    ///
+    /// The entry is this event but carries another decision, or carries no
+    /// decision and no readable note.
+    pub fn from_ledger_entry(entry: &TaskHistoryEntry) -> Result<Option<Self>, PrLedgerError> {
+        if entry.event != PR_AUTO_FIX_NO_EDIT_RERUN_EVENT {
+            return Ok(None);
+        }
+        match &entry.decision {
+            Some(TaskDecision::PrAutoFixNoEditRerun(record)) => Ok(Some(record.clone())),
+            Some(_) => Err(PrLedgerError::MismatchedDecision {
+                event: entry.event.clone(),
+                at: entry.at,
+            }),
+            None => read_pr_ledger_note(entry).map(Some),
+        }
+    }
 }
 
 /// A failed head whose repair is held until the base proves it fixed.
@@ -608,7 +637,9 @@ impl PrAutoFixReadDeferral {
     }
 }
 
-/// Every no-edit repair recorded for `pr_number`, oldest first.
+/// Every no-edit repair recorded for `pr_number`, oldest first. A typed
+/// decision is authoritative; an entry written before it is read from its JSON
+/// note.
 ///
 /// # Errors
 ///
@@ -618,9 +649,13 @@ pub fn pr_auto_fix_no_edit_reruns(
     history: &[TaskHistoryEntry],
     pr_number: &str,
 ) -> Result<Vec<PrAutoFixNoEditRerun>, PrLedgerError> {
-    let mut reruns: Vec<PrAutoFixNoEditRerun> =
-        ledger_notes(history, PR_AUTO_FIX_NO_EDIT_RERUN_EVENT)?;
-    reruns.retain(|record| record.pr_number == pr_number);
+    let mut reruns = Vec::new();
+    for entry in history {
+        reruns.extend(
+            PrAutoFixNoEditRerun::from_ledger_entry(entry)?
+                .filter(|record| record.pr_number == pr_number),
+        );
+    }
     Ok(reruns)
 }
 

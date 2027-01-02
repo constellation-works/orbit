@@ -411,10 +411,12 @@ impl TaskV2Store {
             // Write durable repair intent journal BEFORE touching any blob or
             // manifest, anchored on the verified bundle dirfd with no-replace
             // publication, so any crash settles the audit history event cleanly.
-            if !planned_restore_entries.is_empty() || !planned_ack_entries.is_empty() {
+            let journal = if !planned_restore_entries.is_empty() || !planned_ack_entries.is_empty()
+            {
                 let journal = PendingArtifactBlobRepair {
                     schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
                     operation_id: operation_id.clone(),
+                    publication_receipts: true,
                     at: now,
                     by: request.actor.clone(),
                     write_provenance: request.write_provenance.clone(),
@@ -424,7 +426,10 @@ impl TaskV2Store {
                     note: event_note.clone(),
                 };
                 journal::write_pending_repair_journal(&bundle_dir, &journal)?;
-            }
+                Some(journal)
+            } else {
+                None
+            };
 
             let mut restored_paths = Vec::new();
             let mut acknowledged_paths = Vec::new();
@@ -452,6 +457,7 @@ impl TaskV2Store {
                         &artifacts_root,
                         &file.blob,
                         &source_blob.bytes,
+                        &journal::receipt_name(&operation_id, &file.path),
                     )?;
                     read_verified_manifest_blob(&artifacts_root, file).map_err(|failure| {
                         match failure {
@@ -564,6 +570,13 @@ impl TaskV2Store {
                         write_provenance: request.write_provenance.as_ref(),
                     },
                 )?;
+                #[cfg(test)]
+                if let Some(error) = fault_hook::take_after_event_fault() {
+                    return Err(error);
+                }
+                if let Some(journal) = &journal {
+                    journal::cleanup_repair_receipts(&artifacts_root, journal)?;
+                }
                 journal::remove_pending_repair_journal(&bundle_dir)?;
             }
 

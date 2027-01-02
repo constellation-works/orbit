@@ -177,6 +177,7 @@ fn init_workspace_and_add_task(work: &Path, home: &Path, name: &str) -> String {
         &["workspace", "init", "--name", name],
         "initialize workspace",
     );
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
     let added = run_orbit(
         work,
         home,

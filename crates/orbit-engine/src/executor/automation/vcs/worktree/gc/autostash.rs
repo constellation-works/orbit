@@ -33,12 +33,18 @@ pub(super) fn admin_dir(env: &dyn VcsEnvironment, path: &Path) -> Result<PathBuf
 }
 
 /// Whether `admin` holds the state file `name`. Anything but a plain absence
-/// counts.
+/// counts, as does a link in place of its state directory: where that leads
+/// says nothing about what the directory held.
 pub(super) fn present(admin: &Path, name: &str) -> bool {
-    !matches!(
-        fs::symlink_metadata(admin.join(name)),
-        Err(error) if error.kind() == ErrorKind::NotFound
-    )
+    let path = admin.join(name);
+    let linked = path.parent().is_some_and(|parent| {
+        parent != admin && fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.is_symlink())
+    });
+    linked
+        || !matches!(
+            fs::symlink_metadata(path),
+            Err(error) if error.kind() == ErrorKind::NotFound
+        )
 }
 
 /// The commit the state file `name` under `admin` records, proven readable in
@@ -53,7 +59,7 @@ pub(super) fn proven(
     let read = |args: &[&str]| {
         git_output_with_env(env, cwd, args, &NO_LAZY_FETCH).map_err(|error| error.to_string())
     };
-    let recorded = match state_file::read(&admin.join(name), OBJECT_ID_LIMIT) {
+    let recorded = match state_file::read(admin, name, OBJECT_ID_LIMIT) {
         Ok(Some(value)) => value,
         Ok(None) => return Ok(None),
         Err(error) => return Err(format!("cannot read {name}: {error}")),

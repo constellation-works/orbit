@@ -14,7 +14,7 @@ pub use self::core::{
     Core, core_for_command, core_for_request, core_for_service, core_for_session,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use self::fixture::{from_roots, from_roots_with_binding, in_memory};
+pub use self::fixture::{from_roots, from_roots_with_binding, in_memory, seed_identity};
 pub use self::opening::Opening;
 pub use self::record_session::stamp_native_record_session;
 pub use self::runtime::{

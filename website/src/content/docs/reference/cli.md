@@ -26,7 +26,7 @@ the same flag.
 
 | Command | Purpose |
 |---|---|
-| `orbit init` | Initialize `~/.orbit`, this machine's identity and task-ID prefix, and a [human crew](/reference/config/#human-crews). `--non-interactive` skips prompts; `--force` resets shipped defaults. |
+| `orbit init` | Initialize `~/.orbit`, this machine's identity and task-ID prefix, and a [human crew](/reference/config/#human-crews). `--non-interactive` skips prompts; `--force` resets shipped defaults, replacing customized shipped files and keeping definitions you added. |
 | `orbit update` | [Install the newest published release](/getting-started/install/#stay-current), or `--version <version>`. `--check` only reports what is available. |
 | `orbit config show\|keys\|path` \| `get <key>` \| `set <key> <value>` | Read and write [configuration](/reference/config/). `set --global` targets `~/.orbit/config.toml`. |
 | `orbit config browser-kit status\|install\|verify\|remove` | [Manage the headless browser kit](/getting-started/install/#prepare-a-browser-kit-for-ui-tasks) that workers use to check UIs. |

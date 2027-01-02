@@ -231,10 +231,15 @@ Each act stores its call's digest and these bindings. A moved binding refuses
 the answer as `request_superseded`, naming what changed; nothing is called.
 Raise the acts again.
 
-The answer is refused the same way (the request stays open) when a call can
-no longer be made as approved: a tool no longer admits it, changed script
-bytes or grant, a checkout not at `at_head`, a gone directory, or an `env`
-name that left `acts.env_pass`.
+For the operator's own answer, the host also checks whether each call can still
+be made as approved: a tool no longer admits it, changed script bytes or grant,
+a checkout not at `at_head`, a gone directory, or an `env` name that left
+`acts.env_pass`. If one cannot, the answer is refused the same way before it is
+recorded, and the request stays open.
+
+Council-approved and pre-approved answers use their own admission entries
+instead of this call check. If their bindings still match, Orbit records the
+answer; a call that then cannot run is recorded as a failed act row.
 
 An accepted answer is final at once. Orbit calls each tool once, in order, as
 the operator, stopping at the first refusal. `resolution.act_apply.rows`

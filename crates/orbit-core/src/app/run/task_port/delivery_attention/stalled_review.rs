@@ -82,7 +82,7 @@ impl StalledReviewDelivery {
 }
 
 pub(super) fn live_check_repair(row: &TaskRow, number: u64, head: &ReviewDeliveryHead) -> bool {
-    head.pending_required_checks
+    head.pending_required_checks == Some(true)
         && row.history.iter().rev().any(|entry| {
             entry.event == CI_CHECK_RERUN_EVENT
                 && head.activity_at.is_none_or(|activity| entry.at >= activity)

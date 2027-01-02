@@ -636,6 +636,23 @@ fn help_in_json_mode_is_still_help_on_stdout() {
 #[cfg(unix)]
 fn closed_stdout_pipe_in_ndjson_mode_exits_0_silently() {
     let fixture = Fixture::workspace();
+    let init = fixture.run(
+        &[
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "error-output-host",
+            "--task-prefix",
+            "EO",
+        ],
+        &[],
+    );
+    assert!(
+        init.status.success(),
+        "orbit init failed: {}",
+        describe(&["init"], &init)
+    );
     let init_task = fixture.run(
         &[
             "task",

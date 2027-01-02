@@ -11,7 +11,7 @@ use super::gap_fit::{
     GAP_FIT_REASON, GapFitPass, gap_fit_selection, release_refused_reservations,
     release_unadmitted_reservations,
 };
-use super::load_failure::{leaf_load_failure_holds, retain_leaf_load_failure_holds};
+use super::load_failure::leaf_load_failure_holds;
 use super::lock_busy::defer_lock_busy_pass;
 use super::pool::{
     DEFAULT_IDLE_SLEEP_SECONDS, DEFAULT_POLL_SLEEP_SECONDS, candidate_pool_limit, templated_u64,
@@ -268,20 +268,19 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
     snapshot
         .include_tasks(runtime.stored(), &claimed, false)
         .map_err(|error| PassError::store(action, "read claimed tasks", error))?;
-    // [ORB-22892] A leaf of this drain that failed at job load (no activity
-    // step started, which the audit trail records) holds its task for the
-    // rest of this drain. The task itself is unchanged by such a failure, so
-    // without this the next iteration would dispatch the same deterministic
-    // failure again. The hold lifts when the task changes after the failure;
-    // a new drain starts fresh, and a leaf whose audit shows a started step
-    // is not held (see `load_failure`).
-    let mut leaf_load_holds =
-        leaf_load_failure_holds(runtime.stored(), action, drain_run_id(input))?;
-    retain_leaf_load_failure_holds(
-        &mut leaf_load_holds,
+    // [ORB-22892] A leaf of this drain that failed deterministically before
+    // its task was admitted (at job load, at worker startup, or in worktree
+    // setup) holds the task. The task itself is unchanged by such a failure,
+    // so without this the next iteration would dispatch the same failure
+    // again. What lifts each hold is in `load_failure`; a new drain starts
+    // fresh, and any other failed leaf is not held.
+    let leaf_load_holds = leaf_load_failure_holds(
+        runtime.stored(),
+        action,
+        drain_run_id(input),
         &snapshot.admissible_leaves,
         &snapshot.task_lookup,
-    );
+    )?;
     let leaf_load_held: BTreeSet<String> = leaf_load_holds.keys().cloned().collect();
     let leaf_load_waiting: Vec<DrainWaitingTask> = leaf_load_holds
         .values()
@@ -636,12 +635,13 @@ fn admission_pass(runtime: &Run, action: &str, input: &Value) -> Result<Value, P
         // that looks under-filled can be read as contention rather than as an
         // empty backlog.
         "deferred_conflicts": selection.deferred_json(),
-        // [ORB-22892] Tasks held for this drain after a leaf failed at job
-        // load, with the leaf and its load error.
+        // [ORB-22892] Tasks held for this drain after a leaf failed before
+        // admission, with the leaf, its error and the task it could not read.
         "leaf_load_failed_holds": leaf_load_holds.values().map(|hold| json!({
             "task_id": hold.task_id,
             "leaf_run_id": hold.leaf_run_id,
             "error": hold.error,
+            "unreadable_task_id": hold.unreadable_task_id(),
         })).collect::<Vec<_>>(),
         // [ORB-17303] The repair-only pull this pass started for pending
         // landing repairs past their fallback window.

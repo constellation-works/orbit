@@ -76,23 +76,24 @@ pub(super) fn split_sentences(block: &str) -> Vec<String> {
         .collect()
 }
 
-/// Replace the leading and trailing underscores of identifiers in a block's
-/// inline code. Markdown reads them literally there, so `_policy` and `keep_`
-/// are identifiers, not an emphasized policy noun or resolution verb
-/// [ORB-45323].
-pub(super) fn mark_literal_underscores(block: &str) -> String {
+/// Settle the underscores at the edge of a block's words, so emphasized prose
+/// reads exactly like plain prose. Inline code keeps them literally: `_policy`
+/// and `keep_` are identifiers, not a policy noun or a resolution verb
+/// [ORB-45323]. Anywhere else they are Markdown emphasis and are dropped, for
+/// every term and phrase alike: "not _undecided_" is "not undecided"
+/// [ORB-45324]. An underscore inside a word stays.
+pub(super) fn resolve_underscores(block: &str) -> String {
     let bytes = block.as_bytes();
     let spans = code_spans(bytes);
     block
         .char_indices()
-        .map(|(at, character)| {
-            let literal = character == '_'
-                && spans.iter().any(|span| span.contains(&at))
-                && !(joins_before(bytes, at) && joins_after(bytes, at + 1));
-            if literal {
-                LITERAL_UNDERSCORE
+        .filter_map(|(at, character)| {
+            if character != '_' || (joins_before(bytes, at) && joins_after(bytes, at + 1)) {
+                Some(character)
+            } else if spans.iter().any(|span| span.contains(&at)) {
+                Some(LITERAL_UNDERSCORE)
             } else {
-                character
+                None
             }
         })
         .collect()

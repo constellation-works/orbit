@@ -196,7 +196,7 @@ A **[claimed leaf](#terms)** keeps that ledger on the executing host until settl
 
 When final recovery escalates a `review_budget_exhausted` lineage, the escalation's open decision request holds the owner's requeue command in its `operator_detail`. That text names the owner host.
 
-1. Read it with `orbit task show <task-id> --json` under `open_decisions[]`. The task comment records the escalation's outcome and diagnosis, and a `decision: <id>` line that names the request.
+1. Read it with `orbit task show <task-id> --json` under `open_decisions[]`. The task comment records the escalation header (`outcome=escalated`) and one line with the summary and next step (or `decision: <id>` only when no human action is set). The full diagnosis lives at `decision.outcome.escalation.diagnosis` on the `final_recovery_decided` history entry and in the decision request's `operator_detail` (with the route).
 2. Run the command on the owner, not on a replica. A replica does not hold the task, and it refuses control-plane writes. The command has this form:
 
    ```bash

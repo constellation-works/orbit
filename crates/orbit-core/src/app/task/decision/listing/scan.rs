@@ -6,7 +6,9 @@ use orbit_types::task::{
 use serde_json::json;
 
 use crate::app::task;
-use crate::app::task::decision::query::{PilotEvidencePolicy, get_task_decision_requests_for_scan};
+use crate::app::task::decision::query::{
+    PilotEvidencePolicy, TaskDecisionRead, get_task_decision_requests_for_scan,
+};
 use crate::app::task::task_bundle_scan_result;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -49,9 +51,10 @@ pub(super) struct DecisionScan {
     pub(super) tolerate_unreadable: bool,
     /// Which tasks a scan without a `task_id` reads.
     pub(super) population: ScanPopulation,
-    /// Derive evidence-dependent answers. A scan without them reads local
-    /// records only, and records no snapshot: cached snapshots hold the
-    /// derived projection.
+    /// Derive evidence-dependent answers of open requests. A scan without
+    /// them reads local records only, with no Git or forge read. It records
+    /// the snapshot of a task whose requests are all closed, which reads the
+    /// same either way.
     pub(super) derive: bool,
 }
 
@@ -94,7 +97,8 @@ pub(crate) fn recheck_task_decision_requests(
         false,
         PilotEvidencePolicy::IsolateUnreadable,
     );
-    let Some((projected, _)) = task_bundle_scan_result(read, &mut warnings)? else {
+    let Some(TaskDecisionRead { projected, .. }) = task_bundle_scan_result(read, &mut warnings)?
+    else {
         return Ok(TaskDecisionRecheck::Unreadable(warnings.concat()));
     };
     Ok(match projected.unreadable_pilot_evidence {
@@ -274,18 +278,11 @@ pub(super) fn scan_decision_projections(
     let mut observed = Vec::new();
     for id in ids {
         let stamp = stamps.get(&id);
-        // A plugin apply, a consensus route or a pending act can read as
-        // changed without a bundle write, so such a snapshot is read again.
         let cached = snapshots.remove(&id).filter(|snapshot| {
             stamp == Some(&snapshot.stamp)
                 && snapshot.projection_key == projection_key
                 && now >= snapshot.observed_at
-                && snapshot.requests.iter().all(|request| {
-                    request.state != DecisionRequestState::Open
-                        && request.gate != DecisionGate::PluginRequest
-                        && request.consensus_route().is_none()
-                        && !request.has_pending_act()
-                })
+                && settled_by_bundle(&snapshot.requests)
         });
         let (requests, history) = match cached {
             Some(snapshot) if snapshot.history.len() == snapshot.requests.len() => {
@@ -306,7 +303,11 @@ pub(super) fn scan_decision_projections(
                     PilotEvidencePolicy::Strict
                 };
                 let read = get_task_decision_requests_for_scan(rt, &id, derive, policy);
-                let (projected, observed_at) = if tolerate_unreadable {
+                let TaskDecisionRead {
+                    projected,
+                    observed_at,
+                    stamp,
+                } = if tolerate_unreadable {
                     let Some(read) = task_bundle_scan_result(read, &mut listing.warnings)? else {
                         continue;
                     };
@@ -323,10 +324,13 @@ pub(super) fn scan_decision_projections(
                 let requests = projected.requests;
                 let history: Vec<DecisionHistoryProjection> =
                     requests.iter().map(DecisionHistoryProjection::of).collect();
-                if let Some(stamp) = stamp.filter(|_| derive) {
+                if use_cache
+                    && let Some(stamp) = stamp
+                    && (derive || settled_by_bundle(&requests))
+                {
                     observed.push(TaskDecisionSnapshot {
                         task_id: id,
-                        stamp: stamp.clone(),
+                        stamp,
                         projection_key: projection_key.clone(),
                         observed_at,
                         requests: requests.clone(),
@@ -351,6 +355,18 @@ pub(super) fn scan_decision_projections(
         (a.request.raised_at, &a.request.id).cmp(&(b.request.raised_at, &b.request.id))
     });
     Ok(listing)
+}
+
+/// Whether an unchanged bundle proves `requests` unchanged: none is open, and
+/// none has a plugin apply, a consensus route or a pending act, which can read
+/// as changed without a bundle write.
+fn settled_by_bundle(requests: &[DecisionRequest]) -> bool {
+    requests.iter().all(|request| {
+        request.state != DecisionRequestState::Open
+            && request.gate != DecisionGate::PluginRequest
+            && request.consensus_route().is_none()
+            && !request.has_pending_act()
+    })
 }
 
 /// A scan needs ids, not every envelope's fields. Keep the full task

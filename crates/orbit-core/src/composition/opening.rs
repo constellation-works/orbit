@@ -390,7 +390,6 @@ impl Opening {
             TaskRegistryStore::refuse_lost(&task_registry_path(&self.base.global_root()))?;
             super::open_store_read_only(db)?
         } else {
-            super::runtime::apply_id_start(&self.base.global_root(), self.id_start)?;
             super::open_store(db)?
         };
         let mut stored = Stored::open(
@@ -401,6 +400,15 @@ impl Opening {
             self.layout.clone(),
         )?
         .with_automation_execution_location(self.location.clone());
+        // Only a writable open issues ids. The one above adopted the machine's
+        // prefix, which a raised counter would fix.
+        if self.access == StateAccess::Write {
+            super::runtime::apply_id_start(
+                &self.base.global_root(),
+                self.task_prefix.is_some(),
+                self.id_start,
+            )?;
+        }
         // Where another process owns the stores, this one reports its audit
         // rows to it.
         #[cfg(unix)]

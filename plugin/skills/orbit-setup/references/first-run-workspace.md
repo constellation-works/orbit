@@ -31,6 +31,12 @@ serve` and any worker/agent-launched MCP session stay agent-only. `--workspace`
 binds the session so workspace-scoped tools route without a per-call selector
 (most MCP clients cannot announce one at initialize).
 
+The generated project `.mcp.json` entry is bound to this machine's workspace
+ID and has operator authority. Keep that entry local; do not commit it into a
+shared repository. Ordinary `orbit mcp init` without `--operator` creates
+new agent-only entries. Existing operator entries persist until removed.
+Review any generated client config before sharing it.
+
 `orbit mcp serve --orchestrator <crew>` binds a purely descriptive default:
 tasks the session creates are attributed to that crew unless the call passes its
 own `orchestrator`. Independent of `--operator`, it grants nothing, doesn't
@@ -69,7 +75,8 @@ What it seeded and how to finalize:
 
 Ordinary `orbit mcp init` installs agent-only authority. Re-registering a client
 never implicitly grants operator authority; an existing operator registration
-keeps its entry (below). For federated setup use
+keeps its entry (below). `orbit mcp init --operator` explicitly creates an
+operator registration. For federated setup use
 `mcp init --federated` and [remote-access-mcp.md](remote-access-mcp.md).
 
 Targeting specific clients, or a later second pass:
@@ -82,8 +89,9 @@ orbit mcp init --all --scope home                    # user-level rather than re
 Existing operator registrations keep their complete server entry, including
 `--operator` and workspace binding, on explicit and automatic setup. To replace
 one with agent authority, run `orbit mcp remove` for the same client and scope,
-then `orbit mcp init`. New `mcp init` entries get agent authority, and `mcp init --operator` registers operator authority;
-`workspace init --mcp` creates operator registrations.
+then `orbit mcp init`. New `mcp init` entries get agent authority, and `mcp
+init --operator` registers operator authority; `workspace init --mcp` creates
+operator registrations bound to its machine-local workspace ID.
 
 Each client config write or removal logs an `mcp_config_write` event to
 `~/.orbit/state/logs/orbit.jsonl` (config path and symlink target, source

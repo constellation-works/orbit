@@ -52,6 +52,16 @@ impl WorkspaceInitArgs {
         let task_id_start = self.task_id_start;
         let install_browser_kit = self.install_browser_kit;
         let non_interactive = self.non_interactive;
+        if task_id_start.is_some_and(|start| start > 0)
+            && workspace::first_task_id_needs_identity(&global_root)?
+        {
+            return Err(OrbitError::InvalidInput(
+                "cannot use `--task-id-start` before this machine has an identity: the reserved \
+                 IDs would use the historical 'ORB' prefix, and `orbit init --task-prefix \
+                 <PREFIX>` could then no longer choose another. Run `orbit init` first."
+                    .to_string(),
+            ));
+        }
         // The whole preset is validated against this workspace before init
         // writes anything.
         let preset = self
@@ -70,6 +80,21 @@ impl WorkspaceInitArgs {
 
         let init_result =
             self.execute_at_path(&cwd, &orbit_dir, &global_root, preset.clone(), env)?;
+        // First-run creation of the host scheduler store ensures `orbit doctor`
+        // can open the runtime right after `workspace init`, even before
+        // `orbit init` runs (matches `orbit init`).
+        let canonical_global_root = std::fs::canonicalize(&global_root).map_err(|error| {
+            OrbitError::Io(format!(
+                "canonicalize global Orbit root '{}': {error}",
+                global_root.display()
+            ))
+        })?;
+        orbit_core::app::routine::RoutineStore {
+            env,
+            opener: orbit_core::app::workspace::store_opener(),
+            global_root: &canonical_global_root,
+        }
+        .ensure()?;
         let preset = preset
             .map(|preset| apply_preset_definitions(env, &global_root, &init_result, preset))
             .transpose()?;

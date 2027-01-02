@@ -361,10 +361,18 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
             reason: redact(&reason),
             payload_fault,
         },
+        OrbitError::PreAdmissionSetupFailed(mut failure) => {
+            failure.error = redact_error_with(failure.error, redact);
+            failure.unreadable_task_id = failure.unreadable_task_id.as_deref().map(redact);
+            OrbitError::PreAdmissionSetupFailed(failure)
+        }
         OrbitError::FileLockTimeout(timeout) => {
             OrbitError::FileLockTimeout(redact_file_lock_timeout(*timeout, redact))
         }
         OrbitError::Store(m) => OrbitError::Store(redact(&m)),
+        OrbitError::ArtifactPayloadAcknowledgedLost(m) => {
+            OrbitError::ArtifactPayloadAcknowledgedLost(redact(&m))
+        }
         OrbitError::StoreWritableOpenOwed(m) => OrbitError::StoreWritableOpenOwed(redact(&m)),
         OrbitError::SqliteContention(contention) => {
             OrbitError::SqliteContention(redact_sqlite_contention(*contention, redact))

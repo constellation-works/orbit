@@ -24,6 +24,20 @@ impl Fixture {
         fs::create_dir_all(&home).expect("create home");
         crate::git_repo::init(&work);
         let fixture = Self { temp, home, work };
+        // A machine without an identity refuses its first task ID.
+        fixture
+            .orbit_operator()
+            .args([
+                "init",
+                "--non-interactive",
+                "--skip-host-prerequisites",
+                "--machine-name",
+                "blob-repair-host",
+                "--task-prefix",
+                "BLB",
+            ])
+            .assert()
+            .success();
         fixture
             .orbit_operator()
             .args(["workspace", "init", "--name", "blob-repair-fixture"])
@@ -181,6 +195,155 @@ fn parse_json_stdout(output: &std::process::Output) -> Value {
 
 fn read_file_bytes(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+}
+
+#[test]
+fn acknowledged_lost_pilot_assessment_degrades_decision_reads() {
+    use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+    use orbit_types::task::{
+        DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict,
+    };
+
+    let fixture = Fixture::new();
+    let assessment = br#"{"assessment":{"blocked_by":[]}}"#;
+    let path = "pilot/assessment.json";
+    let id = fixture.add_task_with_artifacts("Lost pilot evidence", &[(path, assessment)]);
+    let backlog = fixture
+        .orbit_operator()
+        .args([
+            "task", "update", &id, "--status", "backlog", "--tag", "fixture",
+        ])
+        .output()
+        .expect("set backlog");
+    assert!(
+        backlog.status.success(),
+        "{}",
+        String::from_utf8_lossy(&backlog.stderr)
+    );
+    let shown = fixture
+        .orbit_operator()
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("workspace show");
+    let workspace = parse_json_stdout(&shown);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        Path::new(workspace["orbit_root"].as_str().unwrap()),
+    )
+    .unwrap();
+    let operation_id = "a".repeat(64);
+    let decision = DecisionRequest::new(
+        id.clone(),
+        DecisionGate::PilotAdmission,
+        PilotAdmissionVerdict::decision_answers(),
+        DecisionBinding::PilotOperation {
+            operation_id: operation_id.clone(),
+        },
+        "task_pilot".into(),
+        chrono::Utc::now(),
+    );
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![decision.history_entry("task-pilot")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let receipt = format!(
+        "operation_id={operation_id}\n{}",
+        serde_json::json!({
+            "summary": "assessment",
+            "assessment_artifact": path,
+            "assessment_sha256": sha256_hex(assessment),
+            "operation_id": operation_id,
+        })
+    );
+    let comment = fixture
+        .orbit_operator()
+        .env("ORBIT_ACTOR", "task-pilot")
+        .args(["task", "update", &id, "--comment", &receipt])
+        .output()
+        .expect("pilot receipt");
+    assert!(
+        comment.status.success(),
+        "{}",
+        String::from_utf8_lossy(&comment.stderr)
+    );
+    fs::remove_file(fixture.blob_path(&id, path)).expect("remove assessment blob");
+    let repair = fixture
+        .orbit_operator()
+        .args([
+            "doctor",
+            "artifact-blobs",
+            "--task",
+            &id,
+            "--acknowledge-loss",
+            "--reason",
+            "fixture loss",
+            "--confirm",
+            "--json",
+        ])
+        .output()
+        .expect("acknowledge loss");
+    assert!(
+        repair.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repair.stderr)
+    );
+    let strict = orbit_core::app::task::get_task_decision_requests(&runtime, &id)
+        .expect_err("strict decision read must fail on lost evidence");
+    assert!(matches!(
+        strict,
+        orbit_common::OrbitError::ArtifactPayloadAcknowledgedLost(_)
+    ));
+    let decisions = fixture
+        .orbit_operator()
+        .args(["decision", "list", "--json"])
+        .output()
+        .expect("decision list");
+    assert!(
+        decisions.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decisions.stderr)
+    );
+    let list = parse_json_stdout(&decisions);
+    let warnings = list["warnings"].to_string();
+    assert!(
+        warnings.contains(&id) && warnings.contains("operator-acknowledged loss"),
+        "{list}"
+    );
+    assert!(!list["requests"].to_string().contains(&id), "{list}");
+    let shown = fixture
+        .orbit_operator()
+        .args(["task", "show", &id, "--json"])
+        .output()
+        .expect("task show");
+    assert!(
+        shown.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shown.stderr)
+    );
+    let shown = parse_json_stdout(&shown);
+    assert!(
+        shown["open_decisions_error"]
+            .as_str()
+            .is_some_and(|error| error.contains("operator-acknowledged loss")),
+        "{shown}"
+    );
+    let get = fixture
+        .orbit_operator()
+        .args(["task", "artifact", "get", &id, path])
+        .output()
+        .expect("artifact get");
+    assert!(!get.status.success());
+    assert!(String::from_utf8_lossy(&get.stderr).contains("operator-acknowledged loss"));
 }
 
 #[test]
@@ -1134,25 +1297,7 @@ fn replica_workspace_refuses_confirmed_blob_repair() {
     let replica = fixture.temp.path().join("replica-checkout");
     crate::git_repo::init(&replica);
 
-    // Initialize a local host identity and a genuine replica checkout owned by
-    // another host.
-    let host_init = fixture
-        .orbit_operator()
-        .args([
-            "init",
-            "--non-interactive",
-            "--machine-name",
-            "replica-host",
-            "--task-prefix",
-            "REP",
-        ])
-        .output()
-        .expect("orbit init");
-    assert!(
-        host_init.status.success(),
-        "orbit init failed: {}",
-        String::from_utf8_lossy(&host_init.stderr)
-    );
+    // A genuine replica checkout owned by another host.
     let replica_init = fixture
         .orbit_operator()
         .current_dir(&replica)
@@ -1199,4 +1344,153 @@ fn replica_workspace_refuses_confirmed_blob_repair() {
         stderr.contains("replica") || stderr.contains("owner"),
         "refusal should cite replica/owner coordination fence, got: {stderr}"
     );
+}
+
+#[test]
+fn foreign_dependency_missing_blob_names_owning_workspace_and_previews_there() {
+    let fixture = Fixture::new();
+    let dep_work = fixture.temp.path().join("dep workspace");
+    crate::git_repo::init(&dep_work);
+    fixture
+        .orbit_operator()
+        .current_dir(&dep_work)
+        .args(["workspace", "init", "--name", "dep-repair-fixture"])
+        .assert()
+        .success();
+
+    let dep_ws_show = fixture
+        .orbit_operator()
+        .current_dir(&dep_work)
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("dep workspace show");
+    assert!(
+        dep_ws_show.status.success(),
+        "dep workspace show failed: {}",
+        String::from_utf8_lossy(&dep_ws_show.stderr)
+    );
+    let dep_ws_json = parse_json_stdout(&dep_ws_show);
+    let dep_ws_id = dep_ws_json["workspace"]["id"]
+        .as_str()
+        .expect("dep workspace id")
+        .to_string();
+
+    let dep_fixture = Fixture {
+        temp: tempdir().expect("unused placeholder tempdir"),
+        home: fixture.home.clone(),
+        work: dep_work,
+    };
+    let dep_id = dep_fixture.add_task_with_artifacts(
+        "Foreign dependency blob target",
+        &[("logs/dep.log", b"dependency artifact payload\n")],
+    );
+    dep_fixture.complete_task(&dep_id);
+    fs::remove_file(dep_fixture.blob_path(&dep_id, "logs/dep.log")).expect("remove dep blob");
+
+    // Doctor run in the first workspace stays workspace-scoped and rejects the
+    // foreign task ID.
+    let local_doctor = fixture
+        .orbit_operator()
+        .args(["doctor", "artifact-blobs", "--task", &dep_id, "--json"])
+        .output()
+        .expect("doctor in first workspace");
+    assert!(
+        !local_doctor.status.success(),
+        "doctor in first workspace must stay scoped and refuse foreign task {dep_id}"
+    );
+    assert!(
+        String::from_utf8_lossy(&local_doctor.stderr).contains("task not found"),
+        "expected task not found, got: {}",
+        String::from_utf8_lossy(&local_doctor.stderr)
+    );
+
+    // Reading the dependency from the first workspace surfaces the missing-blob
+    // error naming the owning workspace and a working `--workspace` preview
+    // command.
+    let first_ws_show = fixture
+        .orbit_operator()
+        .args(["workspace", "show", "--json"])
+        .output()
+        .expect("first workspace show");
+    assert!(
+        first_ws_show.status.success(),
+        "first workspace show failed: {}",
+        String::from_utf8_lossy(&first_ws_show.stderr)
+    );
+    let first_ws_json = parse_json_stdout(&first_ws_show);
+    let _authority = orbit_common::test_env::unset(
+        orbit_common::test_env::INHERITED_AUTHORITY_ENV
+            .iter()
+            .copied(),
+    );
+    let runtime = orbit_core::composition::from_roots(
+        &fixture.home.join(".orbit"),
+        Path::new(first_ws_json["orbit_root"].as_str().unwrap()),
+    )
+    .expect("open first workspace runtime");
+
+    let err = orbit_core::app::task::get_dependency_task(runtime.stored(), &dep_id)
+        .expect_err("foreign dependency with missing blob must fail");
+    let text = err.to_string();
+    assert!(
+        matches!(
+            &err,
+            orbit_common::OrbitError::TaskBundleCorrupt {
+                task_id,
+                payload_fault: Some(orbit_common::ArtifactPayloadFault::Missing),
+                ..
+            } if task_id == &dep_id
+        ),
+        "expected Missing TaskBundleCorrupt for {dep_id}, got: {err:?}"
+    );
+    assert!(
+        text.contains("artifact manifest references missing file")
+            && text.contains(&format!("workspace '{dep_ws_id}'"))
+            && text.contains(&format!("doctor artifact-blobs --task {dep_id}")),
+        "missing owning-workspace repair guidance: {text}"
+    );
+
+    let prefix = "`orbit --workspace ";
+    let suffix = &format!(" doctor artifact-blobs --task {dep_id}`");
+    let start = text
+        .find(prefix)
+        .unwrap_or_else(|| panic!("missing `{prefix}` in: {text}"))
+        + prefix.len();
+    let rest = &text[start..];
+    let end = rest
+        .find(suffix)
+        .unwrap_or_else(|| panic!("missing `{suffix}` in: {text}"));
+    let raw_selector = &rest[..end];
+    let selector = raw_selector
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+        .map(|s| s.replace("'\\''", "'"))
+        .unwrap_or_else(|| raw_selector.to_string());
+    assert!(
+        raw_selector.starts_with('\'') && raw_selector.ends_with('\''),
+        "selector containing a space must be POSIX-quoted: {raw_selector}"
+    );
+
+    let preview = fixture
+        .orbit_operator()
+        .args([
+            "--workspace",
+            &selector,
+            "doctor",
+            "artifact-blobs",
+            "--task",
+            &dep_id,
+            "--json",
+        ])
+        .output()
+        .expect("preview in owning workspace");
+    assert!(
+        preview.status.success(),
+        "preview in owning workspace failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let doc = parse_json_stdout(&preview);
+    assert_eq!(doc["dry_run"], true);
+    assert_eq!(doc["missing_entries"], 1);
+    assert_eq!(doc["entries"][0]["task_id"], dep_id);
 }
