@@ -351,9 +351,11 @@ pub(crate) fn completion_hold_entry_and_comment(
 /// `source_repair` readmission against the actual published candidate and
 /// current `completion.hold` rules.
 ///
-/// Fails closed when proof is unavailable (unreadable diff, missing base/head,
-/// or no configured `completion.hold` rules loaded), and always stamps the
-/// returned hold with `run_id` so a prior head's approval is never inherited.
+/// `None` drops the hold, and needs changed files that were read. A hold that
+/// a rule matches, or that records missing rules or unreadable `paths`, carries
+/// `run_id`. Otherwise unread files return `prior_hold` as it was, with its
+/// earlier run id: an approval is bound to the head it names, not to that id,
+/// so it releases no new head.
 pub(crate) fn reassess_source_repair_completion_hold(
     rules: &[CompletionHoldRule],
     task: &Task,
