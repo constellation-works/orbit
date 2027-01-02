@@ -119,9 +119,9 @@ The approval stays valid if the base branch moves on, as long as the head commit
 
 Orbit still checks the rules against the approved head’s change since the commit it was built on, rereads the base right before the merge request, and never updates the approved branch. A changed head or base branch name needs a new approval.
 
-Before sending the merge request, Orbit reads the task again for tags, type, complexity, open decisions and task holds, and rechecks the `completion.hold` rules loaded when the landing attempt (or owner sweep pass) started.
+Before sending the merge request, Orbit reads the task again for tags, type, complexity, open decisions and task holds, and reloads the current `completion.hold` rules from configuration.
 
-A change to the task in the short moment between that check and GitHub’s merge is no longer seen, and a `completion.hold` rule changed while a landing attempt is already waiting for checks (up to one hour by default) counts only from the next attempt.
+A rule added or changed while a landing attempt waits for checks stops the merge when it matches, and a configuration that cannot be read at that moment stops the landing before the merge request. Other settings of the running attempt stay as they were at its start. A change to the task or configuration in the short moment between that check and GitHub’s merge is no longer seen.
 
 An open decision or any other match, even a second path or tag under the same rule, stops delivery. Until Orbit sends the request, choose **Withdraw approval** in **Delivery** to cancel permission to land this delivery.
 

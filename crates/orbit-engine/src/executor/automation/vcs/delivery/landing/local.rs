@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use super::intent::LandingView;
 use super::observe::{ensure_no_earlier_merged_pr, observe_or_stop, resolve_landing_ref};
 use super::record::{
-    complete, complete_or_hold_stale_evidence, completion_hold_stop, delivered_elsewhere_hold,
-    hold_pr, record, rules_apply, standing_hold_stop, stop, stop_for_repair,
+    complete, complete_or_hold_stale_evidence, completion_hold_enabled, completion_hold_stop,
+    completion_hold_stop_with_rules, delivered_elsewhere_hold, hold_pr, record, standing_hold_stop,
+    stop, stop_for_repair,
 };
 use super::run::LandingPass;
 use crate::context::{HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle};
@@ -70,15 +71,24 @@ pub(super) fn land_local_candidate<H: RunLifecycle + ReviewGate + HostEnvironmen
     // fast-forward below moves the branch.
     let settings = host.run_settings();
     let env = &settings.execution.delivery;
-    if rules_apply(host, context) {
-        let changed = candidate_commit_changed_paths(
-            &Checkout::local(env, &workspace),
-            &candidate.base.commit,
-            &candidate.candidate.commit,
-        );
-        if let Some(held) = completion_hold_stop(host, context, &changed, run_id, "before merging")?
-        {
-            return Err(held);
+    if completion_hold_enabled(context) {
+        let rules = host.current_completion_hold_rules()?;
+        if !rules.is_empty() {
+            let changed = candidate_commit_changed_paths(
+                &Checkout::local(env, &workspace),
+                &candidate.base.commit,
+                &candidate.candidate.commit,
+            );
+            if let Some(held) = completion_hold_stop_with_rules(
+                host,
+                context,
+                &rules,
+                &changed,
+                run_id,
+                "before merging",
+            )? {
+                return Err(held);
+            }
         }
     }
 

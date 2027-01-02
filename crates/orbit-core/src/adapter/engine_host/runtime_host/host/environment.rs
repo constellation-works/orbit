@@ -68,6 +68,16 @@ impl HostEnvironment for EngineHost<'_> {
         host_validation_gates(self.runtime)
     }
 
+    fn current_completion_hold_rules(
+        &self,
+    ) -> Result<Vec<orbit_types::workflow::CompletionHoldRule>, OrbitError> {
+        let base = self.runtime.base();
+        let roots = orbit_config::ConfigRoots::new(base.global_root(), base.shared_root());
+        Ok(orbit_config::ResolvedConfig::load(base.env(), &roots)?
+            .snapshot
+            .completion_hold)
+    }
+
     fn record_validated_tree(&self, tree: &orbit_engine::ValidatedTree) -> Result<(), OrbitError> {
         validation::record_validated_tree(self.runtime.host(), tree)
     }

@@ -69,6 +69,19 @@ macro_rules! __orbit_test_host_environment {
                 Vec::new()
             }
 
+            fn current_completion_hold_rules(
+                &self,
+            ) -> Result<
+                Vec<fixture::orbit_types::workflow::CompletionHoldRule>,
+                fixture::OrbitError,
+            > {
+                Ok(
+                    $crate::RuntimeHostRunSettings::run_settings(self)
+                        .completion_hold_rules
+                        .clone(),
+                )
+            }
+
             fn validation_gates(&self) -> fixture::orbit_types::workflow::HostValidationGates {
                 fixture::orbit_types::workflow::HostValidationGates::local(
                     fixture::orbit_types::workflow::ValidationGates {

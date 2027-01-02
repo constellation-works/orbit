@@ -6,7 +6,9 @@ use orbit_types::workflow::handoff::{
     HandoffCandidate, HandoffDelivery, LandingWaitGate, OwnerLandingRefusal,
     OwnerLandingRefusalKind,
 };
-use orbit_types::workflow::{CompletionHold, DeliveryRefusal, current_completion_hold};
+use orbit_types::workflow::{
+    CompletionHold, CompletionHoldRule, DeliveryRefusal, current_completion_hold,
+};
 use serde_json::{Value, json};
 
 use super::run::LandingPass;
@@ -324,32 +326,49 @@ pub(super) fn completion_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironmen
     run_id: &str,
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
-    if !rules_apply(host, context) {
+    if !completion_hold_enabled(context) {
         return Ok(None);
     }
-    let task = host.get_task(&context.task_id)?;
-    rule_hold_stop(host, context, &task, changed, run_id, when)
+    let rules = host.current_completion_hold_rules()?;
+    completion_hold_stop_with_rules(host, context, &rules, changed, run_id, when)
 }
 
-/// Whether the `completion.hold` rules can hold this landing at all: there are
-/// some, the owner completes on its own, and no operator approved the handoff,
-/// which answers them on every path.
-pub(super) fn rules_apply<H: HostEnvironment + ?Sized>(host: &H, context: &LandingPass) -> bool {
-    context.owner_distributed_completion_done
-        && !context.operator_approved
-        && !host.run_settings().completion_hold_rules.is_empty()
-}
-
-/// [`completion_hold_stop`] on a `task` already read, once [`rules_apply`].
-fn rule_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+/// [`completion_hold_stop`] using `rules` already reloaded from configuration
+/// by the caller.
+pub(super) fn completion_hold_stop_with_rules<
+    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
+>(
     host: &H,
     context: &LandingPass,
-    task: &Task,
+    rules: &[CompletionHoldRule],
     changed: &ChangedPaths,
     run_id: &str,
     when: &str,
 ) -> Result<Option<OrbitError>, OrbitError> {
-    let rules = &host.run_settings().completion_hold_rules;
+    if !completion_hold_enabled(context) || rules.is_empty() {
+        return Ok(None);
+    }
+    let task = host.get_task(&context.task_id)?;
+    rule_hold_stop(host, context, &task, rules, changed, run_id, when)
+}
+
+/// Whether the `completion.hold` rules can hold this landing at all: the owner
+/// completes on its own, and no operator approved the handoff, which answers
+/// them on every path. Independent of whether any rule was configured at start.
+pub(super) fn completion_hold_enabled(context: &LandingPass) -> bool {
+    context.owner_distributed_completion_done && !context.operator_approved
+}
+
+/// [`completion_hold_stop_with_rules`] on a `task` already read.
+fn rule_hold_stop<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
+    host: &H,
+    context: &LandingPass,
+    task: &Task,
+    rules: &[CompletionHoldRule],
+    changed: &ChangedPaths,
+    run_id: &str,
+    when: &str,
+) -> Result<Option<OrbitError>, OrbitError> {
     let Some(hold) = remaining_hold(rules, task, changed, run_id, context.approved_hold.as_ref())?
     else {
         return Ok(None);
@@ -451,7 +470,11 @@ pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnviro
     if let Some(held) = task_hold_stop(host, context, &task, WHEN, true)? {
         return Ok(Some(held));
     }
-    if !rules_apply(host, context) {
+    if !completion_hold_enabled(context) {
+        return Ok(None);
+    }
+    let rules = host.current_completion_hold_rules()?;
+    if rules.is_empty() {
         return Ok(None);
     }
     let settings = host.run_settings();
@@ -467,7 +490,7 @@ pub(super) fn delivered_elsewhere_hold<H: RunLifecycle + ReviewGate + HostEnviro
         &context.candidate.base.commit,
         &context.candidate.candidate.commit,
     );
-    rule_hold_stop(host, context, &task, &changed, run_id, WHEN)
+    rule_hold_stop(host, context, &task, &rules, &changed, run_id, WHEN)
 }
 
 /// Whether the provider reports the pull request's branch as behind its base,

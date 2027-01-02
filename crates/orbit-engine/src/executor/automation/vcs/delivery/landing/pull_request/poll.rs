@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_types::task::SECURITY_STATE_REVIEW_TAG;
-use orbit_types::workflow::DeliveryRefusal;
+use orbit_types::workflow::{CompletionHoldRule, DeliveryRefusal};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -23,7 +23,8 @@ use crate::executor::automation::vcs::delivery::landing::observe::{
     adopt_base_update, ensure_no_earlier_merged_pr, pin_for,
 };
 use crate::executor::automation::vcs::delivery::landing::record::{
-    completion_hold_stop, describe, hold_pr, rules_apply, stop_pr, stop_waiting_checks,
+    completion_hold_enabled, completion_hold_stop_with_rules, describe, hold_pr, stop_pr,
+    stop_waiting_checks,
 };
 use crate::executor::automation::vcs::delivery::landing::run::{
     LandingBudget, LandingPass, completion_budget_expired, quota_failure, transport_failure,
@@ -162,32 +163,14 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
     }
 
     pub(super) fn recheck_completion_hold(&self) -> Result<(), OrbitError> {
-        let context = self.context;
-        if !rules_apply(self.host, context) {
+        if !completion_hold_enabled(self.context) {
             return Ok(());
         }
-        let candidate = &context.candidate;
-        let settings = self.host.run_settings();
-        let checkout = Checkout::local(&settings.execution.delivery, &self.workspace);
-        let changed = if context.approved_hold.is_some() {
-            // A moving tracking ref cannot answer a hold on a pinned delivery.
-            candidate_commit_changed_paths(
-                &checkout,
-                &candidate.base.commit,
-                &candidate.candidate.commit,
-            )
-        } else {
-            pull_request_changed_paths(
-                &checkout,
-                Some(&candidate.base_branch),
-                false,
-                Some(&candidate.candidate.commit),
-            )
-        };
-        match completion_hold_stop(self.host, context, &changed, self.run_id, "before merging")? {
-            Some(held) => Err(held),
-            None => Ok(()),
+        let rules = self.host.current_completion_hold_rules()?;
+        if rules.is_empty() {
+            return Ok(());
         }
+        self.recheck_completion_hold_with(&rules)
     }
 
     pub(super) fn stop(&self, repair: bool, reason: &str) -> Result<OrbitError, OrbitError> {
@@ -299,6 +282,39 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             stop_waiting_checks(self.host, self.context, &self.diagnostic, &reason)
         } else {
             self.stop(false, &reason)
+        }
+    }
+
+    fn recheck_completion_hold_with(&self, rules: &[CompletionHoldRule]) -> Result<(), OrbitError> {
+        let context = self.context;
+        let candidate = &context.candidate;
+        let settings = self.host.run_settings();
+        let checkout = Checkout::local(&settings.execution.delivery, &self.workspace);
+        let changed = if context.approved_hold.is_some() {
+            // A moving tracking ref cannot answer a hold on a pinned delivery.
+            candidate_commit_changed_paths(
+                &checkout,
+                &candidate.base.commit,
+                &candidate.candidate.commit,
+            )
+        } else {
+            pull_request_changed_paths(
+                &checkout,
+                Some(&candidate.base_branch),
+                false,
+                Some(&candidate.candidate.commit),
+            )
+        };
+        match completion_hold_stop_with_rules(
+            self.host,
+            context,
+            rules,
+            &changed,
+            self.run_id,
+            "before merging",
+        )? {
+            Some(held) => Err(held),
+            None => Ok(()),
         }
     }
 
@@ -463,19 +479,24 @@ impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized> LandingPoll<'a
             return Ok(());
         }
         self.completion_hold_checked = true;
-        if rules_apply(self.host, self.context)
-            && has_origin(
-                &self.host.run_settings().execution.delivery,
-                &self.workspace,
-            )
-        {
+        if !completion_hold_enabled(self.context) {
+            return Ok(());
+        }
+        let rules = self.host.current_completion_hold_rules()?;
+        if rules.is_empty() {
+            return Ok(());
+        }
+        if has_origin(
+            &self.host.run_settings().execution.delivery,
+            &self.workspace,
+        ) {
             let _ = refresh_from_origin(
                 &self.host.run_settings().execution.delivery,
                 &self.workspace,
                 &self.context.candidate.source_branch,
             );
         }
-        self.recheck_completion_hold()
+        self.recheck_completion_hold_with(&rules)
     }
 
     fn record_observed_owed(&mut self, head_sha: Option<&str>, owed: &OwedHostedChecks) {
