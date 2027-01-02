@@ -217,7 +217,6 @@ STD-12 §R13	6	crates/orbit-core/src/app/agent/role/reviewers.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/drain_keeper_source.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/notice_source.rs
 STD-12 §R13	3	crates/orbit-core/src/app/attention/query.rs
-STD-12 §R13	6	crates/orbit-core/src/app/attention/runtime_source.rs
 STD-12 §R13	1	crates/orbit-core/src/app/attention/wait_grant.rs
 STD-12 §R13	1	crates/orbit-core/src/app/auto_task/setting.rs
 STD-12 §R13	1	crates/orbit-core/src/app/auto_task/tests/structure_sweep.rs
