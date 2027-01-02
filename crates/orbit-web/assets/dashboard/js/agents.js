@@ -934,7 +934,11 @@ function render() {
   if (panel && scorecard.status === "ok" && ranking.length) nodes.push(rolePanelNode(panel));
   nodes.push(howNode(), stripNode());
   if (role === "implementers" && scorecard.status === "ok") nodes.push(executionSplitNode());
+  const vertexTerm = body.contains(document.activeElement)
+    ? document.activeElement.closest(".agents-radar-vertex")?.dataset.term
+    : null;
   syncNodes(body, nodes);
+  if (vertexTerm) body.querySelector(".agents-radar-plot")?.restoreVertex(vertexTerm);
   if (detailDialog?.open) updateDetailDialog();
 }
 
@@ -1266,15 +1270,22 @@ function noReviewedDeliveries(term, row) {
 function radarPlotNode(buildPlot) {
   const wrap = el("div", { class: "agents-radar-plot" });
   let drawnWidth = 0;
+  const focusVertex = (term) => {
+    [...wrap.querySelectorAll(".agents-radar-vertex")].find((vertex) => vertex.dataset.term === term)?.focus({ preventScroll: true });
+  };
   const draw = () => {
     const width = Math.floor(wrap.clientWidth);
     if (!width || width === drawnWidth) return;
     drawnWidth = width;
     const focused = wrap.contains(document.activeElement) ? document.activeElement.dataset.term : null;
     wrap.replaceChildren(buildPlot(width));
-    if (focused) {
-      [...wrap.querySelectorAll(".agents-radar-vertex")].find((vertex) => vertex.dataset.term === focused)?.focus({ preventScroll: true });
-    }
+    if (focused) focusVertex(focused);
+  };
+  // A rebuilt detail is still empty when syncNodes restores focus, so the
+  // caller hands over the vertex the replaced plot held.
+  wrap.restoreVertex = (term) => {
+    draw();
+    if (document.activeElement === document.body) focusVertex(term);
   };
   if (typeof ResizeObserver === "function") {
     const observer = new ResizeObserver(() => {
