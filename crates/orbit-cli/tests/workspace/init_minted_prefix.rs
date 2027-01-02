@@ -412,6 +412,83 @@ fn mcp_and_the_dashboard_refuse_the_first_id_without_an_identity_and_create_noth
     );
 }
 
+/// Reserving IDs settles the prefix as surely as minting one, so neither the
+/// flag nor the configured floor may do it before the machine has an identity.
+#[test]
+fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
+    for configured in [false, true] {
+        let temp = tempdir().expect("fixture tempdir");
+        let home = temp.path().join("home");
+        let work = temp.path().join("work");
+        fs::create_dir_all(home.join(".orbit")).expect("fixture home");
+        crate::git_repo::init(&work);
+        let init = ["workspace", "init", "--name", "early"];
+        let reserve = ["--task-id-start", "7"];
+
+        if configured {
+            fs::write(home.join(".orbit/config.toml"), "[tasks]\nid_start = 7\n")
+                .expect("configured floor");
+        } else {
+            let refused = run(&work, &home, &[&init[..], &reserve[..]].concat());
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                !refused.status.success() && stderr.contains("Run `orbit init` first"),
+                "reserving IDs without an identity: {refused:?}"
+            );
+            assert!(
+                !home.join(".orbit/workspaces.json").exists() && !work.join(".orbit").exists(),
+                "the refusal registers nothing"
+            );
+        }
+
+        let early = run(&work, &home, &[&init[..], &["--json"]].concat());
+        assert!(early.status.success(), "workspace init: {early:?}");
+        let report: serde_json::Value =
+            serde_json::from_slice(&early.stdout).expect("workspace init json");
+        let warning = report["warnings"][0].as_str().expect("identity warning");
+        assert!(
+            warning.contains("adding a first task requires `orbit init`"),
+            "a new machine is not a legacy store: {warning}"
+        );
+        let listed = run(&work, &home, &["task", "list"]);
+        assert!(listed.status.success(), "task list: {listed:?}");
+        assert!(!add_through_the_tool(&work, &home).status.success());
+
+        let identity = run(
+            &work,
+            &home,
+            &[
+                "init",
+                "--task-prefix",
+                "QA",
+                "--machine-name",
+                "qa-host",
+                "--non-interactive",
+            ],
+        );
+        assert!(
+            identity.status.success(),
+            "the prefix is still open (configured: {configured}): {identity:?}"
+        );
+        if !configured {
+            let reserved = run(
+                &work,
+                &home,
+                &[&init[..], &["--force"], &reserve[..]].concat(),
+            );
+            assert!(
+                reserved.status.success(),
+                "reserving after init: {reserved:?}"
+            );
+        }
+        let added = add_through_the_tool(&work, &home);
+        assert!(
+            added.status.success() && String::from_utf8_lossy(&added.stdout).contains("QA-00007"),
+            "the floor applies under the chosen prefix (configured: {configured}): {added:?}"
+        );
+    }
+}
+
 /// A store that minted under `ORB` before machine identities existed can never
 /// be given one, so refusing its task adds would leave it unusable.
 #[test]
@@ -453,7 +530,16 @@ fn a_store_with_existing_ids_and_no_identity_still_adds_tasks() {
     let again = run(
         &work,
         &home,
-        &["workspace", "init", "--name", "legacy", "--force", "--json"],
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "legacy",
+            "--force",
+            "--task-id-start",
+            "20",
+            "--json",
+        ],
     );
     assert!(again.status.success(), "workspace init --force: {again:?}");
     let report: serde_json::Value =

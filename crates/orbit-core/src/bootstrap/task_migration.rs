@@ -5,6 +5,7 @@
 //! runs before or at runtime open stays here.
 
 use orbit_common::OrbitError;
+use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_store::maintenance::task_registry::{
     AllocatorSeedOutcome, TaskRegistryStore, task_registry_path,
 };
@@ -30,8 +31,18 @@ pub fn seed_task_id_start(
 
 /// Apply a configured `tasks.id_start` floor to the allocator. Unlike the
 /// explicit CLI flag this never errors on an already-advanced counter — it only
-/// raises the floor — so it is safe to call on every runtime build.
+/// raises the floor — so it is safe to call on every runtime build. An unused
+/// registry first adopts the machine's prefix; without an identity the floor
+/// waits, so it cannot settle the prefix.
 pub fn apply_configured_id_start(global_root: &Path, start: u32) -> Result<(), OrbitError> {
     let registry = TaskRegistryStore::open(&task_registry_path(global_root))?;
+    if registry.is_unused()? {
+        match inspect_machine_identity(global_root)? {
+            MachineIdentityState::Present(machine) => {
+                registry.set_task_prefix(&machine.task_prefix)?;
+            }
+            MachineIdentityState::Absent => return Ok(()),
+        }
+    }
     registry.bump_allocator_to_at_least(start)
 }

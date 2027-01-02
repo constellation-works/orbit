@@ -181,7 +181,9 @@ orbit workspace init --task-id-start 10000     # or [tasks] id_start in config.t
 
 The counter only moves forward — a lower `--task-id-start` is refused; the
 config form (see [configuration reference](../../config/README.md)) is applied as a forward-only
-floor on every runtime build. An exhausted allocator reports exhaustion during
+floor on every runtime build. On a machine with no identity and no issued ids,
+the flag is refused and the configured floor waits for `orbit init`, because
+either would fix the historical `ORB` prefix. An exhausted allocator reports exhaustion during
 this maintenance step as well as during allocation.
 Both paths cap at the allocator's `ORB_TASK_ID_MAX` (`u32::MAX`): five-digit
 padding is a minimum display width, not an exhaustion boundary.

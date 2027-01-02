@@ -1,8 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_store::contract::TaskCreateParams as StoreTaskCreateParams;
-use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::identity::{Crew, all_agent_families};
 use orbit_types::task::{
     GRANTED_TOOLS_FIELD, OrchestratorModelSource, REQUIRES_LABELS_FIELD, Task, TaskOrigin,
@@ -24,6 +22,7 @@ use crate::app::task::{
 use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
+use crate::unit::first_task_id::first_task_id_needs_identity;
 use crate::unit::host_label::refuse_unservable_labels;
 
 const AUTO_TASK_TITLE_PREFIX: &str = "[auto-task] ";
@@ -184,24 +183,10 @@ fn ungrantable_required_tool(rt: &Host, message: String) -> OrbitError {
     OrbitError::invalid_input_with_suggestions(message, agent_facing_names)
 }
 
-/// Refuse the first task ID of a machine that has no identity yet: it would
-/// mint under the historical `ORB` prefix, and no identity could then choose
-/// another. A store that already minted or registered IDs keeps adding tasks,
-/// since its prefix is fixed and `orbit init` cannot give it an identity.
+/// Refuse the first task ID of a machine that has no identity yet; see
+/// [`first_task_id_needs_identity`].
 fn refuse_first_id_without_identity(rt: &Run) -> Result<(), OrbitError> {
-    let global_root = rt.base().global_root();
-    if !matches!(
-        inspect_machine_identity(&global_root)?,
-        MachineIdentityState::Absent
-    ) {
-        return Ok(());
-    }
-    let registry = task_registry_path(&global_root);
-    if registry.exists()
-        && TaskRegistryStore::open_read_only(&registry)?
-            .allocated_task_prefix()?
-            .is_some()
-    {
+    if !first_task_id_needs_identity(&rt.base().global_root())? {
         return Ok(());
     }
     Err(OrbitError::InvalidInput(
