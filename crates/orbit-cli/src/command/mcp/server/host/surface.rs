@@ -165,14 +165,12 @@ impl ServerMcpHost {
                 plugins: Some(Arc::clone(plugins)),
             });
         }
-        let mut definitions = orbit_mcp::canonical_mcp_tool_definitions()
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let mut definitions = orbit_mcp::canonical_mcp_tool_definitions()?;
         if let Some(plugins) = &plugins {
             definitions.extend(plugins.definitions.iter().cloned());
         }
         definitions.sort_by(|left, right| left.schema.name.cmp(&right.schema.name));
-        orbit_types::tool::validate_mcp_tool_definitions(&definitions)
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        orbit_types::tool::validate_mcp_tool_definitions(&definitions)?;
         let definitions = Arc::new(definitions);
         *cached = plugins.clone().map(|plugins| CachedMcpDefinitions {
             plugins,

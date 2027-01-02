@@ -182,7 +182,8 @@ outside the claimed task to `PolicyDenied`.
 A caller that needs another `OrbitError` variant than the translator gives
 keeps an explicit `map_err`. So does a caller that prefixes its own context
 (a file path, a crew name). Neither may name the error type on the line that
-builds the `OrbitError`. The script's `from_registry` lists these types.
+builds the `OrbitError`, nor move the mapping into a helper function that takes
+the error type and returns `OrbitError`. The script's `from_registry` lists these types.
 
 Patterns to copy:
 
@@ -191,4 +192,4 @@ Patterns to copy:
 - **One named match per surfaced variant; everything else passes through.** Preserve the distinctions callers need, then keep unmapped variants in the generic bucket chosen by the public error contract.
 - **`.map_err(translator)?`, not `.map_err(|e| translator(e))?`.** The translator's signature is `FnOnce(E) -> OrbitError`, so the bare path works as a closure. The shorter form reads better at boundary sites.
 
-Use this shape for every new crate in the workspace per the architecture diagram in `ARCHITECTURE.md`. A new typed error should land in the same PR as its translator. `scripts/architecture/check-error-translation.sh` (ORB-10013, wired into `make ci-fast` and CI guardrails) enforces the mechanically checkable core: registered boundary errors must export their translator from the owning crate, or for `orbit-types` errors have a `From` impl in `orbit-common`; translators may not live in caller crates; and no foreign error type may be mapped to `OrbitError` variants at a call site.
+Use this shape for every new crate in the workspace per the architecture diagram in `ARCHITECTURE.md`. A new typed error should land in the same PR as its translator. `scripts/architecture/check-error-translation.sh` (ORB-10013, wired into `make ci-fast` and CI guardrails) enforces the mechanically checkable core: registered boundary errors must export their translator from the owning crate, or for `orbit-types` errors have a `From` impl in `orbit-common`; translators may not live in caller crates; no foreign error type may be mapped to `OrbitError` variants at a call site; and no caller crate may define a function that takes a registered error and returns `OrbitError`.

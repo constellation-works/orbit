@@ -234,12 +234,11 @@ pub(super) fn load_validated_publication(
 }
 
 fn validate_request(request: PublicationInspectRequest) -> Result<ValidatedRequest, OrbitError> {
-    validate_registry_identifier("workspace_id", &request.workspace_id).map_err(identity_error)?;
+    validate_registry_identifier("workspace_id", &request.workspace_id)?;
     validate_source_repository_fingerprint(&request.source_repository_fingerprint)
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-    validate_registry_identifier("publication_id", &request.publication_id)
-        .map_err(identity_error)?;
-    validate_machine_id(&request.authority_machine_id).map_err(identity_error)?;
+    validate_registry_identifier("publication_id", &request.publication_id)?;
+    validate_machine_id(&request.authority_machine_id)?;
     if request.publication_remote.trim().is_empty() {
         return Err(inspect_error("publication remote must not be empty"));
     }
@@ -784,10 +783,6 @@ fn path_str(path: &Path) -> Result<&str, OrbitError> {
 
 fn inspect_error(message: impl Into<String>) -> OrbitError {
     OrbitError::InvalidInput(format!("{INSPECT_LABEL}: {}", message.into()))
-}
-
-fn identity_error(error: orbit_types::identity::IdentityError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
 }
 
 #[cfg(test)]

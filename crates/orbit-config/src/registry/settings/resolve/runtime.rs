@@ -272,10 +272,6 @@ pub(in crate::registry::settings) fn resolve_build_output_env(
     Ok(names.into_iter().collect())
 }
 
-fn convention_error(error: orbit_types::workflow::ConventionTemplateError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
-}
-
 /// Admit an optional `{{ }}` text template (`pr.title_template`,
 /// `commit.body_template`), refusing an unknown placeholder by name.
 pub(in crate::registry::settings) fn resolve_text_template(
@@ -285,7 +281,7 @@ pub(in crate::registry::settings) fn resolve_text_template(
     let Some(raw) = resolve_optional_non_empty_raw(raw, key)? else {
         return Ok(None);
     };
-    ConventionTemplate::parse(key, &raw, TemplateSurface::Text).map_err(convention_error)?;
+    ConventionTemplate::parse(key, &raw, TemplateSurface::Text)?;
     Ok(Some(raw))
 }
 
@@ -295,7 +291,7 @@ pub(in crate::registry::settings) fn resolve_commit_subject_template(
     key: &str,
 ) -> Result<Option<String>, OrbitError> {
     resolve_validated_optional(raw, key, |value| {
-        ConventionTemplate::parse_commit_subject(key, value).map_err(convention_error)
+        ConventionTemplate::parse_commit_subject(key, value).map_err(OrbitError::from)
     })
 }
 
@@ -308,7 +304,7 @@ pub(in crate::registry::settings) fn resolve_commit_email(
     raw: Option<String>,
     key: &str,
 ) -> Result<Option<String>, OrbitError> {
-    raw.map(|value| CommitEmails::parse_email(key, &value).map_err(convention_error))
+    raw.map(|value| CommitEmails::parse_email(key, &value).map_err(OrbitError::from))
         .transpose()
 }
 
@@ -319,7 +315,7 @@ pub(in crate::registry::settings) fn resolve_branch_template(
     key: &str,
 ) -> Result<Option<String>, OrbitError> {
     resolve_validated_optional(raw, key, |value| {
-        ConventionTemplate::parse_branch(key, value).map_err(convention_error)
+        ConventionTemplate::parse_branch(key, value).map_err(OrbitError::from)
     })
 }
 
@@ -329,7 +325,7 @@ pub(in crate::registry::settings) fn resolve_pr_body_template(
     key: &str,
 ) -> Result<Option<String>, OrbitError> {
     resolve_validated_optional(raw, key, |value| {
-        PrBodyTemplateSource::parse(key, value).map_err(convention_error)
+        PrBodyTemplateSource::parse(key, value).map_err(OrbitError::from)
     })
 }
 

@@ -12,7 +12,6 @@ use orbit_common::OrbitError;
 use orbit_types::task::{PublicationOnlyRestore, Task, restore_publication_only_change};
 use orbit_types::workflow::ReviewCertificate;
 
-use super::automation_error;
 use crate::app::task;
 use crate::runtime::Stored;
 
@@ -94,14 +93,14 @@ fn meanings_match(tasks: &[Task], certificate: &ReviewCertificate) -> Result<boo
     let meanings = tasks
         .iter()
         .map(|covered| {
-            let digest =
-                orbit_automation::review::task_meaning_digest(covered).map_err(automation_error)?;
+            let digest = orbit_automation::review::task_meaning_digest(covered)
+                .map_err(orbit_automation::automation_error_to_orbit)?;
             Ok((covered.id.clone(), digest))
         })
         .collect::<Result<Vec<_>, OrbitError>>()?;
     Ok(
         orbit_automation::review::combined_task_meaning_digest(&meanings)
-            .map_err(automation_error)?
+            .map_err(orbit_automation::automation_error_to_orbit)?
             == certificate.task_meaning_digest,
     )
 }

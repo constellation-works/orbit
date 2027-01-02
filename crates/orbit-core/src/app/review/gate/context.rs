@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::app::automation::source::Source;
-use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
+use crate::app::review::{MAX_RESUME_CHAIN, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
 use crate::app::run::ClaimedLeaf;
 use crate::app::run::get_job_run_backend;
@@ -185,7 +185,7 @@ impl GateContext {
         };
         let repository = Source::new(&runtime.base().paths().repo_root, runtime.base().env())
             .repository()
-            .map_err(automation_error)?;
+            .map_err(orbit_automation::automation_error_to_orbit)?;
         Ok(Self {
             env: runtime.base().env().clone(),
             run_id,
@@ -375,7 +375,7 @@ fn compute_task_digests(tasks: &[Task]) -> Result<(BTreeMap<String, String>, Str
     for task in tasks {
         digests.insert(
             task.id.to_string(),
-            task_meaning_digest(task).map_err(automation_error)?,
+            task_meaning_digest(task).map_err(orbit_automation::automation_error_to_orbit)?,
         );
     }
     let combined = combined_task_meaning_digest(
@@ -384,7 +384,7 @@ fn compute_task_digests(tasks: &[Task]) -> Result<(BTreeMap<String, String>, Str
             .map(|(id, digest)| (id.clone(), digest.clone()))
             .collect::<Vec<_>>(),
     )
-    .map_err(automation_error)?;
+    .map_err(orbit_automation::automation_error_to_orbit)?;
     Ok((digests, combined))
 }
 

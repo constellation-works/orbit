@@ -336,7 +336,10 @@ impl TaskReviewPort for TaskPort<'_> {
         );
         let source = Source::new(&base.paths().repo_root, base.env());
         let matches = cert.lineage_key == lineage
-            && source.repository().map_err(super::automation_error)? == cert.repository;
+            && source
+                .repository()
+                .map_err(orbit_automation::automation_error_to_orbit)?
+                == cert.repository;
         Ok(matches.then_some(cert))
     }
 
@@ -355,15 +358,15 @@ impl TaskReviewPort for TaskPort<'_> {
         // instead of recording a mismatch it never observed.
         let matches = source
             .find_revision(&publication.base_sha)
-            .map_err(super::automation_error)?
+            .map_err(orbit_automation::automation_error_to_orbit)?
             .is_some_and(|base| base == cert.base)
             && source
                 .find_revision(head)
-                .map_err(super::automation_error)?
+                .map_err(orbit_automation::automation_error_to_orbit)?
                 .is_some_and(|revision| revision == cert.final_candidate)
             && source
                 .is_ancestor(&publication.base_sha, head)
-                .map_err(super::automation_error)?;
+                .map_err(orbit_automation::automation_error_to_orbit)?;
         Ok(matches.then_some(cert))
     }
 
@@ -476,9 +479,9 @@ impl TaskReviewPort for TaskPort<'_> {
             || hold.requirements.is_empty()
             || combined_task_meaning_digest(&[(
                 task.id.to_string(),
-                task_meaning_digest(&task).map_err(super::automation_error)?,
+                task_meaning_digest(&task).map_err(orbit_automation::automation_error_to_orbit)?,
             )])
-            .map_err(super::automation_error)?
+            .map_err(orbit_automation::automation_error_to_orbit)?
                 != hold.task_meaning_digest
         {
             return Ok(OwnerQuestionEvidence::Absent);

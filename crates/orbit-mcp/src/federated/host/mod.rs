@@ -143,8 +143,7 @@ impl FederatedMcpHost {
 
 impl crate::McpHost for FederatedMcpHost {
     fn list_mcp_tool_definitions(&self) -> Result<Vec<McpToolDefinition>, OrbitError> {
-        let mut definitions = crate::canonical_mcp_tool_definitions()
-            .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+        let mut definitions = crate::canonical_mcp_tool_definitions()?;
         for definition in &mut definitions {
             if definition.schema.name == FEDERATED_WORKSPACE_LIST_TOOL {
                 *definition = federated_workspace_list_definition();

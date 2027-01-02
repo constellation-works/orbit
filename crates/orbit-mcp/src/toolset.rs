@@ -382,8 +382,7 @@ fn run_bound_not_served(tool: &str) -> OrbitError {
 
 /// Measure what `selection` advertises over the canonical definitions.
 pub fn mcp_surface_report(selection: &McpToolsetSelection) -> Result<McpSurfaceReport, OrbitError> {
-    let definitions = crate::canonical_mcp_tool_definitions()
-        .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
+    let definitions = crate::canonical_mcp_tool_definitions()?;
     let mut tool_names = Vec::new();
     let mut bytes = 0usize;
     for definition in definitions.iter().filter(|definition| {

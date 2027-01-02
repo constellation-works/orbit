@@ -725,21 +725,18 @@ fn validate_request(request: PublicationPublishRequest) -> Result<ValidatedReque
             request.workspace_id
         )));
     }
-    validate_registry_identifier("workspace_id", &request.workspace_id).map_err(identity_error)?;
-    validate_registry_identifier("task_workspace_id", &request.task_workspace_id)
-        .map_err(identity_error)?;
-    validate_registry_identifier("publication_id", &request.publication_id)
-        .map_err(identity_error)?;
-    validate_machine_id(&request.authority_machine_id).map_err(identity_error)?;
-    validate_machine_id(&request.local_machine_id).map_err(identity_error)?;
+    validate_registry_identifier("workspace_id", &request.workspace_id)?;
+    validate_registry_identifier("task_workspace_id", &request.task_workspace_id)?;
+    validate_registry_identifier("publication_id", &request.publication_id)?;
+    validate_machine_id(&request.authority_machine_id)?;
+    validate_machine_id(&request.local_machine_id)?;
     if request.local_machine_id != request.authority_machine_id {
         return Err(OrbitError::PolicyDenied(format!(
             "{PUBLISH_LABEL}: workspace '{}' is owned by '{}', not local machine '{}'",
             request.workspace_id, request.authority_machine_id, request.local_machine_id
         )));
     }
-    validate_source_repository_fingerprint(&request.source_repository_fingerprint)
-        .map_err(workspace_error)?;
+    validate_source_repository_fingerprint(&request.source_repository_fingerprint)?;
     if request.publication_remote.trim().is_empty() {
         return Err(publish_error("publication remote must not be empty"));
     }
@@ -749,15 +746,13 @@ fn validate_request(request: PublicationPublishRequest) -> Result<ValidatedReque
             redact_git_remote(&request.publication_remote)
         )));
     }
-    let publication_branch =
-        canonicalize_publication_branch(&request.publication_branch).map_err(workspace_error)?;
+    let publication_branch = canonicalize_publication_branch(&request.publication_branch)?;
     if request.cache_dir.as_os_str().is_empty() {
         return Err(publish_error("publication cache directory is required"));
     }
     let last_success = match request.last_success {
         Some(last) => {
-            validate_last_success(Some(last.generation), Some(&last.commit))
-                .map_err(workspace_error)?;
+            validate_last_success(Some(last.generation), Some(&last.commit))?;
             Some(PublicationLastSuccess {
                 generation: last.generation,
                 commit: last.commit.to_ascii_lowercase(),
@@ -921,12 +916,4 @@ fn redact_remote(message: &str, remote: &str) -> String {
 
 fn publish_error(message: impl Into<String>) -> OrbitError {
     OrbitError::InvalidInput(format!("{PUBLISH_LABEL}: {}", message.into()))
-}
-
-fn workspace_error(error: orbit_types::workspace::WorkspaceError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
-}
-
-fn identity_error(error: orbit_types::identity::IdentityError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
 }

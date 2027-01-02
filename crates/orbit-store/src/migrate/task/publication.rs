@@ -105,13 +105,11 @@ pub struct PublicationSnapshotMetadata {
 
 impl PublicationSnapshotMetadata {
     fn validate(&self) -> Result<(), OrbitError> {
-        validate_registry_identifier("publication_id", &self.publication_id)
-            .map_err(invalid_identity)?;
-        validate_registry_identifier("workspace_id", &self.workspace_id)
-            .map_err(invalid_identity)?;
+        validate_registry_identifier("publication_id", &self.publication_id)?;
+        validate_registry_identifier("workspace_id", &self.workspace_id)?;
         validate_source_repository_fingerprint(&self.source_repository_fingerprint)
             .map_err(|error| OrbitError::InvalidInput(error.to_string()))?;
-        validate_machine_id(&self.authority_machine_id).map_err(invalid_identity)?;
+        validate_machine_id(&self.authority_machine_id)?;
         if self.generation == 0 {
             return Err(OrbitError::InvalidInput(
                 "publication generation must be at least 1".to_string(),
@@ -272,8 +270,7 @@ pub(crate) fn build_publication_snapshot_from_task_workspace(
     policy: &AttachmentPolicy,
 ) -> Result<PublicationSnapshotOutcome, OrbitError> {
     metadata.validate()?;
-    validate_registry_identifier("task_workspace_id", task_workspace_id)
-        .map_err(invalid_identity)?;
+    validate_registry_identifier("task_workspace_id", task_workspace_id)?;
     policy.validate()?;
     if destination.exists() {
         return Err(OrbitError::InvalidInput(format!(
@@ -730,8 +727,4 @@ fn policy_error(task_id: &str, path: &str, reason: &str) -> OrbitError {
     OrbitError::PolicyDenied(format!(
         "task publication attachment '{path}' for task '{task_id}' was rejected: {reason}"
     ))
-}
-
-fn invalid_identity(error: orbit_types::identity::IdentityError) -> OrbitError {
-    OrbitError::InvalidInput(error.to_string())
 }

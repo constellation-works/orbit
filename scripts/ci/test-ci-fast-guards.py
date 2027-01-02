@@ -4748,6 +4748,42 @@ class ErrorTranslationGuardTests(unittest.TestCase):
         self.assertIn("maps 'TaskError' to OrbitError ad hoc", result.stdout)
         self.assertNotIn("error translation guard passed", result.stdout)
 
+    def test_helper_translating_a_registered_error_fails_outside_its_crate(self):
+        for name, source, err_type in (
+            ("plain", "fn helper(error: orbit_types::task::TaskError) -> OrbitError {\n"
+                      "    OrbitError::InvalidInput(error.to_string())\n}\n", "TaskError"),
+            ("wrapped", "pub(crate) fn helper(\n    context: &str,\n    error: WorkspaceError,\n)\n"
+                        "-> orbit_common::OrbitError {\n    refuse(context, error)\n}\n", "WorkspaceError"),
+            ("crate_owned", "fn helper(error: AutomationError) -> OrbitError {\n"
+                            "    automation_error_to_orbit(error)\n}\n", "AutomationError"),
+        ):
+            with self.subTest(name):
+                self.write_source("orbit-cli", "helper.rs", "// first line\n" + source)
+                result = self.run_guard()
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"orbit-cli/src/helper.rs:2 defines helper 'helper' translating '{err_type}'",
+                              result.stdout)
+
+    def test_helper_scan_allows_owning_crates_and_other_signatures(self):
+        self.write_source("orbit-common", "helper.rs", "fn helper(error: TaskError) -> OrbitError {\n}\n")
+        self.write_source("orbit-automation", "helper.rs", "fn helper(error: AutomationError) -> OrbitError {\n}\n")
+        self.write_source("orbit-cli", "helper.rs",
+                          "fn fallible(error: TaskError) -> Result<(), OrbitError> {\n}\n"
+                          "fn unregistered(error: LocalError) -> OrbitError {\n}\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_variant_sharing_a_registered_type_name_is_not_a_mapping(self):
+        self.write_source("orbit-cli", "variant.rs",
+                          "fn f() -> OrbitError { OrbitError::WorkspaceError(String::new()) }\n")
+        result = self.run_guard()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.write_source("orbit-cli", "variant.rs",
+                          "WorkspaceError::Invalid(m) => OrbitError::WorkspaceError(m),\n")
+        result = self.run_guard()
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("maps 'WorkspaceError' to OrbitError ad hoc", result.stdout)
+
     def test_failed_rust_discovery_rejects_each_scan_scope(self):
         bindir = self.root / "bin"
         bindir.mkdir()
