@@ -92,7 +92,9 @@ pub struct QueuedDrain {
     pub wait_seconds: u64,
     pub completion: String,
     pub max_active_leaf_runs: u32,
-    /// Absent when the window admits every crew.
+    /// `null`, with the key still present, when the window admits every crew.
+    /// An allowlist this projection cannot read also shows as `null`; the
+    /// drain itself refuses it when it starts.
     pub allowed_crews: Option<Vec<String>>,
     /// `0` is a single pass.
     pub for_seconds: u32,

@@ -4,7 +4,6 @@ use orbit_common::OrbitError;
 use orbit_common::process::build_budget::BuildBudgetCapacity;
 use orbit_store::contract::JobRunQuery;
 use serde::Serialize;
-use std::path::PathBuf;
 
 use crate::runtime::Host;
 
@@ -18,7 +17,9 @@ pub struct BuildBudgetWarning {
     pub run_id: String,
     pub concurrency: u32,
     pub build_slots: u32,
-    pub settings_file: PathBuf,
+    /// The settings path as display text: a native path need not be UTF-8,
+    /// and this report is serialized.
+    pub settings_file: String,
     pub message: String,
 }
 
@@ -73,7 +74,7 @@ pub(crate) fn build_budget_capacity_warnings(
                     run_id: run.run_id,
                     concurrency,
                     build_slots: budget.slots,
-                    settings_file: budget.settings_file.clone(),
+                    settings_file: budget.settings_file.display().to_string(),
                     message,
                 });
             }

@@ -231,7 +231,7 @@ fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResul
                     format!("{}: {}", warning.run_id, warning.message),
                     Some(format!(
                         "Set ORBIT_BUILD_SLOTS or edit {}; or lower orbit run concurrency.",
-                        warning.settings_file.display()
+                        warning.settings_file
                     )),
                 )
             })

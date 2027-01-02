@@ -91,6 +91,9 @@ impl Default for ReadinessSnapshotNote {
 pub struct ReadinessCapacity {
     pub build_budget_warnings: Vec<BuildBudgetWarning>,
     pub build_budget_error: Option<String>,
+    /// The requested `--concurrency`, else the live local drain's ceiling,
+    /// else the live pull drain's, else the job default; `limit_source` names
+    /// which one applied.
     pub max_active_leaf_runs: u64,
     pub(super) default_max_active_leaf_runs: u64,
     pub(super) last_drain_max_active_leaf_runs: Option<u64>,
@@ -111,7 +114,9 @@ pub struct ReadinessCapacity {
     pub(super) candidate_pool_truncated: bool,
     pub limit_source: &'static str,
     /// The crews this snapshot admits under: the requested `--allow-crew` set,
-    /// else the live drain's; `null` when neither restricts them.
+    /// else the live local drain's restriction, else, with no local drain
+    /// live, the live pull drain's; `null` when the one that applies does not
+    /// restrict them.
     pub(super) allowed_crews: Option<Vec<String>>,
     pub drain_run_id: Option<String>,
     pub(super) drain_status_run_id: Option<String>,
@@ -125,9 +130,9 @@ pub struct ReadinessCapacity {
     pub(super) admissions_stop: Option<DrainAdmissionsStop>,
     /// A replica's live pull drain is a second coordinator the same stop
     /// control acts on; it is reported apart from `drain_run_id` because it
-    /// admits leaves the owner assigned. When no local drain is live,
-    /// `max_active_leaf_runs` above is this pull drain's own ceiling, not this
-    /// workspace's auto default [ORB-16337].
+    /// admits leaves the owner assigned. When no local drain is live and no
+    /// `--concurrency` was requested, `max_active_leaf_runs` above is this
+    /// pull drain's own ceiling, not this workspace's auto default [ORB-16337].
     pub pull_drain_run_id: Option<String>,
     pub pull_drain_admissions_stopped: bool,
     pub(super) pull_drain_admissions_stop: Option<DrainAdmissionsStop>,
