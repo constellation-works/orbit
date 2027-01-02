@@ -7,7 +7,9 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskPilotState, TaskStatus, readiness_gaps,
 };
 use orbit_types::workflow::automation::members::PreparationPolicy;
-use orbit_types::workflow::{JobRunTriggerKind, TASK_PILOT_PIPELINE_JOB};
+use orbit_types::workflow::{
+    JobRun, JobRunTriggerKind, TASK_PILOT_PIPELINE_JOB, WORKSPACE_AUTO_PIPELINE_JOB,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -34,7 +36,25 @@ use crate::runtime::Stored;
 use crate::runtime::context::ActorIdentity;
 use crate::runtime::with_actor;
 
-pub(super) const DRAIN_JOB: &str = "workspace_auto_pipeline";
+/// Why a run cannot approve `proposed` tasks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrainRefusal {
+    NoSuchRun,
+    NotAutoDrain,
+    Ended,
+    NotApproving,
+}
+
+impl DrainRefusal {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::NoSuchRun => "no such run",
+            Self::NotAutoDrain => "it is not an auto drain",
+            Self::Ended => "the drain has ended",
+            Self::NotApproving => "the drain was not started with approve_proposed",
+        }
+    }
+}
 
 /// A verified drain authority record.
 pub(in crate::app::task::pilot) struct DrainAuthority {
@@ -65,39 +85,13 @@ impl DrainAuthority {
                 format!("drain promotion authority from run {run_id} refused: {reason}"),
             )
         };
-        let drain = runtime
-            .stores()
-            .jobs()
-            .get_job_run(run_id)
-            .map_err(|error| DispatchError::action_failed(action, error.to_string()))?
-            .ok_or_else(|| refused("no such run"))?;
-        if drain.job_id != DRAIN_JOB {
-            return Err(refused("it is not an auto drain"));
-        }
-        if drain.state.is_terminal() {
-            return Err(refused("the drain has ended"));
-        }
-        if drain
-            .input
-            .as_ref()
-            .and_then(|input| input.get("approve_proposed"))
-            .and_then(Value::as_bool)
-            != Some(true)
-        {
-            return Err(refused("the drain was not started with approve_proposed"));
-        }
+        let store_failed =
+            |error: OrbitError| DispatchError::action_failed(action, error.to_string());
+        live_approving_drain(runtime, run_id)
+            .map_err(store_failed)?
+            .map_err(|refusal| refused(refusal.reason()))?;
         let pilot_run_id = pilot_run_id.ok_or_else(|| refused("the pilot run is unknown"))?;
-        let dispatched = runtime
-            .stores()
-            .jobs()
-            .read_run_state(run_id)
-            .map_err(|error| DispatchError::action_failed(action, error.to_string()))?
-            .is_some_and(|state| {
-                state.child_dispatches.iter().any(|child| {
-                    child.child_run_id == pilot_run_id && child.job_name == TASK_PILOT_PIPELINE_JOB
-                })
-            });
-        if !dispatched {
+        if !drain_dispatched_pilot(runtime, run_id, pilot_run_id).map_err(store_failed)? {
             return Err(refused("the drain did not dispatch this pilot run"));
         }
         Ok(Self {
@@ -199,6 +193,51 @@ pub(crate) enum ExplicitAssessmentReuse {
     },
     /// No host-owned explicit or routine assessment to consume.
     NotReusable,
+}
+
+/// Read `run_id` as a live auto drain started with `approve_proposed`. A store
+/// failure is an error, not a refusal.
+pub(crate) fn live_approving_drain(
+    runtime: &Stored,
+    run_id: &str,
+) -> Result<Result<JobRun, DrainRefusal>, OrbitError> {
+    let Some(drain) = runtime.stores().jobs().get_job_run(run_id)? else {
+        return Ok(Err(DrainRefusal::NoSuchRun));
+    };
+    if drain.job_id != WORKSPACE_AUTO_PIPELINE_JOB {
+        return Ok(Err(DrainRefusal::NotAutoDrain));
+    }
+    if drain.state.is_terminal() {
+        return Ok(Err(DrainRefusal::Ended));
+    }
+    let approving = drain
+        .input
+        .as_ref()
+        .and_then(|input| input.get("approve_proposed"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if !approving {
+        return Ok(Err(DrainRefusal::NotApproving));
+    }
+    Ok(Ok(drain))
+}
+
+/// Whether drain `drain_run_id` recorded dispatching the pilot run
+/// `pilot_run_id`.
+pub(crate) fn drain_dispatched_pilot(
+    runtime: &Stored,
+    drain_run_id: &str,
+    pilot_run_id: &str,
+) -> Result<bool, OrbitError> {
+    Ok(runtime
+        .stores()
+        .jobs()
+        .read_run_state(drain_run_id)?
+        .is_some_and(|state| {
+            state.child_dispatches.iter().any(|child| {
+                child.child_run_id == pilot_run_id && child.job_name == TASK_PILOT_PIPELINE_JOB
+            })
+        }))
 }
 
 /// The first blocking readiness gap ([`readiness_gaps`]) that withholds a

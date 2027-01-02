@@ -15,19 +15,19 @@
 //! approval pilot has its own record and is not settled here. A store failure
 //! is logged and the caller continues; the next pass or read retries.
 
-use orbit_types::workflow::{ChildDispatchPhase, JobRun};
+use orbit_types::workflow::{ChildDispatchPhase, JobRun, WORKSPACE_AUTO_PIPELINE_JOB};
 
 use crate::app::run::JobDrainLeafPort;
 use crate::app::run::read_run_state;
 use crate::runtime::Stored;
-use crate::unit::workspace_auto::drains::{DRAIN_JOB_NAME, LEAF_JOB_NAME};
+use crate::unit::workspace_auto::drains::LEAF_JOB_NAME;
 
 /// Adapter binding [`JobDrainLeafPort`] to drain leaf settlement.
 pub(crate) struct DrainLeafPort<'a>(pub(crate) &'a Stored);
 
 impl JobDrainLeafPort for DrainLeafPort<'_> {
     fn record_finished_drain_leaves(&self, run: &JobRun) {
-        if run.job_id == DRAIN_JOB_NAME {
+        if run.job_id == WORKSPACE_AUTO_PIPELINE_JOB {
             settle_terminal_leaf_dispatches(self.0, &run.run_id);
         }
     }

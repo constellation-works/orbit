@@ -121,8 +121,8 @@ pub(crate) use blockers::{
 };
 pub(crate) use drain_promotion::{
     ExplicitAssessmentReuse, approval_note, approval_readiness_gap, approved_by_drain,
-    classify_explicit_assessment_reuse, held_classification, live_execution_claim_tasks,
-    promote_reusable_assessment,
+    classify_explicit_assessment_reuse, drain_dispatched_pilot, held_classification,
+    live_approving_drain, live_execution_claim_tasks, promote_reusable_assessment,
 };
 pub(crate) use feasibility::feasibility_rules_digest;
 pub(crate) use input::{

@@ -10,7 +10,7 @@
 
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, DrainCapacity, DrainWaitingTask, JobRunState,
-    PipelineState, ResourceThrottle,
+    PipelineState, ResourceThrottle, WORKSPACE_AUTO_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -19,9 +19,6 @@ use crate::JobRun;
 use crate::app::run::{job_run_task_ids, run_error_step};
 use crate::app::task;
 use crate::runtime::Stored;
-
-/// The coordinator job whose leaves this summarizes.
-const DRAIN_JOB: &str = "workspace_auto_pipeline";
 
 /// The per-task job a drain dispatches, one run per admitted task.
 const LEAF_JOB: &str = "task_auto_pipeline";
@@ -242,7 +239,7 @@ pub(super) fn summarize_drain_leaves(
     mut read_child: impl FnMut(&str) -> Option<JobRun>,
     mut held_in_review: impl FnMut(&JobRun) -> Option<HeldReviewLeaf>,
 ) -> Option<DrainLeafSummary> {
-    if run.job_id != DRAIN_JOB {
+    if run.job_id != WORKSPACE_AUTO_PIPELINE_JOB {
         return None;
     }
     let state = state?;

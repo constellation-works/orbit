@@ -3,9 +3,9 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
+use orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;
 use std::collections::BTreeSet;
 
-use super::drains::DRAIN_JOB_NAME;
 use crate::app::run::PULL_DRAIN_JOB;
 use crate::runtime::Stored;
 use crate::runtime::host_resource::accuracy::{AccuracySelection, DrainLimiters, ForecastAccuracy};
@@ -38,7 +38,7 @@ pub fn forecast_accuracy_selected(
         .collect();
     if selection.mode.is_none() {
         let workspace_id = rt.base().workspace_id()?;
-        for job_id in [DRAIN_JOB_NAME, PULL_DRAIN_JOB] {
+        for job_id in [WORKSPACE_AUTO_PIPELINE_JOB, PULL_DRAIN_JOB] {
             let runs = rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
                 job_id: Some(job_id.to_string()),
                 include_steps: false,

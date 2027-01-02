@@ -27,7 +27,8 @@ pub(super) use approve::{
 };
 pub(crate) use approve::{
     ExplicitAssessmentReuse, approval_note, approval_readiness_gap, approved_by_drain,
-    dispatched_child_pilot, held_classification, live_execution_claim_tasks,
+    dispatched_child_pilot, drain_dispatched_pilot, held_classification, live_approving_drain,
+    live_execution_claim_tasks,
 };
 pub(super) use reuse::classify_reuse;
 pub(crate) use reuse::{
