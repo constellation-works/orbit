@@ -1246,3 +1246,201 @@ fn retires_routine_when_auto_task_manifests_absent_and_cursor_unavailable() {
 }
 
 // Related boundary scenarios share the isolated table fixture.
+
+#[cfg(unix)]
+#[test]
+fn remove_stale_definition_artifacts_validates_shared_auto_tasks_root_in_linked_worktree() {
+    use orbit_common::OrbitError;
+    use std::os::unix::fs::symlink;
+
+    if !crate::admission_audit::isolate(
+        module_path!(),
+        "remove_stale_definition_artifacts_validates_shared_auto_tasks_root_in_linked_worktree",
+    ) {
+        return;
+    }
+
+    let write_catalog = |dir: &Path, name: &str, body: &str| -> String {
+        std::fs::create_dir_all(dir).expect("create auto_tasks");
+        std::fs::write(dir.join(format!("{name}.yaml")), body).expect("write auto-task");
+        let manifest = serde_json::to_string_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "assetKind": "auto_task",
+            "assets": BTreeMap::from([(name, sha256_hex(body.as_bytes()))]),
+        }))
+        .expect("encode manifest");
+        std::fs::write(dir.join(MANAGED_ASSET_MANIFEST_FILE), &manifest).expect("write manifest");
+        manifest
+    };
+
+    let build_linked_runtime = |root: &Path| {
+        let global_root = root.join("global");
+        let shared_root = root.join("primary/.orbit");
+        let local_root = root.join("linked/.orbit");
+        for dir in [&global_root, &shared_root, &local_root] {
+            std::fs::create_dir_all(dir).expect("create runtime root");
+        }
+        let runtime = orbit_core::composition::from_resolved_roots(
+            &orbit_common::Env::default(),
+            &global_root,
+            &shared_root,
+            &local_root,
+        )
+        .expect("build split-root runtime");
+        assert_ne!(runtime.base().local_root(), runtime.base().shared_root());
+        (runtime, shared_root, local_root)
+    };
+
+    let external_body = "name: retired-external\ndescription: outside default\n";
+    let local_body = "name: retired-local\ndescription: local default\n";
+
+    // Refused roots: symlink to an external directory (with and without a local
+    // manifest and with an unavailable cursor lock), dangling symlink, and a
+    // regular file.
+    for case in [
+        "symlink-to-dir",
+        "symlink-to-dir-no-local-manifest",
+        "dangling-symlink",
+        "regular-file",
+    ] {
+        let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+        let (runtime, shared_root, local_root) = build_linked_runtime(root.path());
+        let shared_auto_tasks = shared_root.join("auto_tasks");
+        let local_auto_tasks = local_root.join("auto_tasks");
+        let local_manifest = (case != "symlink-to-dir-no-local-manifest")
+            .then(|| write_catalog(&local_auto_tasks, "retired-local", local_body));
+
+        let external = root.path().join("external/auto_tasks");
+        let external_manifest = match case {
+            "symlink-to-dir" | "symlink-to-dir-no-local-manifest" => {
+                let manifest = write_catalog(&external, "retired-external", external_body);
+                symlink(&external, &shared_auto_tasks).expect("symlink shared auto_tasks");
+                if case == "symlink-to-dir-no-local-manifest" {
+                    std::fs::create_dir_all(shared_root.join("state/.auto-tasks.json.lock"))
+                        .expect("block cursor lock");
+                }
+                Some(manifest)
+            }
+            "dangling-symlink" => {
+                symlink(root.path().join("missing/auto_tasks"), &shared_auto_tasks)
+                    .expect("dangling shared auto_tasks symlink");
+                None
+            }
+            "regular-file" => {
+                std::fs::write(&shared_auto_tasks, "not a directory\n")
+                    .expect("file at shared auto_tasks");
+                None
+            }
+            _ => unreachable!(),
+        };
+
+        let error = remove_stale_definition_artifacts(runtime.base())
+            .expect_err(&format!("{case} must be refused before retirement"));
+        assert!(
+            matches!(
+                &error,
+                OrbitError::InvalidInput(message)
+                    if message.contains("regular directory directly under")
+            ),
+            "{case} must fail closed with InvalidInput, got {error:?}"
+        );
+
+        if let Some(expected_manifest) = external_manifest {
+            assert!(
+                shared_auto_tasks
+                    .symlink_metadata()
+                    .expect("shared link survives")
+                    .file_type()
+                    .is_symlink(),
+                "{case}: symlink must remain untouched"
+            );
+            assert_eq!(
+                std::fs::read_to_string(external.join("retired-external.yaml"))
+                    .expect("external definition survives"),
+                external_body,
+                "{case}: external definition must remain untouched"
+            );
+            assert_eq!(
+                std::fs::read_to_string(external.join(MANAGED_ASSET_MANIFEST_FILE))
+                    .expect("external manifest survives"),
+                expected_manifest,
+                "{case}: external manifest must remain untouched"
+            );
+            assert!(
+                !shared_root.join(".retired-managed").exists()
+                    && !root.path().join("external/.retired-managed").exists(),
+                "{case}: no preservation directory may be created"
+            );
+        } else if case == "dangling-symlink" {
+            assert!(
+                shared_auto_tasks
+                    .symlink_metadata()
+                    .expect("dangling link survives")
+                    .file_type()
+                    .is_symlink(),
+                "{case}: dangling symlink must remain untouched"
+            );
+        } else {
+            assert_eq!(
+                std::fs::read_to_string(&shared_auto_tasks).expect("file survives"),
+                "not a directory\n",
+                "{case}: regular file must remain untouched"
+            );
+        }
+
+        if let Some(expected_local_manifest) = local_manifest {
+            assert_eq!(
+                std::fs::read_to_string(local_auto_tasks.join("retired-local.yaml"))
+                    .expect("local definition survives"),
+                local_body,
+                "{case}: local definition must remain untouched when shared root is refused"
+            );
+            assert_eq!(
+                std::fs::read_to_string(local_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE))
+                    .expect("local manifest survives"),
+                expected_local_manifest,
+                "{case}: local manifest must remain untouched when shared root is refused"
+            );
+        }
+    }
+
+    // Absent shared catalog: treated as missing, so local retirement continues normally.
+    let root = tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).expect("fixture root");
+    let (runtime, shared_root, local_root) = build_linked_runtime(root.path());
+    let shared_auto_tasks = shared_root.join("auto_tasks");
+    let local_auto_tasks = local_root.join("auto_tasks");
+    assert!(
+        std::fs::symlink_metadata(&shared_auto_tasks)
+            .expect_err("shared auto_tasks must be absent")
+            .kind()
+            == std::io::ErrorKind::NotFound
+    );
+    write_catalog(&local_auto_tasks, "retired-local", local_body);
+
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base())
+            .expect("absent shared catalog must not block local retirement"),
+        1,
+        "local deprecated auto-task must retire when shared catalog is absent"
+    );
+    assert!(
+        !local_auto_tasks.join("retired-local.yaml").exists(),
+        "local deprecated auto-task must be removed"
+    );
+    let local_manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(local_auto_tasks.join(MANAGED_ASSET_MANIFEST_FILE))
+            .expect("read local manifest"),
+    )
+    .expect("parse local manifest");
+    assert!(
+        local_manifest["assets"]
+            .as_object()
+            .expect("assets")
+            .is_empty(),
+        "retired local entry must be removed from the manifest: {local_manifest}"
+    );
+    assert_eq!(
+        remove_stale_definition_artifacts(runtime.base()).expect("second retire pass"),
+        0
+    );
+}

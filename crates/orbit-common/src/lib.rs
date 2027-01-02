@@ -41,7 +41,7 @@ pub use error::{
     GithubCoreQuotaHold, HostRegistryCode, JSON_RPC_INVALID_PARAMS_CODE,
     JSON_RPC_INVALID_REQUEST_CODE, JSON_RPC_METHOD_NOT_FOUND_CODE, LOCK_BUSY_ERROR_CODE,
     McpErrorSurface, NotFoundKind, NoticeRefusalCode, OUTCOME_UNKNOWN_ERROR_CODE, OrbitError,
-    PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle,
+    PreAdmissionSetupFailure, PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle,
     REQUEUE_REASON_REQUIRED_MESSAGE, RecoverableVcsConflict, RemoteToolCode,
     ResidentCheckpointRefused, RunBindingRefusalCode, SourceRepairAuthorityRefusal,
     SourceRepairReaderText, SourceRepairRunStateRefusal, SqliteContention, StorageLayer,

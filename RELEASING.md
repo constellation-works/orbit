@@ -346,7 +346,16 @@ Every job whose name starts with `Test` (`Test build`, the three `Test shard` jo
 
 No push runs the Mac checks, so start them by hand on the same commit, through the same section, and wait for both to read `success`: `ci-macos.yml` and `desktop-macos.yml`. The label `mac-ci` on the preparation PR runs them earlier, but on the PR head, not on this commit. Only a completed green run on the exact commit counts, never a skipped one.
 
-Record the run links and the `Test` and Mac results in the candidate row of the step 9a record. Do not start step 10 while any `Test` job or Mac check is skipped.
+Run the full local Rust CodeQL suite once on the same commit, on Linux. Task pull requests do not run it, so this is where a release gets that check:
+
+```sh
+scripts/codeql-rust-local.sh --ram 16384 \
+  codeql/rust-queries:codeql-suites/rust-security-extended.qls
+```
+
+Read that run's `results.sarif`, as the [local CodeQL runbook](docs/runbooks/RB-04-codeql-local.md#read-the-result-and-the-failures) describes. Any result holds the release until it is repaired, or a person records why it is not a defect. A failed, interrupted or incomplete run also holds it. If the release commit changes, run it again on the new one.
+
+Record the run links, the `Test` and Mac results, and the CodeQL commit, bundle version and result in the candidate row of the step 9a record. Do not start step 10 while any `Test` job or Mac check is skipped, or without that CodeQL result.
 
 ### 9c. Build the release candidate
 

@@ -231,6 +231,43 @@ fn lost_registry_refuses_allocation_until_the_high_water_mark_is_reestablished()
     }
 }
 
+/// The configured floor must not settle the recreated registry on the
+/// historical prefix, which would refuse every later command of this machine.
+#[test]
+fn a_configured_id_floor_does_not_block_recovery_under_the_machine_prefix() {
+    let fixture = Fixture::new();
+    let alpha = fixture.alpha.as_path();
+    let config = fixture.root.join("config.toml");
+    let text = fs::read_to_string(&config).expect("global config");
+    assert!(!text.contains("\n[tasks]"), "the fixture sets no floor");
+    fs::write(&config, format!("{text}\n[tasks]\nid_start = 7\n")).expect("set the floor");
+    assert_eq!(fixture.add(alpha, "Before the loss"), "REC-00007");
+
+    fixture.lose_registry();
+    fixture.orbit(alpha, &["task", "reindex"]).success();
+    assert!(
+        fixture
+            .refused_add(alpha)
+            .contains("task id allocation refused"),
+        "the floor must not stand in for the high-water mark"
+    );
+    fixture
+        .orbit(
+            alpha,
+            &[
+                "workspace",
+                "init",
+                "--name",
+                "alpha",
+                "--force",
+                "--task-id-start",
+                "50",
+            ],
+        )
+        .success();
+    assert_eq!(fixture.add(alpha, "After recovery"), "REC-00050");
+}
+
 /// [ORB-12131] A lost `tasks/index.sqlite` is recreated empty by the next
 /// runtime bootstrap, which rebinds only the checkout the command runs from.
 /// A live partition no catalog workspace claims then looks unclaimed, so the

@@ -352,7 +352,7 @@ fn choose(
     task::answer_decision_request_as_human(runtime, request, option, None, by.into(), None)
 }
 
-fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
+pub(super) fn land(f: &Fixture, request: &DecisionRequest) -> Result<DecisionRequest, OrbitError> {
     task::answer_decision_request_as_human(
         &f.runtime,
         &request.id,
@@ -629,7 +629,7 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
 
 /// A blocked handoff fixture whose forge holds a green pull request, the
 /// owner's runtime and the open block-triage request offering `land`.
-fn green_landing() -> (Fixture, Forge, DecisionRequest) {
+pub(super) fn green_landing() -> (Fixture, Forge, DecisionRequest) {
     let (mut f, _) = escalated_handoff_fixture(Some(false), None);
     let forge = install_forge(&mut f);
     as_owner(&mut f);

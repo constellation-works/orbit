@@ -4,6 +4,7 @@ use orbit_types::task::ContextWideningStep;
 use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
 use orbit_types::workflow::{
     PR_AUTO_FIX_NO_EDIT_RERUN_EVENT, PrAutoFixBlocker, PrAutoFixNoEditRerun, pr_auto_fix_attempts,
+    pr_auto_fix_no_edit_reruns,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -365,11 +366,10 @@ fn record_no_edit_rerun(
         run_id: ctx.run_id.clone(),
         attempt: admitted.attempt,
     };
-    let note = serde_json::to_string(&record).map_err(refused)?;
     let history = ctx.host.get_task_history(task).map_err(refused)?;
-    if !history.iter().any(|entry| {
-        entry.event == PR_AUTO_FIX_NO_EDIT_RERUN_EVENT && entry.note.as_deref() == Some(&note)
-    }) {
+    let existing = pr_auto_fix_no_edit_reruns(&history, pr).map_err(refused)?;
+    if !existing.contains(&record) {
+        let note = serde_json::to_string(&record).map_err(refused)?;
         ctx.host
             .apply_task_automation_update(
                 task,
@@ -380,7 +380,10 @@ fn record_no_edit_rerun(
                             "system",
                             PR_AUTO_FIX_NO_EDIT_RERUN_EVENT,
                         )
-                        .with_note(Some(note)),
+                        .with_note(Some(note))
+                        .with_decision(Some(
+                            orbit_types::task::TaskDecision::PrAutoFixNoEditRerun(record),
+                        )),
                     ],
                     ..TaskAutomationUpdate::default()
                 },

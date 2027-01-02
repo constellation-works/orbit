@@ -20,6 +20,9 @@ impl OrbitError {
                 Self::WorktreeMetadataUnavailable(format!("{message}{suffix}"))
             }
             Self::Store(message) => Self::Store(format!("{message}{suffix}")),
+            Self::ArtifactPayloadAcknowledgedLost(message) => {
+                Self::ArtifactPayloadAcknowledgedLost(format!("{message}{suffix}"))
+            }
             Self::StoreWritableOpenOwed(message) => {
                 Self::StoreWritableOpenOwed(format!("{message}{suffix}"))
             }
@@ -177,6 +180,10 @@ impl OrbitError {
                 reason: format!("{reason}{suffix}"),
                 payload_fault,
             },
+            Self::PreAdmissionSetupFailed(mut failure) => {
+                failure.error = failure.error.with_message_suffix(suffix);
+                Self::PreAdmissionSetupFailed(failure)
+            }
             Self::DesktopWriteAccepted { task_id, reason } => Self::DesktopWriteAccepted {
                 task_id,
                 reason: format!("{reason}{suffix}"),

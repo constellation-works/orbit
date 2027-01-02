@@ -172,7 +172,8 @@ impl TaskPrForge for RetryableDelivery {
             is_draft: Some(false),
             mergeable: Some(true),
             failed_required_checks: Vec::new(),
-            pending_required_checks: false,
+            pending_required_checks: Some(false),
+            inconclusive_required_checks: false,
             base_green: true,
             observed_at: Utc::now(),
             pushed_at: None,
@@ -894,9 +895,9 @@ fn completion_held_stopped_handoff_refusal_avoids_retry_guidance() {
         &["Try landing again", "retry-handoff", "on GitHub"],
     );
 
-    // Automatic authorization where Approve and merge is not offered (a task
-    // hold stands on the held delivery): direct to GitHub without retry
-    // guidance or promising Approve and merge.
+    // Automatic authorization where Approve and merge is not offered because a
+    // task hold stands on the held delivery: name the task hold and its
+    // release command without directing a GitHub merge while held.
     let pr = 4941;
     let fx = Fixture::with_config(LANDS_ON_BASE);
     let handoff = fx.handed_off_with_stop_hold(
@@ -923,18 +924,27 @@ fn completion_held_stopped_handoff_refusal_avoids_retry_guidance() {
         None,
     )
     .unwrap();
+    let release_command = format!("orbit task update {} --release-hold", handoff.task);
     assert_all_refusals(
         &fx,
         &handoff,
-        "held, non-matching attempt",
+        "held, task hold standing",
         &[
             "completion.hold",
             "guarded",
             "delivery.txt",
             "landing retries are refused",
-            "merge pull request #4941 on GitHub",
+            "Wait for release",
+            "Window opens",
+            "set by",
+            &release_command,
         ],
-        &["Try landing again", "retry-handoff", "Approve and merge"],
+        &[
+            "Try landing again",
+            "retry-handoff",
+            "merge pull request #4941 on GitHub",
+            "on GitHub",
+        ],
     );
 
     // Non-held stopped handoff keeps retry guidance.

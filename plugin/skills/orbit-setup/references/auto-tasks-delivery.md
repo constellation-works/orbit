@@ -13,7 +13,7 @@ branch untouched, so a remote merge is seen even if the checkout was not
 fast-forwarded. A failed fetch defers as `source_fetch_failed` (retried) and
 never falls back to the local ref.
 
-`orbit doctor`'s `review` row names the observed commit and remote-tracking
+`orbit doctor --check review` names the observed commit and remote-tracking
 head, and is not ok while the cursor trails that head past the batch's
 `max_wait_minutes`. With no remote it watches `refs/heads/<branch>`. Doctor
 compares the remote-tracking ref already in the checkout; it does not fetch.

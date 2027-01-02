@@ -79,7 +79,7 @@ impl HistoryFacts {
             .map(|entry| Block {
                 at: entry.at,
                 event: entry.event.clone(),
-                cause: classify_block(entry, settlements),
+                cause: classify_block(entry, &history, settlements),
             })
             .collect();
         let mut backlog_changes: Vec<_> = history

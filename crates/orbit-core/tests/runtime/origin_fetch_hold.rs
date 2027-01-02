@@ -275,7 +275,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     );
 }
 
-fn prepare_repository(repo: &Path, root: &Path) {
+pub(super) fn prepare_repository(repo: &Path, root: &Path) {
     git(repo, &["init", "-q"]);
     git(repo, &["checkout", "-q", "-b", "agent-main"]);
     git(repo, &["config", "user.name", "Orbit Test"]);
@@ -296,7 +296,7 @@ fn prepare_repository(repo: &Path, root: &Path) {
 /// In `hang` mode the first invocation claims the hang and blocks reading
 /// the release FIFO until the test opens and closes its write end; every
 /// invocation then fails the transport.
-fn write_upload_pack(script: &Path, mode: &Path, origin: &Path) {
+pub(super) fn write_upload_pack(script: &Path, mode: &Path, origin: &Path) {
     std::fs::write(
         script,
         format!(
@@ -436,7 +436,7 @@ fn fetch_lock_is_contended(repo: &Path) -> bool {
 /// Setup Git through the bounded support helper, which also drops inherited
 /// `GIT_CONFIG` and `GIT_CONFIG_*` overrides, so a fixture write such as
 /// `git config` lands in the disposable repository, never in a caller's file.
-fn git(directory: &Path, arguments: &[&str]) -> String {
+pub(super) fn git(directory: &Path, arguments: &[&str]) -> String {
     let output = crate::git_test_support::run(directory, arguments).unwrap();
     assert!(
         output.success,

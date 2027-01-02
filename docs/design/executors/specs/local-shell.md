@@ -247,7 +247,8 @@ After that change, the definition's fields keep working as step defaults:
 
 Ordinary seeding never overwrites an installed `local-shell` definition, so operator
 customizations survive upgrades. `orbit init --force` is the explicit exception: it
-replaces the installed executor definitions with the shipped ones.
+replaces the installed copies of shipped executor definitions and keeps the ones an
+operator added.
 
 Agent-shaped fields on a shell definition (`model_pair_override`, `model_flag`,
 `stdout_format`) are inert: nothing on this path reads them. The two resolution

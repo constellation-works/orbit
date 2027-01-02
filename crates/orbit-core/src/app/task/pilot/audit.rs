@@ -44,6 +44,7 @@ impl PilotAuditReadError {
                 ..
             })
             | Self::Other(OrbitError::Io(_))
+            | Self::Other(OrbitError::ArtifactPayloadAcknowledgedLost(_))
             | Self::Other(OrbitError::InvalidInput(_)) => Ok(self.to_string()),
             // A dangling or tampered requested artifact blob fails the
             // selective single-artifact read that resolves pilot evidence,

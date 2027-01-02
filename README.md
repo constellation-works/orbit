@@ -63,7 +63,7 @@ cd <repo> && orbit workspace init --mcp    # add --ship-mode local to skip PRs
 orbit doctor
 ```
 
-Review and commit the checkout files listed by `workspace init`, including MCP client files, before the first ship. Local delivery refuses tracked changes, merge conflicts, and untracked paths overlapping incoming changes.
+Review each checkout file listed by `workspace init` before committing. In particular, `orbit workspace init --mcp` writes `.mcp.json` with `--operator --workspace <ws_id>`: this grants operator authority and binds a machine-local workspace ID. Do not commit that entry into a shared repository. A new `orbit mcp init` entry without `--operator` is agent-only; existing operator entries persist until removed. Review generated client config before sharing it. Local delivery refuses tracked changes, merge conflicts, and untracked paths overlapping incoming changes.
 
 `orbit doctor` checks CLI presence for the configured default crew and enabled complexity-pool crews, which also serve system work, and warns when no MCP client is registered; it does not check provider sign-in or MCP connectivity. Use `orbit doctor providers` for all executor definitions. See [Linux sandbox readiness and distro coverage](docs/runbooks/RB-11-linux-sandbox.md).
 

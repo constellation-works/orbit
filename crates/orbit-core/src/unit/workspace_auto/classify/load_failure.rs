@@ -1,6 +1,7 @@
-//! Tasks this drain must not re-admit after its own leaf failed at job load
-//! or exited before claiming its run because the effective configuration is
-//! invalid.
+//! Tasks this drain must not re-admit after its own leaf failed at job load,
+//! exited before claiming its run because the effective configuration is
+//! invalid, or failed in `worktree_setup` on input it refused before admitting
+//! the task.
 
 use chrono::{DateTime, Utc};
 use orbit_config::{ConfigRoots, config_layers_fingerprint};
@@ -9,6 +10,7 @@ use orbit_types::task::Task;
 use orbit_types::workflow::{ChildDispatchPhase, JobRunState, JobTargetType};
 use std::collections::BTreeMap;
 
+use super::setup_failure::{dependency_is_readable, pre_admission_setup_failures};
 use crate::app::run::{WORKER_STARTUP_CONFIG_INVALID_ERROR_CODE, read_run_state};
 use crate::runtime::Stored;
 use crate::unit::admission::PassError;
@@ -23,17 +25,24 @@ const STARTED_STEP_BODY_KIND: &str = "step_started";
 
 /// Why this drain is holding a task's leaf until the underlying condition
 /// changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum LeafLoadFailureKind {
     /// The leaf ended `failed` before any activity step started.
     JobLoad,
     /// The leaf's worker exited before claiming its run because the effective
     /// configuration failed admission (`worker_startup_config_invalid`).
     StartupConfig,
+    /// The leaf's delivery run failed in `worktree_setup` on input it refused
+    /// before admitting the task (`pre_admission_setup_failed`).
+    SetupBeforeAdmission {
+        /// The task whose record could not be read, where that is the cause.
+        unreadable_task_id: Option<String>,
+    },
 }
 
 /// One task held for the rest of this drain after its leaf failed at load or
-/// at worker startup on an invalid effective configuration.
+/// at worker startup on an invalid effective configuration, or in
+/// `worktree_setup` before admission.
 #[derive(Debug, Clone)]
 pub(in crate::unit::workspace_auto) struct LeafLoadFailureHold {
     pub(super) task_id: String,
@@ -46,7 +55,7 @@ pub(in crate::unit::workspace_auto) struct LeafLoadFailureHold {
 impl LeafLoadFailureHold {
     /// Detail the pass records and readiness projects for this hold.
     pub(in crate::unit::workspace_auto) fn leaf_load_failure_detail(&self) -> String {
-        match self.kind {
+        match &self.kind {
             LeafLoadFailureKind::JobLoad => format!(
                 "leaf {} failed at job load: {}",
                 self.leaf_run_id, self.error
@@ -55,32 +64,38 @@ impl LeafLoadFailureHold {
                 "leaf {} failed at worker startup: {}",
                 self.leaf_run_id, self.error
             ),
+            LeafLoadFailureKind::SetupBeforeAdmission { unreadable_task_id } => {
+                let unreadable = unreadable_task_id
+                    .as_ref()
+                    .map(|id| format!(" because task {id} cannot be read"))
+                    .unwrap_or_default();
+                format!(
+                    "leaf {} failed at worktree setup before admission{unreadable}: {}",
+                    self.leaf_run_id, self.error
+                )
+            }
+        }
+    }
+
+    /// The task whose unreadable record this hold waits on, if that is why.
+    pub(super) fn unreadable_task_id(&self) -> Option<&str> {
+        match &self.kind {
+            LeafLoadFailureKind::SetupBeforeAdmission { unreadable_task_id } => {
+                unreadable_task_id.as_deref()
+            }
+            _ => None,
         }
     }
 }
 
-/// Drop holds this snapshot no longer applies.
+/// This drain's leaves that failed on input which has not changed since:
+/// `failed` at job load, `interrupted` before claiming their run with a typed
+/// startup configuration failure, or `failed` in `worktree_setup` before the
+/// task was admitted.
 ///
-/// The task must still be an admissible leaf, and it must not have been
-/// updated after the failure: that change lifts the hold. One copy, so the
-/// pass and readiness cannot keep different tasks.
-pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
-    holds: &mut BTreeMap<String, LeafLoadFailureHold>,
-    admissible_leaves: &[String],
-    task_lookup: &BTreeMap<String, Task>,
-) {
-    holds.retain(|task_id, hold| {
-        admissible_leaves.contains(task_id)
-            && task_lookup
-                .get(task_id)
-                .is_none_or(|task| task.updated_at <= hold.finished_at)
-    });
-}
-
-/// This drain's leaves that ended deterministically before any activity step
-/// started: either `failed` at job load, or `interrupted` before claiming
-/// their run with a typed startup configuration failure whose configuration
-/// files are still unchanged.
+/// A hold applies only while its task is an admissible leaf and was not
+/// updated after the failure. The pass and readiness call this one function,
+/// so they cannot keep different tasks.
 ///
 /// A load failure (a bad job or activity definition, an invalid catalog
 /// entry, a retired declaration, a script manifest that does not resolve)
@@ -96,10 +111,17 @@ pub(in crate::unit::workspace_auto) fn retain_leaf_load_failure_holds(
 /// Lost workers and upgrade pauses (`upgrade_quiesce`) carry no such fact and
 /// keep ordinary re-admission. Changing either configuration file lifts the
 /// hold without editing the task.
+///
+/// A leaf whose setup failed before admission did start activities, so its
+/// fact is the typed one its delivery run recorded; see
+/// [`pre_admission_setup_failures`]. When the failure names a task that could
+/// not be read, the hold also lifts once that task can be read again.
 pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     runtime: &Stored,
     action: &str,
     drain_run_id: Option<&str>,
+    admissible_leaves: &[String],
+    task_lookup: &BTreeMap<String, Task>,
 ) -> Result<BTreeMap<String, LeafLoadFailureHold>, PassError> {
     let Some(drain_run_id) = drain_run_id else {
         return Ok(BTreeMap::new());
@@ -112,13 +134,15 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
     let jobs = runtime.stores().jobs();
     let mut holds: BTreeMap<String, LeafLoadFailureHold> = BTreeMap::new();
     let mut current_layers_fingerprint: Option<String> = None;
+    let mut readable: BTreeMap<String, bool> = BTreeMap::new();
     for dispatch in &state.child_dispatches {
         if dispatch.job_name != LEAF_JOB_NAME {
             continue;
         }
         // The settlement step already recorded this leaf's final status on
-        // the dispatch. Only `failed` (job load) and `interrupted` (typed
-        // pre-claim startup config failure) can produce a hold, so skip any
+        // the dispatch. Only `failed` (job load, or setup before admission)
+        // and `interrupted` (typed pre-claim startup config failure) can
+        // produce a hold, so skip any
         // other terminal status without reading the store. Open dispatches,
         // missing statuses, and those two terminal states are still read, so
         // a settlement the store could not record is retried here.
@@ -143,18 +167,55 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
         else {
             continue;
         };
-        let (kind, error) = match run.state {
-            JobRunState::Failed => {
-                if !failed_at_load(runtime, action, &run)? {
-                    continue;
-                }
+        let finished_at = run.finished_at.unwrap_or_else(|| run.recency_at());
+        // A task that left the backlog or changed after the failure is not
+        // held, whatever its leaf recorded.
+        let unchanged: Vec<String> = leaf_task_ids(&run)
+            .into_iter()
+            .filter(|task_id| {
+                admissible_leaves.contains(task_id)
+                    && task_lookup
+                        .get(task_id)
+                        .is_none_or(|task| task.updated_at <= finished_at)
+            })
+            .collect();
+        if unchanged.is_empty() {
+            continue;
+        }
+        let failures = match run.state {
+            JobRunState::Failed if failed_at_load(runtime, action, &run)? => {
                 let error = run
                     .steps
                     .first()
                     .and_then(|step| step.error_message.clone())
                     .or_else(|| dispatch.error.clone())
                     .unwrap_or_else(|| format!("leaf {} failed at job load", run.run_id));
-                (LeafLoadFailureKind::JobLoad, error)
+                vec![(LeafLoadFailureKind::JobLoad, error, unchanged)]
+            }
+            JobRunState::Failed => {
+                let mut failures = Vec::new();
+                for failure in pre_admission_setup_failures(runtime, action, &run)? {
+                    if let Some(id) = failure.unreadable_task_id.as_ref()
+                        && *readable
+                            .entry(id.clone())
+                            .or_insert_with(|| dependency_is_readable(runtime, id))
+                    {
+                        continue;
+                    }
+                    let held = unchanged
+                        .iter()
+                        .filter(|task_id| failure.task_ids.contains(task_id))
+                        .cloned()
+                        .collect();
+                    failures.push((
+                        LeafLoadFailureKind::SetupBeforeAdmission {
+                            unreadable_task_id: failure.unreadable_task_id,
+                        },
+                        failure.error,
+                        held,
+                    ));
+                }
+                failures
             }
             JobRunState::Interrupted => {
                 let Some(error) = startup_config_failure_hold(
@@ -166,23 +227,24 @@ pub(in crate::unit::workspace_auto) fn leaf_load_failure_holds(
                 else {
                     continue;
                 };
-                (LeafLoadFailureKind::StartupConfig, error)
+                vec![(LeafLoadFailureKind::StartupConfig, error, unchanged)]
             }
             _ => continue,
         };
-        let finished_at = run.finished_at.unwrap_or_else(|| run.recency_at());
-        for task_id in leaf_task_ids(&run) {
-            let hold = LeafLoadFailureHold {
-                task_id: task_id.clone(),
-                leaf_run_id: run.run_id.to_string(),
-                kind,
-                error: truncate_error(&error),
-                finished_at,
-            };
-            match holds.get(&task_id) {
-                Some(existing) if existing.finished_at >= finished_at => {}
-                _ => {
-                    holds.insert(task_id, hold);
+        for (kind, error, task_ids) in failures {
+            for task_id in task_ids {
+                let hold = LeafLoadFailureHold {
+                    task_id: task_id.clone(),
+                    leaf_run_id: run.run_id.to_string(),
+                    kind: kind.clone(),
+                    error: truncate_error(&error),
+                    finished_at,
+                };
+                match holds.get(&task_id) {
+                    Some(existing) if existing.finished_at >= finished_at => {}
+                    _ => {
+                        holds.insert(task_id, hold);
+                    }
                 }
             }
         }
@@ -295,7 +357,7 @@ fn payload_names_started_step(payload: &str) -> bool {
         .is_some_and(|step_id| !step_id.is_empty())
 }
 
-fn leaf_task_ids(run: &orbit_types::workflow::JobRun) -> Vec<String> {
+pub(super) fn leaf_task_ids(run: &orbit_types::workflow::JobRun) -> Vec<String> {
     run.input
         .as_ref()
         .and_then(|input| input.get("task_ids"))

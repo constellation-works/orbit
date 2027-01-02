@@ -2,10 +2,10 @@
 //! delivery has stalled.
 //!
 //! Two reads: the pull request's state, head, mergeability and both check
-//! rollups, each check flagged required or not for this pull request
-//! (GraphQL), then the head branch's latest push (REST), read only while the
-//! pull request is open. The answer is GitHub's, unprojected, so every reader
-//! judges it with the one review-delivery rule.
+//! rollups, each check flagged required or not for this pull request, with the
+//! base branch's ruleset rules (GraphQL), then the head branch's latest push
+//! (REST), read only while the pull request is open. The answer is GitHub's,
+//! unprojected, so every reader judges it with the one review-delivery rule.
 
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ github::gh_tool! {
     description: concat!(
         "Read one pull request's delivery evidence: its state, head SHA and mergeability, ",
         "the check rollups on its head and on its base branch with each check's required ",
-        "flag, and the head branch's latest push."
+        "flag, the rules its base branch's rulesets apply, and the head branch's latest push."
     );
     parameters: [
         github::tool_param("number", "Pull-request number", "string", true),

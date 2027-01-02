@@ -18,6 +18,23 @@ use std::path::Path;
 /// the open. The caller checks what kind of file it got.
 #[cfg(unix)]
 pub fn open_read_only_beneath(root: &Path, relative: &Path) -> io::Result<File> {
+    walk(|| File::open(root), root, relative)
+}
+
+/// [`open_read_only_beneath`] from a directory the caller already holds open,
+/// so the walk starts in that directory whatever its path names by now.
+#[cfg(unix)]
+pub fn open_read_only_beneath_handle(directory: &File, relative: &Path) -> io::Result<File> {
+    walk(|| directory.try_clone(), Path::new(""), relative)
+}
+
+/// The walk from the directory `start` opens, naming refusals under `root`.
+#[cfg(unix)]
+fn walk(
+    start: impl FnOnce() -> io::Result<File>,
+    root: &Path,
+    relative: &Path,
+) -> io::Result<File> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd};
     use std::os::unix::ffi::OsStrExt;
@@ -42,7 +59,7 @@ pub fn open_read_only_beneath(root: &Path, relative: &Path) -> io::Result<File> 
             )),
         })
         .collect::<io::Result<Vec<_>>>()?;
-    let mut current = File::open(root)?;
+    let mut current = start()?;
     let mut walked = root.to_path_buf();
     for (index, name) in names.iter().enumerate() {
         let directory = index + 1 < names.len();

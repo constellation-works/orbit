@@ -205,7 +205,12 @@ pub(crate) fn admit_pr_infrastructure(
                                 "system",
                                 PR_INFRASTRUCTURE_RESERVED_EVENT,
                             )
-                            .with_note(Some(note)),
+                            .with_note(Some(note))
+                            .with_decision(Some(
+                                TaskDecision::PrInfrastructureReserved(Box::new(
+                                    reservation.clone(),
+                                )),
+                            )),
                         ],
                         ..TaskAutomationUpdate::default()
                     },
@@ -340,6 +345,9 @@ fn reserve_pr_base_update(
                             .with_note(Some(
                                 serde_json::to_string(request)
                                     .map_err(|e| OrbitError::Execution(e.to_string()))?,
+                            ))
+                            .with_decision(Some(
+                                TaskDecision::PrBaseUpdateReserved(request.clone()),
                             )),
                         ],
                         ..Default::default()

@@ -548,6 +548,22 @@ fn post_recovery_attempt(
                 message: format!("{message}; original error before recovery: {original}"),
             }))
         }
+        // A typed setup failure keeps its facts, as an initial one does: the
+        // step records them for the drain hold, and final recovery reads the
+        // payload fault. The original diagnostic stays on the message.
+        Err(DispatchError::WorktreeSetupFailed {
+            action,
+            message,
+            before_admission,
+            unreadable_task_id,
+            payload_fault,
+        }) => PostRecovery::Settled(Err(DispatchError::WorktreeSetupFailed {
+            action,
+            message: format!("{message}; original error before recovery: {original}"),
+            before_admission,
+            unreadable_task_id,
+            payload_fault,
+        })),
         // [ORB-27443] A transient forge read the post-recovery `pr_complete`
         // met keeps its typed variant, as an initial one does: `execute` and
         // final recovery hold it as `ForgeObservationUnavailable` instead of

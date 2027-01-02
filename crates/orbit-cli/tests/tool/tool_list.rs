@@ -650,6 +650,18 @@ fn operator_can_run_the_claim_inspection_command_from_attention() {
     std::fs::create_dir_all(&home).expect("create home");
     git_repo::init(&work);
     orbit_at_home(&work, &home)
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "stale-claim-host",
+            "--task-prefix",
+            "SCL",
+        ])
+        .assert()
+        .success();
+    orbit_at_home(&work, &home)
         .args(["workspace", "init", "--name", "stale-claim-test"])
         .assert()
         .success();
@@ -1291,6 +1303,7 @@ fn tool_run_single_field_projects_array_elements_and_keeps_bare_field_wrapping()
         .args(["workspace", "init", "--name", "single-field-array"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let executable = work.join("array-tool");
     std::fs::write(
@@ -1612,6 +1625,7 @@ fn tool_run_treats_null_projection_keys_as_absent_and_leaves_malformed_guarded_f
         .args(["workspace", "init", "--name", "null-projection-keys"])
         .assert()
         .success();
+    orbit_core::composition::seed_identity(&home.join(".orbit")).expect("machine identity");
 
     let run_json = |args: &[&str]| -> Value {
         let stdout = orbit_at_home(&work, &home)

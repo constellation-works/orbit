@@ -212,7 +212,7 @@ Each required workflow Cargo command runs through `--record-native-command`, ret
 
 Built-in negative controls also require a completed nonzero status. A timeout, lost result or unverified cleanup stays `FAIL` with no refusal assertions. A completed refusal earns assertions only after its extra checks (such as unchanged configuration bytes) succeed.
 
-Both emitter and importer require all exact workflow commands, nonzero completed test counts, and no skip or deferral notices. Older listing-only artifacts lack that execution record and must be regenerated. This lets the hosted runner contribute real macOS checks without treating Linux as macOS or needing a manual Mac.
+Both emitter and importer require all exact workflow commands, nonzero completed test counts, and no skip or deferral notices. The `run_observation::` command must also record a pass marker for both script-step cancellation rows (`NATIVE_REQUIRED_ROWS` in `scripts/qa/full_sweep/native_evidence.py`), because a row that could not run only prints a `test-note:`. Older listing-only artifacts lack that execution record and must be regenerated. This lets the hosted runner contribute real macOS checks without treating Linux as macOS or needing a manual Mac.
 
 #### Download and import the hosted macOS artifact
 

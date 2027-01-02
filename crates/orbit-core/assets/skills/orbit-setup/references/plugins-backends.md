@@ -223,8 +223,8 @@ must satisfy needs a reproducible build or a prebuilt archive.
 
 **Inspecting a built plugin.** `orbit plugin show <ns>` prints build source,
 commit, argv, profile, consent and artifact digest. `orbit plugin doctor`
-gives each built plugin an informational row and `orbit doctor` has a
-`plugin-builds` row; both report:
+gives each built plugin an informational row and `orbit doctor --check plugin-builds`
+reports the same findings; both report:
 
 - installed outputs no longer matching the recorded digest;
 - a pin naming another commit or digest;

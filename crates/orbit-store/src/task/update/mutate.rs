@@ -576,11 +576,14 @@ impl TaskV2Store {
             &mut pending_events,
             operation_id,
         );
-        append_history_entries(
-            &mut bundle,
-            status_followup.into_iter(),
-            &mut pending_events,
-        );
+        // The caller stamped the follow-up before this commit, perhaps long
+        // before. Stamp its row now, so a reader matching `updated_at` to the
+        // newest attributed row finds this write and not an unrecorded edit.
+        let followup = status_followup.map(|entry| TaskHistoryEntry {
+            at: entry.at.max(now),
+            ..entry.clone()
+        });
+        append_history_entries(&mut bundle, followup.iter(), &mut pending_events);
 
         let publishes_envelope = !fields.append_history.is_empty()
             || !pending_comments.is_empty()

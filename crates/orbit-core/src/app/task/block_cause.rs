@@ -10,13 +10,20 @@ use chrono::{DateTime, Utc};
 use orbit_common::fs::selector::Selector;
 use orbit_store::contract::{ClaimFailedNote, ClaimSettlementEvidence};
 use orbit_types::identity::{all_agent_families, is_program_actor, is_unattributed_actor};
-use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    RecordedEscalation, RecordedFinalRecovery, TaskDecision, TaskHistoryEntry, TaskStatus,
+    paired_final_recovery_entry,
+};
 use orbit_types::workflow::{
     BUBBLEWRAP_NAMESPACE_REFUSALS, ClaimFailureClass, FORGE_UNAVAILABLE_EXPIRED_EVENT,
-    FailureHandoffHistoryNote, FailureHandoffStep, ProviderFailureClass,
+    FailureHandoffHistoryNote, FailureHandoffStep, ProviderFailureClass, RecoveryFault,
 };
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
+
+use crate::app::task::SYSTEM_ACTOR_LABEL;
+
+const FINAL_RECOVERY_ESCALATED_EVENT: &str = "final_recovery_escalated";
 
 /// Status events that put a task in `blocked` because a run judged the work:
 /// the failure is attributed to the task's footprint unless its text names an
@@ -25,7 +32,7 @@ use std::str::FromStr;
 const RUN_BLOCK_EVENTS: &[&str] = &[
     "workflow_run_failed",
     "task_blocked_by_agent",
-    "final_recovery_escalated",
+    FINAL_RECOVERY_ESCALATED_EVENT,
     "review_gate_escalation",
 ];
 
@@ -209,12 +216,60 @@ pub(crate) fn actor_kind(by: &str) -> &'static str {
     }
 }
 
+/// Whether `entry` is a final-recovery escalation: the status transition
+/// event or the typed `final_recovery_decided` escalation recorded by Orbit.
+pub(super) fn is_escalation(entry: &TaskHistoryEntry) -> bool {
+    entry.event == FINAL_RECOVERY_ESCALATED_EVENT
+        || (entry.by == SYSTEM_ACTOR_LABEL
+            && matches!(
+                entry.decision,
+                Some(TaskDecision::FinalRecovery {
+                    outcome: RecordedFinalRecovery::Escalated { .. },
+                    ..
+                })
+            ))
+}
+
+/// The typed final-recovery escalation that `entry` explains: its own
+/// decision, or the paired `final_recovery_decided` entry for the same run.
+/// Returns the run id, optional [`RecordedEscalation`] (`None` for records
+/// written before escalations were typed), and the recorded [`RecoveryFault`].
+pub(super) fn paired_escalation_decision<'a>(
+    entry: &'a TaskHistoryEntry,
+    history: &'a [TaskHistoryEntry],
+) -> Option<(&'a str, Option<&'a RecordedEscalation>, RecoveryFault)> {
+    if !is_escalation(entry) {
+        return None;
+    }
+    let decided = match &entry.decision {
+        Some(TaskDecision::FinalRecovery { .. }) => entry,
+        _ => paired_final_recovery_entry(entry, history, entry.transition_run_id()?)?,
+    };
+    match &decided.decision {
+        Some(TaskDecision::FinalRecovery {
+            run_id,
+            outcome: RecordedFinalRecovery::Escalated { escalation, .. },
+            fault,
+            ..
+        }) => Some((run_id, escalation.as_deref(), *fault)),
+        _ => None,
+    }
+}
+
 /// Classify one entry into `blocked` from its status event, its typed
-/// fields and, where no typed field names the cause, its note. The note of a
-/// run failure carries the run's `error_code` and error text, which the run
-/// failure classification reads.
+/// fields, any paired final-recovery escalation decision, and, where no typed
+/// field names the cause, its note. The note of a run failure carries the
+/// run's `error_code` and error text, which the run failure classification
+/// reads; a final-recovery escalation stores its full diagnosis on the paired
+/// `final_recovery_decided` entry while its note holds only a one-line
+/// summary. For an escalation, a recorded fault other than `unknown` decides
+/// the cause before the diagnosis or note is scanned for infrastructure
+/// phrases: `infrastructure` uses those texts only to name a specific cause
+/// (else `environment`), `unknown` scans them for one (else `run`), and an
+/// escalation with no paired decision falls back to its note.
 pub(crate) fn classify_block(
     entry: &TaskHistoryEntry,
+    history: &[TaskHistoryEntry],
     settlements: &[SettledFailure],
 ) -> BlockCause {
     let event = entry.event.as_str();
@@ -247,6 +302,24 @@ pub(crate) fn classify_block(
             return BlockCause::Manual(actor_kind(&entry.by));
         }
         _ => {}
+    }
+    if let Some((_, escalation, fault)) = paired_escalation_decision(entry, history) {
+        let diagnosis_cause = || {
+            escalation
+                .and_then(|escalation| infra_cause(&escalation.diagnosis))
+                .or_else(|| infra_cause(text))
+        };
+        return match fault {
+            RecoveryFault::Infrastructure => {
+                BlockCause::Infra(diagnosis_cause().unwrap_or("environment"))
+            }
+            RecoveryFault::Unknown => diagnosis_cause().map_or(BlockCause::Run, BlockCause::Infra),
+            RecoveryFault::Implementer
+            | RecoveryFault::Specification
+            | RecoveryFault::Review
+            | RecoveryFault::Orbit
+            | RecoveryFault::External => BlockCause::Run,
+        };
     }
     if let Some(cause) = infra_cause(text) {
         return BlockCause::Infra(cause);

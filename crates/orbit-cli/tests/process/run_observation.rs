@@ -97,6 +97,8 @@ type ContractRow = (&'static str, fn(&Fixture));
 /// sandbox deferral handoffs) and earns no credit.
 enum RowOutcome {
     Passed,
+    /// Only a Linux row defers, on its Bubblewrap notice; elsewhere it is unused.
+    #[cfg(target_os = "linux")]
     Deferred,
     Unavailable(String),
 }
@@ -105,6 +107,7 @@ impl RowOutcome {
     fn report(self, name: &str) {
         match self {
             Self::Passed => orbit_common::test_env::record_scenario_pass(name),
+            #[cfg(target_os = "linux")]
             Self::Deferred => {}
             Self::Unavailable(reason) => {
                 writeln!(std::io::stderr(), "test-note: {name}: {reason}")
@@ -173,6 +176,7 @@ impl Fixture {
         let init_args = ["workspace", "init", "--name", "fixture"];
         fx.orbit().args(init_args).assert().success();
         fixture_crew::configure_sol(&fx.home.join(".orbit"));
+        orbit_core::composition::seed_identity(&fx.home.join(".orbit")).expect("identity");
         drop(fx.registered_runtime());
         fx.seed(include_stale_runs);
         fx
@@ -1304,6 +1308,18 @@ fn job_run_alias_produces_a_completed_trace_and_terminal_cancel_is_stable(fx: &F
 }
 
 fn cancel_task_leaf_requeues_by_default_and_block_is_explicit(fx: &Fixture) {
+    fx.orbit()
+        .args([
+            "init",
+            "--non-interactive",
+            "--skip-host-prerequisites",
+            "--machine-name",
+            "cancel-leaf-host",
+            "--task-prefix",
+            "CAN",
+        ])
+        .assert()
+        .success();
     let cand = fx.work.join("src/candidate.rs");
     fs::create_dir_all(cand.parent().unwrap()).unwrap();
     fs::write(&cand, "candidate content\n").unwrap();

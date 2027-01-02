@@ -118,30 +118,6 @@ impl ReviewedMergeOutcome {
         }
     }
 
-    /// The synchronous refusal code when this outcome is one of the four
-    /// refused variants.
-    pub const fn refusal(&self) -> Option<ReviewedMergeRefusal> {
-        match self {
-            Self::BaseModified { .. } => Some(ReviewedMergeRefusal::BaseModified),
-            Self::InProgress { .. } => Some(ReviewedMergeRefusal::InProgress),
-            Self::Throttled { .. } => Some(ReviewedMergeRefusal::Throttled),
-            Self::Conflict { .. } => Some(ReviewedMergeRefusal::Conflict),
-            Self::Accepted { .. } | Self::NotSent { .. } | Self::Ambiguous { .. } => None,
-        }
-    }
-
-    /// Serialize this outcome to its private VCS `pr.merge` JSON wire shape.
-    pub fn to_response(&self) -> Result<Value, OrbitError> {
-        let stderr = match self {
-            Self::BaseModified { diagnostic }
-            | Self::InProgress { diagnostic }
-            | Self::Throttled { diagnostic }
-            | Self::Conflict { diagnostic } => diagnostic.as_str(),
-            Self::Accepted { .. } | Self::NotSent { .. } | Self::Ambiguous { .. } => "",
-        };
-        self.to_wire_response("", stderr)
-    }
-
     fn to_wire_response(&self, stdout: &str, stderr: &str) -> Result<Value, OrbitError> {
         let refused = |refusal| ReviewedMergeWireResponse::Refused {
             merged: false,

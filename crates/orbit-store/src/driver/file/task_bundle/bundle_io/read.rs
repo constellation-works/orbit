@@ -23,7 +23,17 @@ use crate::driver::file::yaml::parse_yaml_with;
 
 /// Canonical full-bundle read: parse every sidecar and hash every artifact blob.
 pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
-    read_bundle_at_with(bundle_dir, true)
+    read_bundle_at_with(bundle_dir, true, None)
+}
+
+/// Canonical full-bundle read for a task owned by another registered workspace:
+/// names `owning_workspace` (`(partition_id, cli_selector)`) in missing-blob
+/// recovery guidance.
+pub(crate) fn read_bundle_for_owner_at(
+    bundle_dir: &Path,
+    owning_workspace: (&str, &str),
+) -> Result<TaskBundleV2, OrbitError> {
+    read_bundle_at_with(bundle_dir, true, Some(owning_workspace))
 }
 
 /// Assemble a task bundle without opening artifact payload bytes.
@@ -40,7 +50,7 @@ pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitErr
 /// Local single-artifact reads instead parse the manifest and verify only the
 /// requested blob.
 pub(crate) fn read_bundle_lightweight_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {
-    read_bundle_at_with(bundle_dir, false)
+    read_bundle_at_with(bundle_dir, false, None)
 }
 
 /// Read only a bundle's artifact manifest: the envelope's presence (the
@@ -93,11 +103,13 @@ pub(crate) fn read_search_docs_at(bundle_dir: &Path) -> Result<Option<TaskSearch
 fn read_bundle_at_with(
     bundle_dir: &Path,
     verify_payloads: bool,
+    owning_workspace: Option<(&str, &str)>,
 ) -> Result<TaskBundleV2, OrbitError> {
     let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
     let payloads = if verify_payloads {
         ArtifactPayloadCheck::Verify {
             task_id: &expected_task_id,
+            owning_workspace,
         }
     } else {
         ArtifactPayloadCheck::Defer

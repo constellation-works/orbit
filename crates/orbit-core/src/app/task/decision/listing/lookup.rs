@@ -158,7 +158,7 @@ pub(crate) fn find_decision_request(
             get_task_decision_requests(rt, task_id)
         } else {
             get_task_decision_requests_for_scan(rt, task_id, false, PilotEvidencePolicy::Strict)
-                .map(|(projected, _)| projected.requests)
+                .map(|read| read.projected.requests)
         };
         match requests {
             Ok(requests) => Ok(requests

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::task::TaskHistoryEntry;
+use crate::task::{TaskDecision, TaskHistoryEntry};
 
 /// History event reserved before the single infrastructure mutation.
 pub const PR_INFRASTRUCTURE_RESERVED_EVENT: &str = "pr_infrastructure_reserved";
@@ -124,21 +124,30 @@ pub enum PrInfrastructureAdmission {
     Refused(String),
 }
 
-/// Read every reservation without ignoring malformed durable entries.
+/// Read every reservation without ignoring malformed or mismatched durable
+/// entries.
+///
+/// Prefers [`TaskDecision::PrInfrastructureReserved`] when present even if the
+/// note disagrees or is absent. Decodes the JSON note only for legacy entries
+/// with no decision. Refuses any other decision without granting a fresh budget.
 pub fn pr_infrastructure_reservations(
     history: &[TaskHistoryEntry],
 ) -> Result<Vec<PrInfrastructureReservation>, String> {
     history
         .iter()
         .filter(|entry| entry.event == PR_INFRASTRUCTURE_RESERVED_EVENT)
-        .map(|entry| {
-            serde_json::from_str(
+        .map(|entry| match &entry.decision {
+            Some(TaskDecision::PrInfrastructureReserved(reservation)) => {
+                Ok((**reservation).clone())
+            }
+            Some(_) => Err("infrastructure reservation carries a mismatched decision".into()),
+            None => serde_json::from_str(
                 entry
                     .note
                     .as_deref()
                     .ok_or("infrastructure reservation has no evidence")?,
             )
-            .map_err(|error| format!("unreadable infrastructure reservation: {error}"))
+            .map_err(|error| format!("unreadable infrastructure reservation: {error}")),
         })
         .collect()
 }

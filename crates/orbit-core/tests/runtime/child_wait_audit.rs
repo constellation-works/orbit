@@ -249,8 +249,15 @@ impl Fixture {
             };
             let output =
                 orbit_core::test_support::with_pipeline_poll_wait(prepared_poll_wait, observe);
-            CHILD_PREPARED.with(|slot| slot.borrow_mut().take());
-            (settler.join().unwrap(), output)
+            // Drop the sender so a wait that ended without polling releases the
+            // settler; keep the receiver alive until after join so the settler's
+            // `prepared.send(())` cannot panic with `SendError`.
+            let child_prepared = CHILD_PREPARED
+                .with(|slot| slot.borrow_mut().take())
+                .map(|gate| gate.child_prepared);
+            let joined = settler.join().unwrap();
+            drop(child_prepared);
+            (joined, output)
         });
         std::fs::write(self.root.path().join(format!("ran-{child}")), "").unwrap();
         let row = orbit_core::app::audit::list_audit_events(
@@ -753,6 +760,12 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
         )
     );
     assert_eq!(classify(&row), FailureClass::Unexpected);
+
+    // A wait that ends before its first poll (timeout_seconds = 0) still
+    // releases the settler and keeps `child_prepared` alive until join.
+    let (_child, early_row, early_output) = fixture.observe(json!([]), 0, |_, _| {});
+    assert_eq!(payload(&early_row)["status"], "timeout");
+    assert_eq!(early_output["child_live"], true, "{early_output}");
 
     #[cfg(unix)]
     {

@@ -492,6 +492,8 @@ fn unrelated_scripts_stay_outside_default_light_delivery() {
 fn seeded_mapped_fixture(tag: &str, paths: &[&str]) -> Fixture {
     let mut fixture = Fixture::new_with_required_commands(&["true"]);
     let global = fixture._root.path().join("global");
+    // Seeding keeps an existing file, here the one holding the fixture identity.
+    std::fs::remove_file(global.join("config.toml")).unwrap();
     orbit_config::seed_default_config(&global.join("config.toml"), None).unwrap();
     fixture.runtime =
         orbit_core::composition::from_roots(&global, &fixture.repo.join(".orbit")).unwrap();

@@ -76,7 +76,10 @@ pub struct PluginTool {
 }
 
 impl PluginTool {
-    fn validate_input(&self, input: &Value) -> Result<(), OrbitError> {
+    /// The declared `input_schema`'s verdict on `input`, before any backend
+    /// starts. A conformance run asks it too, so a golden whose input the
+    /// schema refuses is refused as a real call is.
+    pub fn validate_input(&self, input: &Value) -> Result<(), OrbitError> {
         let Some(schema) = &self.compiled_input_schema else {
             return Ok(());
         };
@@ -95,7 +98,13 @@ impl PluginTool {
                     .map(|name| bounded(name, 80))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!(" Declared arguments: {names}.")
+                let unlisted = properties.len().saturating_sub(16);
+                let more = if unlisted > 0 {
+                    format!(", and {unlisted} more")
+                } else {
+                    String::new()
+                };
+                format!(" Declared arguments: {names}{more}.")
             }
             None if schema.schema().get("additionalProperties") == Some(&Value::Bool(false)) => {
                 " No named arguments are declared.".to_string()
@@ -300,7 +309,7 @@ impl Tool for PluginTool {
 }
 
 // Bound bytes without splitting UTF-8. This also bounds schema-provided names.
-fn bounded(text: &str, limit: usize) -> String {
+pub(super) fn bounded(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();
     }

@@ -114,7 +114,7 @@ While the mark is active:
   error (such as a different identity answering) keeps the plain label.
 - `orbit attention` lists the host once under `acknowledged`, does not probe it,
   and raises no `host_unhealthy` item.
-- `orbit doctor` reports it in the `hosts` row as acknowledged, not a warning or
+- `orbit doctor --check hosts` reports it as acknowledged, not a warning or
   error.
 - Workspace auto readiness lists it under `acknowledged`.
 
