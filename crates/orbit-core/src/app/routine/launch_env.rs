@@ -15,10 +15,14 @@ use orbit_common::Env;
 use orbit_common::security::operator_env::{
     CLOCK_ENV_FILE_NAME, ClockEnvFileState, clock_env_file_path, inspect_clock_env_file,
 };
-use orbit_config::{ConfigRoots, ResolvedConfig, canonical_crew_pool};
+use orbit_config::{
+    ConfigRoots, PRE_LANDING_REVIEW_CREW_KEY, REVIEW_CREW_KEY, ResolvedConfig, canonical_crew_pool,
+    type_complexity_crews_key,
+};
 use orbit_runtime::host::service_environment::{
     ServiceLaunchEnv, observe_clock_service_launch_env,
 };
+use orbit_types::workflow::{CrewPurpose, FINAL_RECOVERY_CREWS_CONFIG_KEY};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -304,8 +308,9 @@ fn evaluate_clock_launch_readiness(
     }
 }
 
-/// Enabled crews normal workflow routing can select (default lane plus
-/// weighted entries in each complexity pool).
+/// Enabled crews normal workflow routing can select: the default lane plus
+/// positive-weight entries across complexity, purpose (including review,
+/// pre-landing review, and final recovery), and type-complexity pools.
 fn routed_crew_names(config: &ResolvedConfig) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
     if let Some(name) = &config.default_crew
@@ -313,6 +318,27 @@ fn routed_crew_names(config: &ResolvedConfig) -> Result<BTreeSet<String>, String
     {
         names.insert(name.clone());
     }
+    let mut extend_from_pool = |entries: &[String], key: &str, label: &str| -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let pool = canonical_crew_pool(entries, &config.crews, key)
+            .map_err(|error| format!("cannot inspect {label} crew pool: {error}"))?;
+        names.extend(
+            pool.entries
+                .into_iter()
+                .filter(|entry| entry.weight > 0)
+                // `<crew>@auto` runs the same crew at an effort each draw
+                // picks, so its credentials are the base crew's.
+                .map(|entry| {
+                    orbit_types::identity::auto_effort_base(&entry.name)
+                        .unwrap_or(&entry.name)
+                        .to_string()
+                })
+                .filter(|name| routing_selects_crew(config, name)),
+        );
+        Ok(())
+    };
     for (complexity, entries) in [
         ("low", &config.complexity_crews.low),
         ("medium", &config.complexity_crews.medium),
@@ -320,24 +346,40 @@ fn routed_crew_names(config: &ResolvedConfig) -> Result<BTreeSet<String>, String
         ("xhard", &config.complexity_crews.xhard),
     ] {
         if let Some(entries) = entries {
-            let pool = canonical_crew_pool(
-                entries,
-                &config.crews,
-                &format!("workflow.{complexity}_complexity_crews"),
-            )
-            .map_err(|error| format!("cannot inspect {complexity} crew pool: {error}"))?;
-            names.extend(
-                pool.entries
-                    .into_iter()
-                    .filter(|entry| entry.weight > 0)
-                    .map(|entry| {
-                        orbit_types::identity::auto_effort_base(&entry.name)
-                            .unwrap_or(&entry.name)
-                            .to_string()
-                    })
-                    .filter(|name| routing_selects_crew(config, name)),
-            );
+            let key = format!("workflow.{complexity}_complexity_crews");
+            extend_from_pool(entries, &key, complexity)?;
         }
+    }
+    let purpose_crews = config.snapshot.purpose_crews();
+    for purpose in CrewPurpose::ALL
+        .into_iter()
+        .filter(|purpose| purpose.has_purpose_key())
+    {
+        extend_from_pool(
+            purpose_crews.pool(purpose),
+            purpose.config_key(),
+            &format!("purpose '{}'", purpose.as_str()),
+        )?;
+    }
+    extend_from_pool(
+        config.snapshot.final_recovery_crews(),
+        FINAL_RECOVERY_CREWS_CONFIG_KEY,
+        "purpose 'final_recovery'",
+    )?;
+    extend_from_pool(
+        &config.operation.review_crew.value,
+        REVIEW_CREW_KEY,
+        "purpose 'review'",
+    )?;
+    extend_from_pool(
+        &config.operation.pre_landing_review_crew.value,
+        PRE_LANDING_REVIEW_CREW_KEY,
+        "purpose 'pre_landing_review'",
+    )?;
+    let type_complexity_crews = config.snapshot.type_complexity_crews();
+    for (task_type, tier, entries) in type_complexity_crews.iter() {
+        let key = type_complexity_crews_key(task_type, tier);
+        extend_from_pool(entries, &key, &format!("type '{task_type}' {tier}"))?;
     }
     Ok(names)
 }
