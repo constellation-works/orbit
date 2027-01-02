@@ -351,10 +351,18 @@ pub fn run_notice_closure_tick(runtime: &Run) -> Result<usize, OrbitError> {
     }
     let workspace_id = rt.base().workspace_id()?;
     let store = rt.sqlite_store()?;
-    let rows = store
+    let scan = store
         .read()?
         .notice()
-        .list(NoticeScopeFilter::Workspace(&workspace_id))?;
+        .list_isolating(NoticeScopeFilter::Workspace(&workspace_id))?;
+    for row in &scan.unreadable {
+        tracing::warn!(
+            notice = %row.id,
+            error = %row.reason,
+            "skipping unreadable notice during notice closure sweep"
+        );
+    }
+    let rows = scan.rows;
     let mut linked = LinkedTaskCache::default();
     reconcile_linked_pull_request_warnings(rt, &store, &rows, &mut linked)?;
     let done = linked_done_tasks_cached(rt, &rows, &mut linked);
@@ -457,8 +465,15 @@ fn materialize_notice_closures(rt: &Stored, task_id: &str) -> Result<(), OrbitEr
     }
     let store = rt.sqlite_store()?;
     let now = Utc::now();
-    let linked = store.read()?.notice().list_linked(task_id)?;
-    for row in linked {
+    let scan = store.read()?.notice().list_linked_isolating(task_id)?;
+    for row in &scan.unreadable {
+        tracing::warn!(
+            notice = %row.id,
+            error = %row.reason,
+            "skipping unreadable notice during linked-task closure sweep"
+        );
+    }
+    for row in scan.rows {
         if !row.close_on_linked_done || needs_own_close_rule(&row) {
             continue;
         }

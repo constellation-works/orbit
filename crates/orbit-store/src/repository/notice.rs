@@ -226,12 +226,14 @@ impl<Access> NoticeRepository<'_, Access> {
         )
     }
 
-    /// Stored-open notices linked to `task_id`, oldest opened first.
-    pub fn list_linked(&self, task_id: &str) -> Result<Vec<NoticeRow>, OrbitError> {
-        query_rows(
+    /// Stored-open notices linked to `task_id`, oldest opened first. A row
+    /// whose columns fail to decode is reported in [`NoticeScan::unreadable`],
+    /// as by [`Self::list_isolating`].
+    pub fn list_linked_isolating(&self, task_id: &str) -> Result<NoticeScan, OrbitError> {
+        scan_rows(
             self.conn,
             &format!(
-                "SELECT {NOTICE_COLUMNS} FROM notices WHERE linked_task_id = ?1 \
+                "SELECT {NOTICE_COLUMNS}, rowid FROM notices WHERE linked_task_id = ?1 \
                  AND closed_at IS NULL ORDER BY opened_at, id"
             ),
             params![task_id],

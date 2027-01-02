@@ -43,8 +43,9 @@ pub struct UnreadableNoticeRow {
     pub reason: String,
 }
 
-/// The notices [`crate::NoticeRepository::list_isolating`] selected: the
-/// rows that decoded, and the ones that did not.
+/// The notices an isolating read such as
+/// [`crate::NoticeRepository::list_isolating`] selected: the rows that
+/// decoded, and the ones that did not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoticeScan {
     pub rows: Vec<NoticeRow>,
