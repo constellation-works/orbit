@@ -13,7 +13,7 @@ use crate::app::task::FinalRecoveryOutcome;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 
-const MAX_HELD_RETRY_HOPS: usize = 64;
+pub(super) const MAX_HELD_RETRY_HOPS: usize = 64;
 
 /// `git ls-remote --exit-code` exits 2 when the remote has no matching ref.
 const LS_REMOTE_NO_MATCH: i32 = 2;

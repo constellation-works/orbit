@@ -263,17 +263,28 @@ fn record_failed_pre_worktree_step(f: &Fixture, repair_run_id: &str) {
             None,
             Some(json!("pilot assessment is stale")),
         );
-        state.record_failure_activity(
-            "pr_failure_handoff".into(),
-            "worktree".into(),
-            json!({
-                "phase": "failure_handoff",
-                "decision": "no_candidate",
-                "failed_step_id": "worktree",
-                "task_id": f.task,
-                "handoff_run_id": repair_run_id,
-            }),
-        );
+        let snapshot_path = f
+            .runtime
+            .base()
+            .paths()
+            .job_runs_dir
+            .join(format!("{repair_run_id}.job.yaml"));
+        let routes_handoff = std::fs::read_to_string(snapshot_path)
+            .ok()
+            .is_some_and(|yaml| yaml.contains("failure_activity: pr_failure_handoff"));
+        if routes_handoff {
+            state.record_failure_activity(
+                "pr_failure_handoff".into(),
+                "worktree".into(),
+                json!({
+                    "phase": "failure_handoff",
+                    "decision": "no_candidate",
+                    "failed_step_id": "worktree",
+                    "task_id": f.task,
+                    "handoff_run_id": repair_run_id,
+                }),
+            );
+        }
         write_run_state(f.runtime.stored(), repair_run_id, &state).unwrap();
     }
 }
@@ -889,6 +900,387 @@ fn recover_914_and_stranded_states_with_budget_and_post_worktree_guards() {
     }
 }
 
+fn admit_held_handback_repair(f: &Fixture, handback_run_id: &str, request_key: &str) -> String {
+    let inspected = run_tool_as_human(
+        &f.runtime,
+        "orbit.workflow.run.resume",
+        super::held_publication::handback_request(f, handback_run_id, "inspect"),
+    )
+    .unwrap();
+    assert_eq!(inspected["binding"]["source_run_id"], handback_run_id);
+    let mut submit = super::held_publication::handback_request(f, handback_run_id, "submit");
+    submit["source_repair"]["binding"] = inspected["binding"].clone();
+    submit["source_repair"]["request_key"] = json!(request_key);
+    submit["source_repair"]["diagnosis"] = json!("Repair the held hand-back's published head.");
+    let admitted = run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", submit).unwrap();
+    admitted["run_id"].as_str().unwrap().to_string()
+}
+
+/// When a held completion-retry successor is repaired while `task.job_run_id`
+/// remains bound to the original publisher, stopping before `worktree_setup`
+/// in any terminal stop state must couple the task and restore `review` with
+/// its standing `completion_hold`.
+fn held_retry_pre_worktree_stop_restores_review_and_hold_when_owner_differs_from_source() {
+    for state in [
+        JobRunState::Failed,
+        JobRunState::Timeout,
+        JobRunState::Cancelled,
+        JobRunState::Interrupted,
+    ] {
+        let (f, handback) = super::held_publication::owner_held_with_handback_held();
+        let hold = canon_security_hold(&f.source.run_id);
+        seed_completion_hold_and_explicit_hold(&f, &hold);
+
+        let repair_run_id = admit_held_handback_repair(&f, &handback.run_id, "handback-prewt-1");
+        f.start_actions(&repair_run_id);
+
+        let in_flight = get_task(&f, &f.task);
+        assert_eq!(in_flight.status, TaskStatus::InProgress);
+        assert_eq!(
+            in_flight.job_run_id.as_deref(),
+            Some(f.source.run_id.as_str()),
+            "task.job_run_id remains bound to the original publisher"
+        );
+        assert_ne!(
+            in_flight.job_run_id.as_deref(),
+            Some(handback.run_id.as_str())
+        );
+
+        record_failed_pre_worktree_step(&f, &repair_run_id);
+        finalize_job_run_with_reservation_cleanup(
+            &f.runtime,
+            &repair_run_id,
+            state,
+            Utc::now(),
+            Some(1),
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+
+        let restored = get_task(&f, &f.task);
+        assert_eq!(
+            restored.status,
+            TaskStatus::Review,
+            "a {state} held-retry pre-worktree stop must not strand the task in-progress"
+        );
+        assert!(restored.hold.is_some(), "explicit hold must stay intact");
+        let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        assert_eq!(
+            current_completion_hold(restored.status, &history),
+            Some(&hold),
+            "standing completion_hold must survive held-retry pre-worktree {state}"
+        );
+    }
+}
+
+/// Non-review readmission (from `blocked`) on a held completion-retry lineage
+/// must apply the failure transition (`blocked`) rather than stranding the task
+/// `in-progress`.
+fn held_retry_non_review_pre_worktree_stop_blocks_instead_of_stranding() {
+    let (f, handback) = super::held_publication::owner_held_with_handback_held();
+    host(&f)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Blocked),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let repair_run_id = admit_held_handback_repair(&f, &handback.run_id, "handback-blocked-1");
+    f.start_actions(&repair_run_id);
+    assert_eq!(
+        get_task(&f, &f.task).job_run_id.as_deref(),
+        Some(f.source.run_id.as_str())
+    );
+
+    record_failed_pre_worktree_step(&f, &repair_run_id);
+    finalize_job_run_with_reservation_cleanup(
+        &f.runtime,
+        &repair_run_id,
+        JobRunState::Failed,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
+
+    let restored = get_task(&f, &f.task);
+    assert_eq!(
+        restored.status,
+        TaskStatus::Blocked,
+        "non-review held-retry pre-worktree failure must block instead of stranding in-progress"
+    );
+}
+
+/// Superseded publication lineage where `task.job_run_id` points to a stopped
+/// post-worktree successor while `binding.source_run_id` names the original
+/// publisher must couple on pre-worktree stop and restore `review` with its
+/// `completion_hold`.
+fn superseded_successor_pre_worktree_stop_restores_review_and_hold() {
+    let mut f = Fixture::new();
+    super::published_owner::publication(&mut f);
+    super::published_owner::requeue(&mut f);
+    let (successor, _) = super::failed_successors::failed_pre_adoption(&f, true);
+    assert_eq!(
+        get_task(&f, &f.task).job_run_id.as_deref(),
+        Some(successor.run_id.as_str())
+    );
+    assert_ne!(successor.run_id, f.source.run_id);
+
+    host(&f)
+        .apply_task_automation_update(
+            &f.task,
+            TaskAutomationUpdate {
+                status: Some(TaskStatus::Review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let hold = canon_security_hold(&f.source.run_id);
+    seed_completion_hold_and_explicit_hold(&f, &hold);
+
+    let binding = f.inspect();
+    assert_eq!(binding["source_run_id"], f.source.run_id);
+    assert_eq!(binding["superseded"]["run_id"], successor.run_id);
+    let admitted =
+        run_tool_as_human(&f.runtime, "orbit.workflow.run.resume", f.submit(binding)).unwrap();
+    let repair_run_id = admitted["run_id"].as_str().unwrap().to_string();
+    f.start_actions(&repair_run_id);
+
+    let in_flight = get_task(&f, &f.task);
+    assert_eq!(in_flight.status, TaskStatus::InProgress);
+    assert_eq!(
+        in_flight.job_run_id.as_deref(),
+        Some(successor.run_id.as_str())
+    );
+
+    record_failed_pre_worktree_step(&f, &repair_run_id);
+    finalize_job_run_with_reservation_cleanup(
+        &f.runtime,
+        &repair_run_id,
+        JobRunState::Cancelled,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
+
+    let restored = get_task(&f, &f.task);
+    assert_eq!(
+        restored.status,
+        TaskStatus::Review,
+        "superseded pre-worktree stop must restore review instead of stranding in-progress"
+    );
+    assert!(restored.hold.is_some());
+    let history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+    assert_eq!(
+        current_completion_hold(restored.status, &history),
+        Some(&hold)
+    );
+}
+
+/// Negative coupling guards:
+/// - A `SOURCE_REPAIR_LINKED` entry recorded BEFORE the latest
+///   `SOURCE_REPAIR_READMITTED` transition must not couple when no link exists
+///   after that readmission.
+/// - A task rebound to an unrelated `job_run_id` outside the repair's lineage
+///   must not couple.
+/// - A stopped run whose `retry_source_run_id` disagrees with the reservation's
+///   `binding.source_run_id` must not couple.
+fn pre_readmission_link_and_unrelated_owner_do_not_couple_repair_run() {
+    // Subcase A: pre-readmission link only (no link after latest readmission).
+    {
+        let (f, handback) = super::held_publication::owner_held_with_handback_held();
+        let inspected = run_tool_as_human(
+            &f.runtime,
+            "orbit.workflow.run.resume",
+            super::held_publication::handback_request(&f, &handback.run_id, "inspect"),
+        )
+        .unwrap();
+        let binding: orbit_types::workflow::SourceRepairBinding =
+            serde_json::from_value(inspected["binding"].clone()).unwrap();
+        let review: orbit_types::workflow::ReviewAdmission =
+            serde_json::from_value(inspected["review"].clone()).unwrap();
+        let admission = orbit_types::workflow::SourceRepairAdmission {
+            request_key: "stale-pre-readmit".into(),
+            binding,
+            diagnosis: "Prior repair link before new readmission".into(),
+            unmet_acceptance: None,
+            policy_digest: inspected["policy_digest"].as_str().map(ToOwned::to_owned),
+            authorized_by: "operator".into(),
+            authorizer_provenance: "operator-override".into(),
+            authorized_at: Utc::now(),
+            attempt: 1,
+            review,
+            preserved_completion_hold: None,
+        };
+        let old_run_id = "jrun-pre-readmit-stale".to_string();
+        let created_at = Utc::now();
+        let old_run = orbit_types::workflow::JobRun {
+            run_id: old_run_id.clone(),
+            job_id: orbit_types::workflow::TASK_PR_PIPELINE_JOB.into(),
+            state: JobRunState::Running,
+            created_at,
+            started_at: Some(created_at),
+            finished_at: None,
+            duration_ms: None,
+            attempt: handback.attempt.saturating_add(1),
+            retry_source_run_id: Some(handback.run_id.clone()),
+            pid: None,
+            pid_start_time: None,
+            executed_on: Some(orbit_types::task::ExecutionLocation {
+                machine_id: "hm_fixture".into(),
+                machine_name: None,
+            }),
+            input: Some(json!({
+                "task_ids": [f.task],
+                "base_branch": "main",
+                "base_sync": "remote",
+                "completion": "review",
+                "auto_fix": false,
+                orbit_types::workflow::REVIEW_ADMISSION_KEY: admission.review,
+                orbit_types::workflow::SOURCE_REPAIR_KEY: admission,
+            })),
+            steps: Vec::new(),
+            ..handback.clone()
+        };
+        save_run(&f, &old_run);
+        let state = orbit_types::workflow::PipelineState::new(
+            old_run_id.clone(),
+            orbit_types::workflow::TASK_PR_PIPELINE_JOB.into(),
+            old_run.input.clone().unwrap(),
+        );
+        write_run_state(f.runtime.stored(), &old_run_id, &state).unwrap();
+        record_failed_pre_worktree_step(&f, &old_run_id);
+
+        let link = SourceRepairLink {
+            request_key: "stale-pre-readmit".into(),
+            run_id: old_run_id.clone(),
+        };
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    append_history: vec![
+                        TaskHistoryEntry::new(created_at, "system", SOURCE_REPAIR_RESERVED)
+                            .with_note(Some(serde_json::to_string(&admission).unwrap()))
+                            .with_decision(Some(TaskDecision::SourceRepairReserved(Box::new(
+                                admission,
+                            )))),
+                        TaskHistoryEntry::new(created_at, "system", SOURCE_REPAIR_LINKED)
+                            .with_note(Some(serde_json::to_string(&link).unwrap()))
+                            .with_decision(Some(TaskDecision::SourceRepairLinked(link))),
+                    ],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::InProgress),
+                    expected_status: Some(TaskStatus::Review),
+                    status_event: Some(SOURCE_REPAIR_READMITTED.into()),
+                    status_note: Some("new readmission without a subsequent link".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let pre_check_history = task::get_task_history(f.runtime.stored(), &f.task).unwrap();
+        let readmit_idx = pre_check_history
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, entry)| entry.to_status.is_some())
+            .map(|(idx, entry)| {
+                assert_eq!(entry.event, SOURCE_REPAIR_READMITTED);
+                idx
+            })
+            .unwrap();
+        assert!(
+            pre_check_history[readmit_idx + 1..]
+                .iter()
+                .all(|entry| entry.event != SOURCE_REPAIR_LINKED),
+            "precondition: no SOURCE_REPAIR_LINKED entry may follow the latest readmission"
+        );
+
+        finalize_job_run_with_reservation_cleanup(
+            &f.runtime,
+            &old_run_id,
+            JobRunState::Failed,
+            Utc::now(),
+            Some(1),
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        assert_eq!(
+            get_task(&f, &f.task).status,
+            TaskStatus::InProgress,
+            "a pre-readmission SOURCE_REPAIR_LINKED entry must not couple"
+        );
+    }
+
+    // Subcase B: unrelated task.job_run_id outside the admitted lineage.
+    {
+        let (f, handback) = super::held_publication::owner_held_with_handback_held();
+        let repair_run_id =
+            admit_held_handback_repair(&f, &handback.run_id, "handback-unrelated-owner");
+        f.start_actions(&repair_run_id);
+        host(&f)
+            .apply_task_automation_update(
+                &f.task,
+                TaskAutomationUpdate {
+                    job_run_id: Some("jrun-unrelated-owner".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        record_failed_pre_worktree_step(&f, &repair_run_id);
+        finalize_job_run_with_reservation_cleanup(
+            &f.runtime,
+            &repair_run_id,
+            JobRunState::Failed,
+            Utc::now(),
+            Some(1),
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        assert_eq!(
+            get_task(&f, &f.task).status,
+            TaskStatus::InProgress,
+            "a task bound to an unrelated job_run_id must not couple"
+        );
+    }
+
+    // Subcase C: mismatched retry_source_run_id vs reservation binding.source_run_id.
+    {
+        let (f, handback) = super::held_publication::owner_held_with_handback_held();
+        let repair_run_id =
+            admit_held_handback_repair(&f, &handback.run_id, "handback-wrong-retry-src");
+        f.start_actions(&repair_run_id);
+        let mut repair_run = show_job_run_observed(f.runtime.stored(), &repair_run_id).unwrap();
+        repair_run.retry_source_run_id = Some(f.source.run_id.clone());
+        save_run(&f, &repair_run);
+        record_failed_pre_worktree_step(&f, &repair_run_id);
+        finalize_job_run_with_reservation_cleanup(
+            &f.runtime,
+            &repair_run_id,
+            JobRunState::Failed,
+            Utc::now(),
+            Some(1),
+            TaskReservationReleaseReason::RunTerminal,
+        )
+        .unwrap();
+        assert_eq!(
+            get_task(&f, &f.task).status,
+            TaskStatus::InProgress,
+            "a run whose retry_source_run_id disagrees with binding.source_run_id must not couple"
+        );
+    }
+}
+
 crate::scenario_table!(
     pre_worktree_recovery_scenarios,
     stale_pilot_preflight_refuses_before_reservation_and_review_repilot_recovers,
@@ -896,4 +1288,8 @@ crate::scenario_table!(
     interrupted_pre_worktree_run_returns_to_review_with_its_hold_and_budget,
     pre_worktree_stop_keeps_the_prior_hold_when_the_reserved_head_matches_no_rule,
     recover_914_and_stranded_states_with_budget_and_post_worktree_guards,
+    held_retry_pre_worktree_stop_restores_review_and_hold_when_owner_differs_from_source,
+    held_retry_non_review_pre_worktree_stop_blocks_instead_of_stranding,
+    superseded_successor_pre_worktree_stop_restores_review_and_hold,
+    pre_readmission_link_and_unrelated_owner_do_not_couple_repair_run,
 );
