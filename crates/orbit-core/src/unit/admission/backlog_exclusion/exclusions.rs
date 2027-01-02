@@ -324,11 +324,11 @@ pub(super) fn pilot_hold_exclusion(
             }
             PilotAdmissionHold::Duplicate => (
                 BacklogTaskExclusionReason::PilotDuplicate,
-                pilot_decision_detail("duplicate_of"),
+                PilotAdmissionHold::duplicate_detail(),
             ),
             PilotAdmissionHold::AlreadyLanded => (
                 BacklogTaskExclusionReason::PilotAlreadyLanded,
-                pilot_decision_detail("already_landed"),
+                PilotAdmissionHold::already_landed_detail(),
             ),
         };
         Some(BacklogTaskExclusion {
@@ -339,15 +339,6 @@ pub(super) fn pilot_hold_exclusion(
             detail: Some(detail),
         })
     })
-}
-
-fn pilot_decision_detail(field: &str) -> String {
-    format!(
-        "The latest task-pilot assessment records {field}. Run task-pilot again \
-         to clear the finding, or append a human comment whose first line is \
-         `task-pilot-admission: approve-anyway` or `task-pilot-admission: clear`. \
-         A later pilot assessment supersedes that decision."
-    )
 }
 
 pub(super) fn pilot_preparation_exclusion(task_id: &str) -> BacklogTaskExclusion {

@@ -799,6 +799,43 @@ fn owner_pull_requires_fresh_criteria_and_ignores_advisory_transport_findings() 
     }
 }
 
+fn owner_pull_holds_duplicate_and_already_landed_findings() {
+    for (field, finding) in [
+        (
+            "duplicate_of",
+            json!({"task_id": "ORB-99999", "evidence": "Already tracked by ORB-99999."}),
+        ),
+        (
+            "already_landed",
+            json!({"evidence": "Already landed on the base branch."}),
+        ),
+    ] {
+        let pair = Pair::new(1);
+        let task = &pair.tasks[0];
+        let mut findings = serde_json::Map::new();
+        findings.insert(field.into(), finding);
+        apply_assessment(&pair, "The repair is observable.", Value::Object(findings));
+        assert_eq!(pair.owner_status(task), "backlog", "{field}");
+        let drain = pair.start_drain();
+        let first = pair.pass(&drain);
+        assert!(first["error"].is_null(), "{field}: {first}");
+        assert!(
+            pair.owner_claims().is_empty(),
+            "{field}: {:?}",
+            pair.owner_claims()
+        );
+        assert_eq!(pair.owner_status(task), "backlog", "{field}");
+        let (reason, detail) = recorded_wait(&pair, &drain, task);
+        assert_eq!(reason, "owner_hold", "{field}: {detail}");
+        assert!(
+            detail.contains(&format!(
+                "The latest task-pilot assessment records {field}."
+            )),
+            "{field}: {detail}"
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     pilot_can_record_a_claimed_prerequisite_without_mutating_it_scenarios,
@@ -813,5 +850,6 @@ crate::scenario_table!(
     owner_pull_admits_edited_requirements_an_operator_skipped_the_pilot_for,
     owner_pull_holds_operator_validation_until_the_operator_resolves_it,
     a_native_os_finding_tags_the_task_so_a_follower_of_another_os_does_not_claim_it,
-    a_machine_finding_keeps_the_task_off_every_other_machine
+    a_machine_finding_keeps_the_task_off_every_other_machine,
+    owner_pull_holds_duplicate_and_already_landed_findings
 );
