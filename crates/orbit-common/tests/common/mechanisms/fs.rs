@@ -395,7 +395,30 @@ fn authority_root_is_stable_across_creating_a_missing_root_under_a_symlinked_anc
 #[test]
 fn probe_file_lock_refuses_a_symlink_target_and_probes_through_a_symlinked_parent() {
     use orbit_common::fs::io::{FileLockProbe, probe_file_lock, try_acquire_exclusive_file_lock};
-    use std::time::{Duration, Instant};
+
+    const TEST: &str =
+        "fs::probe_file_lock_refuses_a_symlink_target_and_probes_through_a_symlinked_parent";
+    const CHILD_ENV: &str = "ORBIT_PROBE_FILE_LOCK_CHILD";
+    // The lock is held in a process that runs only this case. A sibling test in
+    // this target may fork while the guard is live; a forked child that never
+    // execs keeps the inherited descriptor, and with it the lock, after the
+    // guard drops. Isolation keeps the release assertion independent of siblings.
+    if std::env::var_os(CHILD_ENV).is_none() {
+        let output_dir = TempDir::new().expect("isolated test output");
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args(["--exact", TEST, "--nocapture"])
+            .env(CHILD_ENV, "1");
+        let output = orbit_common::test_env::run_child_test(&mut command, TEST, output_dir.path());
+        orbit_common::test_env::assert_child_test_passed(
+            TEST,
+            output.status,
+            output.stdout,
+            output.stderr,
+        );
+        return;
+    }
 
     let temp = TempDir::new().expect("tempdir");
     let real_dir = temp.path().join("real");
@@ -433,18 +456,10 @@ fn probe_file_lock_refuses_a_symlink_target_and_probes_through_a_symlinked_paren
         FileLockProbe::Held
     );
     drop(guard);
-    // A descriptor a forked child inherited holds the lock until the child
-    // execs, which only delays `Free`, so poll for it within a bounded deadline.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut probe = probe_file_lock(&via_link).expect("probe after release");
-    while probe != FileLockProbe::Free && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-        probe = probe_file_lock(&via_link).expect("probe after release");
-    }
     assert_eq!(
-        probe,
+        probe_file_lock(&via_link).expect("probe after release"),
         FileLockProbe::Free,
-        "the lock stayed held for 10s after its guard was dropped"
+        "a single probe right after the guard drops must find the lock free"
     );
 }
 
