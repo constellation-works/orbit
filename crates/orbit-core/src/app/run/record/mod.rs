@@ -93,6 +93,7 @@ pub(crate) use audit_record::{
     PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit, record_pipeline_audit,
     record_pipeline_diagnostic_step, record_workspace_pipeline_audit,
 };
+pub use build_budget::BuildBudgetWarning;
 pub(crate) use build_budget::build_budget_capacity_warnings;
 pub(crate) use child_timeout::{cancel_timed_out_child, kept_candidate, kept_clause};
 pub(in crate::app::run) use conflict::{TerminalRunDetail, finalize_job_run_transition};

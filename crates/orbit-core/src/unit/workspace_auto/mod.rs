@@ -26,13 +26,17 @@ pub(crate) use approvals::{
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use classify::DrainLeafPort;
 pub(crate) use classify::classify_workspace_auto_tasks;
+pub use drains::QueuedDrain;
 pub(crate) use drains::{drain_auto_concurrency_mode, drain_concurrency_ceiling};
 pub(crate) use idle_with_work::drain_idle_with_work;
 pub use idle_with_work::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 pub(crate) use job_port::JobPort;
 pub use limiter::forecast_accuracy_selected;
 pub use readiness::{
-    FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
+    FleetReadinessFacts, ReadinessApprovalReport, ReadinessApprovals, ReadinessAutoFix,
+    ReadinessCapacity, ReadinessForecast, ReadinessForecastHeadroom, ReadinessReport,
+    ReadinessRuntime, ReadinessTask, fleet_readiness_facts, workspace_auto_readiness,
+    workspace_fleet_readiness,
 };
 pub(crate) use readiness::{
     executor_readiness_change_keys, workspace_auto_readiness_with_detail,

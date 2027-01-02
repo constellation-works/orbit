@@ -3,9 +3,10 @@ use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::report::{ReadinessReport, ReadinessRuntime};
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
-use crate::app::run::{drain_intent_json, standing_drain_keeper_view, workspace_drain_intent};
+use crate::app::run::{standing_drain_keeper_view, workspace_drain_intent};
 use crate::app::task;
 use crate::runtime::Host;
 use crate::runtime::Run;
@@ -29,7 +30,7 @@ pub fn workspace_auto_readiness(
     allowed_crews: &[String],
 ) -> Result<Value, OrbitError> {
     workspace_auto_readiness_with_statuses(rt, task_ids, max_active_leaf_runs, limit, allowed_crews)
-        .map(|(payload, _)| payload)
+        .map(|(report, _)| report.to_json())
 }
 
 /// Read-only projection of the current auto-drain admission snapshot, together
@@ -44,8 +45,8 @@ pub(crate) fn workspace_auto_readiness_with_statuses(
     max_active_leaf_runs: Option<u32>,
     limit: usize,
     allowed_crews: &[String],
-) -> Result<(Value, BTreeMap<String, TaskStatus>), OrbitError> {
-    let (mut payload, statuses) = snapshot::readiness_snapshot(
+) -> Result<(ReadinessReport, BTreeMap<String, TaskStatus>), OrbitError> {
+    let (mut report, statuses) = snapshot::readiness_snapshot(
         rt,
         task_ids,
         max_active_leaf_runs,
@@ -53,8 +54,8 @@ pub(crate) fn workspace_auto_readiness_with_statuses(
         allowed_crews,
         ReadinessDepth::Full,
     )?;
-    attach_readiness_runtime_fields(rt.host(), &mut payload);
-    Ok((payload, statuses))
+    report.runtime = Some(readiness_runtime(rt.host()));
+    Ok((report, statuses))
 }
 
 /// [`workspace_auto_readiness`] plus one task's entry under
@@ -76,7 +77,7 @@ pub(crate) fn workspace_auto_readiness_with_detail(
         return workspace_auto_readiness(rt, task_ids, max_active_leaf_runs, limit, allowed_crews);
     };
     let detail_ids = vec![detail_task_id.to_string()];
-    let (mut payload, detail, _) = snapshot::readiness_snapshot_with_detail(
+    let (mut report, detail, _) = snapshot::readiness_snapshot_with_detail(
         rt,
         task_ids,
         &detail_ids,
@@ -85,7 +86,8 @@ pub(crate) fn workspace_auto_readiness_with_detail(
         allowed_crews,
         ReadinessDepth::Full,
     )?;
-    attach_readiness_runtime_fields(rt.host(), &mut payload);
+    report.runtime = Some(readiness_runtime(rt.host()));
+    let mut payload = report.to_json();
     if let Some(detail) = detail {
         match detail {
             ReadinessDetail::Tasks(tasks) => payload["detail_tasks"] = json!(tasks),
@@ -131,7 +133,7 @@ pub fn workspace_fleet_readiness(
         &[],
         ReadinessDepth::FleetRow(facts),
     )
-    .map(|(payload, _)| payload)
+    .map(|(report, _)| report.to_json())
 }
 
 /// The workspace's drain phase as readiness reports it (`draining`,
@@ -160,23 +162,12 @@ pub(crate) fn executor_readiness_change_keys(rt: &Host) -> Result<Vec<String>, O
         .collect())
 }
 
-fn attach_readiness_runtime_fields(runtime: &Host, payload: &mut Value) {
-    payload["replica"] = json!(runtime.base().replica_owner_machine().is_some());
-    let acknowledged = hosts::acknowledged_hosts(runtime.base());
-    if !acknowledged.is_empty() {
-        payload["acknowledged"] = json!(acknowledged);
+fn readiness_runtime(runtime: &Host) -> ReadinessRuntime {
+    ReadinessRuntime {
+        replica: runtime.base().replica_owner_machine().is_some(),
+        acknowledged: hosts::acknowledged_hosts(runtime.base()),
+        validation_env_warning: runtime.base().readiness_validation_env_warning(),
+        drain_intent: workspace_drain_intent(runtime.stored()).map_err(|error| error.to_string()),
+        drain_keeper: standing_drain_keeper_view(runtime).map_err(|error| error.to_string()),
     }
-    payload["validation_env_warning"] = json!(runtime.base().readiness_validation_env_warning());
-    // [ORB-25965] The recorded drain intent, with who paused it and when. An
-    // unreadable row is reported as such, never as `off`.
-    payload["drain_intent"] = match workspace_drain_intent(runtime.stored()) {
-        Ok(record) => drain_intent_json(record.as_ref()),
-        Err(error) => json!({ "intent": "unknown", "error": error.to_string() }),
-    };
-    // [ORB-25991] The standing-drain keeper: whether it is enabled, its
-    // flags and breaker while it is, and its last recorded decision.
-    payload["drain_keeper"] = match standing_drain_keeper_view(runtime) {
-        Ok(view) => view.to_json(),
-        Err(error) => json!({ "error": error.to_string() }),
-    };
 }

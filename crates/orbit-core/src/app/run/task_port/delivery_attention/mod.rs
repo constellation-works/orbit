@@ -7,11 +7,11 @@ mod stalled_review;
 mod value;
 
 pub(in crate::app::run) use query::active_review_deliveries;
-pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};
 pub use query::{
-    delivery_attention, delivery_attention_map, newest_delivery_run,
-    newest_single_task_delivery_run,
+    DeliveryHold, DeliveryHoldReadError, delivery_attention, delivery_attention_map,
+    newest_delivery_run, newest_single_task_delivery_run,
 };
+pub(crate) use query::{ReviewDeliverySource, stalled_review_deliveries};
 pub(crate) use query::{delivery_hold, latest_delivery_holds};
 pub use review_gate::LANDING_REVIEW_SETTLE_STEP;
 pub use review_gate::landing_review_gate_facts;

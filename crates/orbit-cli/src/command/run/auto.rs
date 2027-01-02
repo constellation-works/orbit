@@ -6,12 +6,11 @@ use orbit_core::app::drain::{
     self, PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, WorkspacePullRequest,
     pull_start_review_refusal,
 };
-use orbit_core::app::run::{
-    AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopIntent, DrainAdmissionsStopRequest,
-};
+use orbit_core::app::run::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest};
 use orbit_core::app::run::{AutoDrainSubmissionProfile, DrainAdmissionsStopOutcome};
 use orbit_core::app::run::{Command, exec};
 
+use super::drain_summary::{DrainIntentView, drain_intent_line};
 use super::support::auto_drain_submission_payload;
 use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::parse::parse_duration_seconds;
@@ -179,6 +178,7 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
     )?
     .value;
     let doc = result.to_json();
+    let intent_line = drain_intent_line(&DrainIntentView::AfterStop(&result.drain_intent));
     let settlement_lines = super::support::pull_settlement_lines(&result.pull_settlements);
     if result.coordinators.is_empty() {
         let replica = result.replica_owner_machine_id.is_some();
@@ -196,7 +196,7 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
             lines.push("No pull settlements pending.".to_string());
         }
         lines.extend(settlement_lines);
-        lines.push(drain_intent_line(&result.drain_intent));
+        lines.push(intent_line);
         return Ok(Payload::detail(doc, lines.join("\n")).into());
     }
     let mut lines = Vec::new();
@@ -245,36 +245,6 @@ fn execute_stop(core: &Core, claim_token: Option<&str>) -> CommandOut {
         }
     }
     lines.extend(settlement_lines);
-    lines.push(drain_intent_line(&result.drain_intent));
+    lines.push(intent_line);
     Ok(Payload::detail(doc, lines.join("\n")).into())
-}
-
-fn drain_intent_line(intent: &DrainAdmissionsStopIntent) -> String {
-    match intent.current.as_ref() {
-        Some(current) if current.intent.as_str() == "paused" && intent.changed == Some(true) => {
-            let previous = intent.previous.map_or("off", |state| state.as_str());
-            format!(
-                "Drain intent is now paused (changed from {previous}; recorded by {} from {}).",
-                current.actor, current.source
-            )
-        }
-        Some(current) if current.intent.as_str() == "paused" && intent.changed == Some(false) => {
-            format!(
-                "Drain intent was already paused (recorded by {} from {}).",
-                current.actor, current.source
-            )
-        }
-        Some(current) if current.intent.as_str() == "paused" => format!(
-            "Drain intent is now paused (previous state unknown; recorded by {} from {}).",
-            current.actor, current.source
-        ),
-        Some(current) => format!(
-            "Drain intent unchanged: {} (last recorded by {} from {}).",
-            current.intent.as_str(),
-            current.actor,
-            current.source
-        ),
-        None if intent.current_known => "Drain intent unchanged: off.".to_string(),
-        None => "Drain intent state is unknown; pause status could not be confirmed.".to_string(),
-    }
 }

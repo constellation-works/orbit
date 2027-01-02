@@ -124,6 +124,7 @@ mod verdict;
 pub(super) use inherited::start_inherited_refresh;
 pub(super) use pass_types::{PassReads, RepairAuthority, RepairObservation, Verdict};
 pub(crate) use quota::recover_merge_quota_holds;
+pub use scan::LiveOutOfRunAutoFix;
 pub(super) use scan::{RepairLeaf, repair_leaf};
 pub(crate) use scan::{live_out_of_run_auto_fixes, repair_out_of_run_pull_requests};
 pub(super) use start::{plan_repair, start_repair};

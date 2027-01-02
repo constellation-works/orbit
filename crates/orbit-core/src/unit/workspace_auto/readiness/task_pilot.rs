@@ -3,8 +3,8 @@
 //! that state.
 
 use orbit_types::task::{ReadinessWaiver, TaskPilotState, TaskStatus, task_readiness};
-use serde_json::{Value, json};
 
+use super::report::{ReadinessTaskPilotOff, UnpreparedTask, UnpreparedTasks};
 use crate::unit::admission::BacklogSnapshot;
 
 /// `{state: "off", unprepared: {total, tasks: [{task_id, gaps}]}}`, or `None`
@@ -12,7 +12,10 @@ use crate::unit::admission::BacklogSnapshot;
 /// the first `limit` in dispatch order; each lists the gap codes the pilot
 /// being off waives. The state is read through the one predicate admission
 /// uses, `FootprintPilots::state`.
-pub(super) fn task_pilot_block(snapshot: &BacklogSnapshot, limit: usize) -> Option<Value> {
+pub(super) fn task_pilot_block(
+    snapshot: &BacklogSnapshot,
+    limit: usize,
+) -> Option<ReadinessTaskPilotOff> {
     let pilot = snapshot.footprint_pilots.state();
     if pilot == TaskPilotState::Enabled {
         return None;
@@ -29,14 +32,17 @@ pub(super) fn task_pilot_block(snapshot: &BacklogSnapshot, limit: usize) -> Opti
                 .filter(|gap| gap.waived_by == Some(ReadinessWaiver::PilotOff))
                 .map(|gap| gap.code.as_str())
                 .collect::<Vec<_>>();
-            (!gaps.is_empty()).then(|| json!({"task_id": task.id, "gaps": gaps}))
+            (!gaps.is_empty()).then(|| UnpreparedTask {
+                task_id: task.id.clone(),
+                gaps,
+            })
         })
         .collect::<Vec<_>>();
-    Some(json!({
-        "state": "off",
-        "unprepared": {
-            "total": unprepared.len(),
-            "tasks": unprepared.into_iter().take(limit).collect::<Vec<_>>(),
+    Some(ReadinessTaskPilotOff {
+        state: "off",
+        unprepared: UnpreparedTasks {
+            total: unprepared.len(),
+            tasks: unprepared.into_iter().take(limit).collect(),
         },
-    }))
+    })
 }

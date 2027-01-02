@@ -15,7 +15,7 @@
 
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, ResourceThrottle, auto_task_builds_by_design};
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Readiness reason for a CPU-light leaf held only because every reserved
@@ -60,15 +60,13 @@ impl LightBudget {
         self.reserved.saturating_sub(self.active)
     }
 
-    /// The budget as readiness and the drain report it. `applies` says
-    /// whether a CPU-only throttle is spending it right now.
-    pub(crate) fn to_json(self, applies: bool) -> Value {
-        json!({
-            "reserved": self.reserved,
-            "active": self.active,
-            "remaining": self.remaining(),
-            "applies": applies,
-        })
+    pub(crate) fn report(self, applies: bool) -> LightBudgetReport {
+        LightBudgetReport {
+            reserved: self.reserved,
+            active: self.active,
+            remaining: self.remaining(),
+            applies,
+        }
     }
 
     /// Why a light leaf waits when the budget is spent.
@@ -79,6 +77,16 @@ impl LightBudget {
             self.active, self.reserved
         )
     }
+}
+
+/// The budget as readiness and the drain report it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LightBudgetReport {
+    pub reserved: usize,
+    pub active: usize,
+    pub remaining: usize,
+    /// Whether a CPU-only throttle is spending the budget right now.
+    pub applies: bool,
 }
 
 /// What host pressure leaves admissible this pass.

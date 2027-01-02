@@ -20,12 +20,14 @@ use crate::runtime::Run;
 pub(in crate::app::run) use delivery_attention::active_review_deliveries;
 #[cfg(test)]
 pub(in crate::app::run) use delivery_attention::delivery_attention_value;
+pub use delivery_attention::{
+    DeliveryHold, DeliveryHoldReadError, delivery_attention, delivery_attention_map,
+};
 pub(crate) use delivery_attention::{
     LANDING_REVIEW_SETTLE_STEP, ReviewDeliverySource, StalledReviewDelivery, delivery_hold,
     landing_review_gate_facts, latest_delivery_holds, newest_delivery_run,
     newest_single_task_delivery_run, stalled_review_deliveries,
 };
-pub use delivery_attention::{delivery_attention, delivery_attention_map};
 pub(crate) use run_stage::job_run_stage;
 pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
 

@@ -21,6 +21,7 @@ pub(crate) use pilot_submit::{
 };
 pub(crate) use pipeline_command::{answer_pipeline_wait_check, validate_resident_job_call};
 pub use script::DashboardScriptGrant;
+pub use standing_drain_keeper::StandingDrainKeeperView;
 pub use standing_drain_keeper::standing_drain_keeper_view;
 pub(crate) use standing_drain_keeper::{
     KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,

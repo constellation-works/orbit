@@ -5,6 +5,7 @@ use orbit_types::workflow::{
     AutoConcurrencyMode, DrainAdmissionsStop, DrainWorkerLimit, JobRun, PipelineState,
     WORKSPACE_AUTO_PIPELINE_JOB,
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::app::run::PULL_DRAIN_JOB;
@@ -79,6 +80,28 @@ impl LivePullDrain {
             .as_ref()
             .map_or(self.submitted, |limit| limit.max_active_leaf_runs)
     }
+}
+
+/// A drain waiting for the live one's slot, with what its window will do once
+/// it starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QueuedDrain {
+    pub run_id: String,
+    pub wait_reason: &'static str,
+    pub blocking_run_id: Option<String>,
+    pub wait_seconds: u64,
+    pub completion: String,
+    pub max_active_leaf_runs: u32,
+    /// Absent when the window admits every crew.
+    pub allowed_crews: Option<Vec<String>>,
+    /// `0` is a single pass.
+    pub for_seconds: u32,
+    pub submitted_at: String,
+    /// The Claude crews in the window that will start without a worker
+    /// credential.
+    pub uncredentialed_crews: Vec<String>,
+    /// The `execution.env.pass` names its submission did not hold.
+    pub env_pass_unset: Vec<String>,
 }
 
 /// A live `task_auto_pipeline` run and the tasks it is carrying.
@@ -175,7 +198,7 @@ pub(super) fn drain_ceiling(
 /// pending successors.
 pub(super) fn workspace_drains(
     runtime: &Host,
-) -> Result<(Option<ActiveDrain>, Vec<Value>), OrbitError> {
+) -> Result<(Option<ActiveDrain>, Vec<QueuedDrain>), OrbitError> {
     let mut runs = runtime
         .stored()
         .stores()
@@ -289,15 +312,14 @@ fn queued_wait(
 /// was submitted with, the `execution.env.pass` names its submission did not
 /// hold (names only), and the Claude crews in its window that will start
 /// without a worker credential.
-fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Value {
+fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> QueuedDrain {
     let max_active_runs = resolve_run_definition(runtime, run)
         .ok()
         .map(|(_, spec)| spec.max_active_runs);
     let (wait_reason, blocking_run_id) = queued_wait(run, scheduler_rows, max_active_runs);
     let wait_seconds = Utc::now()
         .signed_duration_since(run.created_at)
-        .num_seconds()
-        .max(0);
+        .num_seconds();
     let input = run.input.as_ref();
     let field = |key: &str| input.and_then(|input| input.get(key));
     // An unreadable allowlist is reported as unrestricted; the drain itself
@@ -314,25 +336,27 @@ fn queued_drain(runtime: &Host, run: &JobRun, scheduler_rows: &[JobRun]) -> Valu
         .flatten()
         .map(|state| state.env_pass_unset)
         .unwrap_or_default();
-    json!({
-        "run_id": run.run_id,
-        "wait_reason": wait_reason,
-        "blocking_run_id": blocking_run_id,
-        "wait_seconds": wait_seconds,
-        "completion": field("completion").and_then(Value::as_str).unwrap_or("review"),
-        "max_active_leaf_runs": field("max_active_leaf_runs")
+    let uncredentialed_crews =
+        claude_crews_without_recorded_credential(runtime.base(), &allowed_crews, &env_pass_unset);
+    QueuedDrain {
+        run_id: run.run_id.clone(),
+        wait_reason,
+        blocking_run_id,
+        // A clock step back reads as no wait.
+        wait_seconds: u64::try_from(wait_seconds).unwrap_or(0),
+        completion: field("completion")
+            .and_then(Value::as_str)
+            .unwrap_or("review")
+            .to_string(),
+        max_active_leaf_runs: field("max_active_leaf_runs")
             .and_then(json_u32)
             .unwrap_or(DEFAULT_MAX_ACTIVE_LEAF_RUNS as u32),
-        // `null` when the window admits every crew.
-        "allowed_crews": (!allowed_crews.is_empty()).then_some(&allowed_crews),
-        // `0` is a single pass.
-        "for_seconds": field("for_seconds").and_then(json_u32).unwrap_or(0),
-        "submitted_at": run.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
-        "uncredentialed_crews": claude_crews_without_recorded_credential(
-            runtime.base(), &allowed_crews, &env_pass_unset,
-        ),
-        "env_pass_unset": env_pass_unset,
-    })
+        allowed_crews: (!allowed_crews.is_empty()).then_some(allowed_crews),
+        for_seconds: field("for_seconds").and_then(json_u32).unwrap_or(0),
+        submitted_at: run.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        uncredentialed_crews,
+        env_pass_unset,
+    }
 }
 
 /// The running `workspace_pull_pipeline` run, if any. `orbit run auto --stop`
