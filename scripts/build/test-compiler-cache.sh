@@ -491,7 +491,7 @@ EOF
   # A verified archive is installed into Cargo's bin folder, and a CARGO_HOME
   # inside the workers' folder is refused before any download. The digest stub
   # answers with the pinned value, which only the mismatch cases above compute.
-  pinned="$(awk -F'"' '/x86_64-unknown-linux-musl/ {getline; print $2; exit}' "$ROOT/scripts/build/compiler-cache.sh")"
+  pinned="$(awk -F'"' '/x86_64-unknown-linux-musl/ {getline; print $2; exit}' "$ROOT/scripts/build/sccache-release.sh")"
   [[ "$pinned" =~ ^[0-9a-f]{64}$ ]] || fail "cannot read the pinned digest"
   member=sccache-v0.17.0-x86_64-unknown-linux-musl
   mkdir -p "$install_fixture/archive/$member"
@@ -513,6 +513,41 @@ EOF
     fail "setup installed into the workers' folder"
   fi
   [[ ! -e "$HOME/.orbit/cache/cargo" ]] || fail "a refused install must leave nothing in the workers' folder"
+  # The shared installer accepts only a regular file at the expected member path
+  # and removes its download directory under the caller-provided parent.
+  release_case="$install_fixture/release-member-checks"
+  mkdir -p "$release_case/bad-archive/unexpected" "$release_case/sym-archive/$member" "$release_case/work"
+  cp "$install_fixture/archive/$member/sccache" "$release_case/bad-archive/unexpected/sccache"
+  tar -czf "$release_case/bad.tar.gz" -C "$release_case/bad-archive" unexpected
+  ln -s /bin/true "$release_case/sym-archive/$member/sccache"
+  tar -czf "$release_case/sym.tar.gz" -C "$release_case/sym-archive" "$member"
+  for bad_archive in "$release_case/bad.tar.gz" "$release_case/sym.tar.gz"; do
+    FAKE_INSTALL_ARCHIVE="$bad_archive" bash -c '
+      set -euo pipefail
+      source "$1"
+      install_sccache_release "$2" "$3" "$4" "$5"
+    ' _ "$ROOT/scripts/build/sccache-release.sh" "$release_case/work/bin/sccache" \
+      "$member.tar.gz" "$pinned" "$release_case/work" >"$release_case/bad.log" 2>&1 \
+      && fail "shared installer accepted $bad_archive"
+    [[ ! -e "$release_case/work/bin/sccache" ]] || fail "shared installer left a binary for $bad_archive"
+    [[ -z "$(find "$release_case/work" -mindepth 1 -print -quit)" ]] \
+      || fail "shared installer leaked its download directory for $bad_archive"
+  done
+  # With errexit disabled by an `if !` caller, install_sccache_release still
+  # installs a valid archive and cleans up its temporary directory.
+  if ! FAKE_INSTALL_ARCHIVE="$install_fixture/archive.tar.gz" bash -c '
+    set -euo pipefail
+    source "$1"
+    ! install_sccache_release "$2" "$3" "$4" "$5" && exit 1
+    exit 0
+  ' _ "$ROOT/scripts/build/sccache-release.sh" "$release_case/work/bin/sccache" \
+    "$member.tar.gz" "$pinned" "$release_case/work" >"$release_case/ok.log" 2>&1; then
+    fail "shared installer failed inside conditional context: $(cat "$release_case/ok.log")"
+  fi
+  cmp "$install_fixture/archive/$member/sccache" "$release_case/work/bin/sccache" \
+    || fail "shared installer did not install verified member"
+  [[ -z "$(find "$release_case/work" -name 'download.*' -print -quit)" ]] \
+    || fail "shared installer leaked download directory on success"
 )
 
 # 6. When the Linux stable mounts alias this checkout, argv paths are rewritten

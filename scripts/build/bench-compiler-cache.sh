@@ -18,6 +18,12 @@
 set -euo pipefail
 umask 077
 
+# shellcheck source=scripts/build/sccache-release.sh
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/sccache-release.sh" ;;
+  *) source ./sccache-release.sh ;;
+esac
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
@@ -35,7 +41,6 @@ CACHE_DIR="${SCCACHE_DIR:-$WORKDIR/cache}"
 RESULT="${ORBIT_COMPILER_CACHE_BENCH_RESULT:-$WORKDIR/results-$STAMP.txt}"
 JOBS="${CARGO_BUILD_JOBS:-1}"
 REQUIRE_NS="${ORBIT_COMPILER_CACHE_REQUIRE_NS:-0}"
-SCCACHE_VERSION="v0.17.0"
 SCCACHE_BIN=""
 
 # Resolve existing symlink ancestors and missing tails together, before even
@@ -301,61 +306,25 @@ resolve_sccache() {
 }
 
 install_isolated_sccache() {
-  local os arch asset url tmp dest checksum actual
+  local asset_info asset checksum url dest status=0
   require_bench_ownership
-  os="$(uname -s)"
-  arch="$(uname -m)"
-  # SHA-256 digests from the v0.17.0 release assets; keep in step with
-  # scripts/build/compiler-cache.sh sccache_asset().
-  case "${os}/${arch}" in
-    Linux/x86_64 | Linux/amd64)
-      asset="sccache-${SCCACHE_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-      checksum="67c4a96dd237c1f518f6b36083f270f9976d516f1e57fce891755ea782e50006"
-      ;;
-    Linux/aarch64 | Linux/arm64)
-      asset="sccache-${SCCACHE_VERSION}-aarch64-unknown-linux-musl.tar.gz"
-      checksum="821a86343191aa1cbab74bd42f9e93c9a63bf85e4742945f40d3ae84193c1c77"
-      ;;
-    Darwin/x86_64 | Darwin/amd64)
-      asset="sccache-${SCCACHE_VERSION}-x86_64-apple-darwin.tar.gz"
-      checksum="c2144cafbfe3d22e34ae637f9974ce53613543ac19477fdb287df22ea3668261"
-      ;;
-    Darwin/arm64 | Darwin/aarch64)
-      asset="sccache-${SCCACHE_VERSION}-aarch64-apple-darwin.tar.gz"
-      checksum="0c560bfba31aef5bdfb4fb3d2677f6e61d71c5c00952f2a83344f47aa31f00f1"
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+  asset_info="$(sccache_asset)" || return 1
+  read -r asset checksum <<< "$asset_info"
   dest="$WORKDIR/bin/sccache"
-  mkdir -p "$WORKDIR/bin"
-  url="https://github.com/mozilla/sccache/releases/download/${SCCACHE_VERSION}/${asset}"
-  tmp="$(mktemp -d "$WORKDIR/download.XXXXXX")"
+  url="$(sccache_release_url "$asset")"
   log "downloading isolated $url"
-  if ! curl -fsSL "$url" -o "$tmp/$asset"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$tmp/$asset")"
-  elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$tmp/$asset")"
-  else
-    log "bench-compiler-cache: SHA-256 verification requires sha256sum or shasum"
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [[ "${actual%% *}" != "$checksum" ]]; then
-    log "bench-compiler-cache: SHA-256 mismatch for $asset"
-    rm -rf "$tmp"
-    return 1
-  fi
-  tar -xzf "$tmp/$asset" -C "$tmp"
-  find "$tmp" -type f -name sccache -exec cp {} "$dest" \;
-  chmod +x "$dest"
-  rm -rf "$tmp"
-  [[ -x "$dest" ]]
+  install_sccache_release "$dest" "$asset" "$checksum" "$WORKDIR" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) log "bench-compiler-cache: failed to create temporary download directory" ;;
+    2) ;;
+    3) log "bench-compiler-cache: SHA-256 verification requires sha256sum or shasum" ;;
+    4) log "bench-compiler-cache: SHA-256 mismatch for $asset" ;;
+    5) log "bench-compiler-cache: extracted sccache binary missing or not a regular file" ;;
+    6) log "bench-compiler-cache: failed to install sccache to $dest" ;;
+    *) log "bench-compiler-cache: failed to install sccache (exit $status)" ;;
+  esac
+  return 1
 }
 
 time_cmd() {
@@ -464,7 +433,7 @@ fail_required_namespace() {
 if [[ -z "$SCCACHE_BIN" || ! -x "$SCCACHE_BIN" ]]; then
   log ""
   log "sccache is not available; cache arms skipped."
-  log "Host setup: curl the pinned $SCCACHE_VERSION musl binary into a private dir and set ORBIT_COMPILER_CACHE_BIN. Do not write ~/.orbit/cache from a managed worker."
+  log "Host setup: download the pinned $SCCACHE_VERSION musl binary into a private dir and set ORBIT_COMPILER_CACHE_BIN. Do not write ~/.orbit/cache from a managed worker."
   log "baseline_a_s=$base_a"
   log "baseline_b_s=$base_b"
   if [[ "$REQUIRE_NS" == "1" ]]; then
