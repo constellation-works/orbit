@@ -231,19 +231,31 @@ fn lost_registry_refuses_allocation_until_the_high_water_mark_is_reestablished()
     }
 }
 
-/// The configured floor must not settle the recreated registry on the
-/// historical prefix, which would refuse every later command of this machine.
+/// Saving a retired configured floor must not settle the recreated registry on
+/// the historical prefix, which would refuse every later command of this machine.
 #[test]
-fn a_configured_id_floor_does_not_block_recovery_under_the_machine_prefix() {
+fn a_repaired_id_floor_does_not_block_recovery_under_the_machine_prefix() {
     let fixture = Fixture::new();
     let alpha = fixture.alpha.as_path();
     let config = fixture.root.join("config.toml");
     let text = fs::read_to_string(&config).expect("global config");
     assert!(!text.contains("\n[tasks]"), "the fixture sets no floor");
-    fs::write(&config, format!("{text}\n[tasks]\nid_start = 7\n")).expect("set the floor");
+    let save_floor = || {
+        fs::write(&config, format!("{text}\n[tasks]\nid_start = 7\n")).expect("set the floor");
+        // Other checks fail without a provider on this machine, so the exit
+        // code says nothing about the repair.
+        fixture
+            .command(alpha, &["doctor", "--fix-retired-config-keys"])
+            .output()
+            .expect("run the repair");
+        let repaired = fs::read_to_string(&config).expect("repaired config");
+        assert!(!repaired.contains("id_start"), "{repaired}");
+    };
+    save_floor();
     assert_eq!(fixture.add(alpha, "Before the loss"), "REC-00007");
 
     fixture.lose_registry();
+    save_floor();
     fixture.orbit(alpha, &["task", "reindex"]).success();
     assert!(
         fixture

@@ -439,6 +439,10 @@ fn auto_land_one(
                 .or_else(|| publication.as_ref().and_then(|p| p.url.as_deref())),
             base: &expected_base,
             publication: None,
+            delivery_run: publication
+                .as_ref()
+                .map(|proof| proof.publisher.as_str())
+                .or(Some(&run_id)),
         },
         needs_passed_check || successor.is_some(),
         &super::PullRequestMergeAttribution {

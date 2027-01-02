@@ -413,9 +413,11 @@ fn mcp_and_the_dashboard_refuse_the_first_id_without_an_identity_and_create_noth
 }
 
 /// Reserving IDs settles the prefix as surely as minting one, so neither the
-/// flag nor the configured floor may do it before the machine has an identity.
+/// flag nor the repair of a retired configured floor may do it before the
+/// machine has an identity.
 #[test]
 fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
+    const FLOOR: &str = "[tasks]\nid_start = 7\n";
     for configured in [false, true] {
         let temp = tempdir().expect("fixture tempdir");
         let home = temp.path().join("home");
@@ -426,8 +428,7 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
         let reserve = ["--task-id-start", "7"];
 
         if configured {
-            fs::write(home.join(".orbit/config.toml"), "[tasks]\nid_start = 7\n")
-                .expect("configured floor");
+            fs::write(home.join(".orbit/config.toml"), FLOOR).expect("retired floor");
         } else {
             let refused = run(&work, &home, &[&init[..], &reserve[..]].concat());
             let stderr = String::from_utf8_lossy(&refused.stderr);
@@ -453,6 +454,21 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
         let listed = run(&work, &home, &["task", "list"]);
         assert!(listed.status.success(), "task list: {listed:?}");
         assert!(!add_through_the_tool(&work, &home).status.success());
+        let config = || fs::read_to_string(home.join(".orbit/config.toml")).expect("config");
+        let repair = || {
+            let args = ["doctor", "--fix-retired-config-keys", "--json"];
+            let output = run(&work, &home, &args);
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            stdout + &String::from_utf8_lossy(&output.stderr)
+        };
+        if configured {
+            let refused = repair();
+            assert!(
+                refused.contains("Run `orbit init` first"),
+                "the repair must not save a floor without an identity: {refused}"
+            );
+            assert_eq!(config(), FLOOR, "the refused repair keeps the key");
+        }
 
         let identity = run(
             &work,
@@ -470,7 +486,11 @@ fn reserving_ids_before_an_identity_leaves_the_prefix_open() {
             identity.status.success(),
             "the prefix is still open (configured: {configured}): {identity:?}"
         );
-        if !configured {
+        if configured {
+            let saved = repair();
+            assert!(saved.contains("the next number is 7"), "{saved}");
+            assert!(!config().contains("id_start"), "{}", config());
+        } else {
             let reserved = run(
                 &work,
                 &home,

@@ -6,7 +6,8 @@
 //! layers under their write locks before any backup or save. Legacy
 //! after-landing policies, retired strict-containment keys, and retired
 //! enabled review-gate keys require explicit operator migration and refuse
-//! blind deletion.
+//! blind deletion. A `tasks.id_start` floor moves into the task registry
+//! before its key goes, so a machine that cannot hold one yet keeps the key.
 
 use orbit_common::OrbitError;
 use orbit_common::fs::unlocked_paths::UNLOCKED_CONTEXT_PATHS_KEY;
@@ -16,11 +17,14 @@ use orbit_config::{
     compatibility_config_keys_present, reject_retired_strict_or_review_gate_keys,
     unknown_config_keys_at, unknown_config_keys_present, workspace_config_sets_policy,
 };
+use orbit_registry::{MachineIdentityState, inspect_machine_identity};
+use orbit_store::maintenance::task_registry::AllocatorSeedOutcome;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::retired_lock_modes::unlocked_paths_replacing_lock_modes;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
+use crate::bootstrap::task_migration::persist_retired_id_start_floor;
 use crate::runtime::Base;
 
 const CHECK: &str = "retired-config-keys";
@@ -70,6 +74,9 @@ pub struct RetiredConfigKeyRepair {
     pub removed: Vec<RemovedRetiredConfigKey>,
     /// Replacement keys written, in file order, before the removal.
     pub written: Vec<WrittenReplacementConfigKey>,
+    /// The task registry's counter around saving a removed `tasks.id_start`
+    /// floor. Unchanged when it had already passed the floor.
+    pub task_id_floor: Option<AllocatorSeedOutcome>,
 }
 
 /// A script manifest the old setup guidance had operators copy into
@@ -229,13 +236,21 @@ pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepa
         // refusal must not leave a global policy half-migrated.
         let mut planned = Vec::new();
         let mut lower = None;
+        let mut id_start = None;
         for layer in &layers {
             let document = read_document(&layer.path)?;
+            id_start = id_start.max(retired_id_start(document.as_ref(), &layer.path)?);
             if let Some(repair) = prepare_layer(runtime, layer, document.clone(), lower.as_ref())? {
                 planned.push(repair);
             }
             lower = document;
         }
+        // The registry must hold the floor before either file loses it, or this
+        // machine could mint ids in another machine's range.
+        let task_id_floor = match id_start {
+            Some(start) if start > 0 => Some(save_retired_id_start(&runtime.global_root(), start)?),
+            _ => None,
+        };
         let mut removed = Vec::new();
         let mut written = Vec::new();
         for mut repair in planned {
@@ -265,7 +280,11 @@ pub fn remove_retired_config_keys(runtime: &Base) -> Result<RetiredConfigKeyRepa
                     }),
             );
         }
-        Ok(RetiredConfigKeyRepair { removed, written })
+        Ok(RetiredConfigKeyRepair {
+            removed,
+            written,
+            task_id_floor,
+        })
     })
 }
 
@@ -297,6 +316,54 @@ fn read_document(path: &Path) -> Result<Option<toml::Value>, OrbitError> {
     toml::from_str(&original)
         .map(Some)
         .map_err(|error| orbit_config::invalid_runtime_config(path, error))
+}
+
+/// The retired `tasks.id_start` floor `document` sets. A value the allocator
+/// cannot hold is refused, so the repair never drops a floor it did not save.
+fn retired_id_start(
+    document: Option<&toml::Value>,
+    path: &Path,
+) -> Result<Option<u32>, OrbitError> {
+    let Some(value) = document
+        .and_then(|document| document.get("tasks"))
+        .and_then(|tasks| tasks.get("id_start"))
+    else {
+        return Ok(None);
+    };
+    value
+        .as_integer()
+        .and_then(|start| u32::try_from(start).ok())
+        .map(Some)
+        .ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "cannot automatically remove tasks.id_start from {}: {value} is not a whole \
+                 number from 0 to {}, so the floor cannot be saved. Delete the key manually, \
+                 run `orbit init --task-id-start <N>` if this machine needs a floor, then rerun \
+                 the repair; no config files were changed",
+                redact_home_dir(&path.display().to_string()),
+                u32::MAX
+            ))
+        })
+}
+
+/// Save the retired floor in the task registry. Refused while this machine has neither an
+/// identity nor issued ids, because a saved floor would fix its prefix.
+fn save_retired_id_start(
+    global_root: &Path,
+    start: u32,
+) -> Result<AllocatorSeedOutcome, OrbitError> {
+    let identity = inspect_machine_identity(global_root)?;
+    let task_prefix = match &identity {
+        MachineIdentityState::Present(identity) => Some(identity.task_prefix.as_str()),
+        MachineIdentityState::Absent => None,
+    };
+    persist_retired_id_start_floor(global_root, task_prefix, start)?.ok_or_else(|| {
+        OrbitError::InvalidInput(format!(
+            "cannot save the tasks.id_start floor {start} yet: this machine has no identity, \
+                 and saving it would fix the task prefix before you choose one. Run `orbit init` \
+                 first, then rerun the repair; no config files were changed"
+        ))
+    })
 }
 
 /// Plan one file's repair. `lower` is the global file as written when
