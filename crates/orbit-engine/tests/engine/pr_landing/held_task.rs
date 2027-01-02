@@ -71,6 +71,35 @@ fn a_batch_with_one_held_task_sends_no_merge() {
     );
 }
 
+#[test]
+fn a_malformed_recorded_reference_is_unread_and_not_held() {
+    isolated(
+        "held_task::a_malformed_recorded_reference_is_unread_and_not_held",
+        |sandbox| {
+            let (fx, host) = fx_host(sandbox);
+            approve_batch(&fx, &host);
+            set_hold(&host, TASK_ID, true);
+            let held = action_err(&host, "git_merge", &batch_merge_input(&fx));
+            assert_held(&held);
+            assert_eq!(orbit_engine::unread_merge_refusal(&held), None, "{held}");
+
+            // Free again, and the run also records a reference that is no
+            // task ID and holds the separator of a refusal's detail.
+            set_hold(&host, TASK_ID, false);
+            locked(&host.runs).get_mut(RUN_ID).unwrap().input =
+                Some(json!({"task_ids": [TASK_ID, "follow up: docs"]}));
+            let unread = action_err(&host, "git_merge", &batch_merge_input(&fx));
+            assert_held(&unread);
+            assert!(
+                orbit_engine::unread_merge_refusal(&unread)
+                    .is_some_and(|detail| detail.contains("follow up: docs could not be read")),
+                "{unread}"
+            );
+            assert!(fx.merge_requests().is_empty());
+        },
+    );
+}
+
 fn refuses_at_the_last_read_and_goes_on_later(sandbox: &Path, last: LastRead) {
     let (fx, host) = fx_host(sandbox);
     open_for_completion(&fx, &host);

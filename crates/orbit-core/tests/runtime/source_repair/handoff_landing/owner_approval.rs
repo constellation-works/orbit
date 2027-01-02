@@ -806,7 +806,9 @@ fn assert_unread_is_named_once(f: &Fixture, forge: &Forge, cause: &str) {
     assert_eq!(c["approved"], json!(true), "{c}");
     let msg = c["reason"].as_str().unwrap_or_default();
     assert!(
-        msg.contains(cause) && !msg.contains("Release the hold"),
+        msg.contains(cause)
+            && msg.contains("Orbit will try again")
+            && !msg.contains("Release the hold"),
         "{cause}: {msg}"
     );
 }

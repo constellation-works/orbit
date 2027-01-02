@@ -379,7 +379,11 @@ pub(crate) fn finalize_v2_pipeline_run(
                     None
                 }
                 OrbitError::DeliveryRefused {
-                    cause: Some(HeldStepCause::CompletionQuotaObservation),
+                    cause:
+                        Some(
+                            HeldStepCause::CompletionQuotaObservation
+                            | HeldStepCause::DeliveryUnread,
+                        ),
                     ..
                 } => None,
                 OrbitError::DeliveryRefused { cause, .. } if held.is_some() => cause.clone(),
