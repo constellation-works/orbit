@@ -423,8 +423,16 @@ pub fn modify_deny_overlaps_exception(deny_rule: &str, exception_rule: &str) -> 
         return RuleOverlap::Uncertain;
     };
     // macOS Seatbelt compiles a literal deny rule (no wildcards) to `subpath`,
-    // covering everything beneath it as well as the exact path itself.
-    let deny_subtree = is_exact_path_rule(&deny).then(|| format!("{deny}/**"));
+    // covering everything beneath it as well as the exact path itself. The
+    // workspace root (`.`) covers every path, so its subtree is `**`: the
+    // literal `./**` would match only a segment named `.`.
+    let deny_subtree = is_exact_path_rule(&deny).then(|| {
+        if deny == "." {
+            "**".to_string()
+        } else {
+            format!("{deny}/**")
+        }
+    });
     if is_exact_path_rule(body) {
         if let Some(sub) = deny_subtree.as_deref() {
             match glob::match_glob(sub, body) {
