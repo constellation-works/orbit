@@ -101,7 +101,9 @@ pub(crate) use mandate::{RESIDENT_CYCLE_ROUTINE_TARGET, ResidentMandateState};
 pub(crate) use notice_port::NoticePort;
 pub(crate) use read::{resident_cycle_routine_disabled, resident_stall_of, resident_view};
 pub(crate) use routine_status_port::ResidentRoutineStatusPort;
-pub(crate) use seat::{RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats};
+pub(crate) use seat::{
+    RESIDENT_SEATS_KEY, ResidentKeeperDecision, ResidentSeats, validate_owned_seats,
+};
 pub(crate) use shortfall::{PartialShortfallHoldStatus, ShortfallHolds};
 pub(crate) use step::{ResidentCycleEvent, record_resident_cycle_event_for_run, resident_cycle_id};
 #[cfg(not(feature = "test-support"))]
@@ -154,11 +156,11 @@ pub use read::{list_resident_mandate_cards, show_resident_mandate};
 pub use seat::{
     ResidentKeeperDecision as ResidentShiftKeeperDecision, resident_seat_status_in_tz_for_test,
     run_resident_shift_keeper_tick_in_tz_for_test, unfilled_seat_stall_for_test,
-    validate_resident_seats_owned_for_test, with_next_keeper_mandate_attachment_failure,
-    with_next_keeper_opening_audit_interrupt, with_next_keeper_rights_grant_failure,
-    with_next_seat_mandate_control_failure, with_seat_admission_arrival_hook_for_test,
-    with_seat_admission_arrival_signal_for_test, with_seat_admission_for_test,
-    with_seat_admission_probe_for_test, with_seat_control_gap_hook_for_test,
+    with_next_keeper_mandate_attachment_failure, with_next_keeper_opening_audit_interrupt,
+    with_next_keeper_rights_grant_failure, with_next_seat_mandate_control_failure,
+    with_seat_admission_arrival_hook_for_test, with_seat_admission_arrival_signal_for_test,
+    with_seat_admission_for_test, with_seat_admission_probe_for_test,
+    with_seat_control_gap_hook_for_test,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

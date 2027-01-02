@@ -359,7 +359,7 @@ pub(crate) fn record_resident_wake_settled(
     else {
         return Ok(());
     };
-    let Ok(mandate) = super::resident_mandate_from_artifact(rt, task_id)? else {
+    let Ok(mandate) = super::resident_mandate_from_artifact(rt.host(), task_id)? else {
         return Ok(());
     };
     let subjects: BTreeSet<&str> = checkpoint

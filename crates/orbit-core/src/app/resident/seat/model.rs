@@ -5,6 +5,7 @@ use orbit_types::workflow::{ResidentMandate, ResidentRight};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::state::SeatStateStore;
 use super::status::local_instant_for_date;
 use crate::app::resident::control::ResidentControlEntry;
 use crate::app::resident::mandate::ResidentMandateState;
@@ -228,3 +229,10 @@ pub(crate) struct SeatUnfilledStall {
 
 /// Seat operations bound to one workspace runtime.
 pub(crate) struct ResidentSeats<'a>(pub(crate) &'a Run);
+
+impl ResidentSeats<'_> {
+    /// This workspace's seat records.
+    pub(super) fn state(&self) -> SeatStateStore<'_> {
+        SeatStateStore(self.0.base())
+    }
+}

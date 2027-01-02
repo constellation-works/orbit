@@ -4,10 +4,10 @@ use orbit_common::OrbitError;
 
 use super::{ResidentControlState, resident_control_state, resident_mandate_from_artifact};
 use crate::app::notice::NoticeResidentPort;
-use crate::runtime::Run;
+use crate::runtime::Host;
 
-/// Binds notice's resident reads to the current workspace runtime.
-pub(crate) struct NoticePort<'a>(pub(crate) &'a Run);
+/// Binds notice's resident reads to the current workspace host.
+pub(crate) struct NoticePort<'a>(pub(crate) &'a Host);
 
 impl NoticeResidentPort for NoticePort<'_> {
     fn heartbeat_minutes(&self, task_id: &str) -> Option<u32> {

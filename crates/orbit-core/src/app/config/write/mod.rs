@@ -60,9 +60,9 @@ use super::row::{CREW_FIELDS, CREW_REFERENCE_KEYS, crew_rows, effective_row};
 use super::view::{crew_value, effective_value};
 use crate::app::resident::{
     DefaultRightsCommit, DefaultRightsPlanInput, DefaultRightsWritePlan,
-    RESIDENT_DEFAULT_RIGHTS_KEY, RESIDENT_SEATS_KEY, ResidentGrantCaller, ResidentSeats,
+    RESIDENT_DEFAULT_RIGHTS_KEY, RESIDENT_SEATS_KEY, ResidentGrantCaller,
     plan_default_rights_change, raise_default_rights_grant_request, save_default_rights_record,
-    sync_default_rights_holder_after_commit,
+    sync_default_rights_holder_after_commit, validate_owned_seats,
 };
 use crate::runtime::Base;
 use crate::runtime::Host;

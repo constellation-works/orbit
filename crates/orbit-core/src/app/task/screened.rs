@@ -455,7 +455,9 @@ fn write_screened_update(
     });
     let attaches_mandate = mandate_artifact.is_some();
     let mandate_crew = mandate_artifact
-        .and_then(|artifact| TaskResident(rt).resident_crew_from_mandate(&artifact.content));
+        .map(|artifact| TaskResident(rt).resident_crew_from_mandate(&artifact.content))
+        .transpose()?
+        .flatten();
     let needs_prior_task = params.relations.is_some()
         || params.status == Some(TaskStatus::InProgress)
         || params.tags.is_some()

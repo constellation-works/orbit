@@ -43,7 +43,7 @@ use super::resident_mandate_from_artifact;
 use super::state_file::{SchemaCheck, read_versioned_json, write_pretty_json};
 use crate::app::task;
 use crate::app::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
-use crate::runtime::Run;
+use crate::runtime::Host;
 use crate::runtime::Stored;
 use crate::{ActorIdentity, Core};
 
@@ -130,7 +130,7 @@ pub(super) struct AuthorizedDefaultRights {
 }
 
 /// Reads and applies `resident.default_rights` on one runtime.
-pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a Run);
+pub(super) struct DefaultRightsGrant<'a>(pub(super) &'a Host);
 
 impl DefaultRightsGrant<'_> {
     /// Read and verify the effective `resident.default_rights` policy. Returns
@@ -732,7 +732,7 @@ pub fn grant_resident_authority_from_default_rights(
     core: &Core,
     task_id: &str,
 ) -> Result<ResidentGrantOutcome, OrbitError> {
-    DefaultRightsGrant(core.run()?).grant(task_id)
+    DefaultRightsGrant(core.host()?).grant(task_id)
 }
 
 fn record_path_for_scope(roots: &ConfigRoots, scope: ConfigScope) -> PathBuf {

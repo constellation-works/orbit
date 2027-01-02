@@ -22,7 +22,7 @@ use crate::app::resident::default_right::apply_default_rights_grant_answer;
 use crate::app::resident::resident_mandate_from_artifact;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
-use crate::runtime::Run;
+use crate::runtime::{Host, Run};
 
 /// The `raised_by` mechanism of a resident grant request.
 const RESIDENT_GRANT_MECHANISM: &str = "resident_grant";
@@ -145,7 +145,7 @@ pub(super) fn raise_resident_grant_request(
 /// lock and has refused stale and disallowed answers. `reject` changes
 /// nothing; `grant` adds exactly the requested rights and workspaces.
 pub(in crate::app::resident) fn apply_resident_grant_answer(
-    rt: &Run,
+    rt: &Host,
     request: &DecisionRequest,
     answer_id: &str,
     actor_label: &str,

@@ -661,7 +661,7 @@ impl BrokerDispatch for RunDispatch {
         let destination = workspace_right.map(|right| {
             self.resident_run_id(&tool).and_then(|run_id| {
                 resident::resolve_resident_write_destination(
-                    &self.runtime,
+                    self.runtime.stored(),
                     run_id,
                     &tool,
                     right,

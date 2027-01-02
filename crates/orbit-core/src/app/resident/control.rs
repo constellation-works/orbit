@@ -25,6 +25,7 @@ use crate::app::notice::post_resident_control_line;
 use crate::app::port::TaskNotice;
 use crate::app::task;
 use crate::app::task::{TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams};
+use crate::runtime::Host;
 use crate::runtime::Run;
 use crate::runtime::Stored;
 use crate::runtime::context::ActorKind;
@@ -225,101 +226,103 @@ pub(crate) struct RecordedMandateControl {
     pub(crate) at: DateTime<Utc>,
 }
 
-impl super::seat::ResidentSeats<'_> {
-    /// Append the mandate history for `recorded` when that decision id is not
-    /// already present. A second call updates nothing except the status line,
-    /// which is replaced with the same control either way.
-    ///
-    /// Returns the mandate state the history already holds when a direct
-    /// control written after the decision overtook it, so the caller settles
-    /// the seat to that state; `None` when the decision's own entry stands.
-    pub(super) fn replay_recorded_mandate(
-        &self,
-        recorded: &RecordedMandateControl,
-    ) -> Result<Option<ResidentControlState>, OrbitError> {
-        let rt = self.0;
-        let mut entry_for_line = None;
-        let mut overtaken = None;
-        rt.stored()
-            .stores()
-            .tasks()
-            .with_task_write_lock(&recorded.task_id, &mut || {
-                let history = task::get_task_history(rt.stored(), &recorded.task_id)?;
-                let task = task::get_task(rt.stored(), &recorded.task_id)?;
-                let control =
-                    resident_control_from_history(&history).map_err(OrbitError::Execution)?;
-                let from = if resident_mandate_ended(task.status) {
-                    ResidentControlState::Ended
-                } else {
-                    control.state
-                };
-                if let Some((index, existing)) =
-                    control_entry_for_decision(&history, &recorded.decision_id)?
-                {
-                    // A direct state control appended after this decision's
-                    // history entry overtakes it: settle the seat to the newer
-                    // mandate state without overwriting the newer status line.
-                    if has_state_control(history[index + 1..].iter())? {
-                        overtaken = Some(from);
-                    } else if !resident_mandate_ended(task.status) {
-                        entry_for_line = Some(existing);
-                    }
-                    return Ok(());
-                }
-                // A direct control written after the decision committed is
-                // newer, whatever state it left: appending the older entry
-                // would fold over it, even when the states happen to allow it
-                // (a direct resume then pause leaves the mandate paused again).
-                if has_state_control(history.iter().filter(|entry| entry.at > recorded.at))? {
+/// Append the mandate history for `recorded` when that decision id is not
+/// already present. A second call updates nothing except the status line,
+/// which is replaced with the same control either way.
+///
+/// Returns the mandate state the history already holds when a direct
+/// control written after the decision overtook it, so the caller settles
+/// the seat to that state; `None` when the decision's own entry stands.
+pub(super) fn replay_recorded_mandate(
+    rt: &Host,
+    recorded: &RecordedMandateControl,
+) -> Result<Option<ResidentControlState>, OrbitError> {
+    let mut entry_for_line = None;
+    let mut overtaken = None;
+    rt.stored()
+        .stores()
+        .tasks()
+        .with_task_write_lock(&recorded.task_id, &mut || {
+            let history = task::get_task_history(rt.stored(), &recorded.task_id)?;
+            let task = task::get_task(rt.stored(), &recorded.task_id)?;
+            let control = resident_control_from_history(&history).map_err(OrbitError::Execution)?;
+            let from = if resident_mandate_ended(task.status) {
+                ResidentControlState::Ended
+            } else {
+                control.state
+            };
+            if let Some((index, existing)) =
+                control_entry_for_decision(&history, &recorded.decision_id)?
+            {
+                // A direct state control appended after this decision's
+                // history entry overtakes it: settle the seat to the newer
+                // mandate state without overwriting the newer status line.
+                if has_state_control(history[index + 1..].iter())? {
                     overtaken = Some(from);
-                    return Ok(());
+                } else if !resident_mandate_ended(task.status) {
+                    entry_for_line = Some(existing);
                 }
-                // A direct mandate control or task completion can overtake a
-                // committed seat decision before its history is appended. The
-                // seat effect still belongs to the decision, but replay must
-                // not undo or duplicate the newer mandate state.
-                if matches!(
-                    (recorded.action, from),
-                    (
-                        ResidentControlAction::Pause,
-                        ResidentControlState::Paused
-                            | ResidentControlState::Ended
-                            | ResidentControlState::TakenOver
-                    ) | (
-                        ResidentControlAction::Resume,
-                        ResidentControlState::Active
-                            | ResidentControlState::Ended
-                            | ResidentControlState::TakenOver
-                    )
-                ) {
-                    return Ok(());
-                }
-                let to = transition(recorded.action, from).map_err(|reason| {
-                    OrbitError::Execution(format!(
-                        "resident seat control {} cannot replay: {reason}",
-                        recorded.decision_id
-                    ))
-                })?;
-                let entry = ResidentControlEntry {
-                    action: recorded.action,
-                    state: to,
-                    reason: recorded.reason.clone(),
-                    by: recorded.writer.clone(),
-                    human_actor: recorded.human_actor,
-                    status_request: false,
-                    by_session: recorded.by_session.clone(),
-                    decision_id: Some(recorded.decision_id.clone()),
-                    stop_cause: None,
-                };
-                append_control(rt, &recorded.task_id, &recorded.writer, recorded.at, &entry)?;
-                entry_for_line = Some(entry);
-                Ok(())
+                return Ok(());
+            }
+            // A direct control written after the decision committed is
+            // newer, whatever state it left: appending the older entry
+            // would fold over it, even when the states happen to allow it
+            // (a direct resume then pause leaves the mandate paused again).
+            if has_state_control(history.iter().filter(|entry| entry.at > recorded.at))? {
+                overtaken = Some(from);
+                return Ok(());
+            }
+            // A direct mandate control or task completion can overtake a
+            // committed seat decision before its history is appended. The
+            // seat effect still belongs to the decision, but replay must
+            // not undo or duplicate the newer mandate state.
+            if matches!(
+                (recorded.action, from),
+                (
+                    ResidentControlAction::Pause,
+                    ResidentControlState::Paused
+                        | ResidentControlState::Ended
+                        | ResidentControlState::TakenOver
+                ) | (
+                    ResidentControlAction::Resume,
+                    ResidentControlState::Active
+                        | ResidentControlState::Ended
+                        | ResidentControlState::TakenOver
+                )
+            ) {
+                return Ok(());
+            }
+            let to = transition(recorded.action, from).map_err(|reason| {
+                OrbitError::Execution(format!(
+                    "resident seat control {} cannot replay: {reason}",
+                    recorded.decision_id
+                ))
             })?;
-        if let Some(entry) = entry_for_line {
-            leave_resident_control_line(rt, &recorded.task_id, &entry);
-        }
-        Ok(overtaken)
+            let entry = ResidentControlEntry {
+                action: recorded.action,
+                state: to,
+                reason: recorded.reason.clone(),
+                by: recorded.writer.clone(),
+                human_actor: recorded.human_actor,
+                status_request: false,
+                by_session: recorded.by_session.clone(),
+                decision_id: Some(recorded.decision_id.clone()),
+                stop_cause: None,
+            };
+            append_control(
+                rt.stored(),
+                &recorded.task_id,
+                &recorded.writer,
+                recorded.at,
+                &entry,
+            )?;
+            entry_for_line = Some(entry);
+            Ok(())
+        })?;
+    if let Some(entry) = entry_for_line {
+        leave_resident_control_line(rt, &recorded.task_id, &entry);
     }
+    Ok(overtaken)
 }
 
 /// The session a control records: the id trimmed, or none when blank.
@@ -402,7 +405,7 @@ pub fn control_resident(
                 };
                 if from != ResidentControlState::Ended
                     && params.action != ResidentControlAction::Stop
-                    && let Err(reason) = resident_mandate_from_artifact(rt, &task_id)?
+                    && let Err(reason) = resident_mandate_from_artifact(rt.host(), &task_id)?
                 {
                     return Err(OrbitError::PolicyDenied(format!(
                         "resident_control_refused: `{}` does not apply to an invalid mandate (the mandate is not usable: {reason}) (task {task_id})",
@@ -428,7 +431,7 @@ pub fn control_resident(
                     stop_cause: None,
                 };
                 let at = Utc::now();
-                append_control(rt, &task_id, &writer, at, &entry)?;
+                append_control(rt.stored(), &task_id, &writer, at, &entry)?;
                 written = Some((entry, at));
                 Ok(())
             })?;
@@ -442,12 +445,12 @@ pub fn control_resident(
         "effective_at": at,
         "by": entry.by,
     });
-    leave_resident_control_line(rt, &task_id, &entry);
+    leave_resident_control_line(rt.host(), &task_id, &entry);
     if entry.action == ResidentControlAction::Stop {
-        if let Ok(Ok(mandate)) = resident_mandate_from_artifact(rt, &task_id)
+        if let Ok(Ok(mandate)) = resident_mandate_from_artifact(rt.host(), &task_id)
             && let Some(seat) = mandate.seat.as_deref()
         {
-            super::seat::ResidentSeats(rt).clear_fill_error(seat);
+            super::seat::SeatStateStore(rt.base()).clear_fill_error(seat);
         }
         value["handoff"] = json!(hand_off_stopped_resident(rt, &task_id)?);
     }
@@ -559,13 +562,13 @@ pub(super) fn record_resident_deadline_stop(
                 decision_id: None,
                 stop_cause: Some(ResidentStopCause::Deadline),
             };
-            append_control(rt, task_id, "system", now, &entry)?;
+            append_control(rt.stored(), task_id, "system", now, &entry)?;
             wrote = true;
             Ok(())
         })?;
     if wrote {
         leave_resident_control_line(
-            rt,
+            rt.host(),
             task_id,
             &ResidentControlEntry {
                 action: ResidentControlAction::Stop,
@@ -588,7 +591,7 @@ pub(super) fn record_resident_deadline_stop(
 /// its last cycle's words, and a resumed one says a cycle is due. `wake`
 /// changes no state and leaves the line alone. Best effort: the control
 /// is already recorded, so a refused line is logged, never raised.
-fn leave_resident_control_line(rt: &Run, task_id: &str, entry: &ResidentControlEntry) {
+fn leave_resident_control_line(rt: &Host, task_id: &str, entry: &ResidentControlEntry) {
     use ResidentControlAction as A;
     let (state, lasting) = match entry.action {
         A::Pause => ("Paused", true),
@@ -654,11 +657,10 @@ pub(crate) fn hand_off_stopped_resident_at(
         // later retry of this handoff recovers the stopped assignment
         // instead of relying on a finalizer that will never run.
         super::step::synthesize_resident_checkpoint(
-            rt,
+            rt.host(),
             task_id,
             &live,
             "unknown: the stopped cycle died before finalization (process killed or lease expired)",
-            None,
         )?;
         super::cycle::clear_resident_live_cycle(rt, task_id, &live.cycle)?;
     }
@@ -668,7 +670,8 @@ pub(crate) fn hand_off_stopped_resident_at(
         && recorded
             .last()
             .is_none_or(|checkpoint| checkpoint.outcome != "incomplete")
-        && resident_mandate_from_artifact(rt, task_id)?.is_ok_and(|mandate| mandate.seat.is_some())
+        && resident_mandate_from_artifact(rt.host(), task_id)?
+            .is_ok_and(|mandate| mandate.seat.is_some())
         && !super::shift_handoff::ShiftHandoffs(rt)
             .requests(task_id, &comments)?
             .iter()
@@ -815,7 +818,7 @@ pub fn relay_to_resident(
 }
 
 fn append_control(
-    rt: &Run,
+    rt: &Stored,
     task_id: &str,
     writer: &str,
     at: DateTime<Utc>,
@@ -823,7 +826,7 @@ fn append_control(
 ) -> Result<(), OrbitError> {
     let note = serde_json::to_string(entry)
         .map_err(|error| OrbitError::Execution(format!("serialize control: {error}")))?;
-    rt.stored().stores().task_records().update(
+    rt.stores().task_records().update(
         task_id,
         TaskRecordUpdateParams {
             actor: writer.to_string(),

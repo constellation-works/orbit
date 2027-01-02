@@ -29,6 +29,8 @@ use orbit_types::workflow::ResidentLiveCycle;
 use serde_json::{Value, json};
 use std::path::Path;
 
+use crate::resident_cycle::unreadable_record::corrupt_event_log;
+
 const CONFIG: &str = r#"[workflow]
 default_crew = "sol"
 
@@ -624,6 +626,29 @@ fn recovery_repeats_respect_report_window_and_ledger_evidence() {
             }
         }
     }
+}
+
+/// An action can name a task no watch or reference covers. A failed read of
+/// that task's history is an error, not an action nobody reversed.
+fn an_unreadable_action_subject_is_not_counted_as_unreversed() {
+    let (_root, runtime) = open_runtime();
+    let (id, _) = mandate_with_watched(&runtime);
+    let subject = add_plain(&runtime, "subject of a notice action");
+    let key = format!("resident:{id}:rcy-live:1");
+    seal_progress(
+        &runtime,
+        &id,
+        "rcy-live",
+        "jrun-live",
+        json!([checkpoint_action(&key, "notice.close", &subject, "ok")]),
+        json!([]),
+    );
+    metrics(&runtime, json!({"since": "1d"}));
+
+    corrupt_event_log(&runtime, &subject);
+
+    call(&runtime, "orbit.resident.metrics", json!({"since": "1d"}))
+        .expect_err("an unreadable subject history fails the report");
 }
 
 fn human_write_undoes_checkpoint_action_once() {
@@ -2024,6 +2049,7 @@ crate::scenario_table!(
     notice_checkpoint_references_are_filtered_without_hiding_bad_task_ids,
     recovery_repeats_respect_report_window_and_ledger_evidence,
     human_write_undoes_checkpoint_action_once,
+    an_unreadable_action_subject_is_not_counted_as_unreversed,
     relay_reverses_an_action_and_a_decision_without_a_status_write,
     baseline_marks_underivable_measures_not_derivable,
     closed_interactive_baseline_bounds_related_task_events_to_active_span,

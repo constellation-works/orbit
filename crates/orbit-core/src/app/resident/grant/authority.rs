@@ -18,7 +18,7 @@ use crate::app::resident::{resident_mandate_ended, resident_mandate_from_artifac
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::workspace::catalog::WorkspaceScope;
-use crate::runtime::{Run, Stored};
+use crate::runtime::{Host, Run, Stored};
 
 /// One grant call's change.
 #[derive(Debug, Clone, Default)]
@@ -103,7 +103,7 @@ pub fn grant_resident_authority(
                         "task {task_id} has an ended mandate and takes no grant"
                     )));
                 }
-                let mandate = resident_mandate_from_artifact(rt, &task_id)?
+                let mandate = resident_mandate_from_artifact(rt.host(), &task_id)?
                     .map_err(|reason| invalid(format!("the mandate is not usable: {reason}")))?;
                 ensure_grantable_workspaces(rt.stored(), &mandate, &workspaces)?;
                 let add: Vec<ResidentRight> = add
@@ -166,7 +166,7 @@ pub fn grant_resident_authority(
                 }
             } else {
                 narrow_resident_authority(
-                    rt,
+                    rt.host(),
                     &task_id,
                     authority,
                     &remove,
@@ -183,7 +183,7 @@ pub fn grant_resident_authority(
 }
 
 fn narrow_resident_authority(
-    rt: &Run,
+    rt: &Host,
     task_id: &str,
     authority: ResidentAuthority,
     remove: &[ResidentRight],

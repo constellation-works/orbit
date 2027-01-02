@@ -385,7 +385,7 @@ pub(in crate::app::task) fn update(
                 }
             }
             let audit = ticket.task_update_audit(
-                runtime.stored(),
+                runtime.base(),
                 &current,
                 status,
                 tags.as_deref(),

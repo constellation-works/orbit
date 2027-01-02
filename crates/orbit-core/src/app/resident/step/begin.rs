@@ -134,7 +134,7 @@ pub fn begin_resident_cycle(
         !attention_moved && may_skip_unchanged_heartbeat(rt, &task_id, &mandate, &due, now)?;
     record_resident_cycle_run_crew(rt.host(), run_id, &mandate)?;
     let worktree_removal_error =
-        recover_dead_resident_cycle(rt, &task_id, run_id, due.dead_cycle.as_ref())?;
+        recover_dead_resident_cycle(rt.host(), &task_id, run_id, due.dead_cycle.as_ref())?;
     seats.recover_seat_control_for_task(&task_id)?;
     if seats.task_seat_is_paused(&task_id)? {
         return Ok(skipped(&task_id, "seat_paused"));
@@ -319,7 +319,7 @@ fn may_skip_unchanged_heartbeat(
 }
 
 fn recover_dead_resident_cycle(
-    rt: &Run,
+    rt: &Host,
     task_id: &str,
     run_id: &str,
     dead: Option<&ResidentLiveCycle>,
@@ -332,7 +332,6 @@ fn recover_dead_resident_cycle(
         task_id,
         dead,
         "unknown: the cycle died before it wrote a checkpoint (process killed or lease expired)",
-        None,
     )?;
     Ok(discard_other_cycle_worktree(rt.base(), dead, run_id))
 }
@@ -529,7 +528,7 @@ pub(crate) fn crew_supports_continuity(rt: &Host, crew_name: &str) -> bool {
 
 /// Record either a provider launch or a continuity rebuild for a resident run.
 pub fn record_resident_cycle_event_for_run(
-    rt: &Run,
+    rt: &Host,
     run_id: &str,
     event: ResidentCycleEvent,
 ) -> Result<(), OrbitError> {

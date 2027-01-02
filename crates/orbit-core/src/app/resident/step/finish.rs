@@ -1,6 +1,6 @@
 //! Closing a resident cycle: the synthesized `incomplete` checkpoint and the hand-off to review.
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::TaskHistoryEntry;
@@ -29,7 +29,7 @@ use crate::app::resident::worktree::discard_resident_cycle_worktree;
 use crate::app::run::read_run_state;
 use crate::app::task;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
-use crate::runtime::{Run, Stored};
+use crate::runtime::{Host, Run, Stored};
 
 /// `resident_finalize`: close this run's cycle. A cycle that wrote no
 /// checkpoint gets a synthesized `incomplete` one first. A `handoff`
@@ -44,11 +44,10 @@ pub fn finish_resident_cycle(rt: &Run, run_id: &str) -> Result<Value, OrbitError
         return Ok(json!({"task_id": task_id, "finalized": false}));
     };
     let synthesized = synthesize_resident_checkpoint(
-        rt,
+        rt.host(),
         &task_id,
         &live,
         "unknown: the cycle ended without a valid checkpoint",
-        None,
     )?;
     clear_resident_live_cycle(rt, &task_id, &live.cycle)?;
     // Best-effort: without it the next due check compares against what
@@ -216,13 +215,12 @@ fn legacy_extract_audit_refusal_field(text: &str) -> Option<String> {
 /// live-cycle admission ordinary checkpoint writes need. Returns whether
 /// it wrote one.
 pub(crate) fn synthesize_resident_checkpoint(
-    rt: &Run,
+    rt: &Host,
     task_id: &str,
     cycle: &ResidentLiveCycle,
     error: &str,
-    now: Option<DateTime<Utc>>,
 ) -> Result<bool, OrbitError> {
-    let now = now.unwrap_or_else(Utc::now);
+    let now = Utc::now();
     let resolved_error = resolve_synthesized_checkpoint_error(rt.stored(), cycle, error);
     let mut wrote = false;
     rt.stored()

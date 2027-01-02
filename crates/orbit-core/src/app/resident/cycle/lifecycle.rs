@@ -51,7 +51,7 @@ impl ResidentCycleMutation<'_> {
             .tasks()
             .with_task_write_lock(task_id, &mut || {
                 let task = task::get_task(rt.stored(), task_id)?;
-                ensure_resident_comment_assignment(rt, &task)?;
+                ensure_resident_comment_assignment(rt.host(), &task)?;
                 let history = task::get_task_history(rt.stored(), task_id)?;
                 match &change {
                     ResidentCycleChange::Started(_) => {

@@ -246,7 +246,7 @@ pub(super) fn execute(
         )
     });
     if let Some(ticket) = ticket {
-        resident::close_resident_action(runtime, ticket, &mut result)?;
+        resident::close_resident_action(runtime.stored(), ticket, &mut result)?;
     }
     // A council member reads blind: no ballot of its council, and no crew,
     // model or provider on any record. The run is the host's binding, or

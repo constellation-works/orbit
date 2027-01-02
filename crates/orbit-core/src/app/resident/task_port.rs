@@ -13,8 +13,7 @@ use super::shortfall::resident_task_done_audit;
 use crate::app::task::{
     ResidentMandateAttachment, ShortfallAcceptanceRecord, TaskResidentPort, TaskResidentTicket,
 };
-use crate::runtime::Run;
-use crate::runtime::{Host, Stored};
+use crate::runtime::{Base, Host, Run, Stored};
 use crate::unit::sweep_filing::landed_task_commit;
 
 /// Binds task's resident policy to the current workspace runtime.
@@ -27,7 +26,7 @@ impl TaskResidentPort for TaskPort<'_> {
         answer_id: &str,
         actor_label: &str,
     ) -> Result<(), OrbitError> {
-        apply_resident_grant_answer(self.0, request, answer_id, actor_label)
+        apply_resident_grant_answer(self.0.host(), request, answer_id, actor_label)
     }
 
     fn admit_locked_resident_comment(
@@ -36,7 +35,7 @@ impl TaskResidentPort for TaskPort<'_> {
         message: Option<&str>,
         human_writer: bool,
     ) -> Result<(), OrbitError> {
-        validate_resident_comment_write(self.0, task, message, human_writer)
+        validate_resident_comment_write(self.0.host(), task, message, human_writer)
     }
 
     fn refuse_resident_comment_needing_redaction(&self, message: &str) -> Result<(), OrbitError> {
@@ -44,20 +43,20 @@ impl TaskResidentPort for TaskPort<'_> {
     }
 
     fn resident_mandate_error(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
-        Ok(super::resident_mandate_from_artifact(self.0, task_id)?.err())
+        Ok(super::resident_mandate_from_artifact(self.0.host(), task_id)?.err())
     }
 
-    fn resident_crew_from_mandate(&self, content: &[u8]) -> Option<String> {
-        check_resident_mandate(self.0, content)
+    fn resident_crew_from_mandate(&self, content: &[u8]) -> Result<Option<String>, OrbitError> {
+        Ok(check_resident_mandate(self.0.host(), content)?
             .ok()
-            .map(|mandate| mandate.crew)
+            .map(|mandate| mandate.crew))
     }
 
     fn with_seat_admission(
         &self,
         op: &mut dyn FnMut() -> Result<(), OrbitError>,
     ) -> Result<(), OrbitError> {
-        super::seat::ResidentSeats(self.0).hold_seat_admission(op)
+        super::seat::SeatStateStore(self.0.base()).hold_seat_admission(op)
     }
 
     fn ensure_seat_mandate_bytes_allowed(
@@ -95,7 +94,7 @@ impl TaskResidentTicket for ResidentActionTicket {
 
     fn task_update_audit(
         &self,
-        rt: &Stored,
+        rt: &Base,
         task: &Task,
         status: Option<TaskStatus>,
         tags: Option<&[String]>,
@@ -106,7 +105,7 @@ impl TaskResidentTicket for ResidentActionTicket {
             task,
             status,
             tags,
-            rt.base().approval_hold_tags(),
+            rt.approval_hold_tags(),
             assess_held,
         )
     }

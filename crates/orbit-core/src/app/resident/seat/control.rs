@@ -1,12 +1,8 @@
-//! Seat pause, resume and fill-error control, and workspace alias matching.
+//! Seat pause and resume.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_registry::workspace_registry::{
-    find_workspace_by_id, load_registry_from_read_only, registry_path_for,
-};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 
 use super::decision::{self, SeatControlWriter};
 use super::model::{ConfiguredSeat, ResidentSeats};
@@ -15,6 +11,7 @@ use super::status::active_human_stop;
 use super::test_hook::take_injected_mandate_control_failure;
 use crate::app::resident::control::{ResidentChannelCaller, ResidentControlAction};
 use crate::app::resident::mandate::ResidentMandateState;
+use crate::runtime::Base;
 use crate::runtime::context::ActorKind;
 
 impl ResidentSeats<'_> {
@@ -40,18 +37,18 @@ impl ResidentSeats<'_> {
         // record. A live mandate moves only from a decision committed before
         // either effect; a failed seat publication leaves that decision for
         // the next read or the same pause to finish once.
-        self.hold_seat_admission(|| {
+        self.state().hold_seat_admission(|| {
             // A newer direct control can overtake the recovered decision.
             // Only reuse its response if recovery left the requested state;
             // otherwise admit this request as a fresh control below.
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Pause
                 && done.seat == seat.seat
-                && self.load_state_doc()?.seats.get(&seat.seat).is_some_and(|record| record.paused)
+                && self.state().recorded_pause(&seat.seat)? == Some(true)
             {
                 return Ok(done.response_value());
             }
-            let mut doc = self.load_state_doc()?;
+            let mut doc = self.state().load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
             let live_active = scan
                 .live
@@ -74,7 +71,7 @@ impl ResidentSeats<'_> {
                     &task_id,
                     ResidentControlAction::Pause,
                     reason,
-                    self.seat_control_writer(&writer, by_session),
+                    seat_control_writer(self.0.base(), &writer, by_session),
                     now,
                 );
             }
@@ -82,7 +79,7 @@ impl ResidentSeats<'_> {
                 .entry(seat.seat.clone())
                 .or_default()
                 .apply_pause(now, &writer, by_session, reason);
-            self.save_state_doc(&doc)?;
+            self.state().save_state_doc(&doc)?;
             Ok(json!({
                 "seat": seat.seat,
                 "task_id": scan.live.map(|entry| entry.task_id),
@@ -113,17 +110,17 @@ impl ResidentSeats<'_> {
         let now = Utc::now();
         // Same decision as `pause_seat` when a paused live mandate moves.
         // Resuming a stopped seat with no live mandate is one seat-record write.
-        self.hold_seat_admission(|| {
+        self.state().hold_seat_admission(|| {
             // As with pause, an overtaken decision is not a successful retry
             // unless the recovered seat actually has the requested state.
             if let Some(done) = self.finish_pending_while_locked()?
                 && done.action == ResidentControlAction::Resume
                 && done.seat == seat.seat
-                && self.load_state_doc()?.seats.get(&seat.seat).is_some_and(|record| !record.paused)
+                && self.state().recorded_pause(&seat.seat)? == Some(false)
             {
                 return Ok(done.response_value());
             }
-            let mut doc = self.load_state_doc()?;
+            let mut doc = self.state().load_state_doc()?;
             let scan = self.scan_seat_mandates(&seat.seat, None)?;
             let live_paused = scan
                 .live
@@ -145,7 +142,7 @@ impl ResidentSeats<'_> {
                     &task_id,
                     ResidentControlAction::Resume,
                     reason,
-                    self.seat_control_writer(&writer, by_session),
+                    seat_control_writer(self.0.base(), &writer, by_session),
                     now,
                 );
             }
@@ -154,7 +151,7 @@ impl ResidentSeats<'_> {
             if let Some(mandate_id) = stopped_mandate {
                 record.resumed_after_mandate_id = Some(mandate_id);
             }
-            self.save_state_doc(&doc)?;
+            self.state().save_state_doc(&doc)?;
             Ok(json!({
                 "seat": seat.seat,
                 "task_id": scan.live.map(|entry| entry.task_id),
@@ -164,23 +161,6 @@ impl ResidentSeats<'_> {
                 "by": writer,
             }))
         })
-    }
-
-    /// Clear any recorded fill failure for `seat` (best effort, e.g. on human stop).
-    pub(crate) fn clear_fill_error(&self, seat: &str) {
-        let result = self.lock_seat_state(|| {
-            let mut doc = self.load_state_doc()?;
-            if let Some(record) = doc.seats.get_mut(seat)
-                && record.last_fill_error.is_some()
-            {
-                record.last_fill_error = None;
-                self.save_state_doc(&doc)?;
-            }
-            Ok(())
-        });
-        if let Err(error) = result {
-            tracing::warn!(seat, %error, "failed to clear resident seat fill error");
-        }
     }
 
     /// Commit a decision, then replay the live mandate and publish the seat
@@ -197,7 +177,7 @@ impl ResidentSeats<'_> {
     ) -> Result<Value, OrbitError> {
         let decision =
             decision::SeatControlDecision::new(&seat.seat, action, task_id, reason, writer, at)?;
-        self.commit_decision(&decision)?;
+        self.state().commit_decision(&decision)?;
         #[cfg(feature = "test-support")]
         if let Some(error) = take_injected_mandate_control_failure() {
             return Err(error);
@@ -205,42 +185,19 @@ impl ResidentSeats<'_> {
         self.apply_decision(&decision)?;
         Ok(decision.response_value())
     }
+}
 
-    /// The writer of a seat control: its label, whether a person typed it,
-    /// and the session that acted.
-    pub(super) fn seat_control_writer<'a>(
-        &self,
-        writer: &'a str,
-        by_session: Option<&'a str>,
-    ) -> SeatControlWriter<'a> {
-        SeatControlWriter {
-            by: writer,
-            human_actor: self.0.base().actor().kind == ActorKind::Human
-                && orbit_types::task::is_human_attributed_task_actor(writer),
-            by_session,
-        }
-    }
-
-    pub(super) fn matches_current_workspace(&self, seat: &str) -> bool {
-        self.current_workspace_aliases().contains(seat)
-    }
-
-    pub(super) fn current_workspace_aliases(&self) -> BTreeSet<String> {
-        let mut aliases = BTreeSet::new();
-        let label = self.0.base().workspace_label();
-        if !label.is_empty() {
-            aliases.insert(label);
-        }
-        if let Ok(id) = self.0.base().workspace_id() {
-            aliases.insert(id.clone());
-            let registry_path = registry_path_for(&self.0.base().global_root());
-            if registry_path.exists()
-                && let Ok(loaded) = load_registry_from_read_only(&registry_path)
-                && let Some(workspace) = find_workspace_by_id(&loaded.registry, &id)
-            {
-                aliases.insert(workspace.name.clone());
-            }
-        }
-        aliases
+/// The writer of a seat control: its label, whether a person typed it,
+/// and the session that acted.
+fn seat_control_writer<'a>(
+    rt: &Base,
+    writer: &'a str,
+    by_session: Option<&'a str>,
+) -> SeatControlWriter<'a> {
+    SeatControlWriter {
+        by: writer,
+        human_actor: rt.actor().kind == ActorKind::Human
+            && orbit_types::task::is_human_attributed_task_actor(writer),
+        by_session,
     }
 }

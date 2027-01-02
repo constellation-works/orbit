@@ -174,7 +174,7 @@ fn check_resident_cycle_grant_for(
         )
     })?;
     let allowed =
-        covered_workspaces_from_grant(rt.stored(), canonical_workspace_ids(rt.base())?, &grant);
+        covered_workspaces_from_grant(rt.stored(), canonical_workspace_ids(rt.base())?, &grant)?;
     if cross_workspace {
         let target_ids = canonical_workspace_ids(target.base())?;
         if target_ids.is_disjoint(&allowed) {
@@ -195,8 +195,8 @@ fn check_resident_cycle_grant_for(
             | ResidentCallClass::CompleteTask
             | ResidentCallClass::ArchiveTask
     ) {
-        let mandate =
-            resident_mandate_from_artifact(rt, &task_id)?.map_err(OrbitError::InvalidInput)?;
+        let mandate = resident_mandate_from_artifact(rt.host(), &task_id)?
+            .map_err(OrbitError::InvalidInput)?;
         if mandate
             .deadline
             .is_some_and(|deadline| deadline <= Utc::now())
@@ -274,7 +274,14 @@ fn check_resident_cycle_grant_for(
             ));
         }
     }
-    open_resident_action(rt, &task_id, &grant, call, &history, cross_workspace)
+    open_resident_action(
+        rt.stored(),
+        &task_id,
+        &grant,
+        call,
+        &history,
+        cross_workspace,
+    )
 }
 
 /// Refuse a cycle's invocation of a job it raises as an act instead: store
@@ -381,7 +388,7 @@ pub(super) fn ensure_named_workspaces_in_scope(
     input: &Value,
 ) -> Result<(), OrbitError> {
     for selector in named_workspaces(input) {
-        let resolved = resident_workspace_ids(rt, &selector);
+        let resolved = resident_workspace_ids(rt, &selector)?;
         if resolved.is_empty() || resolved.is_disjoint(allowed) {
             return Err(refused(
                 "resident_scope_refused",
