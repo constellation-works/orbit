@@ -83,10 +83,11 @@ operator, and never set an authority variable. The PR must target the task's
 delivery branch.
 
 Once linked, the same pass and command settle the task from a merge of exactly
-that head, with a readable check policy and no failed, pending, unreported,
-skipped or neutral required check. A link is not a review: where the
-workspace, the run or a `security-state-review` tag requires Orbit's review,
-its certificate must cover the merged head, else the task stays open.
+that head into the linked base. The settlement needs no passing required checks
+and no Orbit review certificate. An open operator decision keeps the task open.
+Outstanding criteria move to a follow-up task; one owed to required checks is
+recorded met instead when they passed on the merged head. A link is not a
+review and gives no authority to merge.
 
 A stale link (changed task contract, later run, shelved task) or another
 merged head refuses and asks for a new link. Orbit never merges or refreshes a
@@ -104,8 +105,8 @@ reads complete. Compare both commits against the run's publication and review
 records first. A comment cannot supply that evidence. If the identity or the
 checks cannot be established, keep the task open for operator review.
 
-An unmet-criteria report holds settlement. Requeued deliveries,
-interrupted completions, replacements and linked PRs need fresh check evidence
+Except for a linked PR, an unmet-criteria report holds settlement. Requeued
+deliveries, interrupted completions and replacements need fresh check evidence
 on the merged head. Ordinary external settlement observes `merged` only unless
 evidence was recorded; `base_ci` is never observed.
 
