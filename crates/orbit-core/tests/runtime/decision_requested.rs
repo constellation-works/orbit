@@ -1464,6 +1464,26 @@ fn unreadable_tasks_keep_their_unindexed_members_until_they_can_be_read() {
     assert!(!repaired.assessed.contains_key(&damaged), "{repaired:?}");
 }
 
+fn a_task_that_lost_its_envelope_keeps_its_members() {
+    let fx = fixture();
+    fx.install_job();
+    let now = Utc::now();
+    let damaged = fx.task();
+    let key = fx
+        .raise_plugin_request(&damaged, "fixture", "pending", "rev-1", now)
+        .id;
+    fx.evaluate(false, now);
+    let members = fx.members();
+    assert!(members.pending.contains_key(&key), "{members:?}");
+
+    // A finished task is outside the observation page, so only the recheck
+    // of its retained member reads the damaged bundle.
+    fx.update(json!({"id": damaged, "status": "rejected"}));
+    std::fs::remove_file(fx.bundle(&damaged).join("task.yaml")).unwrap();
+    fx.evaluate(false, now + Duration::minutes(1));
+    assert_eq!(fx.members().pending, members.pending);
+}
+
 fn an_in_flight_notification_settles_when_its_task_becomes_unreadable() {
     let fx = fixture();
     fx.install_job();
@@ -1518,5 +1538,6 @@ crate::scenario_table!(
     legacy_task_keyed_assessment_and_stale_records_migrate_cleanly,
     unreadable_tasks_keep_their_indexed_members_while_healthy_requests_dispatch,
     unreadable_tasks_keep_their_unindexed_members_until_they_can_be_read,
+    a_task_that_lost_its_envelope_keeps_its_members,
     an_in_flight_notification_settles_when_its_task_becomes_unreadable,
 );

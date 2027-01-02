@@ -433,6 +433,16 @@ impl TaskV2Store {
         self.in_boundary(|| self.registered_task_bundle_ids_bare())
     }
 
+    /// The bundle directory of a task that holds data but has no
+    /// `task.yaml`, which aggregate listing refuses as damage; `None` for an
+    /// absent directory, an unpublished stub or a present envelope.
+    pub fn damaged_task_bundle_dir(
+        &self,
+        id: &str,
+    ) -> Result<Option<std::path::PathBuf>, OrbitError> {
+        self.bundle_store.damaged_bundle_dir(id)
+    }
+
     pub fn query_task_rows(
         &self,
         filter: &crate::contract::TaskListFilter,
