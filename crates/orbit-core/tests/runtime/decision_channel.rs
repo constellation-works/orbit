@@ -1184,6 +1184,195 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_artifact_manifest_does_not_abort_workspace_decision_scans() {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::{TASK_ARTIFACT_MANIFEST_FILE_NAME, TaskArtifact};
+    use std::os::unix::fs::symlink;
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::linked_artifact_manifest_does_not_abort_workspace_decision_scans",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let damaged = fx.proposed("Proposal with linked manifest");
+    let healthy_request = request_for(&fx.p_digest().requests, &healthy);
+    task::update_task_with_identity(
+        &fx.runtime,
+        &damaged,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text("checks/proof.log", "passed")],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+
+    let reg =
+        TaskRegistryStore::open(&task_registry_path(&fx.runtime.base().global_root())).unwrap();
+    let bundle = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &damaged)
+        .unwrap();
+    let manifest = bundle
+        .join("artifacts")
+        .join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
+    let outside = fx._root.path().join("linked-artifact-manifest.yaml");
+    std::fs::copy(&manifest, &outside).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    symlink(&outside, &manifest).unwrap();
+
+    let tool_listing = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(tool_listing["count"], 1, "{tool_listing}");
+    assert_eq!(tool_listing["requests"][0]["id"], healthy_request.id);
+    assert!(
+        tool_listing["warnings"]
+            .as_array()
+            .is_some_and(|warnings| warnings.iter().any(|warning| {
+                warning
+                    .as_str()
+                    .is_some_and(|warning| warning.contains(&damaged))
+            })),
+        "{tool_listing}"
+    );
+
+    let digest = fx.p_digest();
+    assert_eq!(digest.requests.len(), 1, "{:?}", digest.requests);
+    assert_eq!(digest.requests[0].id, healthy_request.id);
+    assert!(
+        digest
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&damaged)),
+        "{:?}",
+        digest.warnings
+    );
+
+    let strict_error = task::get_task(fx.runtime.stored(), &damaged).unwrap_err();
+    assert!(matches!(strict_error, OrbitError::TaskBundleCorrupt { .. }));
+    assert!(
+        strict_error.to_string().contains(&damaged),
+        "{strict_error}"
+    );
+    let task_list_error = run_tool(&fx.runtime, "orbit.task.list", json!({})).unwrap_err();
+    assert!(matches!(
+        task_list_error,
+        OrbitError::TaskBundleCorrupt { .. }
+    ));
+    assert!(
+        task_list_error.to_string().contains(&damaged),
+        "{task_list_error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_artifacts_directory_is_refused_by_strict_bundle_reads() {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::TASK_ARTIFACT_MANIFEST_FILE_NAME;
+    use std::os::unix::fs::symlink;
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::linked_artifacts_directory_is_refused_by_strict_bundle_reads",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let damaged = fx.proposed("Proposal with linked artifacts directory");
+    task::update_task_with_identity(
+        &fx.runtime,
+        &damaged,
+        TaskUpdateParams {
+            upsert_artifacts: vec![orbit_types::task::TaskArtifact::from_text(
+                "checks/proof.log",
+                "passed",
+            )],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    let reg =
+        TaskRegistryStore::open(&task_registry_path(&fx.runtime.base().global_root())).unwrap();
+    let bundle = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &damaged)
+        .unwrap();
+    let artifacts = bundle.join("artifacts");
+    let outside = fx._root.path().join("linked-artifacts");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::copy(
+        artifacts.join(TASK_ARTIFACT_MANIFEST_FILE_NAME),
+        outside.join(TASK_ARTIFACT_MANIFEST_FILE_NAME),
+    )
+    .unwrap();
+    for file in task::get_task_artifact_manifest(fx.runtime.stored(), &damaged).unwrap() {
+        let destination = outside.join(&file.blob);
+        std::fs::create_dir_all(destination.parent().expect("artifact blob parent")).unwrap();
+        std::fs::copy(artifacts.join(&file.blob), destination).unwrap();
+    }
+    std::fs::remove_dir_all(&artifacts).unwrap();
+    symlink(&outside, &artifacts).unwrap();
+
+    let error = task::get_task(fx.runtime.stored(), &damaged).unwrap_err();
+    assert!(
+        matches!(error, OrbitError::TaskBundleCorrupt { .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains(&damaged), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn linked_artifact_payload_keeps_its_containment_error() {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::TaskArtifact;
+    use std::os::unix::fs::symlink;
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::linked_artifact_payload_keeps_its_containment_error",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let task_id = fx.task();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &task_id,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text("checks/proof.log", "passed")],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+    let entry = task::get_task_artifact_manifest(fx.runtime.stored(), &task_id)
+        .unwrap()
+        .remove(0);
+    let reg =
+        TaskRegistryStore::open(&task_registry_path(&fx.runtime.base().global_root())).unwrap();
+    let payload = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &task_id)
+        .unwrap()
+        .join("artifacts")
+        .join(&entry.blob);
+    let outside = fx._root.path().join("linked-artifact-payload.log");
+    std::fs::copy(&payload, &outside).unwrap();
+    std::fs::remove_file(&payload).unwrap();
+    symlink(&outside, &payload).unwrap();
+
+    let error = task::get_task(fx.runtime.stored(), &task_id).unwrap_err();
+    assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
+    assert!(
+        error.to_string().contains(&format!(
+            "artifact blob '{}' resolves outside the task artifact directory",
+            entry.blob
+        )),
+        "{error}"
+    );
+}
+
 #[test]
 fn unreadable_pilot_evidence_does_not_abort_workspace_decision_listings() {
     use orbit_types::task::{PilotAdmissionVerdict, TaskArtifact};

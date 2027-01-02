@@ -74,13 +74,12 @@ pub fn decision_digest(
     let mut raised = Vec::new();
     let mut approvals = Vec::new();
     let mut warnings = Vec::new();
+    let tasks = task::list_task_metadata(rt.stored())?;
     for (status, gate) in [
         (TaskStatus::Proposed, DecisionGate::ProposedApproval),
         (TaskStatus::Review, DecisionGate::ReviewApproval),
     ] {
-        for task in
-            task::list_tasks_filtered(rt.stored(), Some(status), None, None, None, None, None)?
-        {
+        for task in tasks.iter().filter(|task| task.status == status) {
             if let Some(Some((request, fresh))) = task_bundle_scan_result(
                 raise_approval_decision_request(rt, &task.id, gate),
                 &mut warnings,

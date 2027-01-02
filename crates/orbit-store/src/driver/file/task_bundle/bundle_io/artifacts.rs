@@ -139,7 +139,14 @@ pub(super) fn read_artifact_manifest(
     }
 
     let manifest_path = artifact_dir.join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
-    match read_contained_bundle_artifact_file(bundle_dir, TASK_ARTIFACT_MANIFEST_FILE_NAME)? {
+    let manifest_bytes =
+        read_contained_bundle_artifact_file(bundle_dir, TASK_ARTIFACT_MANIFEST_FILE_NAME).map_err(
+            |error| match error {
+                BlobReadError::OutsideRoot(name) => BlobReadError::ManifestOutsideRoot(name),
+                other => other,
+            },
+        )?;
+    match manifest_bytes {
         Some(bytes) => {
             let raw = String::from_utf8(bytes).map_err(|err| OrbitError::Io(err.to_string()))?;
             let manifest: ArtifactManifestV2 = parse_yaml_with(&raw, &manifest_path, |_, err| {

@@ -21,6 +21,9 @@ const ARTIFACT_BLOB_OUTSIDE_ROOT: &str = "resolves outside the task artifact dir
 #[derive(Debug)]
 pub(crate) enum BlobReadError {
     OutsideRoot(String),
+    /// The artifact manifest itself failed the containment check. Bundle
+    /// readers classify this as task-bundle corruption so scans can isolate it.
+    ManifestOutsideRoot(String),
     /// A manifest entry's payload failed verification. Reads as
     /// `OrbitError::Store(message)` where no bundle wrap keeps the fault.
     Payload {
@@ -40,6 +43,7 @@ impl From<BlobReadError> for OrbitError {
     fn from(error: BlobReadError) -> Self {
         match error {
             BlobReadError::OutsideRoot(blob) => artifact_blob_outside_root(&blob),
+            BlobReadError::ManifestOutsideRoot(blob) => artifact_blob_outside_root(&blob),
             BlobReadError::Payload { message, .. } => OrbitError::Store(message),
             BlobReadError::Other(error) => error,
         }

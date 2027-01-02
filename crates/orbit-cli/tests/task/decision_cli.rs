@@ -93,6 +93,91 @@ fn decision_cli_warns_and_completes_when_a_task_artifact_is_missing() {
         .failure();
 }
 
+#[cfg(unix)]
+#[test]
+fn decision_cli_warns_and_completes_when_a_task_manifest_is_linked() {
+    if crate::isolated_test::run_in_child(
+        "decision_cli::decision_cli_warns_and_completes_when_a_task_manifest_is_linked",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let id = {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = orbit_core::composition::from_roots(
+            &fixture.root,
+            Path::new(shown["orbit_root"].as_str().unwrap()),
+        )
+        .unwrap();
+        let task = task::add_task(
+            &runtime,
+            TaskAddParams {
+                title: "Task with a linked artifact manifest".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        task::update_task_with_identity(
+            &runtime,
+            &task.id,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "checks/owner-gates-after.log",
+                    "passed",
+                )],
+                ..Default::default()
+            },
+            None,
+            Some("codex".into()),
+        )
+        .unwrap();
+        let bundle = fixture
+            .root
+            .join("tasks/workspaces")
+            .join(runtime.base().workspace_id().unwrap())
+            .join(&task.id);
+        let manifest = bundle.join("artifacts/manifest.yaml");
+        let outside = fixture.root.join("linked-artifact-manifest.yaml");
+        std::fs::copy(&manifest, &outside).unwrap();
+        std::fs::remove_file(&manifest).unwrap();
+        std::os::unix::fs::symlink(&outside, &manifest).unwrap();
+        task.id
+    };
+
+    let listed = fixture.json(&["decision", "list", "--json"]);
+    assert_eq!(listed["count"], 0, "{listed}");
+    assert!(
+        listed["warnings"]
+            .as_array()
+            .is_some_and(|warnings| warnings.iter().any(|warning| warning
+                .as_str()
+                .is_some_and(|warning| warning.contains(&id)))),
+        "{listed}"
+    );
+    let output = fixture
+        .command(&["decision", "list", "--format", "plain"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("warning:") && text.contains(&id), "{text}");
+
+    let output = fixture
+        .command(&["task", "list", "--json"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains(&id), "{error}");
+}
+
 /// Missing requests carry the same stable refusal code on both CLI verbs.
 #[test]
 fn decision_cli_missing_request_has_structured_code() {

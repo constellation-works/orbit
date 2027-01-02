@@ -90,13 +90,22 @@ pub(crate) fn read_search_docs_at(bundle_dir: &Path) -> Result<Option<TaskSearch
     if commit::has_pending_write(bundle_dir) {
         return Ok(None);
     }
+    let description = read_required_text(&bundle_dir.join(TASK_DESCRIPTION_FILE_NAME))?;
+    let acceptance = read_required_text(&bundle_dir.join(TASK_ACCEPTANCE_FILE_NAME))?;
+    let plan = read_required_text(&bundle_dir.join(TASK_PLAN_FILE_NAME))?;
+    let execution_summary = read_required_text(&bundle_dir.join(TASK_EXECUTION_SUMMARY_FILE_NAME))?;
+    let comments = read_task_comments(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?;
+    let expected_task_id = task_id_from_bundle_dir(bundle_dir)?;
+    let artifact_manifest = read_artifact_manifest(bundle_dir, ArtifactPayloadCheck::Defer)
+        .map_err(OrbitError::from)
+        .map_err(|error| corrupt_unless_missing_or_io(bundle_dir, expected_task_id, error))?;
     Ok(Some(TaskSearchDocs {
-        description: read_required_text(&bundle_dir.join(TASK_DESCRIPTION_FILE_NAME))?,
-        acceptance: read_required_text(&bundle_dir.join(TASK_ACCEPTANCE_FILE_NAME))?,
-        plan: read_required_text(&bundle_dir.join(TASK_PLAN_FILE_NAME))?,
-        execution_summary: read_required_text(&bundle_dir.join(TASK_EXECUTION_SUMMARY_FILE_NAME))?,
-        comments: read_task_comments(&bundle_dir.join(TASK_COMMENTS_FILE_NAME))?,
-        artifact_manifest: read_artifact_manifest(bundle_dir, ArtifactPayloadCheck::Defer)?,
+        description,
+        acceptance,
+        plan,
+        execution_summary,
+        comments,
+        artifact_manifest,
     }))
 }
 
@@ -115,6 +124,9 @@ fn read_bundle_at_with(
         ArtifactPayloadCheck::Defer
     };
     read_bundle_for_id(bundle_dir, &expected_task_id, payloads).map_err(|error| match error {
+        manifest @ BlobReadError::ManifestOutsideRoot(_) => {
+            corrupt_unless_missing_or_io(bundle_dir, expected_task_id, manifest.into())
+        }
         BlobReadError::OutsideRoot(_) => error.into(),
         BlobReadError::Payload { fault, message } => OrbitError::TaskBundleCorrupt {
             task_id: expected_task_id,
