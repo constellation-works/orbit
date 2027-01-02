@@ -395,6 +395,7 @@ fn authority_root_is_stable_across_creating_a_missing_root_under_a_symlinked_anc
 #[test]
 fn probe_file_lock_refuses_a_symlink_target_and_probes_through_a_symlinked_parent() {
     use orbit_common::fs::io::{FileLockProbe, probe_file_lock, try_acquire_exclusive_file_lock};
+    use std::time::{Duration, Instant};
 
     let temp = TempDir::new().expect("tempdir");
     let real_dir = temp.path().join("real");
@@ -432,9 +433,18 @@ fn probe_file_lock_refuses_a_symlink_target_and_probes_through_a_symlinked_paren
         FileLockProbe::Held
     );
     drop(guard);
+    // A descriptor a forked child inherited holds the lock until the child
+    // execs, which only delays `Free`, so poll for it within a bounded deadline.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut probe = probe_file_lock(&via_link).expect("probe after release");
+    while probe != FileLockProbe::Free && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        probe = probe_file_lock(&via_link).expect("probe after release");
+    }
     assert_eq!(
-        probe_file_lock(&via_link).expect("probe after release"),
-        FileLockProbe::Free
+        probe,
+        FileLockProbe::Free,
+        "the lock stayed held for 10s after its guard was dropped"
     );
 }
 
