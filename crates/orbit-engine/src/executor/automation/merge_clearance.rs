@@ -7,6 +7,11 @@ use serde_json::Value;
 
 use crate::context::RunLifecycle;
 
+/// Ends the lead of a refusal for a delivery that could not be read, which a
+/// held task's refusal never carries.
+const UNREAD_LEAD: &str = "could not be read directly before the merge, so a hold cannot be \
+                           ruled out and nothing was merged";
+
 /// Proof that no delivered task carried a hold when it was read. Whatever
 /// sends a merge or moves the base branch to a candidate takes one, and only
 /// [`clear_merge`] makes one, so nothing merges without asking. A hold set
@@ -71,10 +76,7 @@ pub fn unread_delivery_refusal(run_id: &str, detail: &str) -> OrbitError {
     OrbitError::DeliveryRefused {
         cause: None,
         refusal: DeliveryRefusal::TaskHeld,
-        message: format!(
-            "the tasks of delivery run {run_id} could not be read directly before the merge, so a \
-             hold cannot be ruled out and nothing was merged: {detail}"
-        ),
+        message: format!("the tasks of delivery run {run_id} {UNREAD_LEAD}: {detail}"),
     }
 }
 
@@ -111,10 +113,26 @@ pub fn unread_task_refusal(id: &str, error: &OrbitError) -> OrbitError {
     OrbitError::DeliveryRefused {
         cause: None,
         refusal: DeliveryRefusal::TaskHeld,
-        message: format!(
-            "task {id} could not be read directly before the merge, so a hold cannot be ruled \
-             out and nothing was merged: {error}"
-        ),
+        message: format!("task {id} {UNREAD_LEAD}: {error}"),
+    }
+}
+
+/// What `error` says could not be read, or `None` when it is not the refusal of
+/// an unread task or delivery. A held task's refusal is not one, whatever its
+/// hold's text says: only the words before the first `: ` are read.
+pub fn unread_merge_refusal(error: &OrbitError) -> Option<&str> {
+    match error {
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::TaskHeld,
+            message,
+            ..
+        } if message
+            .split_once(": ")
+            .is_some_and(|(lead, _)| lead.ends_with(UNREAD_LEAD)) =>
+        {
+            Some(message)
+        }
+        _ => None,
     }
 }
 

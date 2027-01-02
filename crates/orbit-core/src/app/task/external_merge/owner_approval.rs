@@ -113,6 +113,12 @@ impl Approval {
         })
     }
 
+    /// Whether the newest record of this approval already gives `msg` as why
+    /// its merge was not sent.
+    pub(super) fn says_not_sent(&self, msg: &str) -> bool {
+        self.not_sent.as_deref() == Some(msg)
+    }
+
     pub(super) fn not_sent(
         &self,
         rt: &Run,

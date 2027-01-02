@@ -455,6 +455,13 @@ fn auto_land_one(
         // The checks above asked for this task; a run may have carried more.
         |head| match &approval {
             Some(a) => {
+                // The approval already says why this delivery cannot be
+                // cleared: send nothing and add nothing to the task.
+                if let Err(refusal) = super::clear_delivery_merge(rt, &id, Some(delivery_run))
+                    && a.says_not_sent(&task_held_not_sent(rt, &id, delivery_run, number, &refusal))
+                {
+                    return Err(refusal);
+                }
                 intent = Some(a.reserve(rt, &task, number, &expected_base, head)?);
                 Ok(())
             }
@@ -482,14 +489,16 @@ fn auto_land_one(
                     &format!("The merge was not sent ({reason}). Orbit will try again."),
                 )?;
             }
-            Err(OrbitError::DeliveryRefused {
-                refusal: DeliveryRefusal::TaskHeld,
-                ..
-            }) => {
+            Err(
+                refusal @ OrbitError::DeliveryRefused {
+                    refusal: DeliveryRefusal::TaskHeld,
+                    ..
+                },
+            ) => {
                 a.not_sent(
                     rt,
                     intent,
-                    &task_held_not_sent(rt, &id, delivery_run, number),
+                    &task_held_not_sent(rt, &id, delivery_run, number, refusal),
                 )?;
             }
             Err(error)
@@ -605,20 +614,33 @@ fn auto_land_one(
 }
 
 /// What an unsent approval says of a `delivery_task_held` refusal. The same
-/// refusal answers for a delivery run this host cannot read, where there is no
-/// hold and only a merge by hand moves the task.
-fn task_held_not_sent(rt: &Run, id: &str, run_id: &str, number: u64) -> String {
+/// refusal answers for a delivery that cannot be read, where no hold is there
+/// to release, and for a run this host cannot read, where only a merge by hand
+/// moves the task.
+fn task_held_not_sent(
+    rt: &Run,
+    id: &str,
+    run_id: &str,
+    number: u64,
+    refusal: &OrbitError,
+) -> String {
     let out_of_reach = task::get_task(rt.stored(), id)
         .and_then(|task| delivery_run_out_of_reach(rt, &task, run_id));
-    match out_of_reach {
-        Ok(Some(cause)) => format!(
-            "The merge was not sent because {cause} ({run_id}). Check that no task in the pull \
-             request has a hold, merge pull request #{number} on GitHub, then run \
-             `orbit task settle-merged <task-id>` for each task."
+    let by_hand = format!(
+        "Check that no task in the pull request has a hold, merge pull request #{number} on \
+         GitHub, then run `orbit task settle-merged <task-id>` for each task."
+    );
+    // A run that cannot be read now says nothing new: the refusal does.
+    if let Ok(Some(cause)) = out_of_reach {
+        return format!("The merge was not sent because {cause} ({run_id}). {by_hand}");
+    }
+    match orbit_engine::unread_merge_refusal(refusal) {
+        Some(unread) => format!(
+            "The merge was not sent because {unread}. Orbit will try again. If the read keeps \
+             failing: {by_hand}"
         ),
-        // A run that cannot be read now says nothing new about the refusal.
-        Ok(None) | Err(_) => "The merge was not sent because the task is held. Release the hold \
-                              so Orbit can try again."
+        None => "The merge was not sent because the task is held. Release the hold so Orbit can \
+                 try again."
             .to_string(),
     }
 }

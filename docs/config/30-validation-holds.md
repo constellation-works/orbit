@@ -127,7 +127,7 @@ An open decision or any other match, even a second path or tag under the same ru
 
 For an owner delivery, the run must already carry completion authority and Orbit verifies one open pull request against the publication record.
 
-The owner sweep picks up pending approvals across restarts, keeps the approval usable when a merge is provably not sent (such as a task hold, local merge quota refusal, or a concurrent base move detected by the final base read or GitHub’s base-modified refusal), directs you to merge on GitHub if GitHub refuses the merge for another reason, and waits for merge confirmation if a send reply is lost.
+The owner sweep picks up pending approvals across restarts, keeps the approval usable when a merge is provably not sent (such as a task hold, local merge quota refusal, or a concurrent base move detected by the final base read or GitHub’s base-modified refusal), directs you to merge on GitHub if GitHub refuses the merge for another reason, and waits for merge confirmation if a send reply is lost. A task hold or a delivery that [cannot be read](#delivery_task_held) is recorded on the task once while the reason stays the same; **Delivery** shows it, and an unread delivery names what could not be read.
 
 The open claim prevents task approval with `--approve`. A retry reason cannot answer a hold. Orbit refuses the retry before reserving another attempt unless the operator has approved the exact match. The held run stays held. For a local candidate, review and land it yourself.
 
