@@ -528,6 +528,9 @@ struct ForgeState {
     last_rollup: Value,
 }
 
+type LiveCompletionHoldRules =
+    Option<Result<Vec<orbit_types::workflow::CompletionHoldRule>, String>>;
+
 /// PR #42 fake forge with one `CI / clippy` check per commit and real Git updates.
 struct FakeForge {
     repo: PathBuf,
@@ -539,6 +542,7 @@ struct FakeForge {
     history: Mutex<Vec<TaskHistoryEntry>>,
     fail_stop: Mutex<bool>,
     rules: Vec<orbit_types::workflow::CompletionHoldRule>,
+    live_rules: Arc<Mutex<LiveCompletionHoldRules>>,
     extra_tag: Arc<AtomicUsize>,
     ci_retry_policy: CiInfrastructureRetryPolicy,
 }
@@ -563,6 +567,7 @@ impl FakeForge {
             history: Mutex::default(),
             fail_stop: Mutex::default(),
             rules: vec![],
+            live_rules: Arc::default(),
             extra_tag: Arc::default(),
             ci_retry_policy: Default::default(),
         }
@@ -673,6 +678,16 @@ impl FakeForge {
 
 impl_test_host! {
     impl HostEnvironment for FakeForge {
+        fn current_completion_hold_rules(
+            &self,
+        ) -> Result<Vec<orbit_types::workflow::CompletionHoldRule>, OrbitError> {
+            match self.live_rules.lock().unwrap().as_ref() {
+                Some(Ok(rules)) => Ok(rules.clone()),
+                Some(Err(message)) => Err(OrbitError::Io(message.clone())),
+                None => Ok(self.rules.clone()),
+            }
+        }
+
         fn hosted_bubblewrap_tests(
             &self,
             _: &Path,
@@ -2417,6 +2432,179 @@ fn unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets() {
     let (err, waits) = drive(vec![running.clone(), running, queued], 180);
     assert_contains(&err, &["within 180s"], "reset budget");
     assert_eq!(waits, [30, 60, 30, 60]);
+}
+
+fn completion_hold_rule_added_while_waiting_stops_merge_with_and_without_approval() {
+    use orbit_engine::RuntimeHostRunSettings;
+    use orbit_types::workflow::{
+        CompletionHold, CompletionHoldField, CompletionHoldRule, current_completion_hold,
+    };
+
+    for approved in [false, true] {
+        let (_sb, mut forge, _) = pending_forge(
+            vec![blocked_aggregate(), json!({"mergeStateStatus":"CLEAN"})],
+            |h| {
+                vec![
+                    pending_policy(h, "QUEUED", true),
+                    pending_policy(h, "COMPLETED", true),
+                ]
+            },
+        );
+        let base = forge.context.candidate.base.commit.clone();
+        forge.with_state(|state| {
+            let last = state.policies.back().unwrap().clone();
+            state.policies.push_back(last);
+            for policy in &mut state.policies {
+                policy["pull_request"]["baseRef"] = json!({"target":{"oid":base}});
+            }
+        });
+        forge.context.owner_distributed_completion_done = true;
+        let initial_retry_policy = forge.ci_retry_policy;
+        let (startup_rules, updated_rules) = if approved {
+            let first: CompletionHoldRule = serde_json::from_value(json!({
+                "name": "initial",
+                "tags": ["security"],
+            }))
+            .unwrap();
+            let second: CompletionHoldRule = serde_json::from_value(json!({
+                "name": "added-during-wait",
+                "paths": ["*.txt"],
+            }))
+            .unwrap();
+            forge.context.approved_hold = Some(CompletionHold {
+                rule: "initial".into(),
+                field: CompletionHoldField::Tags,
+                pattern: "security".into(),
+                matched: "security".into(),
+                matched_task_id: None,
+                run_id: "previous".into(),
+            });
+            (vec![first.clone()], vec![first, second])
+        } else {
+            let added = serde_json::from_value(json!({
+                "name": "added-during-wait",
+                "paths": ["*.txt"],
+            }))
+            .unwrap();
+            (vec![], vec![added])
+        };
+        forge.rules = startup_rules.clone();
+        let live_rules = forge.live_rules.clone();
+        let rules_to_add = updated_rules.clone();
+        let (result, waited) = land_with_logical_clock(&forge, 15, 5, move |_| {
+            *live_rules.lock().unwrap() = Some(Ok(rules_to_add.clone()));
+        });
+        let err = result.expect_err("rule added while waiting must stop merge");
+        assert!(
+            waited > 0,
+            "expected check wait before merge (approved={approved}): {err}"
+        );
+        assert_delivery_refused(
+            &err,
+            DeliveryRefusal::CompletionHeld,
+            &format!("approved={approved}"),
+        );
+        let history = forge.history.lock().unwrap();
+        let held = current_completion_hold(TaskStatus::Review, &history)
+            .expect("completion_hold recorded");
+        assert_eq!(held.rule, "added-during-wait");
+        assert_eq!(held.field, CompletionHoldField::Paths);
+        assert_eq!(held.matched, "work.txt");
+        assert!(
+            !forge
+                .steps()
+                .iter()
+                .any(|step| matches!(step, PublishIntent { .. })),
+            "no merge intent may be published (approved={approved})"
+        );
+        forge.assert_sent("pr.merge", 0, "rule added during wait");
+        // Other settings and startup snapshot stay as they were at start.
+        let settings = forge.run_settings();
+        assert_eq!(settings.completion_hold_rules, startup_rules);
+        assert_eq!(
+            settings.pr_config.ci_infrastructure_retry,
+            initial_retry_policy
+        );
+    }
+}
+
+fn unreadable_completion_hold_config_before_merge_stops_landing() {
+    use orbit_engine::RuntimeHostRunSettings;
+    use orbit_types::workflow::{CompletionHold, CompletionHoldField, current_completion_hold};
+
+    for approved in [false, true] {
+        let (_sb, mut forge, _) = pending_forge(
+            vec![blocked_aggregate(), json!({"mergeStateStatus":"CLEAN"})],
+            |h| {
+                vec![
+                    pending_policy(h, "QUEUED", true),
+                    pending_policy(h, "COMPLETED", true),
+                ]
+            },
+        );
+        let base = forge.context.candidate.base.commit.clone();
+        forge.with_state(|state| {
+            let last = state.policies.back().unwrap().clone();
+            state.policies.push_back(last);
+            for policy in &mut state.policies {
+                policy["pull_request"]["baseRef"] = json!({"target":{"oid":base}});
+            }
+        });
+        forge.context.owner_distributed_completion_done = true;
+        let initial_retry_policy = forge.ci_retry_policy;
+        let startup_rules: Vec<orbit_types::workflow::CompletionHoldRule> = if approved {
+            let first = serde_json::from_value(json!({
+                "name": "initial",
+                "tags": ["security"],
+            }))
+            .unwrap();
+            forge.context.approved_hold = Some(CompletionHold {
+                rule: "initial".into(),
+                field: CompletionHoldField::Tags,
+                pattern: "security".into(),
+                matched: "security".into(),
+                matched_task_id: None,
+                run_id: "previous".into(),
+            });
+            vec![first]
+        } else {
+            vec![]
+        };
+        forge.rules = startup_rules.clone();
+        let live_rules = forge.live_rules.clone();
+        let (result, waited) = land_with_logical_clock(&forge, 15, 5, move |_| {
+            *live_rules.lock().unwrap() = Some(Err("config.toml is unreadable".into()));
+        });
+        let err = result.expect_err("unreadable config must stop landing");
+        assert!(
+            waited > 0,
+            "expected check wait before merge (approved={approved}): {err}"
+        );
+        assert!(
+            err.to_string().contains("config.toml is unreadable"),
+            "unexpected error (approved={approved}): {err}"
+        );
+        let history = forge.history.lock().unwrap();
+        assert!(
+            current_completion_hold(TaskStatus::Review, &history).is_none(),
+            "unreadable config stops without recording a completion hold"
+        );
+        forge.assert_step(STOP, "unreadable config records a non-repairable stop");
+        assert!(
+            !forge
+                .steps()
+                .iter()
+                .any(|step| matches!(step, PublishIntent { .. })),
+            "no merge intent may be published (approved={approved})"
+        );
+        forge.assert_sent("pr.merge", 0, "unreadable config before merge");
+        let settings = forge.run_settings();
+        assert_eq!(settings.completion_hold_rules, startup_rules);
+        assert_eq!(
+            settings.pr_config.ci_infrastructure_retry,
+            initial_retry_policy
+        );
+    }
 }
 
 fn approval_consumes_one_match_even_when_checks_wait() {
@@ -4524,6 +4712,8 @@ scenario_family! {
     handoff_landing_contracts_3:
         unchanged_pending_checks_back_off_to_120_seconds_and_a_change_resets,
         approval_consumes_one_match_even_when_checks_wait,
+        completion_hold_rule_added_while_waiting_stops_merge_with_and_without_approval,
+        unreadable_completion_hold_config_before_merge_stops_landing,
         approved_held_pull_request_survives_moved_base_and_keeps_all_guards,
         owner_landing_waits_for_exact_required_checks_before_one_verified_merge,
         owner_landing_waits_out_pending_only_block_before_checks_pass,

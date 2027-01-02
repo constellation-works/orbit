@@ -104,11 +104,14 @@ recorded base commit) and the final base read before sending still apply, and
 Orbit never updates the approved branch.
 
 Before sending, Orbit reads the task again (tags, type, complexity, open
-decisions and task holds) against the `completion.hold` rules loaded when the
-attempt (or owner sweep pass) started; a rule changed while a landing attempt
-waits for checks counts only from the next attempt. A changed head or base
-branch name needs a new approval. You can withdraw approval in **Delivery**
-until Orbit sends the merge request.
+decisions and task holds) against the current `completion.hold` rules reloaded
+from configuration; a rule added or changed while a landing attempt waits for
+checks stops the merge when it matches, and an unreadable configuration stops
+the landing before the merge request.
+
+Other settings of the running attempt stay as they were at its start. A
+changed head or base branch name needs a new approval. You can withdraw
+approval in **Delivery** until Orbit sends the merge request.
 
 The owner sweep picks up approved owner deliveries across restarts, keeps the
 approval usable when a merge is provably not sent or the final base read sees a

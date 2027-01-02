@@ -865,6 +865,54 @@ fn head_change_between_observations_shows_no_signal() {
     });
 }
 
+fn current_completion_hold_rules_reloads_and_preserves_run_settings() {
+    use orbit_engine::{HostEnvironment, RuntimeHostRunSettings};
+
+    with_fixture(false, false, |f, _forge, _v| {
+        let host = orbit_core::test_support::EngineHost::new(&f.runtime);
+        let initial_settings = host.run_settings();
+        let initial_count = initial_settings.completion_hold_rules.len();
+
+        let config_path = f.runtime.base().shared_root().join("config.toml");
+        std::fs::write(
+            &config_path,
+            r#"
+[workflow]
+base_branch = "other-branch"
+
+[[completion.hold]]
+name = "late-rule"
+tags = ["late"]
+"#,
+        )
+        .expect("write workspace config");
+
+        let reloaded = host
+            .current_completion_hold_rules()
+            .expect("reload valid config");
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].name.as_deref(), Some("late-rule"));
+        assert_eq!(reloaded[0].tags, vec!["late".to_string()]);
+
+        // Other settings and the startup snapshot stay as they were at start.
+        let after_settings = host.run_settings();
+        assert_eq!(after_settings.completion_hold_rules.len(), initial_count);
+        assert_eq!(
+            after_settings.workspace_base_branch,
+            initial_settings.workspace_base_branch
+        );
+        assert_ne!(after_settings.workspace_base_branch, "other-branch");
+
+        // An unreadable or malformed config returns an error.
+        std::fs::write(&config_path, "[[completion.hold]\nname = \"broken\n")
+            .expect("write malformed config");
+        assert!(
+            host.current_completion_hold_rules().is_err(),
+            "malformed config must fail reload"
+        );
+    });
+}
+
 crate::scenario_table!(
     owner_dashboard_landing,
     owner_lands_after_approval,
@@ -873,5 +921,6 @@ crate::scenario_table!(
     head_change_between_observations_shows_no_signal,
     guards_withdraw_refusal_and_uncertain_send,
     moved_base_and_unsent_refusals_keep_approval_usable,
-    refuses_agent_resident_managed_run_and_retry_reason
+    refuses_agent_resident_managed_run_and_retry_reason,
+    current_completion_hold_rules_reloads_and_preserves_run_settings
 );

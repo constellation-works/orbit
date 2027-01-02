@@ -60,6 +60,18 @@ pub trait HostEnvironment: super::RuntimeHostRunSettings + Send + Sync {
     /// implementer may hand off for a native replay [ORB-15287].
     fn review_baseline_commands(&self) -> Vec<String>;
 
+    /// The `[[completion.hold]]` rules that stand right now, loaded fresh
+    /// from configuration.
+    ///
+    /// Owner landings call this right before merging so a rule added or
+    /// changed during a wait for checks stops the merge. An error stops the
+    /// landing before the merge request; other settings on
+    /// [`super::RuntimeHostRunSettings::run_settings`] stay as they were at
+    /// start.
+    fn current_completion_hold_rules(
+        &self,
+    ) -> Result<Vec<orbit_types::workflow::CompletionHoldRule>, OrbitError>;
+
     /// The gates this host holds a candidate to, with where it read them
     /// [ORB-15622]. An owner answers with its own accessors; a claimed leaf's
     /// host answers with the owner's gates its claim captured, so a
