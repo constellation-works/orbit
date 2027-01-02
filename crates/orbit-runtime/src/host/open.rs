@@ -25,19 +25,6 @@ impl Host {
         let write_free = stored.is_write_free();
         let skill_dirs =
             SkillDirs::layered(persistence.skill_dir.clone(), global_root.join("skills"));
-        if !write_free && let Err(error) = skill_dirs.ensure_layout() {
-            if error.is_readonly_or_access_failure() {
-                tracing::warn!(
-                    target: "orbit.core.bootstrap",
-                    root = %global_root.display(),
-                    error = %error,
-                    "skipped incidental skill-catalog layout persistence"
-                );
-            } else {
-                return Err(error);
-            }
-        }
-
         let skill_catalog = FileStore::new(skill_dirs);
 
         let mut registry = ToolRegistry::new();
