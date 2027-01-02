@@ -165,6 +165,7 @@ pins them in `plugins.yaml` under `.orbit/`, per-checkout state that git ignores
 rest of `.orbit/`; a plugin tree is never vendored into a checkout.
 
 Golden input and output strings may use {{workspace}} and {{plugin_root}};
-expect.error.code matches a backend's structured error code.
+expect.error.code matches a backend's structured error code, or invalid_input
+when Orbit refuses the input against the tool's input_schema.
 
 More command details: [CLI command help details](cli-command-help-details.md).
