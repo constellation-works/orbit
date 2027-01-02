@@ -205,8 +205,8 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
                     JobRunState::Pending | JobRunState::Running | JobRunState::Retrying => {
                         ObservedOutcome::InFlight
                     }
-                    JobRunState::Success | JobRunState::Held => ObservedOutcome::Succeeded,
-                    JobRunState::Skipped => ObservedOutcome::Ignored,
+                    JobRunState::Success => ObservedOutcome::Succeeded,
+                    JobRunState::Skipped | JobRunState::Held => ObservedOutcome::Ignored,
                     JobRunState::Failed
                     | JobRunState::Timeout
                     | JobRunState::Cancelled

@@ -98,15 +98,16 @@ pub(super) fn fire_history(
 }
 
 pub(super) fn fire_from_run(name: &str, source_workspace: &str, run: JobRun) -> RoutineFireRecord {
-    let state = match run.state {
+    let (state, detail) = match run.state {
         JobRunState::Pending | JobRunState::Running | JobRunState::Retrying => {
-            RoutineFireState::Dispatched
+            (RoutineFireState::Dispatched, None)
         }
-        JobRunState::Success | JobRunState::Held => RoutineFireState::Succeeded,
-        JobRunState::Skipped => RoutineFireState::Skipped,
-        JobRunState::Timeout => RoutineFireState::TimedOut,
+        JobRunState::Success => (RoutineFireState::Succeeded, None),
+        JobRunState::Skipped => (RoutineFireState::Skipped, None),
+        JobRunState::Held => (RoutineFireState::Skipped, Some("run held".to_string())),
+        JobRunState::Timeout => (RoutineFireState::TimedOut, None),
         JobRunState::Failed | JobRunState::Cancelled | JobRunState::Interrupted => {
-            RoutineFireState::Failed
+            (RoutineFireState::Failed, None)
         }
     };
     let updated = run.recency_at();
@@ -117,7 +118,7 @@ pub(super) fn fire_from_run(name: &str, source_workspace: &str, run: JobRun) -> 
         state,
         run_id: Some(run.run_id),
         source_workspace: source_workspace.to_string(),
-        detail: None,
+        detail,
         created_at: run.created_at.to_rfc3339(),
         updated_at: updated.to_rfc3339(),
     }
