@@ -484,9 +484,9 @@ first, with notice ID breaking ties.
 Only readable, effective-open `warn` notices from this workspace or the global
 scope qualify. Operator-authored notices and resident status-line notices are
 excluded, and a notice must have been open for at least
-`[decision_channel] notice_after` (60 minutes by default). Standing notices stay
-in the list whether or not the transport has already notified the human. Setting
-`notice_after = "off"` or disabling the decision channel omits `notices`.
+60 minutes. Standing notices stay
+in the list whether or not the transport has already notified the human. Disabling
+the decision channel omits `notices`.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

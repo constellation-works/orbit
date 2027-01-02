@@ -32,7 +32,7 @@ Each row names the keys for one job and the section that explains them.
 | I want to | Keys | Section |
 |---|---|---|
 | Change the base branch | `base_branch` | [Set the base branch](#set-the-base-branch) |
-| Choose which crew runs a task | `default_crew`, `*_complexity_crews`, `type_complexity_crews`, `purpose_crews`, `crew_selection`, `provider_limit_*`, `final_recovery_wait_hours` | [Choose which crew runs a task](#choose-which-crew-runs-a-task) |
+| Choose which crew runs a task | `default_crew`, `*_complexity_crews`, `type_complexity_crews`, `purpose_crews`, `crew_selection`, `provider_limit_*` | [Choose which crew runs a task](#choose-which-crew-runs-a-task) |
 | Sort tasks into types | `task_types` | [Group tasks into types](#group-tasks-into-types) |
 | Require checks before landing | `required_validation_commands`, `unlocked_path_validation_commands`, `post_sync_check_commands` | [Require checks before a delivery lands](#require-checks-before-a-delivery-lands) |
 | Land an accepted handoff | `distributed_completion` | [Let an accepted handoff land itself](#let-an-accepted-handoff-land-itself) |
@@ -126,7 +126,6 @@ Two of the pools also feed Orbit's own work while that work's purpose pool is un
 | Key | Default | What it does |
 |---|---|---|
 | `workflow.purpose_crews.<purpose>` | `[]` | Weighted pool for one purpose of work. Unset or `[]` keeps the purpose's earlier route. See [purpose crew pools](16-crew-purposes.md#purpose-crew-pools). |
-| `workflow.final_recovery_wait_hours` | `24` | **Advanced.** Hours before an uncleared [final-recovery wait](26-final-recovery.md#see-and-answer-a-waiting-task) becomes a decision request. |
 
 `<purpose>` is one of these.
 
@@ -313,8 +312,9 @@ These keys are gone, deprecated or retired. Delete each from your `config.toml`.
 | `workflow.explore.*`, `workflow.purpose_crews.explorer` | Removed | Delete them. |
 | `workflow.agent_corpus` | Removed | See [agent corpus](#deprecated-workflowagent_corpus). |
 | `[lease]` and `lease.*` | Removed | Path leases were removed. Nothing reads them. |
+| The fixed CI retry, CI-sweep and final-recovery wait keys | Removed in this release | Delete them. See [removed keys](15-validation.md#removed-keys). |
 
-A removed key is an ordinary unknown setting. It loads with the unknown-key warning, and `orbit config get` and `set` report it as an unknown key.
+Except for the last row, a removed key is an ordinary unknown setting. It loads with the unknown-key warning, and `orbit config get` and `set` report it as an unknown key.
 
 ### `workflow.system_crew`
 

@@ -150,7 +150,6 @@ and the review pools are in
 | `workflow.purpose_crews.auto_fix` | array&lt;string&gt; · **Default:** `[]`<br>Pool for repairs under `orbit run auto --auto-fix`. |
 | `workflow.purpose_crews.baseline_red_repair` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the tasks the red-base re-check files. |
 | `workflow.purpose_crews.failure_recovery` | array&lt;string&gt; · **Default:** `[]`<br>Pool for step-failure and PR conflict recovery. |
-| `workflow.final_recovery_wait_hours` | **Advanced.** integer · **Default:** `24`<br>Hours, 1–720, an outstanding final-recovery wait can stand before Orbit raises a decision request. |
 | `workflow.purpose_crews.final_recovery` | array&lt;string&gt; · **Default:** `["sol:100", "opus:100", "neon:100"]`<br>Pool for final recovery, drawn once per run after step recovery is exhausted. `[]` turns final recovery off. |
 | `workflow.purpose_crews.pilot_warning_triage` | array&lt;string&gt; · **Default:** `[]`<br>Pool for the triager of each held task-pilot assessment. |
 | `workflow.purpose_crews.pre_landing_review` | string or array · **Default:** Unset<br>Crew or pool for before-PR and before-landing review. |
@@ -256,10 +255,7 @@ The rules for these keys are in
 | Key | Type, default and purpose |
 |---|---|
 | `workflow.ci_infrastructure_signatures` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Log-line prefixes a failed CI job prints when infrastructure, not the change, failed; a match reruns the failed jobs. |
-| `workflow.ci_infrastructure_retry.max_attempts` | **Advanced.** integer · **Default:** `3`<br>Total failed-job reruns on one PR head for infrastructure failures (0–10; `0` disables). |
-| `workflow.ci_infrastructure_retry.backoff_seconds` | **Advanced.** integer · **Default:** `60`<br>Initial delay between infrastructure reruns (1–3600), doubled after each. |
 | `workflow.ci_infrastructure_retry.handoff_steps` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Names of CI steps that await another job's output, whose failure is retried as infrastructure without reading logs only when every failed check is answered by an unsuccessful workflow job, all answering jobs belong to one workflow run, and each unsuccessful job in that run has a failure conclusion and one matching failed step; when that log-free rule does not apply, ordinary workflow job failures fall back to per-job log-based classification, while cancelled or timed-out jobs keep their conclusion-only route without reading logs. |
-| `workflow.ci_sweep_resolution_runs` | **Advanced.** integer · **Default:** `2`<br>Consecutive passing runs (0–10; `0` disables) before admission archives a CI-sweep repair as resolved elsewhere. |
 
 ### Host pressure throttle
 
@@ -300,8 +296,6 @@ These keys live only in the global file. The rules for them are in
 | `machine.web.trusted_logins` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Tailscale login names admitted through a trusted host; required when `machine.web.trusted_hosts` is set. |
 | `machine.web.public_url` | string · **Default:** Unset<br>Origin readers use to open this machine's dashboard links. See [Set the public dashboard address](/how-to/dashboard/access/#set-the-public-dashboard-address). |
 | `machine.worker_cpu_quota` | **Advanced.** integer · **Default:** `0`<br>Linux only. Worker scope `CPUQuota=` as a percentage of one core; `0` sets no limit. |
-| `machine.script_timeout_max_seconds` | **Advanced.** integer · **Default:** `3600`<br>Longest timeout, in seconds, any [script step](/reference/job-scripts/) runs with on this host, even when its grant records more (1–4294967295). |
-| `machine.script_scratch_max_bytes` | **Advanced.** integer · **Default:** `1073741824`<br>Largest scratch directory, in bytes (default 1 GiB), a script step gets on this host, even when its grant records more (at least 1). |
 | `machine.delivery.agent_link` | **Advanced.** bool · **Default:** `false`<br>Let an identified agent session link a hand-built pull request to its task before the merge. Only the operator's own `orbit config set` changes it. |
 | `machine.auto_concurrency.mode` | string · **Default:** `off`<br>Forecast admission: `off`, `shadow` (record only) or `enforce`. |
 | `machine.auto_concurrency.admit_cpu_percent` | integer · **Default:** `90`<br>Maximum forecast CPU utilization as a percentage of host cores (1–100). |
@@ -309,10 +303,6 @@ These keys live only in the global file. The rules for them are in
 | `machine.github.app.client_id` | string · **Default:** unset<br>Global GitHub App client ID. |
 | `machine.github.app.installation_id` | integer · **Default:** unset<br>Global positive GitHub App installation ID. |
 | `machine.github.app.private_key` | string · **Default:** unset<br>Global absolute or `~/` path to an owner-only RSA PEM file. |
-| `machine.github_quota.agent_reserve_percent` | integer · **Default:** `20`<br>Share of the host's GitHub API quota per resource that agents' `github.*` reads may not spend (0–100; `0` disables the agent reserve). On `core`, a nonzero agent reserve is raised to at least the delivery reserve below; `graphql` agent reads use their independent agent reserve. |
-| `machine.github_quota.background_reserve_percent` | integer · **Default:** `10`<br>The same for background reads, such as sweeps and auto-task sources (0–100; `0` disables the background reserve). On `core`, a nonzero background reserve is raised to at least the delivery reserve below; `graphql` background reads use their independent background reserve. |
-| `machine.github_quota.delivery_reserve_percent` | integer · **Default:** `2`<br>Share of the host's GitHub API `core` quota (0–100) kept for delivery mutations; Core delivery polling reads stop at this threshold. It is a Core-only floor for agent and background reads when their own reserve is nonzero; a zero own reserve disables that class's refusal. `graphql` has no delivery reserve, so agent and background reads use their own reserves independently. A reserve is a caller threshold, not an exhaustion hold; an authenticated primary rate-limit hold still refuses all reads of that resource, including delivery mutations. |
-| `machine.github_quota.refresh_interval_seconds` | **Advanced.** integer · **Default:** `60`<br>Shortest interval between unclipped rate-limit probes on the host (10–3600). A zero budget skips a probe, and a deadline-clipped probe does not consume the interval, so the next caller may probe immediately. |
 
 ### Task IDs, decisions, seeding and housekeeping
 
@@ -325,7 +315,6 @@ seeding is in
 |---|---|
 | `tasks.id_start` | integer · **Default:** Unset<br>Floor for this machine's task-ID allocator. It moves only forward, so machines can hold disjoint ID ranges. |
 | `decision_channel.enabled` | bool · **Default:** `false`<br>Raise decision requests for work held on a human decision. |
-| `decision_channel.notice_after` | string · **Default:** `"60m"`<br>How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it, or `off`. |
 | `acts.host_workspace` | string · **Default:** Unset<br>Global config only. Workspace this machine owns (name or `ws_*` ID) that holds operator act requests about the machine itself or raised from a replica checkout. |
 | `acts.env_pass` | array&lt;string&gt; · **Default:** `[]`<br>Global config only. Environment variable names a `free_form` operator act may ask to have passed to its command line; none may start with `ORBIT_`. |
 | `acts.machine_approval` | string · **Default:** `"off"`<br>Global config only. Whether a council reads the act approval table: `off` leaves every act to the operator, `shadow` lets a seated council record its ballots while the operator still decides, `on` lets a seated council release an act. A council is seated only while the workspace holding the request enables the `act-council` routine, which ships disabled. The act card's `approval` line reads `operator` unless `on` gives the act a threshold; it does not show whether a council sits. Any value but `off` needs a non-empty `acts.council`. |
@@ -394,7 +383,6 @@ The rules and template placeholders are in
 | `pr.delivery_authors` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Forge logins whose pull requests count as Orbit-authored; empty means the login the forge CLI uses on this machine. |
 | `pr.title_template` | **Advanced.** string · **Default:** Unset<br>Template for a single-task pull request title. Unset uses the task title. See [Delivery templates](#delivery-templates). |
 | `pr.body_template` | **Advanced.** string · **Default:** Unset<br>Pull request body template: `"repo"` (the repository's `pull_request_template.md`) or a repository-relative path. |
-| `pr.publish_held_task_text` | **Advanced.** bool · **Default:** `false`<br>Publish the description, acceptance criteria and review findings of a task with a tag from `workflow.approval_hold_tags`. Off, its pull request carries the title, the execution summary, the validation results and how many findings the review fixed. |
 | `pr.agent_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer may fill through the `pr-sections.json` task artifact. |
 | `pr.required_sections` | **Advanced.** array&lt;string&gt; · **Default:** `[]`<br>Body headings the implementer must fill. |
 | `pr.missing_required_section` | **Advanced.** string · **Default:** `draft`<br>When a required section or field is unfilled: `draft` opens the pull request as a draft; `refuse` opens none. |
@@ -751,7 +739,7 @@ its rules. Host evidence, tag instructions and review-skip tags are written in
 | Setting | What it does | Where the rules are |
 |---|---|---|
 | <a id="unknown-settings"></a><a id="retired-settings"></a>Unknown and retired keys | An unknown or retired key loads with a warning, and `orbit doctor --fix-retired-config-keys` removes ordinary unknown keys. Deprecated `machine.worker_containment_strict` still translates on load when `machine.worker_containment` is unset, while doctor refuses deleting `true` unless `machine.worker_containment = "strict"` is set in the same file. Boolean `machine.worker_containment` and enabled retired review-gate keys (`operation.review_policy = "before-pr"` or `"before_pr"`, `review.before_pr = true`, `review.before_landing = true`) refuse both load and repair until the same file sets the canonical mode or `review.timing`; `operation.review_policy = "after-landing"` also refuses automatic repair. | [Validation and errors](https://github.com/constellation-works/orbit/blob/main/docs/config/15-validation.md) |
-| [GitHub quota reserve](#github-quota-reserve) | Agent and background reads use their own per-resource reserves; the delivery threshold applies only to Core polling and is a Core-only floor for classes with nonzero reserves. | [Machine configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md) |
+| [GitHub quota reserve](#github-quota-reserve) | Agent and background reads use their own per-resource reserves; the delivery threshold applies only to Core polling. | [Machine configuration](https://github.com/constellation-works/orbit/blob/main/docs/config/02-machine.md) |
 | [Host evidence](#host-evidence) | `[[review.host_evidence]]` declares checks that run on one OS only, so a leaf on another OS owes them. | [Review and completion](https://github.com/constellation-works/orbit/blob/main/docs/config/11-review.md#owed-host-evidence) |
 | [Tag instructions](#tag-instructions) | `[workflow.tag_instructions.<tag>]` adds a committed file's guidance to every task carrying a tag. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
 | [Review-skip tags](#review-skip-tags) | `[workflow.review_skip_tags.<tag>]` lets a tag skip agent review for changes within its paths. | [Workflow tags](https://github.com/constellation-works/orbit/blob/main/docs/config/04-workflow-tags.md) |
@@ -996,28 +984,15 @@ when the skip did not apply.
 
 Orbit spends the GitHub API quota of the account the host's `gh` CLI signs in
 as. The reserves keep part of that quota back for delivery, so agent and
-background reads cannot use up the calls a merge needs. Set the reserves in the
-global config, then check the host with `orbit tool run github.auth.status`.
+background reads cannot use up the calls a merge needs. The reserves are
+fixed; check the host with `orbit tool run github.auth.status`.
 
-### Set the reserves
+### Sign in first
 
 Sign the host's `gh` CLI in with `gh auth login` first. Without a credential,
 Orbit cannot refresh numeric quota readings and reports the quota as `unknown`.
 An unknown reading does not trigger a reserve refusal, but an active exhaustion
 hold still blocks reads of that resource until its deadline.
-
-The `machine.github_quota` keys live only in the global config, so write them
-with `--global`:
-
-```bash
-orbit config set --global machine.github_quota.agent_reserve_percent 20
-orbit config set --global machine.github_quota.background_reserve_percent 10
-orbit config set --global machine.github_quota.delivery_reserve_percent 2
-```
-
-Each reserve is a percentage of the resource's limit, from `0` to `100`. A `0`
-turns that reserve off. The [This machine](#this-machine) table under Settable
-keys lists these keys with their defaults and the refresh interval.
 
 ### Caller classes
 
@@ -1026,16 +1001,16 @@ Each guarded `gh` call belongs to one class, and each class has its own reserve.
 | Class | What it covers | Reserve |
 |---|---|---|
 | Delivery mutation | Merge and auto-merge requests, CI reruns, and the reads that confirm a merge | None. Only an exhaustion hold stops it. |
-| Delivery | Other delivery calls: opening pull requests, completion polling and landing | `delivery_reserve_percent` on `core`. None on `graphql`. |
-| Background | CI and security-alert sweeps, auto-task sources, and `github.*` calls from deterministic job steps | `background_reserve_percent` |
-| Agent | `github.*` tool calls from agents, including attention's CI reads | `agent_reserve_percent` |
+| Delivery | Other delivery calls: opening pull requests, completion polling and landing | 2% of `core`. None on `graphql`. |
+| Background | CI and security-alert sweeps, auto-task sources, and `github.*` calls from deterministic job steps | 10% |
+| Agent | `github.*` tool calls from agents, including attention's CI reads | 20% |
 
 ### Core and GraphQL thresholds
 
 `core` (REST) and `graphql` each have their own limit and remaining count. A
 read is refused locally once the remaining count is at or below its class's
 reserve, and it stays refused until GitHub resets the limit. A reserve is its
-percentage of the limit, rounded up. With the defaults and a user token's limit
+percentage of the limit, rounded up. With a user token's limit
 of 5,000 calls an hour per resource:
 
 | Class | `core` refused at or below | `graphql` refused at or below |
@@ -1045,9 +1020,6 @@ of 5,000 calls an hour per resource:
 | Background | 500 remaining (10%) | 500 remaining (10%) |
 | Agent | 1,000 remaining (20%) | 1,000 remaining (20%) |
 
-- On `core`, a nonzero agent or background reserve is never lower than the
-  delivery reserve. A `0` reserve turns that class's refusal off, delivery
-  reserve included.
 - Delivery polling stops at the delivery reserve, so the calls below it stay for
   merge and rerun requests.
 - `graphql` has no delivery reserve. Agent and background reads use their own
@@ -1073,8 +1045,7 @@ refresh interval from now. A later answer never shortens an active hold.
   active hold survives an unknown refresh and still refuses every caller class
   on that resource until its retained deadline. Status can therefore report
   `unknown` and current refusals together.
-- An unclipped probe starts the `machine.github_quota.refresh_interval_seconds`
-  interval (default 60), whether it returns a known reading or `unknown`. A
+- An unclipped probe starts a 60-second interval, whether it returns a known reading or `unknown`. A
   caller with no remaining budget skips the probe; a probe cut short by the
   caller's deadline records nothing and leaves the previous reading unchanged.
   Neither case consumes the interval, so the next caller may probe immediately.

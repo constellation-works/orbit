@@ -53,7 +53,7 @@ pub enum StateTriggerKind {
     /// a time.
     ResidentDue,
     /// A fleet notice of kind `warn` that an operator did not post and that
-    /// has been open for `[decision_channel] notice_after`: one member per
+    /// has been open for an hour: one member per
     /// notice. The key and the fingerprint are the notice id, so a re-post
     /// or a corroboration does not notify again. The member settles when
     /// the notice leaves open or its notification is assessed.

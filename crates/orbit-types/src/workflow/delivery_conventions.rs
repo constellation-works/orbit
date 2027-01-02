@@ -668,18 +668,22 @@ pub struct DeliveryConventions {
     /// `branch.name_template`, else [`DEFAULT_BRANCH_TEMPLATE`].
     pub branch_name: ConventionTemplate,
     /// Tags whose tasks are published without their description, acceptance
-    /// criteria and review findings: `workflow.approval_hold_tags`, or none under
-    /// `pr.publish_held_task_text`.
+    /// criteria and review findings (`workflow.approval_hold_tags`).
     pub withheld_text_tags: Vec<String>,
+    /// Treat every task as carrying one of [`Self::withheld_text_tags`]: the
+    /// owner's list is unknown, so no task can be shown to be free of a hold.
+    pub withhold_all_task_text: bool,
 }
 
 impl DeliveryConventions {
     /// Whether a pull request or commit leaves out the description, acceptance
     /// criteria and review findings of a task carrying `tags`.
     pub fn withholds_task_text(&self, tags: &[String]) -> bool {
-        tags.iter()
-            .filter_map(|tag| normalize_instruction_tag(tag))
-            .any(|tag| self.withheld_text_tags.contains(&tag))
+        self.withhold_all_task_text
+            || tags
+                .iter()
+                .filter_map(|tag| normalize_instruction_tag(tag))
+                .any(|tag| self.withheld_text_tags.contains(&tag))
     }
 
     /// Every agent-filled heading, optional ones first, without duplicates
@@ -789,6 +793,7 @@ impl Default for DeliveryConventions {
             regression_trailers: COMMIT_REGRESSION_TRAILERS,
             branch_name: default_branch_template(),
             withheld_text_tags: Vec::new(),
+            withhold_all_task_text: false,
         }
     }
 }

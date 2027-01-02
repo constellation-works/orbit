@@ -1675,7 +1675,7 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
 
     std::fs::write(
         &config_path,
-        format!("{base_config}\n[decision_channel]\nenabled = true\nnotice_after = \"off\"\n"),
+        format!("{base_config}\n[decision_channel]\nenabled = false\n"),
     )
     .unwrap();
     let human = String::from_utf8(
@@ -1691,7 +1691,7 @@ fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
     .unwrap();
     assert!(
         !human.contains("Standing notices"),
-        "a disabled selection shows no notice section: {human}"
+        "a disabled channel shows no notice section: {human}"
     );
 }
 

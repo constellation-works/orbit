@@ -53,9 +53,7 @@ pub use deadline::run_gh_request_within;
 pub use fixture::FixtureGh;
 #[cfg(any(test, feature = "test-support"))]
 pub use guard::with_scoped_guard;
-pub use guard::{
-    configure_host_policy, enable_host_guard, host_quota_status, host_record_problem_notice,
-};
+pub use guard::{enable_host_guard, host_quota_status, host_record_problem_notice};
 #[cfg(any(test, feature = "test-support"))]
 pub use request::with_simulated_clipped_probe;
 pub use store::{

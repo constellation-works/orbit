@@ -8,7 +8,7 @@ question: "how do I configure final recovery when a task exhausts retries?"
 
 # Final recovery
 
-Configure final recovery by setting the weighted crew pool in `workflow.purpose_crews.final_recovery` and the wait timeout in `workflow.final_recovery_wait_hours`. A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
+Configure final recovery by setting the weighted crew pool in `workflow.purpose_crews.final_recovery`. A crew is a named provider and model; see [Crews and crew selection](06-crews.md).
 
 Final recovery runs when a task fails after step-failure recovery is exhausted, and either resumes the run, requeues it, or parks it in `blocked` behind a decision card.
 
@@ -152,8 +152,7 @@ observation. Attention, admission and the clock tick read that cache.
 condition, reason and expiry.
 
 A wait opens a decision only when the shared retry bound is spent, or when it reaches
-`workflow.final_recovery_wait_hours` with its condition still outstanding. That key
-defaults to 24 and allows 1–720. The request carries the recent wait history.
+24 hours with its condition still outstanding. The request carries the recent wait history.
 
 A seat with `answer_triage` can answer a final-recovery wait request only when all of
 these hold:
