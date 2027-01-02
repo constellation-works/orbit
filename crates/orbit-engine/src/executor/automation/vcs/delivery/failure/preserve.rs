@@ -1,11 +1,14 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
-use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FailureHandoffDecision, HeldCandidate};
+use orbit_types::workflow::{
+    BASELINE_RED_HOLD_EVENT, BaselineRedHold, CANDIDATE_HELD_EVENT, FailureHandoffDecision,
+    HeldCandidate, ProviderFailureClass, UPGRADE_PENDING_ERROR_CODE, upgrade_pending_kind,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 
-use super::{MAX_VALIDATION_ENVIRONMENT_DIAGNOSTIC_BYTES, VALIDATION_ENVIRONMENT_EVENT};
+use super::PipelineFailure;
 use crate::context::RuntimeHostRunSettings;
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, TaskAutomationUpdate, VcsEnvironment,
@@ -13,6 +16,95 @@ use crate::context::{
 use crate::executor::automation::vcs::candidate::claim::carry_to_durable_ref;
 use crate::executor::automation::vcs::candidate::commit_failure_candidate;
 use crate::executor::automation::vcs::worktree::{commit_at, head_branch};
+
+/// Required validation could not find a tool; the candidate was not judged
+/// [ORB-13987].
+const VALIDATION_ENVIRONMENT_EVENT: &str = "validation_environment_blocked";
+
+/// Largest failure diagnostic the owner sign-off comment repeats; the run
+/// record holds the full text.
+const MAX_OWNER_SIGNOFF_DIAGNOSTIC_BYTES: usize = 16 * 1024;
+
+/// Why a durable hold keeps a candidate out of publication.
+///
+/// Every hold keeps a committed candidate, pushes it to its durable ref on
+/// `origin` [ORB-14905], records it in the task's history for admission to
+/// offer to the task's next run on any host, and opens no PR. A refused push
+/// never stops the hold. `candidate_resume` treats each decision as
+/// preserving.
+pub(super) enum CandidateHold<'a> {
+    /// The implementer is waiting on recorded owner approval [ORB-23956].
+    ///
+    /// [ORB-23966] The candidate must not strand in the run's worktree.
+    /// Task status is not written here: run finalization holds the run and
+    /// blocks the coupled task with the declared message. Once the approval is
+    /// recorded, the operator returns the task to the backlog (or
+    /// `in-progress`) and a new run resumes this candidate; the held run
+    /// itself is not resumed.
+    OwnerSignoff,
+    /// Required validation could not run because a tool was missing
+    /// [ORB-13987].
+    ///
+    /// `orbit job resume` reruns validation on this exact head once the
+    /// environment is fixed. The task is blocked under its own event, which
+    /// the blocked-task recovery backstop does not treat as a code failure. An
+    /// operator may return the task to the backlog instead, and a claim on
+    /// another host may take it next.
+    ValidationEnvironment,
+    /// The provider failed the run [ORB-14266].
+    ///
+    /// Task status is not written here: run finalization moves it to `backlog`
+    /// under a provider failure hold, for local and PR pipelines alike, and
+    /// the next run resumes on a crew the hold permits. Only a refused push is
+    /// recorded in a task comment: the candidate is host-local.
+    ProviderFailure,
+    /// An Orbit upgrade refused the agent mid-step
+    /// ([`UPGRADE_PENDING_MARKER`](orbit_types::workflow::UPGRADE_PENDING_MARKER)).
+    ///
+    /// A newer `orbit` replaced the installed one while the step ran, and
+    /// every `orbit` command its agent ran was refused. That is the host's
+    /// state, not the candidate's. Task status is not written here: run
+    /// finalization returns it to the backlog, and its next run, once the
+    /// upgrade settles, resumes this candidate.
+    UpgradePending,
+    /// The parent of a blocking child stopped waiting for it
+    /// ([`CHILD_TIMEOUT_ERROR_CODE`](orbit_types::workflow::CHILD_TIMEOUT_ERROR_CODE)).
+    ///
+    /// The parent's wait expired and it cancelled this run, so nothing judged
+    /// the candidate. Task status is not written here: the cancellation
+    /// returns it to the backlog naming the timeout and this candidate.
+    ChildTimeout {
+        /// The cancel stopped a review. Its reviewer's edits are the
+        /// cancellation's own repair commit, so the candidate is the reviewed
+        /// head and nothing else is committed.
+        review_stopped: bool,
+    },
+    /// The required command fails on the base exactly as on the candidate
+    /// [ORB-14258].
+    ///
+    /// The task goes back to `backlog` under a [`BASELINE_RED_HOLD_EVENT`]
+    /// whose note carries the hold, so admission withholds it until the base
+    /// ref moves to a commit where the command may pass.
+    ///
+    /// The hold comment is one line that names the run; it does not repeat
+    /// where the candidate is. Read that from the structured evidence instead.
+    /// The output's `carry` is `durable` with `durable_ref` naming the ref, or
+    /// `failed` with `carry_failure` holding the push diagnostic and no ref,
+    /// which leaves the candidate on this host. The `candidate_held` history
+    /// entry's typed `CandidateHeld` decision carries the same `durable_ref`
+    /// and `carry_failure`.
+    BaselineRed(&'a BaselineRedHold),
+}
+
+/// What one [`CandidateHold`] adds to the shared hold.
+struct HoldRecord {
+    decision: FailureHandoffDecision,
+    /// The task's status change; empty when another owner writes the status.
+    transition: TaskAutomationUpdate,
+    comment: Option<String>,
+    /// Output fields beside the ones every hold records.
+    fields: Value,
+}
 
 /// Read the branch and committed head kept by a failure handoff.
 pub(super) fn candidate_head(
@@ -27,10 +119,8 @@ pub(super) fn candidate_head(
 /// Bound a quoted failure diagnostic without splitting a UTF-8 character.
 fn bounded_diagnostic(error_message: &str) -> String {
     let diagnostic = error_message.trim();
-    let cut = orbit_common::text::floor_char_boundary(
-        diagnostic,
-        MAX_VALIDATION_ENVIRONMENT_DIAGNOSTIC_BYTES,
-    );
+    let cut =
+        orbit_common::text::floor_char_boundary(diagnostic, MAX_OWNER_SIGNOFF_DIAGNOSTIC_BYTES);
     let mut bounded = diagnostic[..cut].to_string();
     if cut < diagnostic.len() {
         bounded.push_str(&format!(
@@ -59,12 +149,16 @@ pub(super) fn recorded_spec_digest<H: RunLifecycle + ?Sized>(
 fn carry_held_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
+    failure: PipelineFailure<'_>,
     branch: &str,
     head_sha: &str,
     workspace_path: &Path,
 ) -> Result<HeldCandidate, OrbitError> {
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        ..
+    } = failure;
     let carried = carry_to_durable_ref(host, workspace_path, branch, head_sha, &task.id, run_id);
     if let Err(reason) = &carried {
         tracing::warn!(
@@ -149,11 +243,15 @@ pub(super) fn preserve_agent_blocked_candidate<
 >(
     host: &H,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_message: &str,
+    failure: PipelineFailure<'_>,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        error_message,
+        ..
+    } = failure;
     let (branch, head_sha) =
         candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
     // The step failure carries the blocker as text; parse it once here and
@@ -217,444 +315,238 @@ pub(super) fn preserve_agent_blocked_candidate<
     }))
 }
 
-/// Keep a candidate whose implementer is waiting on recorded owner
-/// approval [ORB-23956].
-///
-/// [ORB-23966] The validated candidate must not strand in the run's
-/// worktree: whatever the agent left is committed on the run's branch,
-/// carried to its durable ref and recorded in the task's history, as a
-/// provider failure keeps its candidate, and no PR is opened. Nothing is
-/// published to the branch. This handoff does not change task status: run
-/// finalization holds the run and blocks the coupled task with the
-/// declared message. Once the approval is recorded, the operator returns
-/// the task to the backlog (or `in-progress`) and a new run resumes this
-/// candidate (`candidate_resume` treats `held_owner_signoff` as
-/// preserving); the held run itself is not resumed.
-pub(super) fn preserve_owner_signoff_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
+/// Keep a candidate the failure did not judge: commit it when the run may
+/// have left uncommitted work, carry it to its durable ref, and record the
+/// hold on the task. Nothing is published to the branch and no PR is opened.
+pub(super) fn hold_candidate<H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized>(
     host: &H,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_message: &str,
+    failure: PipelineFailure<'_>,
+    hold: CandidateHold<'_>,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
-    let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    let held = carry_held_candidate(
-        host,
-        task,
-        run_id,
-        failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
-    let diagnostic = bounded_diagnostic(error_message);
-    let append_history = vec![held_history(&held)];
+    let head_only = || candidate_head(&host.run_settings().execution.delivery, workspace_path);
+    let (branch, head_sha, committed_files) = match hold {
+        // Validation only runs on a clean, committed candidate, so there is
+        // nothing to commit.
+        CandidateHold::ValidationEnvironment | CandidateHold::BaselineRed(_) => {
+            let (branch, head_sha) = head_only()?;
+            (branch, head_sha, None)
+        }
+        CandidateHold::ChildTimeout {
+            review_stopped: true,
+        } => {
+            let (branch, head_sha) = head_only()?;
+            (branch, head_sha, Some(Vec::new()))
+        }
+        CandidateHold::OwnerSignoff
+        | CandidateHold::ProviderFailure
+        | CandidateHold::UpgradePending
+        | CandidateHold::ChildTimeout {
+            review_stopped: false,
+        } => {
+            let (head_sha, committed_files) =
+                commit_failure_candidate(host, failure.run_id, workspace_path, task)?;
+            let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
+            (branch, head_sha, Some(committed_files))
+        }
+    };
+    let held = carry_held_candidate(host, task, failure, &branch, &head_sha, workspace_path)?;
+    let HoldRecord {
+        decision,
+        transition,
+        comment,
+        fields,
+    } = match hold {
+        CandidateHold::OwnerSignoff => owner_signoff_record(failure, &held),
+        CandidateHold::ValidationEnvironment => validation_environment_record(&held),
+        CandidateHold::ProviderFailure => provider_failure_record(failure, &held),
+        CandidateHold::UpgradePending => upgrade_pending_record(failure, &held),
+        CandidateHold::ChildTimeout { .. } => child_timeout_record(failure, &held),
+        CandidateHold::BaselineRed(hold) => baseline_red_record(task, hold, &held),
+    };
     host.apply_task_automation_update(
         &task.id,
         TaskAutomationUpdate {
-            append_comments: vec![TaskComment {
-                actor: None,
-                at: Utc::now(),
-                by: "system".to_string(),
-                message: format!(
-                    "## Owner sign-off\n\nRun `{run_id}` stopped at `{failed_step_id}`: the \
-                     implementer declared `owner_signoff_required` because recorded owner \
-                     approval is still missing. Nothing was judged or published, and no PR \
-                     was opened. The candidate `{head_sha}` is committed on branch \
-                     `{branch}`. Its location below says whether another host can fetch it.\n\n{}\n\nOnce the \
-                     approval is recorded on the task, move the task back to `backlog` (or \
-                     `in-progress`) and start a new delivery run. If the candidate is host-local, \
-                     recover or push the named head before routing that run to another host. Do \
-                     not resume the held run (`orbit job resume` refuses held runs of this \
-                     kind).\n\n## Failure\n\n```text\n{diagnostic}\n```",
-                    held_place(&held)
-                ),
-                operation_id: None,
-            }],
-            append_history,
-            ..TaskAutomationUpdate::default()
-        },
-    )?;
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::HeldOwnerSignoff.as_str(),
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "committed_files": committed_files,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
-    insert_carry(&mut output, &held);
-    Ok(output)
-}
-
-/// Keep a candidate whose required validation could not run because a tool
-/// was missing [ORB-13987].
-///
-/// The validation step only runs on a clean, committed candidate, so there is
-/// nothing to commit and nothing to push: the branch and the run's worktree
-/// already hold it, and `orbit job resume` reruns validation on that exact
-/// head once the environment is fixed. The task is blocked under its own
-/// event, which the blocked-task recovery backstop does not treat as a code
-/// failure, and no PR is opened.
-///
-/// [ORB-14905] An operator may return the task to the backlog instead of
-/// resuming the run, and a claim on another host may take it next, so the
-/// candidate is also pushed to its durable ref on `origin`.
-pub(super) fn preserve_validation_environment_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    _error_message: &str,
-    workspace_path: &Path,
-) -> Result<Value, OrbitError> {
-    let (branch, head_sha) =
-        candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
-    let held = carry_held_candidate(
-        host,
-        task,
-        run_id,
-        failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
-    let note = format!(
-        "required validation lacked a tool in its environment: run={run_id}, \
-         failed_step={failed_step_id}, candidate={head_sha}, branch={branch}; the candidate was \
-         not judged and no PR was opened"
-    );
-    host.apply_task_automation_update(
-        &task.id,
-        TaskAutomationUpdate {
-            status: Some(TaskStatus::Blocked),
-            status_event: Some(VALIDATION_ENVIRONMENT_EVENT.to_string()),
-            status_note: Some(note.clone()),
-            status_decision: Some(TaskDecision::RunTransition {
-                run_id: run_id.to_string(),
-                failure: None,
-            }),
-            append_comments: vec![TaskComment {
-                actor: None,
-                at: Utc::now(),
-                by: "system".to_string(),
-                message: format!(
-                    "Validation failed because a required tool is missing; inspect \
-                     `orbit run show {run_id} --json` to restore it and resume."
-                ),
-                operation_id: None,
-            }],
-            append_history: vec![held_history(&held)],
-            ..TaskAutomationUpdate::default()
-        },
-    )?;
-
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::BlockedValidationEnvironment.as_str(),
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_status": "blocked",
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
-    insert_carry(&mut output, &held);
-    Ok(output)
-}
-
-/// Keep the candidate of a run its provider failed [ORB-14266].
-///
-/// Whatever the agent left is committed on the run's branch, attributed like
-/// any failure candidate, and no branch or PR is published. The task's
-/// status is not written here: run finalization moves it to `backlog` under a
-/// provider failure hold, for local and PR pipelines alike. The next run on
-/// this host resumes this candidate (`candidate_resume` treats the decision
-/// as preserving) on a crew the hold permits.
-///
-/// [ORB-14905] The next run may be a claim on another host, so the candidate
-/// is also pushed to its durable ref on `origin` and recorded in the task's
-/// history for admission to offer. A refused push is recorded in a task
-/// comment: the candidate is host-local.
-pub(super) fn hold_provider_failure_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_message: &str,
-    workspace_path: &Path,
-) -> Result<Value, OrbitError> {
-    let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    let class = orbit_types::workflow::ProviderFailureClass::of(None, Some(error_message))
-        .map_or("provider_failure", |class| class.as_str());
-    let held = carry_held_candidate(
-        host,
-        task,
-        run_id,
-        failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
-    let append_history = vec![held_history(&held)];
-    host.apply_task_automation_update(
-        &task.id,
-        TaskAutomationUpdate {
-            append_comments: held
-                .carry_failure
-                .is_some()
-                .then(|| TaskComment {
+            append_comments: comment
+                .into_iter()
+                .map(|message| TaskComment {
                     actor: None,
                     at: Utc::now(),
                     by: "system".to_string(),
-                    message: format!(
-                        "## Provider failure\n\nRun `{run_id}` failed at `{failed_step_id}` \
-                         because of its provider ({class}). Its candidate `{head_sha}` is \
-                         committed on branch `{branch}`.\n\n{}",
-                        held_place(&held)
-                    ),
+                    message,
                     operation_id: None,
                 })
-                .into_iter()
                 .collect(),
-            append_history,
-            ..TaskAutomationUpdate::default()
+            append_history: vec![held_history(&held)],
+            ..transition
         },
     )?;
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::HeldProviderFailure.as_str(),
-        "provider_failure": class,
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "committed_files": committed_files,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
+
+    let mut output = fields;
+    output["phase"] = json!("failure_handoff");
+    output["decision"] = json!(decision.as_str());
+    output["task_id"] = json!(task.id);
+    output["handoff_run_id"] = json!(held.run_id);
+    output["failed_step_id"] = json!(held.failed_step_id);
+    output["branch"] = json!(held.branch);
+    output["head_sha"] = json!(held.head_sha);
+    output["candidate_preserved"] = json!(true);
+    output["pr_created"] = json!(false);
+    output["task_spec_digest"] = json!(held.task_spec_digest);
+    if let Some(committed_files) = committed_files {
+        output["committed_files"] = json!(committed_files);
+    }
     insert_carry(&mut output, &held);
     Ok(output)
 }
 
-/// Keep the candidate of a step whose agent an Orbit upgrade refused
-/// mid-step ([`UPGRADE_PENDING_MARKER`](orbit_types::workflow::UPGRADE_PENDING_MARKER)).
-///
-/// A newer `orbit` replaced the installed one while the step ran, and every
-/// `orbit` command its agent ran was refused. That is the host's state, not
-/// the candidate's, so it is kept as a provider failure keeps it: whatever
-/// the agent left is committed on the run's branch, carried to its durable
-/// ref and recorded in the task's history, and no PR is opened. The task's
-/// status is not written here: run finalization returns it to the backlog,
-/// and its next run, once the upgrade settles, resumes this candidate.
-pub(super) fn hold_upgrade_pending_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_message: &str,
-    workspace_path: &Path,
-) -> Result<Value, OrbitError> {
-    let (head_sha, committed_files) = commit_failure_candidate(host, run_id, workspace_path, task)?;
-    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    let kind = orbit_types::workflow::upgrade_pending_kind(error_message)
-        .unwrap_or(orbit_types::workflow::UPGRADE_PENDING_ERROR_CODE)
-        .to_string();
-    let held = carry_held_candidate(
-        host,
-        task,
+fn owner_signoff_record(failure: PipelineFailure<'_>, held: &HeldCandidate) -> HoldRecord {
+    let HeldCandidate {
         run_id,
+        branch,
+        head_sha,
         failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
-    let append_history = vec![held_history(&held)];
-    host.apply_task_automation_update(
-        &task.id,
-        TaskAutomationUpdate {
-            append_comments: vec![TaskComment {
-                actor: None,
-                at: Utc::now(),
-                by: "system".to_string(),
-                message: format!(
-                    "## Orbit upgrade\n\nRun `{run_id}` stopped at `{failed_step_id}`: an Orbit \
-                     upgrade refused its agent's `orbit` commands (kind `{kind}`). This is the \
-                     host's upgrade, not the candidate, so no repair or review budget was spent \
-                     and nothing was published. The candidate `{head_sha}` is committed on branch \
-                     `{branch}`, and the task's next run resumes it once the upgrade \
-                     settles.\n\n{}",
-                    held_place(&held)
-                ),
-                operation_id: None,
-            }],
-            append_history,
-            ..TaskAutomationUpdate::default()
-        },
-    )?;
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::HeldUpgradePending.as_str(),
-        "blocker_kind": kind,
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "committed_files": committed_files,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
-    insert_carry(&mut output, &held);
-    Ok(output)
+        ..
+    } = held;
+    let diagnostic = bounded_diagnostic(failure.error_message);
+    HoldRecord {
+        decision: FailureHandoffDecision::HeldOwnerSignoff,
+        transition: TaskAutomationUpdate::default(),
+        comment: Some(format!(
+            "## Owner sign-off\n\nRun `{run_id}` stopped at `{failed_step_id}`: the \
+             implementer declared `owner_signoff_required` because recorded owner \
+             approval is still missing. Nothing was judged or published, and no PR \
+             was opened. The candidate `{head_sha}` is committed on branch \
+             `{branch}`. Its location below says whether another host can fetch it.\n\n{}\n\nOnce the \
+             approval is recorded on the task, move the task back to `backlog` (or \
+             `in-progress`) and start a new delivery run. If the candidate is host-local, \
+             recover or push the named head before routing that run to another host. Do \
+             not resume the held run (`orbit job resume` refuses held runs of this \
+             kind).\n\n## Failure\n\n```text\n{diagnostic}\n```",
+            held_place(held)
+        )),
+        fields: json!({}),
+    }
 }
 
-/// Keep the candidate of a blocking child its parent stopped waiting for
-/// ([`CHILD_TIMEOUT_ERROR_CODE`](orbit_types::workflow::CHILD_TIMEOUT_ERROR_CODE)).
-///
-/// The parent's wait expired and it cancelled this run, so nothing judged the
-/// candidate. It is kept as an upgrade refusal keeps it: what the run left is
-/// committed on its branch, carried to its durable ref and recorded in the
-/// task's history, and no PR is opened. A review the cancel stopped is the
-/// exception: its reviewer's edits are the cancellation's own repair commit,
-/// so the candidate is the reviewed head and nothing else is committed. The
-/// task's status is not written here: the cancellation returns it to the
-/// backlog naming the timeout and this candidate, and its next run resumes it.
-pub(super) fn hold_child_timeout_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_message: &str,
-    review_stopped: bool,
-    workspace_path: &Path,
-) -> Result<Value, OrbitError> {
-    let (head_sha, committed_files) = if review_stopped {
-        let head = commit_at(
-            &host.run_settings().execution.delivery,
-            workspace_path,
-            "HEAD",
-        )?;
-        (head, Vec::new())
-    } else {
-        commit_failure_candidate(host, run_id, workspace_path, task)?
-    };
-    let branch = head_branch(&host.run_settings().execution.delivery, workspace_path)?;
-    let held = carry_held_candidate(
-        host,
-        task,
+fn validation_environment_record(held: &HeldCandidate) -> HoldRecord {
+    let HeldCandidate {
         run_id,
+        branch,
+        head_sha,
         failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
-    let append_history = vec![held_history(&held)];
-    host.apply_task_automation_update(
-        &task.id,
-        TaskAutomationUpdate {
-            append_comments: vec![TaskComment {
-                actor: None,
-                at: Utc::now(),
-                by: "system".to_string(),
-                message: format!(
-                    "## Wait timeout\n\nRun `{run_id}` was cancelled at `{failed_step_id}`: \
-                     {}. Nothing judged the candidate, so no repair or review budget was spent \
-                     and nothing was published. The candidate `{head_sha}` is committed on \
-                     branch `{branch}`, and the task's next run resumes it.\n\n{}",
-                    error_message.trim(),
-                    held_place(&held)
-                ),
-                operation_id: None,
-            }],
-            append_history,
+        ..
+    } = held;
+    HoldRecord {
+        decision: FailureHandoffDecision::BlockedValidationEnvironment,
+        transition: TaskAutomationUpdate {
+            status: Some(TaskStatus::Blocked),
+            status_event: Some(VALIDATION_ENVIRONMENT_EVENT.to_string()),
+            status_note: Some(format!(
+                "required validation lacked a tool in its environment: run={run_id}, \
+                 failed_step={failed_step_id}, candidate={head_sha}, branch={branch}; the \
+                 candidate was not judged and no PR was opened"
+            )),
+            status_decision: Some(TaskDecision::RunTransition {
+                run_id: run_id.clone(),
+                failure: None,
+            }),
             ..TaskAutomationUpdate::default()
         },
-    )?;
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::HeldChildTimeout.as_str(),
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "committed_files": committed_files,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
-    insert_carry(&mut output, &held);
-    Ok(output)
+        comment: Some(format!(
+            "Validation failed because a required tool is missing; inspect \
+             `orbit run show {run_id} --json` to restore it and resume."
+        )),
+        fields: json!({"task_status": "blocked"}),
+    }
 }
 
-/// Keep a candidate whose required command fails on its base exactly as on
-/// the candidate, and hold its task [ORB-14258].
-///
-/// Like a validation-environment failure, the candidate is a clean committed
-/// head the run's branch and worktree already hold: nothing is committed, and
-/// no branch or PR is published. The task goes back to `backlog` under a
-/// [`BASELINE_RED_HOLD_EVENT`](orbit_types::workflow::BASELINE_RED_HOLD_EVENT)
-/// whose note carries the hold, so admission withholds it until the base ref
-/// moves to a commit where the command may pass.
-///
-/// [ORB-14905] Any host may run the task next, so the candidate is pushed to
-/// its durable ref on `origin` and recorded in the task's history; admission
-/// hands it to the task's next claim, and a run on this host finds it in this
-/// handoff's output. When the push is refused the hold still happens.
-///
-/// The hold comment is one line that names the run; it does not repeat where
-/// the candidate is. Read that from the structured evidence instead. The
-/// output's `carry` is `durable` with `durable_ref` naming the ref, or `failed`
-/// with `carry_failure` holding the push diagnostic and no ref, which leaves
-/// the candidate on this host. The `candidate_held` history entry's typed
-/// `CandidateHeld` decision carries the same `durable_ref` and `carry_failure`.
-pub(super) fn hold_baseline_red_candidate<
-    H: RunLifecycle + ReviewGate + HostEnvironment + ?Sized,
->(
-    host: &H,
-    task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    _error_message: &str,
-    hold: &orbit_types::workflow::BaselineRedHold,
-    workspace_path: &Path,
-) -> Result<Value, OrbitError> {
-    let (branch, head_sha) =
-        candidate_head(&host.run_settings().execution.delivery, workspace_path)?;
-    let held = carry_held_candidate(
-        host,
-        task,
+fn provider_failure_record(failure: PipelineFailure<'_>, held: &HeldCandidate) -> HoldRecord {
+    let HeldCandidate {
         run_id,
+        branch,
+        head_sha,
         failed_step_id,
-        &branch,
-        &head_sha,
-        workspace_path,
-    )?;
+        ..
+    } = held;
+    let class = ProviderFailureClass::of(None, Some(failure.error_message))
+        .map_or("provider_failure", |class| class.as_str());
+    HoldRecord {
+        decision: FailureHandoffDecision::HeldProviderFailure,
+        transition: TaskAutomationUpdate::default(),
+        comment: held.carry_failure.is_some().then(|| {
+            format!(
+                "## Provider failure\n\nRun `{run_id}` failed at `{failed_step_id}` \
+                 because of its provider ({class}). Its candidate `{head_sha}` is \
+                 committed on branch `{branch}`.\n\n{}",
+                held_place(held)
+            )
+        }),
+        fields: json!({"provider_failure": class}),
+    }
+}
+
+fn upgrade_pending_record(failure: PipelineFailure<'_>, held: &HeldCandidate) -> HoldRecord {
+    let HeldCandidate {
+        run_id,
+        branch,
+        head_sha,
+        failed_step_id,
+        ..
+    } = held;
+    let kind = upgrade_pending_kind(failure.error_message).unwrap_or(UPGRADE_PENDING_ERROR_CODE);
+    HoldRecord {
+        decision: FailureHandoffDecision::HeldUpgradePending,
+        transition: TaskAutomationUpdate::default(),
+        comment: Some(format!(
+            "## Orbit upgrade\n\nRun `{run_id}` stopped at `{failed_step_id}`: an Orbit \
+             upgrade refused its agent's `orbit` commands (kind `{kind}`). This is the \
+             host's upgrade, not the candidate, so no repair or review budget was spent \
+             and nothing was published. The candidate `{head_sha}` is committed on branch \
+             `{branch}`, and the task's next run resumes it once the upgrade \
+             settles.\n\n{}",
+            held_place(held)
+        )),
+        fields: json!({"blocker_kind": kind}),
+    }
+}
+
+fn child_timeout_record(failure: PipelineFailure<'_>, held: &HeldCandidate) -> HoldRecord {
+    let HeldCandidate {
+        run_id,
+        branch,
+        head_sha,
+        failed_step_id,
+        ..
+    } = held;
+    HoldRecord {
+        decision: FailureHandoffDecision::HeldChildTimeout,
+        transition: TaskAutomationUpdate::default(),
+        comment: Some(format!(
+            "## Wait timeout\n\nRun `{run_id}` was cancelled at `{failed_step_id}`: \
+             {}. Nothing judged the candidate, so no repair or review budget was spent \
+             and nothing was published. The candidate `{head_sha}` is committed on \
+             branch `{branch}`, and the task's next run resumes it.\n\n{}",
+            failure.error_message.trim(),
+            held_place(held)
+        )),
+        fields: json!({}),
+    }
+}
+
+fn baseline_red_record(
+    task: &orbit_types::task::Task,
+    hold: &BaselineRedHold,
+    held: &HeldCandidate,
+) -> HoldRecord {
+    let HeldCandidate {
+        run_id,
+        branch,
+        head_sha,
+        failed_step_id,
+        ..
+    } = held;
     let base_ref = if hold.base_ref.is_empty() {
         "the base".to_string()
     } else {
@@ -677,44 +569,24 @@ pub(super) fn hold_baseline_red_candidate<
         hold.base_sha,
         hold.failures_clause()
     ));
-    host.apply_task_automation_update(
-        &task.id,
-        TaskAutomationUpdate {
+    HoldRecord {
+        decision: FailureHandoffDecision::HeldBaselineRed,
+        transition: TaskAutomationUpdate {
             status: Some(TaskStatus::Backlog),
-            status_event: Some(orbit_types::workflow::BASELINE_RED_HOLD_EVENT.to_string()),
+            status_event: Some(BASELINE_RED_HOLD_EVENT.to_string()),
             status_note: Some(note),
             status_decision: Some(TaskDecision::BaselineRedHold(hold.clone())),
-            append_comments: vec![TaskComment {
-                actor: None,
-                at: Utc::now(),
-                by: "system".to_string(),
-                message: format!(
-                    "Validation failed because the base has the same failure; inspect \
-                     `orbit run show {run_id} --json` and fix the base before retrying."
-                ),
-                operation_id: None,
-            }],
-            append_history: vec![held_history(&held)],
             ..TaskAutomationUpdate::default()
         },
-    )?;
-
-    let mut output = json!({
-        "phase": "failure_handoff",
-        "decision": FailureHandoffDecision::HeldBaselineRed.as_str(),
-        "task_id": task.id,
-        "handoff_run_id": run_id,
-        "failed_step_id": failed_step_id,
-        "branch": branch,
-        "head_sha": head_sha,
-        "base_ref": hold.base_ref,
-        "base_sha": hold.base_sha,
-        "command": hold.command,
-        "candidate_preserved": true,
-        "pr_created": false,
-        "task_status": "backlog",
-        "task_spec_digest": recorded_spec_digest(host, &task.id)?,
-    });
-    insert_carry(&mut output, &held);
-    Ok(output)
+        comment: Some(format!(
+            "Validation failed because the base has the same failure; inspect \
+             `orbit run show {run_id} --json` and fix the base before retrying."
+        )),
+        fields: json!({
+            "base_ref": hold.base_ref,
+            "base_sha": hold.base_sha,
+            "command": hold.command,
+            "task_status": "backlog",
+        }),
+    }
 }

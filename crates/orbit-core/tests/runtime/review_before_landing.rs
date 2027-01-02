@@ -1057,6 +1057,29 @@ fn a_timed_out_before_landing_review_preserves_uncommitted_repairs_on_a_durable_
         git(&bare, &["rev-parse", &format!("{preserved_commit}^")]),
         published_head
     );
+    // The repair is authored by the admitted reviewer's bare model.
+    let reviewer_model = fixture.input["admission"]["reviewer"]["model"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        git(
+            &bare,
+            &["log", "-1", "--format=%an <%ae>", &preserved_commit]
+        ),
+        format!("orbit[{reviewer_model}] <reviewer@orbit.invalid>")
+    );
+    assert_eq!(
+        git(
+            &bare,
+            &[
+                "log",
+                "-1",
+                "--format=%(trailers:key=Orbit-Review-Step,valueonly)",
+                &preserved_commit
+            ]
+        ),
+        "landing_review"
+    );
     assert_eq!(
         landing_handoff_comment_count(&fixture, "Before-landing review stopped"),
         1
