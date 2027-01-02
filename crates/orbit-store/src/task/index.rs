@@ -106,14 +106,18 @@ impl TaskV2Store {
     /// Enumerate the authoritative registrations, retaining listing order
     /// from the index only when it covers every registration. Bundle scans
     /// supply their own freshness and validation, so no envelope probe is
-    /// needed here. An incomplete index keeps the normal repair fallback.
-    pub(crate) fn registered_task_bundle_ids_bare(
-        &self,
-    ) -> Result<Option<Vec<String>>, OrbitError> {
+    /// needed here. When the index is incomplete, fall back to the registry's
+    /// binding list in `task_id` order so callers can isolate damaged bundles
+    /// without a fail-fast workspace bundle scan.
+    pub(crate) fn registered_task_bundle_ids_bare(&self) -> Result<Vec<String>, OrbitError> {
         self.ensure_recovered()?;
         let snapshot = self.registry.task_index_snapshot(&self.workspace_id)?;
         let Some(rows) = &snapshot.rows else {
-            return Ok(None);
+            return Ok(snapshot
+                .registered
+                .iter()
+                .map(|binding| binding.task_id.clone())
+                .collect());
         };
         let mut ordered = rows.iter().collect::<Vec<_>>();
         ordered.sort_by(|a, b| {
@@ -122,9 +126,7 @@ impl TaskV2Store {
                 .cmp(&a.indexed.created_at)
                 .then(a.task_id.cmp(&b.task_id))
         });
-        Ok(Some(
-            ordered.into_iter().map(|row| row.task_id.clone()).collect(),
-        ))
+        Ok(ordered.into_iter().map(|row| row.task_id.clone()).collect())
     }
 
     pub(crate) fn task_status_index_bare(

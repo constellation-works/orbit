@@ -16,7 +16,7 @@ use crate::app::task::has_open_plugin_decision;
 use crate::app::task::list_decision_requests_with_warnings;
 use crate::app::task::task_bundle_scan_result;
 use crate::app::task::{TaskRecordUpdateParams, TaskRecords};
-use crate::runtime::Run;
+use crate::runtime::{Run, Stored};
 
 /// The decision digest one transport call renders (design §7):
 /// raise the approval request every `proposed` task is missing (and
@@ -74,14 +74,17 @@ pub fn decision_digest(
     let mut raised = Vec::new();
     let mut approvals = Vec::new();
     let mut warnings = Vec::new();
-    let tasks = task::list_task_metadata(rt.stored())?;
+    let tasks = approval_candidate_tasks(rt.stored(), &mut warnings)?;
     for (status, gate) in [
         (TaskStatus::Proposed, DecisionGate::ProposedApproval),
         (TaskStatus::Review, DecisionGate::ReviewApproval),
     ] {
-        for task in tasks.iter().filter(|task| task.status == status) {
+        for (task_id, _) in tasks
+            .iter()
+            .filter(|(_, task_status)| *task_status == status)
+        {
             if let Some(Some((request, fresh))) = task_bundle_scan_result(
-                raise_approval_decision_request(rt, &task.id, gate),
+                raise_approval_decision_request(rt, task_id, gate),
                 &mut warnings,
             )? {
                 if fresh {
@@ -159,6 +162,47 @@ pub fn decision_digest(
         notices,
         warnings,
     })
+}
+
+/// Candidate `(task_id, status)` pairs for approval request raising.
+///
+/// Uses task metadata on the indexed path. When index fallback hits a corrupt
+/// bundle, enumerates registered task ids and reads each task's envelope
+/// individually inside [`task_bundle_scan_result`] so one damaged bundle never
+/// prevents healthy proposals or reviews from appearing in the digest.
+fn approval_candidate_tasks(
+    rt: &Stored,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<(String, TaskStatus)>, OrbitError> {
+    match task::list_task_metadata(rt) {
+        Ok(tasks) => Ok(tasks
+            .into_iter()
+            .filter(|task| matches!(task.status, TaskStatus::Proposed | TaskStatus::Review))
+            .map(|task| (task.id, task.status))
+            .collect()),
+        Err(OrbitError::TaskBundleCorrupt { .. })
+            if !rt.task().held_by_owner() && rt.task().reads_visible() =>
+        {
+            let mut candidates = Vec::new();
+            for id in rt.stores().tasks().registered_task_bundle_ids()? {
+                let single = BTreeSet::from([id]);
+                let Some(tasks) = task_bundle_scan_result(
+                    task::list_task_metadata_for_ids(rt, &single),
+                    warnings,
+                )?
+                else {
+                    continue;
+                };
+                for task in tasks {
+                    if matches!(task.status, TaskStatus::Proposed | TaskStatus::Review) {
+                        candidates.push((task.id, task.status));
+                    }
+                }
+            }
+            Ok(candidates)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// The one open approval request for `task_id`'s current binding on

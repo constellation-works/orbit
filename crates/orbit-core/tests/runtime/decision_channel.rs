@@ -1269,6 +1269,142 @@ fn linked_artifact_manifest_does_not_abort_workspace_decision_scans() {
 
 #[cfg(unix)]
 #[test]
+fn linked_artifact_manifest_with_missing_index_row_keeps_healthy_digest_requests() {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    use orbit_types::task::{TASK_ARTIFACT_MANIFEST_FILE_NAME, TaskArtifact};
+    use std::os::unix::fs::symlink;
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::linked_artifact_manifest_with_missing_index_row_keeps_healthy_digest_requests",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let damaged = fx.proposed("Proposal with linked manifest");
+    let missing_row = fx.task();
+    task::update_task_with_identity(
+        &fx.runtime,
+        &damaged,
+        TaskUpdateParams {
+            upsert_artifacts: vec![TaskArtifact::from_text("checks/proof.log", "passed")],
+            ..Default::default()
+        },
+        None,
+        Some("codex".into()),
+    )
+    .unwrap();
+
+    let registry_path = task_registry_path(&fx.runtime.base().global_root());
+    let reg = TaskRegistryStore::open(&registry_path).unwrap();
+    let bundle = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &damaged)
+        .unwrap();
+    let manifest = bundle
+        .join("artifacts")
+        .join(TASK_ARTIFACT_MANIFEST_FILE_NAME);
+    let outside = fx
+        ._root
+        .path()
+        .join("linked-artifact-manifest-missing-row.yaml");
+    std::fs::copy(&manifest, &outside).unwrap();
+    std::fs::remove_file(&manifest).unwrap();
+    symlink(&outside, &manifest).unwrap();
+
+    let conn = rusqlite::Connection::open(&registry_path).unwrap();
+    let deleted = conn
+        .execute(
+            "DELETE FROM task_bundle_index WHERE task_id = ?1",
+            [&missing_row],
+        )
+        .unwrap();
+    assert_eq!(deleted, 1, "expected one deleted index row");
+    drop(conn);
+
+    let digest = fx.p_digest();
+    assert_eq!(digest.requests.len(), 1, "{:?}", digest.requests);
+    assert_eq!(digest.requests[0].task_id, healthy);
+    assert_eq!(digest.raised.len(), 1, "{:?}", digest.raised);
+    assert_eq!(digest.raised[0].id, digest.requests[0].id);
+    assert!(
+        digest.requests.iter().all(|req| req.task_id != damaged),
+        "{:?}",
+        digest.requests
+    );
+    assert!(
+        digest
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&damaged)),
+        "{:?}",
+        digest.warnings
+    );
+
+    let still_missing: i64 = rusqlite::Connection::open(&registry_path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM task_bundle_index WHERE task_id = ?1",
+            [&missing_row],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(still_missing, 0, "index row remains missing");
+
+    let healthy_request_id = digest.requests[0].id.clone();
+    let second_digest = fx.p_digest();
+    assert!(
+        second_digest.raised.is_empty(),
+        "{:?}",
+        second_digest.raised
+    );
+    assert_eq!(
+        second_digest.requests.len(),
+        1,
+        "{:?}",
+        second_digest.requests
+    );
+    assert_eq!(second_digest.requests[0].id, healthy_request_id);
+    assert!(
+        second_digest
+            .warnings
+            .iter()
+            .any(|warning| warning.contains(&damaged)),
+        "{:?}",
+        second_digest.warnings
+    );
+
+    let tool_listing = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(tool_listing["count"], 1, "{tool_listing}");
+    assert_eq!(tool_listing["requests"][0]["id"], healthy_request_id);
+    assert!(
+        tool_listing["warnings"]
+            .as_array()
+            .is_some_and(|warnings| warnings.iter().any(|warning| {
+                warning
+                    .as_str()
+                    .is_some_and(|warning| warning.contains(&damaged))
+            })),
+        "{tool_listing}"
+    );
+
+    let strict_error = task::get_task(fx.runtime.stored(), &damaged).unwrap_err();
+    assert!(matches!(strict_error, OrbitError::TaskBundleCorrupt { .. }));
+    assert!(
+        strict_error.to_string().contains(&damaged),
+        "{strict_error}"
+    );
+    let task_list_error = run_tool(&fx.runtime, "orbit.task.list", json!({})).unwrap_err();
+    assert!(matches!(
+        task_list_error,
+        OrbitError::TaskBundleCorrupt { .. }
+    ));
+    assert!(
+        task_list_error.to_string().contains(&damaged),
+        "{task_list_error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn linked_artifacts_directory_is_refused_by_strict_bundle_reads() {
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::TASK_ARTIFACT_MANIFEST_FILE_NAME;
