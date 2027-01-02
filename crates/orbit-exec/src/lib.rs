@@ -84,7 +84,9 @@ pub use build_sandbox::{
     probe_script_root, probe_script_sandbox, probe_script_sandbox_network, run_build_phase,
     run_host_line, run_script_sandboxed, script_input_conflict, script_scratch_path_in_sandbox,
 };
-pub use credential_paths::default_credential_read_denies;
+pub use credential_paths::{
+    ProviderStateEnv, ProviderStateRoot, default_credential_read_denies, provider_state_roots,
+};
 pub use linux_landlock::{LandlockBoundary, spawn_under_linux_landlock_boundary};
 #[cfg(unix)]
 pub use linux_landlock::{
