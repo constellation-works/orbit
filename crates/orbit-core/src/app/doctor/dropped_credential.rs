@@ -15,13 +15,8 @@ const CHECK: &str = "env-pass-dropped";
 
 /// The `env-pass-dropped` row for this workspace.
 pub(super) fn doctor_check_dropped_credentials(runtime: &Base, env: &Env) -> WorkspaceDoctorResult {
-    let row = |status, message: String, remediation: Option<String>| WorkspaceDoctorResult {
-        check_name: CHECK.to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
+    let row = |status, message, remediation| {
+        WorkspaceDoctorResult::new(CHECK, status, message, remediation)
     };
     let roots = ConfigRoots::new(runtime.global_root(), runtime.shared_root());
     // An unloadable config or unresolvable routing is the `provider-routing`

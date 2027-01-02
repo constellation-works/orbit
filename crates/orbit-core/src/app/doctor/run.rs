@@ -85,14 +85,12 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
                     .resource_throttle_settings()
                     .cpu_source
                     .to_string(),
-                rows: vec![WorkspaceDoctorResult {
-                    check_name: "runtime".to_string(),
-                    status: WorkspaceDoctorStatus::Error,
+                rows: vec![WorkspaceDoctorResult::new(
+                    "runtime",
+                    WorkspaceDoctorStatus::Error,
                     message,
-                    remediation: Some(remediation.to_string()),
-                    call: None,
-                    duration_ms: 0,
-                }],
+                    Some(remediation.to_string()),
+                )],
                 deferred: Vec::new(),
             });
         }

@@ -87,12 +87,5 @@ fn worker_containment_row_for(
             }
         }
     };
-    WorkspaceDoctorResult {
-        check_name: "worker-containment".to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new("worker-containment", status, message, remediation)
 }

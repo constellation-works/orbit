@@ -30,7 +30,7 @@ fn backlog_row(runtime: &Run) -> Option<WorkspaceDoctorResult> {
     let waiting = match task::browser_kit_backlog_waits(runtime) {
         Ok(waiting) => waiting,
         Err(error) => {
-            return Some(row(
+            return Some(WorkspaceDoctorResult::new(
                 "browser-kit-backlog",
                 WorkspaceDoctorStatus::Warning,
                 format!("cannot read the backlog for `ui` tasks: {error}"),
@@ -41,7 +41,7 @@ fn backlog_row(runtime: &Run) -> Option<WorkspaceDoctorResult> {
     if waiting.is_empty() {
         return None;
     }
-    Some(row(
+    Some(WorkspaceDoctorResult::new(
         "browser-kit-backlog",
         WorkspaceDoctorStatus::Warning,
         format!(
@@ -62,7 +62,7 @@ fn kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> {
     let layout = match KitLayout::current_user(env) {
         Ok(layout) => layout,
         Err(error) => {
-            return vec![row(
+            return vec![WorkspaceDoctorResult::new(
                 "browser-kit",
                 WorkspaceDoctorStatus::Warning,
                 format!("cannot locate the browser kit: {error}"),
@@ -74,7 +74,7 @@ fn kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> {
     if !status.inspection.present {
         // Shown as `~/...` rather than the absolute path, so the message does not
         // embed the home directory of whichever process rendered it.
-        return vec![row(
+        return vec![WorkspaceDoctorResult::new(
             "browser-kit",
             WorkspaceDoctorStatus::Info,
             format!(
@@ -87,14 +87,14 @@ fn kit_rows(probe: &Probe<'_>) -> Vec<WorkspaceDoctorResult> {
     }
     let mut rows = vec![kit_row(&status)];
     if let Some(problem) = status.library_problem {
-        rows.push(row(
+        rows.push(WorkspaceDoctorResult::new(
             "browser-kit-libraries",
             WorkspaceDoctorStatus::Warning,
             problem.problem,
             Some(problem.fix),
         ));
     } else if status.libraries_checked {
-        rows.push(row(
+        rows.push(WorkspaceDoctorResult::new(
             "browser-kit-libraries",
             WorkspaceDoctorStatus::Ok,
             "Chromium resolves every system library it needs".to_string(),
@@ -109,7 +109,7 @@ fn kit_row(status: &BrowserKit) -> WorkspaceDoctorResult {
     let problems = &status.problems;
     if problems.is_empty() {
         let kit = &status.inspection;
-        return row(
+        return WorkspaceDoctorResult::new(
             "browser-kit",
             WorkspaceDoctorStatus::Ok,
             format!(
@@ -130,7 +130,7 @@ fn kit_row(status: &BrowserKit) -> WorkspaceDoctorResult {
             fixes.push(problem.fix.clone());
         }
     }
-    row(
+    WorkspaceDoctorResult::new(
         "browser-kit",
         WorkspaceDoctorStatus::Warning,
         problems
@@ -171,8 +171,10 @@ fn node_row(probe: &Probe<'_>, node_fix: &str) -> WorkspaceDoctorResult {
     };
     let message = format!("node: login shell: {login_text}; scheduler service: {service_text}");
     match (&login, &service_node) {
-        (Some(_), _) => row("browser-kit-node", WorkspaceDoctorStatus::Ok, message, None),
-        (None, Some(path)) => row(
+        (Some(_), _) => {
+            WorkspaceDoctorResult::new("browser-kit-node", WorkspaceDoctorStatus::Ok, message, None)
+        }
+        (None, Some(path)) => WorkspaceDoctorResult::new(
             "browser-kit-node",
             WorkspaceDoctorStatus::Warning,
             message,
@@ -183,7 +185,7 @@ fn node_row(probe: &Probe<'_>, node_fix: &str) -> WorkspaceDoctorResult {
                 path.parent().unwrap_or(path).display()
             )),
         ),
-        (None, None) => row(
+        (None, None) => WorkspaceDoctorResult::new(
             "browser-kit-node",
             WorkspaceDoctorStatus::Warning,
             message,
@@ -229,20 +231,4 @@ fn plist_path(plist: &str) -> Option<String> {
     let after_key = plist.split("<key>PATH</key>").nth(1)?;
     let value = after_key.split("<string>").nth(1)?;
     value.split("</string>").next().map(str::to_string)
-}
-
-fn row(
-    name: &str,
-    status: WorkspaceDoctorStatus,
-    message: String,
-    remediation: Option<String>,
-) -> WorkspaceDoctorResult {
-    WorkspaceDoctorResult {
-        check_name: name.to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
 }

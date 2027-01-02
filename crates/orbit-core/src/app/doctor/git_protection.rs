@@ -29,12 +29,5 @@ pub(super) fn git_protection_row(runtime: &Base) -> WorkspaceDoctorResult {
             Some("Fix the access error named above, then rerun `orbit doctor`.".to_string()),
         ),
     };
-    WorkspaceDoctorResult {
-        check_name: "git-protection".to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new("git-protection", status, message, remediation)
 }

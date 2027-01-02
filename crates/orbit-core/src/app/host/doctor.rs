@@ -208,12 +208,5 @@ fn row(
     message: String,
     remediation: Option<&str>,
 ) -> WorkspaceDoctorResult {
-    WorkspaceDoctorResult {
-        check_name: CHECK.to_string(),
-        status,
-        message,
-        remediation: remediation.map(ToOwned::to_owned),
-        call: None,
-        duration_ms: 0,
-    }
+    WorkspaceDoctorResult::new(CHECK, status, message, remediation.map(ToOwned::to_owned))
 }

@@ -30,30 +30,27 @@ pub(super) type ScanReport = (
 pub(super) fn state_directory_permissions_row(runtime: &Run) -> WorkspaceDoctorResult {
     #[cfg(unix)]
     {
-        let scan =
-            match inspect_state_directories(runtime.base()) {
-                Ok(scan) => scan,
-                Err(error) => return WorkspaceDoctorResult {
-                    check_name: "state-directory-permissions".to_string(),
-                    status: WorkspaceDoctorStatus::Error,
-                    message: error.to_string(),
-                    remediation: Some(
+        let scan = match inspect_state_directories(runtime.base()) {
+            Ok(scan) => scan,
+            Err(error) => {
+                return WorkspaceDoctorResult::new(
+                    "state-directory-permissions",
+                    WorkspaceDoctorStatus::Error,
+                    error.to_string(),
+                    Some(
                         "Fix the directory access error named above, then rerun `orbit doctor`."
                             .to_string(),
                     ),
-                    call: None,
-                    duration_ms: 0,
-                },
-            };
+                );
+            }
+        };
         if scan.writable.is_empty() {
-            return WorkspaceDoctorResult {
-                check_name: "state-directory-permissions".to_string(),
-                status: WorkspaceDoctorStatus::Ok,
-                message: "all Orbit state directories deny group/world write access".to_string(),
-                remediation: None,
-                call: None,
-                duration_ms: 0,
-            };
+            return WorkspaceDoctorResult::new(
+                "state-directory-permissions",
+                WorkspaceDoctorStatus::Ok,
+                "all Orbit state directories deny group/world write access".to_string(),
+                None,
+            );
         }
         let locations = scan
             .offenders
@@ -61,30 +58,33 @@ pub(super) fn state_directory_permissions_row(runtime: &Run) -> WorkspaceDoctorR
             .map(|(path, count)| format!("{} ({count} writable)", path.display()))
             .collect::<Vec<_>>()
             .join(", ");
-        WorkspaceDoctorResult {
-            check_name: "state-directory-permissions".to_string(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!("{} Orbit state director{} group/world writable under: {locations}",
-                scan.writable.len(), if scan.writable.len() == 1 { "y is" } else { "ies are" }),
-            remediation: Some(
+        WorkspaceDoctorResult::new(
+            "state-directory-permissions",
+            WorkspaceDoctorStatus::Warning,
+            format!(
+                "{} Orbit state director{} group/world writable under: {locations}",
+                scan.writable.len(),
+                if scan.writable.len() == 1 {
+                    "y is"
+                } else {
+                    "ies are"
+                }
+            ),
+            Some(
                 "Run `orbit doctor --fix-state-directory-permissions` to restrict writable Orbit state directories to owner-only access, excluding run worktrees and target trees, then rerun `orbit doctor`."
                     .to_string(),
             ),
-            call: None,
-            duration_ms: 0,
-        }
+        )
     }
     #[cfg(not(unix))]
     {
         let _ = runtime;
-        WorkspaceDoctorResult {
-            call: None,
-            duration_ms: 0,
-            check_name: "state-directory-permissions".to_string(),
-            status: WorkspaceDoctorStatus::Skipped,
-            message: "Unix directory mode checks are not available on this platform".to_string(),
-            remediation: None,
-        }
+        WorkspaceDoctorResult::new(
+            "state-directory-permissions",
+            WorkspaceDoctorStatus::Skipped,
+            "Unix directory mode checks are not available on this platform".to_string(),
+            None,
+        )
     }
 }
 

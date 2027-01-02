@@ -63,14 +63,12 @@ impl DoctorCommand {
         } else {
             "Fix the check above, then rerun `orbit doctor` for the full report."
         };
-        let runtime = WorkspaceDoctorResult {
-            call: None,
-            duration_ms: 0,
-            check_name: "runtime".to_string(),
-            status: WorkspaceDoctorStatus::Error,
-            message: format!("The runtime did not open, so no other check ran: {bootstrap}"),
-            remediation: Some(remediation.to_string()),
-        };
+        let runtime = WorkspaceDoctorResult::new(
+            "runtime",
+            WorkspaceDoctorStatus::Error,
+            format!("The runtime did not open, so no other check ran: {bootstrap}"),
+            Some(remediation.to_string()),
+        );
         Some(doctor::report_output(
             misplaced.into_iter().chain([runtime]).collect(),
             self.report_filter(),
@@ -125,14 +123,12 @@ impl DoctorCommand {
         else {
             unreachable!("a doctor report command answers with its rows")
         };
-        let mut results = vec![WorkspaceDoctorResult {
-            call: None,
-            duration_ms: 0,
-            check_name: "resource-throttle".to_string(),
-            status: WorkspaceDoctorStatus::Info,
-            message: format!("CPU source: {cpu_source}"),
-            remediation: None,
-        }];
+        let mut results = vec![WorkspaceDoctorResult::new(
+            "resource-throttle",
+            WorkspaceDoctorStatus::Info,
+            format!("CPU source: {cpu_source}"),
+            None,
+        )];
         results.extend(repaired_rows);
         results.extend(rows);
         doctor::report_output(

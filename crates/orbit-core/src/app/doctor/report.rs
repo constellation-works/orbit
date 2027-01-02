@@ -128,36 +128,28 @@ pub fn misplaced_plugin_enablement_row(
 pub(super) fn plugin_enablement_row_for(global_root: &std::path::Path) -> WorkspaceDoctorResult {
     let path = global_root.join("config.toml");
     match orbit_config::misplaced_global_plugin_enablement(&path) {
-        Ok(Some(misplaced)) => WorkspaceDoctorResult {
-            check_name: "plugin-enablement".into(),
-            status: WorkspaceDoctorStatus::Error,
-            message: format!(
+        Ok(Some(misplaced)) => WorkspaceDoctorResult::new(
+            "plugin-enablement",
+            WorkspaceDoctorStatus::Error,
+            format!(
                 "[plugin_enablement] is misplaced in host config '{}' on host '{}': it is a workspace setting and its presence fails every config load on this host",
                 misplaced.path.display(),
                 misplaced.host
             ),
-            remediation: Some(orbit_config::global_plugin_enablement_fix(&misplaced.path)),
-            call: None,
-            duration_ms: 0,
-        },
-        Ok(None) => WorkspaceDoctorResult {
-            check_name: "plugin-enablement".into(),
-            status: WorkspaceDoctorStatus::Ok,
-            message: "no [plugin_enablement] table in the host config".into(),
-            remediation: None,
-            call: None,
-            duration_ms: 0,
-        },
-        Err(error) => WorkspaceDoctorResult {
-            check_name: "plugin-enablement".into(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!("cannot inspect host config '{}': {error}", path.display()),
-            remediation: Some(
-                "Fix the host config file named above, then rerun `orbit doctor`.".into(),
-            ),
-            call: None,
-            duration_ms: 0,
-        },
+            Some(orbit_config::global_plugin_enablement_fix(&misplaced.path)),
+        ),
+        Ok(None) => WorkspaceDoctorResult::new(
+            "plugin-enablement",
+            WorkspaceDoctorStatus::Ok,
+            "no [plugin_enablement] table in the host config".into(),
+            None,
+        ),
+        Err(error) => WorkspaceDoctorResult::new(
+            "plugin-enablement",
+            WorkspaceDoctorStatus::Warning,
+            format!("cannot inspect host config '{}': {error}", path.display()),
+            Some("Fix the host config file named above, then rerun `orbit doctor`.".into()),
+        ),
     }
 }
 
@@ -188,14 +180,12 @@ fn build_row() -> WorkspaceDoctorResult {
             Some("Install a binary built from a Git checkout to read its commit."),
         ),
     };
-    WorkspaceDoctorResult {
-        check_name: "build".into(),
-        status: WorkspaceDoctorStatus::Info,
+    WorkspaceDoctorResult::new(
+        "build",
+        WorkspaceDoctorStatus::Info,
         message,
-        remediation: remediation.map(str::to_string),
-        call: None,
-        duration_ms: 0,
-    }
+        remediation.map(str::to_string),
+    )
 }
 
 /// The capability labels this host carries for tasks' `requires_labels`:
@@ -212,58 +202,55 @@ fn host_labels_row(runtime: &Base) -> WorkspaceDoctorResult {
             quoted_labels(&labels)
         )
     };
-    WorkspaceDoctorResult {
-        check_name: "host-labels".into(),
-        status: WorkspaceDoctorStatus::Info,
+    WorkspaceDoctorResult::new(
+        "host-labels",
+        WorkspaceDoctorStatus::Info,
         message,
-        remediation: runtime.machine_labels().is_empty().then(|| {
+        runtime.machine_labels().is_empty().then(|| {
             "Declare `machine.labels` in machine settings for tasks that require a capability \
              this host has."
                 .to_string()
         }),
-        call: None,
-        duration_ms: 0,
-    }
+    )
 }
 
 fn build_budget_rows(runtime: &crate::runtime::Host) -> Vec<WorkspaceDoctorResult> {
     match build_budget_capacity_warnings(runtime) {
-        Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult {
-            check_name: "build-budget".into(),
-            status: WorkspaceDoctorStatus::Ok,
-            message: "No running drain exceeds host build slots.".into(),
-            remediation: None,
-            call: None,
-            duration_ms: 0,
-        }],
-        Ok(warnings) => warnings.into_iter().map(|warning| WorkspaceDoctorResult {
-            check_name: "build-budget".into(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!(
-                "{}: {}",
-                warning["run_id"].as_str().unwrap_or("drain"),
-                warning["message"].as_str().unwrap_or("capacity mismatch")
-            ),
-            remediation: Some(format!(
-                "Set ORBIT_BUILD_SLOTS or edit {}; or lower orbit run concurrency.",
-                warning["settings_file"]
-                    .as_str()
-                    .unwrap_or("~/.orbit/cache/build-budget/slots")
-            )),
-            call: None,
-            duration_ms: 0,
-        }).collect(),
-        Err(error) => vec![WorkspaceDoctorResult {
-            check_name: "build-budget".into(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!("Cannot inspect build-budget capacity: {error}"),
-            remediation: Some(
+        Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult::new(
+            "build-budget",
+            WorkspaceDoctorStatus::Ok,
+            "No running drain exceeds host build slots.".into(),
+            None,
+        )],
+        Ok(warnings) => warnings
+            .into_iter()
+            .map(|warning| {
+                WorkspaceDoctorResult::new(
+                    "build-budget",
+                    WorkspaceDoctorStatus::Warning,
+                    format!(
+                        "{}: {}",
+                        warning["run_id"].as_str().unwrap_or("drain"),
+                        warning["message"].as_str().unwrap_or("capacity mismatch")
+                    ),
+                    Some(format!(
+                        "Set ORBIT_BUILD_SLOTS or edit {}; or lower orbit run concurrency.",
+                        warning["settings_file"]
+                            .as_str()
+                            .unwrap_or("~/.orbit/cache/build-budget/slots")
+                    )),
+                )
+            })
+            .collect(),
+        Err(error) => vec![WorkspaceDoctorResult::new(
+            "build-budget",
+            WorkspaceDoctorStatus::Warning,
+            format!("Cannot inspect build-budget capacity: {error}"),
+            Some(
                 "Check ORBIT_BUILD_SLOTS and ~/.orbit/cache/build-budget/slots, then rerun orbit doctor."
                     .into(),
             ),
-            call: None,
-            duration_ms: 0,
-        }],
+        )],
     }
 }
 
@@ -388,103 +375,98 @@ fn routed_provider_rows(runtime: &Stored, env: &Env) -> Vec<WorkspaceDoctorResul
     ) {
         Ok(config) => config,
         Err(error) => {
-            return vec![WorkspaceDoctorResult {
-                check_name: "provider-routing".to_string(),
-                status: WorkspaceDoctorStatus::Error,
-                message: format!("cannot inspect effective crew routing: {error}"),
-                remediation: Some(
-                    "Repair the config reported by `orbit doctor`, then rerun it.".to_string(),
-                ),
-                call: None,
-                duration_ms: 0,
-            }];
+            return vec![WorkspaceDoctorResult::new(
+                "provider-routing",
+                WorkspaceDoctorStatus::Error,
+                format!("cannot inspect effective crew routing: {error}"),
+                Some("Repair the config reported by `orbit doctor`, then rerun it.".to_string()),
+            )];
         }
     };
 
     let names = match routed_crew_names(&config) {
         Ok(names) => names,
         Err(message) => {
-            return vec![WorkspaceDoctorResult {
-                check_name: "provider-routing".to_string(),
-                status: WorkspaceDoctorStatus::Error,
+            return vec![WorkspaceDoctorResult::new(
+                "provider-routing",
+                WorkspaceDoctorStatus::Error,
                 message,
-                remediation: Some(
-                    "Repair the config reported by `orbit doctor`, then rerun it.".to_string(),
-                ),
-                call: None,
-                duration_ms: 0,
-            }];
+                Some("Repair the config reported by `orbit doctor`, then rerun it.".to_string()),
+            )];
         }
     };
 
     names.into_iter().map(|name| {
         let check_name = format!("provider:{name}");
         let Some(crew) = orbit_types::identity::find_crew(&name, &config.crews) else {
-            return WorkspaceDoctorResult {
+            return WorkspaceDoctorResult::new(
                 check_name,
-                status: WorkspaceDoctorStatus::Error,
-                message: format!("routed crew '{name}' is not configured"),
-                remediation: Some(format!("Define crew '{name}' in config.toml or change workflow routing.")),
-                call: None,
-                duration_ms: 0,
-            };
+                WorkspaceDoctorStatus::Error,
+                format!("routed crew '{name}' is not configured"),
+                Some(format!("Define crew '{name}' in config.toml or change workflow routing.")),
+            );
         };
         let provider = &crew.assignment.provider;
         match runtime.get_executor_def(provider) {
             // Unsupported here, not missing: the rule `orbit doctor providers`
             // applies, so the operator is not told to install it on this host.
-            Ok(Some(def)) if unsupported_on_this_os(&def) => WorkspaceDoctorResult {
+            Ok(Some(def)) if unsupported_on_this_os(&def) => WorkspaceDoctorResult::new(
                 check_name,
-                status: WorkspaceDoctorStatus::Skipped,
-                message: format!("crew '{name}' uses provider '{provider}', which is unsupported on this OS"),
-                remediation: None,
-                call: None,
-                duration_ms: 0,
-            },
+                WorkspaceDoctorStatus::Skipped,
+                format!(
+                    "crew '{name}' uses provider '{provider}', which is unsupported on this OS"
+                ),
+                None,
+            ),
             Ok(Some(def)) => match def.command.as_deref() {
                 Some(program) => match runtime.base().locate_provider_launcher(program) {
-                    Some(path) => WorkspaceDoctorResult {
+                    Some(path) => WorkspaceDoctorResult::new(
                         check_name,
-                        status: WorkspaceDoctorStatus::Ok,
-                        message: format!("crew '{name}' uses provider '{provider}'; CLI '{}' found at {} (authentication not checked)", program, path.display()),
-                        remediation: None,
-                        call: None,
-                        duration_ms: 0,
-                    },
-                    None => WorkspaceDoctorResult {
+                        WorkspaceDoctorStatus::Ok,
+                        format!(
+                            "crew '{name}' uses provider '{provider}'; CLI '{}' found at {} \
+                             (authentication not checked)",
+                            program,
+                            path.display()
+                        ),
+                        None,
+                    ),
+                    None => WorkspaceDoctorResult::new(
                         check_name,
-                        status: WorkspaceDoctorStatus::Error,
-                        message: format!("crew '{name}' uses provider '{provider}'; CLI '{program}' was not found"),
-                        remediation: Some(format!("Install the '{program}' CLI or change crew '{name}' to an available provider.")),
-                        call: None,
-                        duration_ms: 0,
-                    },
+                        WorkspaceDoctorStatus::Error,
+                        format!(
+                            "crew '{name}' uses provider '{provider}'; CLI '{program}' was not \
+                             found"
+                        ),
+                        Some(format!(
+                            "Install the '{program}' CLI or change crew '{name}' to an available \
+                             provider."
+                        )),
+                    ),
                 },
-                None => WorkspaceDoctorResult {
+                None => WorkspaceDoctorResult::new(
                     check_name,
-                    status: WorkspaceDoctorStatus::Skipped,
-                    message: format!("crew '{name}' uses provider '{provider}', which has no CLI command"),
-                    remediation: None,
-                    call: None,
-                    duration_ms: 0,
-                },
+                    WorkspaceDoctorStatus::Skipped,
+                    format!("crew '{name}' uses provider '{provider}', which has no CLI command"),
+                    None,
+                ),
             },
-            Ok(None) => WorkspaceDoctorResult {
+            Ok(None) => WorkspaceDoctorResult::new(
                 check_name,
-                status: WorkspaceDoctorStatus::Error,
-                message: format!("crew '{name}' uses provider '{provider}', but no executor definition exists"),
-                remediation: Some(format!("Restore the '{provider}' executor definition or change crew '{name}'.")),
-                call: None,
-                duration_ms: 0,
-            },
-            Err(error) => WorkspaceDoctorResult {
+                WorkspaceDoctorStatus::Error,
+                format!(
+                    "crew '{name}' uses provider '{provider}', but no executor definition exists"
+                ),
+                Some(format!(
+                    "Restore the '{provider}' executor definition or change crew '{name}'."
+                )),
+            ),
+            Err(error) => WorkspaceDoctorResult::new(
                 check_name,
-                status: WorkspaceDoctorStatus::Error,
-                message: format!("cannot inspect provider '{provider}' for crew '{name}': {error}"),
-                remediation: Some("Repair executor storage, then rerun `orbit doctor`.".to_string()),
-                call: None,
-                duration_ms: 0,
-            },
+                WorkspaceDoctorStatus::Error,
+                format!("cannot inspect provider '{provider}' for crew '{name}': {error}"),
+                Some("Repair executor storage, then rerun `orbit doctor`.".to_string()),
+            ),
         }
     }).collect()
 }
@@ -557,26 +539,24 @@ fn provider_auth_rows(runtime: &Run) -> Vec<WorkspaceDoctorResult> {
     match active_pull_auth_exclusions(runtime) {
         Ok(exclusions) => exclusions
             .into_iter()
-            .map(|exclusion| WorkspaceDoctorResult {
-                check_name: format!(
-                    "provider-auth:{}",
-                    provider_account_label(&exclusion.provider, exclusion.account.as_deref())
-                ),
-                status: WorkspaceDoctorStatus::Warning,
-                message: exclusion.describe(),
-                remediation: Some(exclusion.relogin_hint),
-                call: None,
-                duration_ms: 0,
+            .map(|exclusion| {
+                WorkspaceDoctorResult::new(
+                    format!(
+                        "provider-auth:{}",
+                        provider_account_label(&exclusion.provider, exclusion.account.as_deref())
+                    ),
+                    WorkspaceDoctorStatus::Warning,
+                    exclusion.describe(),
+                    Some(exclusion.relogin_hint),
+                )
             })
             .collect(),
-        Err(error) => vec![WorkspaceDoctorResult {
-            check_name: "provider-auth".into(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!("could not inspect active drain authentication exclusions: {error}"),
-            remediation: Some("Inspect the drain with `orbit run show`.".into()),
-            call: None,
-            duration_ms: 0,
-        }],
+        Err(error) => vec![WorkspaceDoctorResult::new(
+            "provider-auth",
+            WorkspaceDoctorStatus::Warning,
+            format!("could not inspect active drain authentication exclusions: {error}"),
+            Some("Inspect the drain with `orbit run show`.".into()),
+        )],
     }
 }
 
@@ -604,14 +584,12 @@ pub(super) fn provider_limit_findings(
     let view = task::provider_limits_view(runtime, chrono::Utc::now());
     let now = view.as_of;
     let row = |check_name: String, status, message: String, remediation: Option<&str>| {
-        WorkspaceDoctorResult {
+        WorkspaceDoctorResult::new(
             check_name,
             status,
             message,
-            remediation: remediation.map(ToString::to_string),
-            call: None,
-            duration_ms: 0,
-        }
+            remediation.map(ToString::to_string),
+        )
     };
     if let Some(error) = &view.error {
         return vec![(
@@ -755,26 +733,26 @@ fn mcp_registration_row(
         probe.env,
     );
     if clients.is_empty() {
-        WorkspaceDoctorResult {
-            check_name: "mcp-registration".to_string(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: "no Orbit MCP client registration found for this workspace".to_string(),
-            remediation: Some("Run `orbit mcp init --auto` in this workspace, or configure a client with `orbit mcp init --client <client>`.".to_string()),
-            call: None,
-            duration_ms: 0,
-        }
+        WorkspaceDoctorResult::new(
+            "mcp-registration",
+            WorkspaceDoctorStatus::Warning,
+            "no Orbit MCP client registration found for this workspace".to_string(),
+            Some(
+                "Run `orbit mcp init --auto` in this workspace, or configure a client with \
+                 `orbit mcp init --client <client>`."
+                    .to_string(),
+            ),
+        )
     } else {
-        WorkspaceDoctorResult {
-            check_name: "mcp-registration".to_string(),
-            status: WorkspaceDoctorStatus::Ok,
-            message: format!(
+        WorkspaceDoctorResult::new(
+            "mcp-registration",
+            WorkspaceDoctorStatus::Ok,
+            format!(
                 "Orbit MCP registered in: {} (connection not checked)",
                 clients.join(", ")
             ),
-            remediation: None,
-            call: None,
-            duration_ms: 0,
-        }
+            None,
+        )
     }
 }
 
@@ -792,17 +770,15 @@ fn clock_unit_row(global_root: &std::path::Path) -> WorkspaceDoctorResult {
             add_clock_hold(&mut row, global_root);
             row
         }
-        Err(error) => WorkspaceDoctorResult {
-            check_name: "clock-unit".to_string(),
-            status: WorkspaceDoctorStatus::Warning,
-            message: format!("could not inspect the sweep clock unit: {error}"),
-            remediation: Some(
+        Err(error) => WorkspaceDoctorResult::new(
+            "clock-unit",
+            WorkspaceDoctorStatus::Warning,
+            format!("could not inspect the sweep clock unit: {error}"),
+            Some(
                 "Fix the home-directory or unit-file error named above, then rerun `orbit doctor`."
                     .to_string(),
             ),
-            call: None,
-            duration_ms: 0,
-        },
+        ),
     }
 }
 
@@ -920,12 +896,10 @@ fn clock_unit_row_from_inspection(inspection: &ClockUnitInspection) -> Workspace
         | ClockUnitVerdict::Unrunnable { .. } => WorkspaceDoctorStatus::Warning,
         ClockUnitVerdict::VersionMismatch => WorkspaceDoctorStatus::Error,
     };
-    WorkspaceDoctorResult {
-        check_name: "clock-unit".to_string(),
+    WorkspaceDoctorResult::new(
+        "clock-unit",
         status,
-        message: inspection.doctor_message(),
-        remediation: inspection.doctor_remediation(),
-        call: None,
-        duration_ms: 0,
-    }
+        inspection.doctor_message(),
+        inspection.doctor_remediation(),
+    )
 }

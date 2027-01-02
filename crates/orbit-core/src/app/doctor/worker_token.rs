@@ -86,13 +86,8 @@ pub(super) struct WorkerTokenFacts {
 }
 
 pub(super) fn worker_token_row(facts: &WorkerTokenFacts) -> WorkspaceDoctorResult {
-    let row = |status, message: String, remediation: Option<String>| WorkspaceDoctorResult {
-        check_name: CHECK.to_string(),
-        status,
-        message,
-        remediation,
-        call: None,
-        duration_ms: 0,
+    let row = |status, message, remediation| {
+        WorkspaceDoctorResult::new(CHECK, status, message, remediation)
     };
     if !facts.macos {
         return row(
