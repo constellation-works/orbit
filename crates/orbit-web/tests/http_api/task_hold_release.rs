@@ -2,7 +2,6 @@
 //! hold, even when the server has no terminal or actor name. An agent, and a
 //! session without operator authority, release nothing.
 
-use std::ffi::OsStr;
 use chrono::Utc;
 use orbit_core::app::task::{self, TaskAddParams};
 use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
@@ -12,6 +11,7 @@ use orbit_types::workflow::{
     unresolved_source_repair_completion_hold,
 };
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 
 use super::support::{Fixture, Server, isolated};
 
