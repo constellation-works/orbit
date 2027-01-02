@@ -58,8 +58,10 @@ const OBSERVED_FIRE_LIMIT: usize = 20;
 /// Server-computed trial phase of a routine's circuit breaker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BreakerTrialPhase {
-    /// No active or upcoming trial: breaker is closed, or an admitted trial
-    /// already finished and awaits the next sweep pass.
+    /// No active or upcoming trial: breaker is closed, an admitted trial
+    /// already finished and awaits the next sweep pass, or a spent trial (a
+    /// dispatched trial or bypass run ended `skipped` or `held`) waits for a
+    /// new bypass request or reset.
     None,
     /// Breaker is open with an upcoming or admitted trial that has not fired
     /// yet.
