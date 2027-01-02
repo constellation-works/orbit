@@ -42,6 +42,7 @@ case "$*" in
     printf 'FragmentPath=%s\n' "$FAKE_UNIT_PATH"
     printf 'Environment=%s\n' "${FAKE_UNIT_ENV:-}"
     printf 'EnvironmentFiles=%s\n' "${FAKE_UNIT_ENV_FILES:-}"
+    printf '%s\n' "${FAKE_UNIT_PROPERTIES:-}"
     exit 0 ;;
   *"--property=MainPID"*"orbit-sweep.service"*)
     printf 'MainPID=0\nFragmentPath=%s\n' "$FAKE_UNIT_PATH"
@@ -345,4 +346,101 @@ pass = ["HOME", "PATH", "CLAUDE_CODE_OAUTH_TOKEN"]
         serde_json::json!(["CLAUDE_CODE_OAUTH_TOKEN"])
     );
     assert!(!raw_json.contains(SECRET));
+}
+
+/// systemd applies `Environment=`, then every `EnvironmentFile=`, then
+/// `UnsetEnvironment=`, so the last of them to name a variable decides whether
+/// the service holds it. A wrong answer about a credential is worse than none,
+/// so a unit whose effect cannot be read from names alone is `unknown`.
+#[test]
+fn clock_status_applies_unit_environment_directives_in_systemd_order() {
+    let fixture = Fixture::new();
+    fixture.write_config(
+        r#"
+[execution.env]
+pass = ["HOME", "PATH", "TOKEN"]
+"#,
+    );
+    fixture.set_manager_env("PATH=/usr/bin:/bin\n");
+    let set = format!("TOKEN={SECRET}");
+    let file = |name: &str, body: &str| {
+        let path = fixture.home.join(name);
+        write_env_file(&path, body);
+        format!("EnvironmentFiles={} (ignore_errors=no)\n", path.display())
+    };
+    let sets = file("sets.env", &format!("{set}\n"));
+    let clears = file("clears.env", "TOKEN=\n");
+    let long = format!("{set}\n#{}\n", "x".repeat(64 * 1024));
+    let absent = "EnvironmentFiles=/nonexistent/unit.env";
+
+    for (case, properties, expected) in [
+        (
+            "a file clears",
+            format!("Environment={set}\n{clears}"),
+            "degraded",
+        ),
+        (
+            "a file sets",
+            format!("Environment=TOKEN=\n{sets}"),
+            "ready",
+        ),
+        ("last file wins", format!("{sets}{clears}"), "degraded"),
+        (
+            "every file counts",
+            sets.clone() + &file("a.env", "; x\nA=b\"c\n"),
+            "ready",
+        ),
+        (
+            "unset is last",
+            format!("{sets}UnsetEnvironment=A TOKEN"),
+            "degraded",
+        ),
+        (
+            "unset of another",
+            format!("{sets}UnsetEnvironment=A=1"),
+            "ready",
+        ),
+        ("quoted nothing", file("b.env", "TOKEN=\"\"\n"), "degraded"),
+        ("quoted parts", file("c.env", "TOKEN='' \"a\"\n"), "ready"),
+        (
+            "optional file",
+            format!("Environment={set}\n{absent} (ignore_errors=yes)"),
+            "ready",
+        ),
+        (
+            "required file",
+            format!("Environment={set}\n{absent} (ignore_errors=no)"),
+            "unknown",
+        ),
+        (
+            "pattern",
+            "EnvironmentFiles=/etc/*.env (ignore_errors=yes)".into(),
+            "unknown",
+        ),
+        ("over 64 KiB", file("d.env", &long), "unknown"),
+        (
+            "open quote",
+            sets.clone() + &file("e.env", "A=\"b\nTOKEN=\n"),
+            "unknown",
+        ),
+        (
+            "continued line",
+            sets.clone() + &file("f.env", "A=b\\\nTOKEN=\n"),
+            "unknown",
+        ),
+        (
+            "unset of one value",
+            format!("{sets}UnsetEnvironment=TOKEN=1"),
+            "unknown",
+        ),
+        ("passed on", "PassEnvironment=TOKEN".into(), "unknown"),
+    ] {
+        let (doc, raw_json, stderr) = fixture.status_json(&[("FAKE_UNIT_PROPERTIES", &properties)]);
+        fixture.assert_scheduler_honest(&doc);
+        assert_eq!(doc["launch_readiness"]["status"], expected, "{case}");
+        assert!(
+            !raw_json.contains(SECRET) && !stderr.contains(SECRET),
+            "{case}"
+        );
+    }
 }
