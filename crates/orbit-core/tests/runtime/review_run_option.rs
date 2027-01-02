@@ -512,11 +512,110 @@ fn the_pre_landing_pool_names_the_captured_reviewer() {
     }
 }
 
+/// An explicit `--review before-pr` ship or owner drain emits exactly one
+/// before-PR deprecation warning per fresh submission — both when opting in
+/// over `review.timing = off` and when restating `review.timing = before_pr` —
+/// while keeping the recorded admission unchanged.
+fn explicit_before_pr_ship_and_drain_emit_one_deprecation_warning() {
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing::{Event, Id, Metadata, Subscriber, span};
+
+    #[derive(Default)]
+    struct WarningCapture(Arc<Mutex<Vec<String>>>);
+
+    struct MessageVisitor(Option<String>);
+
+    impl Visit for MessageVisitor {
+        fn record_str(&mut self, field: &Field, value: &str) {
+            if field.name() == "message" {
+                self.0 = Some(value.to_string());
+            }
+        }
+
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if field.name() == "message" && self.0.is_none() {
+                self.0 = Some(format!("{value:?}"));
+            }
+        }
+    }
+
+    impl Subscriber for WarningCapture {
+        fn enabled(&self, metadata: &Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _span: &span::Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _span: &Id, _values: &span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+        fn event(&self, event: &Event<'_>) {
+            if *event.metadata().level() != tracing::Level::WARN {
+                return;
+            }
+            let mut visitor = MessageVisitor(None);
+            event.record(&mut visitor);
+            if let Some(message) = visitor.0
+                && (message == "review request is deprecated but still honoured as before-PR"
+                    || message == "review timing is deprecated but still honoured as before-PR")
+            {
+                self.0.lock().unwrap().push(message);
+            }
+        }
+        fn enter(&self, _span: &Id) {}
+        fn exit(&self, _span: &Id) {}
+    }
+
+    let count_warnings = |action: &dyn Fn()| -> Vec<String> {
+        let messages = Arc::new(Mutex::new(Vec::new()));
+        let subscriber = WarningCapture(Arc::clone(&messages));
+        tracing::subscriber::with_default(subscriber, action);
+        messages.lock().unwrap().clone()
+    };
+
+    for (config, expected_source) in [
+        (CREW.to_string(), "run-option"),
+        (
+            format!("{CREW}[review]\ntiming = \"before_pr\"\n"),
+            "workspace",
+        ),
+    ] {
+        let (_root, runtime) = open(ShipMode::Pr, &config, true);
+        let ship_warnings = count_warnings(&|| {
+            ship(&runtime, ShipMode::Pr, Some(ReviewLayer::BeforePr))
+                .expect_err("the worker never starts");
+        });
+        assert_eq!(
+            ship_warnings.len(),
+            1,
+            "ship ({expected_source}) should emit one deprecation warning: {ship_warnings:?}"
+        );
+        assert_eq!(
+            layer(&runtime, &submitted(&runtime, "task_auto_pipeline")),
+            json!({"timing": "before-pr", "source": expected_source}),
+        );
+
+        let drain_warnings = count_warnings(&|| {
+            drain(&runtime, Some(ReviewLayer::BeforePr)).expect_err("the worker never starts");
+        });
+        assert_eq!(
+            drain_warnings.len(),
+            1,
+            "drain ({expected_source}) should emit one deprecation warning: {drain_warnings:?}"
+        );
+        assert_eq!(
+            layer(&runtime, &submitted(&runtime, "workspace_auto_pipeline")),
+            json!({"timing": "before-pr", "source": expected_source}),
+        );
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     review_run_option_refusals,
     conflicting_or_unrunnable_requests_are_refused_before_any_run,
     same_layer_requests_require_a_reviewer_before_any_run,
     requests_outside_a_delivery_run_are_refused,
-    the_pre_landing_pool_names_the_captured_reviewer
+    the_pre_landing_pool_names_the_captured_reviewer,
+    explicit_before_pr_ship_and_drain_emit_one_deprecation_warning
 );

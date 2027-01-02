@@ -29,9 +29,9 @@
 use orbit_automation::review::same_host_command;
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
-    HostGateResult, HostKnownRed, KnownRedValidation, REVIEW_GATE_ARTIFACT, ReviewBaselineClaim,
-    ReviewEvidenceKind, ReviewGateAdmitted, ReviewValidation, ReviewVerdict, ValidationOutcome,
-    ValidationRole,
+    EvidenceHostOs, HostGateResult, HostKnownRed, KnownRedValidation, REVIEW_GATE_ARTIFACT,
+    ReviewBaselineClaim, ReviewEvidenceKind, ReviewEvidenceRequirement, ReviewGateAdmitted,
+    ReviewValidation, ReviewVerdict, ValidationOutcome, ValidationRole,
 };
 use serde_json::Value;
 
@@ -44,13 +44,15 @@ pub(super) const HOST_VALIDATION_STEP_INPUT: &str = "host_validation_step";
 
 impl Judgement {
     /// Decide every check `gates` ran from the host's result rather than the
-    /// reviewer's record. `base` is the pinned base commit and `repaired`
-    /// whether the reviewer committed a repair over the tested candidate.
+    /// reviewer's record. `base` is the pinned base commit, `repaired`
+    /// whether the reviewer committed a repair over the tested candidate, and
+    /// `host_os` the OS that ran the claim host's native gates.
     pub(super) fn adopt_host_gates(
         &mut self,
         gates: &[HostGateResult],
         base: &str,
         repaired: bool,
+        host_os: Option<EvidenceHostOs>,
     ) {
         let trusted = self
             .required_validation_commands
@@ -75,11 +77,34 @@ impl Judgement {
                     continue;
                 }
             }
-            self.decide_host_gate(gate, known_red);
+            self.decide_host_gate(gate, known_red, host_os);
         }
     }
 
-    fn decide_host_gate(&mut self, gate: &HostGateResult, known_red: Option<&KnownRedValidation>) {
+    fn decide_host_gate(
+        &mut self,
+        gate: &HostGateResult,
+        known_red: Option<&KnownRedValidation>,
+        host_os: Option<EvidenceHostOs>,
+    ) {
+        // A passing claim-host gate satisfies only same-command external
+        // requirements whose kind and declared OS match this host. If another
+        // platform-specific (or non-substitutable) requirement for the same
+        // command still waits on external evidence, a pass or known-red result
+        // on this OS must not upgrade the shared validation record or clear
+        // that obligation.
+        if gate.outcome == ValidationOutcome::Passed {
+            self.external_evidence
+                .retain(|named| !host_gate_satisfies_requirement(named, &gate.command, host_os));
+        }
+        if (gate.outcome == ValidationOutcome::Passed || known_red.is_some())
+            && self
+                .external_evidence
+                .iter()
+                .any(|named| same_host_command(&command_probe(&named.command), &gate.command))
+        {
+            return;
+        }
         let baseline = known_red.map(|known| ReviewBaselineClaim {
             base_commit: known.base_sha.clone(),
             outcome: ValidationOutcome::Failed,
@@ -154,30 +179,7 @@ impl Judgement {
                 });
             }
         }
-        if gate.outcome == ValidationOutcome::Passed {
-            // The host's native run is the evidence a reviewer would have
-            // named for the gate it could not run in its sandbox.
-            let probe = |command: &str| ReviewValidation {
-                id: None,
-                command: command.to_string(),
-                outcome: ValidationOutcome::NotRun,
-                role: ValidationRole::Required,
-                note: None,
-                check: None,
-                control: None,
-                sources: Vec::new(),
-                mutation_target: Vec::new(),
-                repaired_blob: Default::default(),
-                deferred: Vec::new(),
-                baseline: None,
-            };
-            self.external_evidence.retain(|named| {
-                !(matches!(
-                    named.kind,
-                    ReviewEvidenceKind::HostSandboxTest | ReviewEvidenceKind::NativeOs
-                ) && same_host_command(&probe(&named.command), &gate.command))
-            });
-        } else if known_red.is_none() {
+        if gate.outcome != ValidationOutcome::Passed && known_red.is_none() {
             self.host_gate_failed = true;
             if !self.host_refused {
                 self.verdict = ReviewVerdict::Reject;
@@ -304,4 +306,40 @@ fn host_note(gate: &HostGateResult, verdict: &str) -> String {
          step `{}`: {verdict}",
         gate.tested_head, gate.run_id, gate.step
     )
+}
+
+fn command_probe(command: &str) -> ReviewValidation {
+    ReviewValidation {
+        id: None,
+        command: command.to_string(),
+        outcome: ValidationOutcome::NotRun,
+        role: ValidationRole::Required,
+        note: None,
+        check: None,
+        control: None,
+        sources: Vec::new(),
+        mutation_target: Vec::new(),
+        repaired_blob: Default::default(),
+        deferred: Vec::new(),
+        baseline: None,
+    }
+}
+
+/// Whether a claim host running `host_os` satisfies `named` when its native
+/// run of `gate_command` passed. Matches `ReviewExternalEvidence::matches_requirement`:
+/// a requirement naming an OS is satisfied only by that OS, and
+/// `host_sandbox_test` always requires a declared matching OS.
+fn host_gate_satisfies_requirement(
+    named: &ReviewEvidenceRequirement,
+    gate_command: &str,
+    host_os: Option<EvidenceHostOs>,
+) -> bool {
+    if !same_host_command(&command_probe(&named.command), gate_command) {
+        return false;
+    }
+    match named.kind {
+        ReviewEvidenceKind::HostSandboxTest => named.os.is_some_and(|os| host_os == Some(os)),
+        ReviewEvidenceKind::NativeOs => named.os.is_none_or(|os| host_os == Some(os)),
+        ReviewEvidenceKind::HostedCi | ReviewEvidenceKind::CodeQl => false,
+    }
 }

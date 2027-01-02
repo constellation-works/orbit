@@ -250,8 +250,8 @@ fn next_fulfilment_attempt(
 }
 
 /// The hold on `task` this owner can fulfil: current, every requirement a
-/// `codeql` run or a Linux `host_sandbox_test`, and its evidence not yet
-/// arrived.
+/// Linux (or legacy unspecified-OS) `codeql` run or a Linux `host_sandbox_test`,
+/// and its evidence not yet arrived.
 pub(super) fn fulfilable_hold(
     runtime: &Run,
     task: &Task,
@@ -281,7 +281,7 @@ pub(super) fn fulfilable_hold(
 /// Whether a Linux owner produces this requirement's evidence.
 fn owner_fulfils(requirement: &ReviewEvidenceRequirement) -> bool {
     match requirement.kind {
-        ReviewEvidenceKind::CodeQl => true,
+        ReviewEvidenceKind::CodeQl => requirement.os.is_none_or(|os| os == EvidenceHostOs::Linux),
         ReviewEvidenceKind::HostSandboxTest => requirement.os == Some(EvidenceHostOs::Linux),
         ReviewEvidenceKind::HostedCi | ReviewEvidenceKind::NativeOs => false,
     }
