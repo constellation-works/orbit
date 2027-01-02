@@ -7,7 +7,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{canonical_selector_in_workspace, overlaps};
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_store::contract::{ExecutionClaim, claim_refusing_work_start};
 use orbit_types::task::{Task, is_no_diff_expected};
 use serde_json::{Value, json};

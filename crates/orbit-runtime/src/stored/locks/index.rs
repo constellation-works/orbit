@@ -2,7 +2,7 @@
 
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_common::fs::selector::overlaps;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_types::task::{

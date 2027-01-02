@@ -19,7 +19,7 @@
 //! and an unre-based repair keeps matching the saved required list.
 
 use orbit_common::fs::path_filter::PathFilter;
-use orbit_common::fs::unlocked_paths::UNLOCKED_CONTEXT_PATHS_KEY;
+use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use serde_json::{Value, json};
 use std::path::Path;
 

@@ -48,26 +48,6 @@ impl<V> OverlapIndex<V> {
         Self::default()
     }
 
-    /// Index `selector` with `value`. Returns `false` and indexes nothing when
-    /// the selector does not parse: [`overlaps`](super::selector::overlaps)
-    /// says such a selector overlaps nothing, and the index agrees by never
-    /// producing it.
-    pub fn insert(&mut self, selector: &str, value: V) -> bool {
-        let Some(scope) = OverlapScope::parse(selector) else {
-            return false;
-        };
-        let bucket = match &scope {
-            OverlapScope::Anchored { path, .. } => self.anchored.entry(path.clone()),
-            OverlapScope::Exact(text) => self.exact.entry(text.clone()),
-        };
-        bucket.or_default().push(OverlapEntry {
-            selector: selector.to_string(),
-            scope,
-            value,
-        });
-        true
-    }
-
     /// Return whether there are no indexed entries, including anchorless selectors.
     pub fn is_empty(&self) -> bool {
         self.anchored.is_empty() && self.exact.is_empty()
@@ -125,6 +105,26 @@ impl<V> OverlapIndex<V> {
             .filter(|entry| scope.overlaps(&entry.scope))
             .map(|entry| (entry.selector.as_str(), &entry.value))
             .collect()
+    }
+
+    /// Index `selector` with `value`. Returns `false` and indexes nothing when
+    /// the selector does not parse: [`overlaps`](super::selector::overlaps)
+    /// says such a selector overlaps nothing, and the index agrees by never
+    /// producing it.
+    pub fn insert(&mut self, selector: &str, value: V) -> bool {
+        let Some(scope) = OverlapScope::parse(selector) else {
+            return false;
+        };
+        let bucket = match &scope {
+            OverlapScope::Anchored { path, .. } => self.anchored.entry(path.clone()),
+            OverlapScope::Exact(text) => self.exact.entry(text.clone()),
+        };
+        bucket.or_default().push(OverlapEntry {
+            selector: selector.to_string(),
+            scope,
+            value,
+        });
+        true
     }
 }
 

@@ -10,7 +10,7 @@
 //! before its key goes, so a machine that cannot hold one yet keeps the key.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::unlocked_paths::UNLOCKED_CONTEXT_PATHS_KEY;
+use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
@@ -22,7 +22,7 @@ use orbit_store::maintenance::task_registry::AllocatorSeedOutcome;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::retired_lock_modes::unlocked_paths_replacing_lock_modes;
+use super::retired_lock_mode::unlocked_paths_replacing_lock_modes;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
 use crate::bootstrap::task_migration::persist_retired_id_start_floor;
 use crate::runtime::Base;

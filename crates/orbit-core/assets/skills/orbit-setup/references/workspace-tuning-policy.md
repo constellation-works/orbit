@@ -156,10 +156,9 @@ where an overlap cannot produce a silently wrong merge.
   lock in a mixed task; a task whose entries all match still locks them. This
   list also decides when narrowed prose validation applies, so keep code,
   build files and CI definitions (`Makefile`, `.github/workflows/*`) out.
-  Files that merge cleanly, such as append-only registration lists
-  (`**/mod.rs`, a route index), belong here too; the second task to land
-  resolves any conflict. Carve out an exception with a leading `!`. Generated
-  paths count as listed.
+- **Files that merge cleanly**, such as append-only registration lists
+  (`**/mod.rs`, a route index), belong in that list too; the second task to
+  land resolves any conflict. Carve out an exception with a leading `!`.
 
 Use the survey's hot-file list. Unlock a file in most recent deliveries that
 conflicts trivially. A file whose merges need judgment (a schema, a shared

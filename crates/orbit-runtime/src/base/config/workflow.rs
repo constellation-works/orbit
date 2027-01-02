@@ -1,7 +1,8 @@
 //! Workflow, validation, and operation configuration.
 
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
+
 use crate::base::Base;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
 
 impl Base {
     pub fn pr_config(&self) -> &orbit_engine::PrConfig {

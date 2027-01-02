@@ -1,4 +1,4 @@
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_config::PersistenceConfig;
 use orbit_engine::PrConfig;
 use orbit_types::identity::Crew;

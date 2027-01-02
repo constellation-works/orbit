@@ -1,4 +1,4 @@
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_common::storage::sqlite::{
     ObservationCurrency, apply_default_pragmas, open_private, pragma, sqlite_error,
     sqlite_store_error,

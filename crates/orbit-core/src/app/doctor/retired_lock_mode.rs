@@ -5,7 +5,7 @@
 //! would change which tasks run side by side.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::unlocked_paths::{
+use orbit_common::fs::unlocked_path::{
     DEFAULT_UNLOCKED_CONTEXT_PATHS, UNLOCKED_CONTEXT_PATHS_KEY, UnlockedContextPaths,
 };
 use orbit_common::security::redaction::redact_home_dir;

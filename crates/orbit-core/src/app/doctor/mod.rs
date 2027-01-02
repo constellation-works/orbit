@@ -61,7 +61,7 @@ mod provider_telemetry;
 mod remediation;
 mod report;
 mod retired_config;
-mod retired_lock_modes;
+mod retired_lock_mode;
 mod run;
 mod scan_worker;
 mod script_grant;

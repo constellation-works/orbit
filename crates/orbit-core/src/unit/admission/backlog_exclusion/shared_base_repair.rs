@@ -56,7 +56,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::overlaps;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{
     AgentDecisionOptionInput, CiFailureIdentity, ContextFilesWidening, ContextWideningStep, Task,
     TaskComment, TaskHistoryEntry, TaskStatus, is_valid_orb_task_id,

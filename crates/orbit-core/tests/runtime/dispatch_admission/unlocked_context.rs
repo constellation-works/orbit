@@ -25,6 +25,75 @@ use super::{
 
 const GUIDE: &str = "file:docs/guide.md";
 
+const DK_SERVER_2_GLOBAL_CONFIG: &str = r#"[workflow]
+unlocked_context_paths = ["**/*.txt", "**/*.md", "**/mod.rs", "**/*.toml"]
+"#;
+
+/// The 12 paths the 8 anchored regexes of [`WS_ORBIT_LOCK_MODES`] match, in the
+/// order the repair writes them.
+const WS_ORBIT_TWELVE_PATHS: &[&str] = &[
+    "crates/orbit-core/src/app/mod.rs",
+    "crates/orbit-core/src/app/port.rs",
+    "crates/orbit-core/src/lib.rs",
+    "crates/orbit-core/src/application/mod.rs",
+    "scripts/architecture-ratchet-baseline.json",
+    "scripts/architecture/architecture-ratchet-baseline.json",
+    "scripts/check-dependency-direction.sh",
+    "scripts/architecture/check-dependency-direction.sh",
+    "scripts/test-check-dependency-direction.py",
+    "scripts/architecture/test-check-dependency-direction.py",
+    "scripts/unit-test-baseline.json",
+    "scripts/test-guards/unit-test-baseline.json",
+];
+
+const WS_ORBIT_GENERATED_PATHS: &[&str] = &[
+    "crates/orbit-core/assets/auto_tasks/body-history.json",
+    "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json",
+];
+
+const WS_ORBIT_GENERATED_PATHS_TOML: &str = r#"
+[workflow.generated_paths]
+"crates/orbit-core/assets/auto_tasks/body-history.json" = "python3 update.py"
+"crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json" = "python3 update.py"
+"#;
+
+/// The one live `[[workflow.lock_modes]]` table, as its workspace wrote it.
+const WS_ORBIT_LOCK_MODES: &str = r#"[workflow]
+unlocked_context_paths = []
+
+[[workflow.lock_modes]]
+pattern = '^crates/orbit-core/src/app/mod\.rs$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^crates/orbit-core/src/app/port\.rs$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^crates/orbit-core/src/lib\.rs$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^crates/orbit-core/src/application/mod\.rs$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^scripts/(architecture/)?architecture-ratchet-baseline\.json$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^scripts/(architecture/)?check-dependency-direction\.sh$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^scripts/(architecture/)?test-check-dependency-direction\.py$'
+mode = "shared"
+
+[[workflow.lock_modes]]
+pattern = '^scripts/(test-guards/)?unit-test-baseline\.json$'
+mode = "shared"
+"#;
+
 fn task(runtime: &Run, title: &str, status: TaskStatus, files: &[&str]) -> String {
     seed(
         runtime,
@@ -347,75 +416,6 @@ fn docs_wave_serializes_both_identical_and_contained_files() {
         }
     }
 }
-
-const DK_SERVER_2_GLOBAL_CONFIG: &str = r#"[workflow]
-unlocked_context_paths = ["**/*.txt", "**/*.md", "**/mod.rs", "**/*.toml"]
-"#;
-
-/// The 12 paths the 8 anchored regexes of [`WS_ORBIT_LOCK_MODES`] match, in the
-/// order the repair writes them.
-const WS_ORBIT_TWELVE_PATHS: &[&str] = &[
-    "crates/orbit-core/src/app/mod.rs",
-    "crates/orbit-core/src/app/port.rs",
-    "crates/orbit-core/src/lib.rs",
-    "crates/orbit-core/src/application/mod.rs",
-    "scripts/architecture-ratchet-baseline.json",
-    "scripts/architecture/architecture-ratchet-baseline.json",
-    "scripts/check-dependency-direction.sh",
-    "scripts/architecture/check-dependency-direction.sh",
-    "scripts/test-check-dependency-direction.py",
-    "scripts/architecture/test-check-dependency-direction.py",
-    "scripts/unit-test-baseline.json",
-    "scripts/test-guards/unit-test-baseline.json",
-];
-
-const WS_ORBIT_GENERATED_PATHS: &[&str] = &[
-    "crates/orbit-core/assets/auto_tasks/body-history.json",
-    "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json",
-];
-
-const WS_ORBIT_GENERATED_PATHS_TOML: &str = r#"
-[workflow.generated_paths]
-"crates/orbit-core/assets/auto_tasks/body-history.json" = "python3 update.py"
-"crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json" = "python3 update.py"
-"#;
-
-/// The one live `[[workflow.lock_modes]]` table, as its workspace wrote it.
-const WS_ORBIT_LOCK_MODES: &str = r#"[workflow]
-unlocked_context_paths = []
-
-[[workflow.lock_modes]]
-pattern = '^crates/orbit-core/src/app/mod\.rs$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^crates/orbit-core/src/app/port\.rs$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^crates/orbit-core/src/lib\.rs$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^crates/orbit-core/src/application/mod\.rs$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^scripts/(architecture/)?architecture-ratchet-baseline\.json$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^scripts/(architecture/)?check-dependency-direction\.sh$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^scripts/(architecture/)?test-check-dependency-direction\.py$'
-mode = "shared"
-
-[[workflow.lock_modes]]
-pattern = '^scripts/(test-guards/)?unit-test-baseline\.json$'
-mode = "shared"
-"#;
 
 /// A runtime over one workspace whose two config files hold these bodies.
 fn runtime_with_configs(global_toml: &str, workspace_toml: &str) -> (TempDir, Run, PathBuf) {

@@ -3,7 +3,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::hold_step;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{ArtifactManifestV2, Task, TaskCommentRowV2, TaskEnvelopeV2, TaskRelation};
 use std::collections::BTreeSet;
 use std::path::PathBuf;

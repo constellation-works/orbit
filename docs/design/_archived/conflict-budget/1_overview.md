@@ -23,7 +23,7 @@ The conflict budget lets an operator set how much expected conflict-repair work 
 
 Bearing: admission holds a context lock for every declared `context_files` selector and defers a
 candidate on any overlap with a held claim, reservation or wave member
-(`footprints_block`, defined in [`lock_mode.rs`](../../../../crates/orbit-common/src/fs/lock_mode.rs), is consulted by [`claim/admission/footprint.rs`](../../../../crates/orbit-store/src/claim/admission/footprint.rs),
+(`footprints_block`, defined in `lock_mode.rs`, is consulted by [`claim/admission/footprint.rs`](../../../../crates/orbit-store/src/claim/admission/footprint.rs),
 via the `overlaps` closure in `selection.rs`, and by `owner_wave.rs` and the runtime lock index;
 a footprint-less editing task was treated as a whole-tree lock in multi-slot drains by [ORB-15191]). Three settings already
 relax that per path: [`workflow.unlocked_context_paths`](../../../config/22-workflow-concurrency.md#unlocked-context-paths)
@@ -134,7 +134,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Concern | File | Task |
 |---------|------|------|
 | Existing lock relaxations: `lock_modes`, `generated_paths`, `unlocked_context_paths` | [workflow concurrency](../../../config/22-workflow-concurrency.md) | [ORB-16784], [ORB-18157] |
-| Footprint-less editing tasks as whole-tree locks | [lock_mode.rs](../../../../crates/orbit-common/src/fs/lock_mode.rs) | [ORB-15191] |
+| Footprint-less editing tasks as whole-tree locks | lock_mode.rs | [ORB-15191] |
 | Recording every landing conflict on the owner | [2_design.md](./2_design.md#1-record-every-landing-conflict-on-the-owner) | — |
 | Per-path scoring and admission within the budget | [2_design.md](./2_design.md#2-score-each-path) | — |
 | Scheduling the budget by window | [2_design.md](./2_design.md#4-schedule-the-budget) | — |

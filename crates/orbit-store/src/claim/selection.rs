@@ -11,7 +11,7 @@
 
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{canonical_selector_in_workspace, overlaps};
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{
     Task, TaskStatus, is_no_diff_expected, satisfy_completed_archived_dependencies,
 };

@@ -621,7 +621,7 @@ pub struct KeptClaimCandidate {
 pub fn claim_refusing_work_start<'a>(
     claims: impl IntoIterator<Item = &'a ExecutionClaim>,
     footprint: &[String],
-    unlocked: &orbit_common::fs::unlocked_paths::UnlockedContextPaths,
+    unlocked: &orbit_common::fs::unlocked_path::UnlockedContextPaths,
 ) -> Option<&'a ExecutionClaim> {
     if footprint.is_empty() {
         return None;

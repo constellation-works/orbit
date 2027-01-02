@@ -1,7 +1,5 @@
 use orbit_common::OrbitError;
-use orbit_common::fs::unlocked_paths::{
-    DEFAULT_UNLOCKED_CONTEXT_PATHS, UNLOCKED_CONTEXT_PATHS_KEY,
-};
+use orbit_common::fs::unlocked_path::{DEFAULT_UNLOCKED_CONTEXT_PATHS, UNLOCKED_CONTEXT_PATHS_KEY};
 use orbit_types::workspace::DEFAULT_WORKTREE_RECLAIM_PATTERNS;
 use std::collections::BTreeMap;
 

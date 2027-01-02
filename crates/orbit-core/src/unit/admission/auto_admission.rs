@@ -27,7 +27,7 @@
 
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_common::fs::selector::overlaps;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_store::contract::ExecutionClaim;
 use orbit_types::task::{Task, TaskStatus, is_no_diff_expected};
 use serde_json::{Value, json};

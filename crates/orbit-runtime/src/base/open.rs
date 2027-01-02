@@ -1,7 +1,7 @@
 //! Admit the file-backed configuration and process identity before opening state.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::unlocked_paths::UnlockedContextPaths;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_config::ResolvedConfig;
 use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;

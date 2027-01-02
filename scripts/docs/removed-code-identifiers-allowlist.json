@@ -2333,5 +2333,45 @@
     "identifier": "final_recovery_wait_hours",
     "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
     "reason": "Lists the removed workflow.final_recovery_wait_hours config key, which still loads with a removed-key warning."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-deprecated-keys.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/config/03-workflow.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/config/15-validation.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/config/22-workflow-concurrency.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/design/distributed-drain/2_design.md",
+    "reason": "Names the removed workflow.lock_modes config key and its repair, not the deleted accessor."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/design/_archived/conflict-budget/1_overview.md",
+    "reason": "Archived design; names the workflow.lock_modes config key it was written against."
+  },
+  {
+    "identifier": "lock_modes",
+    "doc": "docs/design/_archived/conflict-budget/2_design.md",
+    "reason": "Archived design; names the workflow.lock_modes config key it was written against."
   }
 ]
