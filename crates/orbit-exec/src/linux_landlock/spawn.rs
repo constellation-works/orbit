@@ -1,16 +1,24 @@
 //! Spawning a child under a compiled Landlock ruleset, and the environment
-//! that child runs with.
+//! that child runs with. Off Unix the spawn refuses.
 
+#[cfg(unix)]
 use cw_sandbox::landlock::{Scope, probe};
 use orbit_common::OrbitError;
 use std::process::Child;
 
+use super::LandlockBoundary;
+#[cfg(unix)]
+use super::LandlockPathGrant;
+#[cfg(unix)]
 use super::boundary::linux_landlock_boundary_grants;
+#[cfg(unix)]
 use super::host;
+#[cfg(unix)]
 use super::probe::plugin_scope;
-use super::{LandlockBoundary, LandlockPathGrant};
 use crate::process::InheritedFd;
-use crate::runner::{EnvironmentMode, ExecRequest};
+#[cfg(unix)]
+use crate::runner::EnvironmentMode;
+use crate::runner::ExecRequest;
 
 /// Spawn `req` confined to an explicit boundary.
 ///
@@ -20,6 +28,7 @@ use crate::runner::{EnvironmentMode, ExecRequest};
 /// `inherited_fds` are descriptors the parent hands the child at fixed
 /// numbers — the plugin callback credential — mapped between `fork` and
 /// `exec` alongside the ruleset.
+#[cfg(unix)]
 pub fn spawn_under_linux_landlock_boundary(
     env: &orbit_common::Env,
     req: &ExecRequest,
@@ -44,9 +53,22 @@ pub fn spawn_under_linux_landlock_boundary(
     spawn_restricted(env, &req, &grants, scope, inherited_fds)
 }
 
+/// Refuse `req`: this platform cannot hold the boundary, and the program never
+/// starts without it.
+#[cfg(not(unix))]
+pub fn spawn_under_linux_landlock_boundary(
+    _env: &orbit_common::Env,
+    _req: &ExecRequest,
+    _boundary: &LandlockBoundary,
+    _inherited_fds: &[InheritedFd<'_>],
+) -> Result<Child, OrbitError> {
+    Err(crate::sandbox_error::unsupported_platform("Linux Landlock"))
+}
+
 /// The environment the child will actually run with, which decides the tool
 /// state grants. `Inherit` means the parent's own environment reaches the
 /// child, so it is what the grants must be read from.
+#[cfg(unix)]
 pub(super) fn child_environment(
     env: &orbit_common::Env,
     req: &ExecRequest,
@@ -91,7 +113,7 @@ fn spawn_restricted(
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn spawn_restricted(
     _env: &orbit_common::Env,
     _req: &ExecRequest,

@@ -16,10 +16,7 @@ mod model;
 #[cfg(unix)]
 mod probe;
 mod runtime_table;
-#[cfg(unix)]
 mod spawn;
-#[cfg(not(unix))]
-mod unsupported;
 
 #[cfg(unix)]
 pub use boundary::linux_landlock_boundary_grants;
@@ -30,10 +27,7 @@ pub use cw_sandbox::landlock::{
 };
 pub use model::LandlockBoundary;
 pub(crate) use runtime_table::{RESOLVER_FILES, RUNTIME_DIRS, RUNTIME_FILES, TRUST_DIRS};
-#[cfg(unix)]
 pub use spawn::spawn_under_linux_landlock_boundary;
-#[cfg(not(unix))]
-pub use unsupported::spawn_under_linux_landlock_boundary;
 
 #[cfg(test)]
 #[cfg(unix)]

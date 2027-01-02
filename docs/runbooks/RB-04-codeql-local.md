@@ -404,6 +404,8 @@ This repository's hosted `CodeQL / Analyze (rust)` job runs on pushes to `main` 
 
 Linux is the coverage host. Every production Rust file must be a module the Linux build compiles. A file that only another platform compiles triggers the exit-1 refusal on Linux too, with no platform exclusion.
 
+[check-codeql-production-paths.py](../../scripts/codeql/check-codeql-production-paths.py) checks this in `make ci-guards`, before any CodeQL run. It reports each production `.rs` file under `crates/` or `desktop/` that only a `cfg` Linux rules out reaches, whether the gate is on the `mod` declaration, a parent module or the file itself. Test-only modules pass, and so does the named `darwin.rs` exclusion. The check is lexical: it counts an unknown `cfg`, such as a feature, as possibly enabled, so a passing guard does not replace a complete extraction.
+
 Code that runs only on macOS therefore keeps its module compiled on Linux. It gates only what it cannot build there, such as a macOS system call or the call site that starts it.
 
 For example, the worker's resource watchdog (`usage/watchdog.rs`) and its per-process tree levels compile on Linux, where the worker's systemd scope enforces limits instead. Only macOS starts the watchdog, passing it the macOS session-tree reader.

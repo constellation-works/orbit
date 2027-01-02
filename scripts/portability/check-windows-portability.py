@@ -5,8 +5,9 @@ This is a lexical guard, not macro expansion or type checking. Unknown cfgs
 are evaluated both ways so features/test/debug gates cannot hide violations.
 Module edges propagate platform gates without filename/path allowlists.
 
-The scanner is shared: check-linux-gated-test-items.py imports it and evaluates
-the same cfgs and module edges for a macOS target (see PLATFORMS).
+The scanner is shared. Other guards import it and evaluate the same cfgs and
+module edges for another target (see PLATFORMS): check-linux-gated-test-items.py
+for macOS, ../codeql/check-codeql-production-paths.py for Linux.
 """
 
 import argparse
@@ -42,6 +43,8 @@ BLOCK_INTRODUCERS = {"if", "else", "match", "loop", "while", "for", "unsafe", "a
 # Known cfg atoms per target: bare flags, then key = "value" options. Anything
 # else (features, test, debug_assertions, ...) is unknown and evaluates both ways.
 PLATFORMS = {
+    "linux": ({"unix": True, "windows": False},
+              {"target_os": "linux", "target_family": "unix", "target_vendor": "unknown"}),
     "windows": ({"unix": False, "windows": True},
                 {"target_os": "windows", "target_family": "windows"}),
     "macos": ({"unix": True, "windows": False},
@@ -354,6 +357,8 @@ class Source:
         self.values = [token.value for token in self.items]
         self.ends = pairs(self.items)
         self.live = [False] * len(self.items)
+        # False once a file-level `#![cfg]` rules the platform out.
+        self.compiled = True
         self.edges = []
         self.heads = []
         self.blocks = []
@@ -393,6 +398,8 @@ class Source:
                 if not inner:
                     attrs.append(tuple(attr))
                 if inner:
+                    if start == 0:
+                        self.compiled = self.compiled and allowed
                     enabled = enabled and allowed
                     active = active and allowed
                 else:
