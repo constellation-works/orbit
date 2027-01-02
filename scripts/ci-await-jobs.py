@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Wait for other jobs of this workflow run and fail unless each succeeds.
 
-usage: ci-await-jobs.py --job NAME [--job NAME ...] [--step NAME]
-                        [--artifact NAME ...]
+usage: ci-await-jobs.py --job NAME [--job NAME ...]
                         [--poll-seconds S] [--timeout-seconds S]
                         [--absent-grace-seconds S]
 
@@ -18,16 +17,10 @@ Single-page job listings use ETag conditional requests at three-second intervals
 Authenticated 304 responses do not consume GitHub's primary rate limit.
 Without an ETag, on API errors, with fewer than 100 primary requests left,
 or when pagination is needed, --poll-seconds (default 15) is the fallback
-interval. The artifact listing has no ETag fast path: every artifact request
-is an unconditional GET that consumes primary quota, so it always uses the
-fallback interval while a part is missing, when the listing is paginated
-(one quota-consuming request per page per cycle), on API errors, or with
-fewer than 100 primary requests left. The server's X-Poll-Interval, Retry-After
-and, once the primary quota is exhausted, X-RateLimit-Reset minimums raise both
-intervals. A 403 or 429 without Retry-After sets a 60-second minimum for
-single-page and paginated listings alike, jobs and artifacts. The artifact
-listing applies the same minimums to every page it reads, whether or not the
-response succeeded.
+interval. The server's X-Poll-Interval, Retry-After and, once the primary quota
+is exhausted, X-RateLimit-Reset minimums raise both intervals. A 403 or 429
+without Retry-After sets a 60-second minimum for single-page and paginated
+listings alike.
 
 --timeout-seconds is one absolute budget for the whole wait. Each `gh api`
 listing runs under the remaining budget, and the poll sleep is clipped to it. A
@@ -35,11 +28,6 @@ listing still running at expiry is killed and reaped (at most
 CLEANUP_SECONDS more), and the wait fails naming the unavailable listing. A
 listing that returns after expiry is not accepted as success: the wait fails
 with a timeout even when every awaited job succeeded.
-
-With --step, a job also counts as done once its step of that name succeeds,
-while its later steps still run. A step that concludes without success, or a
-job that completes without success before the step succeeded, fails the wait
-at once.
 
 GitHub lists a job only once every job in its `needs` has completed, and
 creates it shortly after the last one does. A named job omitted from a complete
@@ -53,13 +41,7 @@ ORBIT_DEPENDENCY_JOB_NAME, a waiter whose own job is listed keeps an omitted
 job pending until the timeout. An API error or a partial page is not absence
 and is retried until the timeout.
 
---artifact NAME (repeatable) applies only after every named job is done. The
-wait then lists the run's artifacts and returns only once each name is present,
-unexpired and non-empty. A missing part stays pending until the timeout, which
-names it (`archive parts <name>`). A failed artifact listing is retried the
-same way and is never treated as an empty set.
-
-When a job or artifact listing fails (a non-200 or malformed, partial or
+When a job listing fails (a non-200 or malformed, partial or
 total_count-mismatched page, or a failed `gh` call), the wait tracks
 consecutive failures. At the deadline it reports the listing as unavailable
 (`listing has been unavailable for <duration> (<n> consecutive failures, last
@@ -71,9 +53,8 @@ representation is still current: a completed job changes that representation
 and its ETag, so the next poll returns 200. When a 403 or 429 response's
 explicit Retry-After, or its X-RateLimit-Reset once the primary quota is
 exhausted, lies beyond the remaining --timeout-seconds budget, the wait fails
-promptly with a distinct `ci-await: rate limit:` message for job and artifact
-listings alike instead of sleeping out the budget. A rate-limited or failed
-listing is never read as success.
+promptly with a distinct `ci-await: rate limit:` message instead of sleeping
+out the budget. A rate-limited or failed listing is never read as success.
 """
 
 import argparse
@@ -117,8 +98,8 @@ class ListingTimeout(Exception):
     """The job listing was still running when the wait budget ran out."""
 
 
-def request_job_listing(arguments, remaining, kind="job listing"):
-    """Run a listing under the remaining deadline, killing and reaping it at expiry."""
+def request_job_listing(arguments, remaining):
+    """Run the job listing under the remaining deadline, killing and reaping it at expiry."""
     child = subprocess.Popen(
         ["gh", "api", *arguments],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -129,7 +110,7 @@ def request_job_listing(arguments, remaining, kind="job listing"):
         try:
             child.communicate(timeout=CLEANUP_SECONDS)
         except subprocess.TimeoutExpired:
-            print(f"ci-await: {kind} child {child.pid} did not exit within "
+            print(f"ci-await: job listing child {child.pid} did not exit within "
                   f"{CLEANUP_SECONDS} s of being killed", file=sys.stderr)
         raise ListingTimeout from None
     finally:
@@ -143,22 +124,9 @@ def request_job_listing(arguments, remaining, kind="job listing"):
             and status_line[0].startswith("HTTP/") and status_line[1] == "304"):
         status = 0
     if status != 0:
-        print(f"ci-await: {kind} failed (exit {status}): {stderr.strip()}",
+        print(f"ci-await: job listing failed (exit {status}): {stderr.strip()}",
               file=sys.stderr)
     return status, stdout
-
-
-def artifact_is_available(artifact):
-    """An uploaded part is available once it is unexpired and non-empty."""
-    if not isinstance(artifact, dict) or artifact.get("expired"):
-        return False
-    size = artifact.get("size_in_bytes")
-    if isinstance(size, bool):
-        return False
-    try:
-        return int(size) > 0
-    except (TypeError, ValueError):
-        return False
 
 
 def _split_single_page_response(stdout):
@@ -191,10 +159,6 @@ class JobListingPoller:
         self.job_failure_since = None
         self.job_last_error = ""
         self.job_rate_wait = None
-        self.artifact_failures = 0
-        self.artifact_failure_since = None
-        self.artifact_last_error = ""
-        self.artifact_rate_wait = None
         self._page_rate_wait = None
         self._last_http_status = ""
         self._malformed_rows = False
@@ -232,41 +196,24 @@ class JobListingPoller:
             return f"HTTP {self._last_http_status}"
         return "listing failed or malformed"
 
-    def _note_failure(self, kind):
+    def _note_failure(self):
         now = time.monotonic()
-        signature = self._error_signature()
-        if kind == "job":
-            self.job_failures += 1
-            if self.job_failure_since is None:
-                self.job_failure_since = now
-            self.job_last_error = signature
-            self.job_rate_wait = self._page_rate_wait
-        else:
-            self.artifact_failures += 1
-            if self.artifact_failure_since is None:
-                self.artifact_failure_since = now
-            self.artifact_last_error = signature
-            self.artifact_rate_wait = self._page_rate_wait
+        self.job_failures += 1
+        if self.job_failure_since is None:
+            self.job_failure_since = now
+        self.job_last_error = self._error_signature()
+        self.job_rate_wait = self._page_rate_wait
 
-    def _note_success(self, kind):
-        if kind == "job":
-            self.job_failures, self.job_failure_since = 0, None
-            self.job_last_error, self.job_rate_wait = "", None
-        else:
-            self.artifact_failures, self.artifact_failure_since = 0, None
-            self.artifact_last_error, self.artifact_rate_wait = "", None
+    def _note_success(self):
+        self.job_failures, self.job_failure_since = 0, None
+        self.job_last_error, self.job_rate_wait = "", None
 
-    def unavailable_text(self, kind):
-        if kind == "job":
-            failures, since, error = self.job_failures, self.job_failure_since, self.job_last_error
-            label = "job listing"
-        else:
-            failures, since, error = self.artifact_failures, self.artifact_failure_since, self.artifact_last_error
-            label = "artifact listing"
+    def unavailable_text(self):
+        since = self.job_failure_since
         duration = 0 if since is None else max(time.monotonic() - since, 0)
-        return (f"{label} has been unavailable for {duration:g} s "
-                f"({failures} consecutive failure{'s' if failures != 1 else ''}, "
-                f"last error {error or 'listing failed'})")
+        return (f"job listing has been unavailable for {duration:g} s "
+                f"({self.job_failures} consecutive failure{'s' if self.job_failures != 1 else ''}, "
+                f"last error {self.job_last_error or 'listing failed'})")
 
     def _parse_paginated_listing(self, stdout):
         """Split a --paginate --include --jq listing into per-page responses."""
@@ -301,9 +248,9 @@ class JobListingPoller:
         self._malformed_rows = False
         result = self._read_job_listing(remaining)
         if result is None:
-            self._note_failure("job")
+            self._note_failure()
         else:
-            self._note_success("job")
+            self._note_success()
         return result
 
     def _read_job_listing(self, remaining):
@@ -400,89 +347,6 @@ class JobListingPoller:
             self.poll_seconds = max(minimum, min(3, self.fallback_seconds))
         return self.jobs
 
-    def read_artifact_names(self, remaining):
-        self._page_rate_wait = None
-        self._last_http_status = ""
-        result = self._read_artifact_names(remaining)
-        if result is None:
-            self._note_failure("artifact")
-        else:
-            self._note_success("artifact")
-        return result
-
-    def _read_artifact_names(self, remaining):
-        """Return unexpired, non-empty artifact names, or None when the listing is unusable.
-
-        A non-200 response, a short page, or a total_count that does not match
-        the returned artifacts is None so the caller retries. It is not an
-        empty set: a failed listing must not look like a missing part that
-        will never appear, and it must not look like every part being ready.
-
-        Artifact requests are unconditional GETs that consume primary quota, so
-        this method keeps the shared poll interval at the fallback
-        (--poll-seconds) plus any server minimum: an unusable listing, a
-        paginated listing, fewer than 100 remaining primary requests, or a
-        still-missing part all wait out the fallback before the next cycle.
-        """
-        # The artifact listing has no ETag fast path. Lift the interval the
-        # job listing may have dropped to three seconds back to the fallback
-        # before the first artifact request, so the sleep after this cycle
-        # honors the documented fallback even when the job listing is fresh.
-        self.poll_seconds = max(self.poll_seconds, self.fallback_seconds, self.server_minimum)
-        names = set()
-        returned = 0
-        total = None
-        page = 0
-        while True:
-            page += 1
-            if remaining <= 0:
-                raise ListingTimeout
-            started = time.monotonic()
-            endpoint = (f"repos/{self.repository}/actions/runs/{self.run_id}/artifacts"
-                        f"?per_page=100&page={page}")
-            self.requests += 1
-            status, stdout = request_job_listing(
-                ["--include", endpoint], remaining, kind="artifact listing")
-            remaining -= time.monotonic() - started
-            http_status, headers, body = _split_single_page_response(stdout)
-            # Fold every page's backoff before judging it: a throttled or
-            # failed response still names the wait the next poll must honor.
-            # Keep the fallback floor: artifact requests never use the
-            # three-second job-listing fast path, even on a clean page.
-            self.poll_seconds = max(
-                self.poll_seconds, self.fallback_seconds,
-                self._backoff_minimum(headers, http_status))
-            if status:
-                return None
-            if http_status != "200":
-                print(f"ci-await: artifact listing returned unexpected HTTP status {http_status}",
-                      file=sys.stderr)
-                return None
-            try:
-                payload = json.loads(body)
-                artifacts = payload["artifacts"]
-                page_total = payload["total_count"]
-                if isinstance(page_total, bool) or not isinstance(page_total, int):
-                    return None
-                if total is None:
-                    total = page_total
-                elif total != page_total:
-                    return None
-                if not isinstance(artifacts, list):
-                    return None
-                returned += len(artifacts)
-                if returned > total:
-                    return None
-                for artifact in artifacts:
-                    if artifact_is_available(artifact) and isinstance(artifact.get("name"), str):
-                        names.add(artifact["name"])
-            except (ValueError, KeyError, TypeError):
-                return None
-            if returned == total:
-                return names
-            if len(artifacts) < 100:
-                return None
-
 
 def elapsed(started, completed):
     try:
@@ -493,7 +357,7 @@ def elapsed(started, completed):
     return str(int((end - start).total_seconds()))
 
 
-def dependency_failure_record(jobs, dependency, step=None):
+def dependency_failure_record(jobs, dependency):
     """Emit evidence only for an identified dependency failure, never authority."""
     try:
         source = jobs[os.environ["ORBIT_DEPENDENCY_JOB_NAME"]]
@@ -510,10 +374,7 @@ def dependency_failure_record(jobs, dependency, step=None):
                 return
         if source["id"] == dependency["id"] or source["head_sha"] != dependency["head_sha"]:
             return
-        if step is None:
-            if dependency["status"] != "completed" or dependency["conclusion"] != "failure":
-                return
-        elif step["status"] != "completed" or step["conclusion"] != "failure":
+        if dependency["status"] != "completed" or dependency["conclusion"] != "failure":
             return
         record = {"schema_version": 1, "kind": "dependency_failed",
                   "repository": os.environ["GITHUB_REPOSITORY"],
@@ -527,7 +388,7 @@ def dependency_failure_record(jobs, dependency, step=None):
                              "step_number": source_step[0]["number"]},
                   "dependencies": [{"job_id": dependency["id"], "job_name": dependency["name"],
                                     "status": dependency["status"], "conclusion": dependency["conclusion"],
-                                    "step": step}]}
+                                    "step": None}]}
         if len(json.dumps(record)) <= 8192:
             print("orbit-dependency-evidence:" + json.dumps(record, sort_keys=True), flush=True)
     except (KeyError, TypeError, ValueError):
@@ -538,8 +399,6 @@ def dependency_failure_record(jobs, dependency, step=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--job", action="append", required=True, dest="jobs")
-    parser.add_argument("--step")
-    parser.add_argument("--artifact", action="append", default=[], dest="artifacts")
     parser.add_argument("--poll-seconds", type=float, default=15)
     parser.add_argument("--timeout-seconds", type=float, default=2400)
     parser.add_argument("--absent-grace-seconds", type=float, default=ABSENT_GRACE_SECONDS)
@@ -578,18 +437,16 @@ def await_workflow_jobs(args, poller):
         remaining = deadline - time.monotonic()
         jobs = None
         blocked = False
-        listing = "listing unavailable"
         if remaining > 0:
             try:
                 jobs = poller.read_job_listing(remaining)
             except ListingTimeout:
                 blocked = True
-                listing = "job listing still running at the deadline, killed"
         if jobs is None and not blocked:
             remaining_now = deadline - time.monotonic()
             if (poller.job_rate_wait is not None and remaining_now > 0
                     and poller.job_rate_wait > remaining_now):
-                print(f"ci-await: rate limit: {poller.unavailable_text('job')}; "
+                print(f"ci-await: rate limit: {poller.unavailable_text()}; "
                       f"retry/reset after {poller.job_rate_wait:g} s exceeds "
                       f"remaining {remaining_now:g} s", file=sys.stderr)
                 return 1
@@ -603,19 +460,6 @@ def await_workflow_jobs(args, poller):
                     continue
                 status, conclusion, url = job["status"], job.get("conclusion"), job.get("html_url")
                 started, completed = job.get("started_at") or "", job.get("completed_at") or ""
-                step = (next((step for step in job.get("steps") or []
-                              if step.get("name") == args.step), None)
-                        if args.step is not None else None)
-                if step is not None and step.get("status") == "completed":
-                    if step.get("conclusion") != "success":
-                        dependency_failure_record(jobs, job, step)
-                        print(f"ci-await: {name} step '{args.step}' concluded "
-                              f"{step.get('conclusion') or 'without a conclusion'}: {url}", file=sys.stderr)
-                        return 1
-                    if name not in reported:
-                        reported.add(name)
-                        print(f"ci-await: {name} step '{args.step}' succeeded started={started}", flush=True)
-                    continue
                 if status != "completed":
                     pending.append(f"{name} ({status})")
                     continue
@@ -646,51 +490,19 @@ def await_workflow_jobs(args, poller):
                 pending += [f"{name} (not listed)" for name in absent]
             else:
                 settled_since = None
-            if not pending and args.artifacts and time.monotonic() < deadline:
-                remaining = deadline - time.monotonic()
-                available = None
-                try:
-                    available = poller.read_artifact_names(remaining)
-                except ListingTimeout:
-                    blocked = True
-                    listing = "artifact listing still running at the deadline, killed"
-                    poller._note_failure("artifact")
-                    poller.artifact_last_error = "request killed at deadline"
-                if available is None:
-                    remaining_now = deadline - time.monotonic()
-                    if (not blocked and poller.artifact_rate_wait is not None
-                            and remaining_now > 0
-                            and poller.artifact_rate_wait > remaining_now):
-                        print(f"ci-await: rate limit: {poller.unavailable_text('artifact')}; "
-                              f"retry/reset after {poller.artifact_rate_wait:g} s exceeds "
-                              f"remaining {remaining_now:g} s", file=sys.stderr)
-                        return 1
-                    pending.append(f"archive parts ({poller.unavailable_text('artifact')})")
-                else:
-                    missing = [name for name in args.artifacts if name not in available]
-                    if missing:
-                        pending.append("archive parts " + ", ".join(missing))
             if not pending and time.monotonic() < deadline:
-                reached = f" or passed step '{args.step}'" if args.step else ""
-                parts = ""
-                if args.artifacts:
-                    parts = " with archive parts " + ", ".join(args.artifacts)
-                print(f"ci-await: all {len(args.jobs)} awaited jobs succeeded{reached}{parts}")
+                print(f"ci-await: all {len(args.jobs)} awaited jobs succeeded")
                 return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            if blocked and jobs is None:
-                waiting = f"every job ({listing})"
+            if blocked:
+                waiting = "every job (job listing still running at the deadline, killed)"
             elif jobs is None and poller.job_failures:
-                waiting = f"every job ({poller.unavailable_text('job')})"
-            elif jobs is None and pending:
-                waiting = ", ".join(pending)
-                if blocked:
-                    waiting += f" (latest {listing})"
-            elif jobs is None:
-                waiting = f"every job ({listing})"
+                waiting = f"every job ({poller.unavailable_text()})"
             elif pending:
                 waiting = ", ".join(pending)
+            elif jobs is None:
+                waiting = "every job (listing unavailable)"
             else:
                 waiting = (f"the final job listing, which reported all {len(args.jobs)} "
                            "awaited jobs successful only after the deadline")
