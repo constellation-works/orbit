@@ -5,7 +5,8 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::params;
 
-use super::{AuditEventRepository, param_refs, since_tool_filter, where_clause};
+use super::AuditEventRepository;
+use crate::repository::audit::{param_refs, since_tool_filter, where_clause};
 
 /// An authorization row whose refusal the refused call's own row repeats: the
 /// row names that call's execution id, and that call was itself denied. Reads

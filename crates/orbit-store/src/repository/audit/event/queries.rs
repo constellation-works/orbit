@@ -6,10 +6,12 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::AuditEvent;
 use rusqlite::{OptionalExtension, params};
 
+use super::AuditEventRepository;
 use super::row::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
-use super::{AuditEventRepository, SqlParams, param_refs, since_tool_filter, where_clause};
 use crate::contract::{AuditEventFilter, AuditReservationParams};
-use crate::repository::audit::{self, call_key, step};
+use crate::repository::audit::{
+    self, SqlParams, param_refs, since_tool_filter, step, where_clause,
+};
 use crate::repository::plugin_load_refusal;
 use crate::store::Tx;
 
@@ -20,8 +22,7 @@ impl AuditEventRepository<'_, Tx<'_>> {
     pub fn prune(&self, older_than: &DateTime<Utc>) -> Result<usize, OrbitError> {
         let cutoff = older_than.to_rfc3339();
         let held = audit::held_from_pruning(self.conn)?;
-        step::delete_steps_of_rows_before(self.conn, &cutoff)?;
-        call_key::delete_claims_of_rows_before(self.conn, &cutoff)?;
+        audit::delete_companions_before(self.conn, &cutoff)?;
         plugin_load_refusal::delete_ended_before(self.conn, &cutoff)?;
         let count = self
             .conn
