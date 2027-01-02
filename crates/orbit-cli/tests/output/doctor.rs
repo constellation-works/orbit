@@ -1283,11 +1283,10 @@ fn doctor_moves_shared_lock_modes_and_explains_folder_entries() {
     let cfg = fx.cfg("", modes);
     let warned = String::from_utf8_lossy(&fx.doctor("").stderr).into_owned();
     has(&warned, "fewer tasks run in parallel");
-    let out = fx.doctor("--fix-retired-config-keys");
-    assert!(out.status.success(), "{out:?}");
-    let said = [out.stdout, out.stderr].concat();
+    let fixed = fx.fix();
+    let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
     has(
-        &String::from_utf8_lossy(&said),
+        repair["message"].as_str().unwrap(),
         "only when written as `folder/**`",
     );
     let workflow = &read_toml(&cfg.ws)["workflow"];
