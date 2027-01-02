@@ -30,8 +30,8 @@ import {
   el, num, metricLabel, pluralCount, armColor, armIndex, armSwatch, experimentCard, experimentEmpty,
   armCards, armEvidenceCard, forestCard, cumulativeCard, complexityCard, crewCard,
 } from './experiment-readout.js';
-import { draftActions, draftStartRenderState, lockedNote, syncExperimentAuthoring } from './experiment-form.js';
-import { lifecycleControl, lifecycleRenderState } from './experiment-lifecycle.js';
+import { draftActions, lockedNote, syncExperimentAuthoring } from './experiment-form.js';
+import { confirmationRenderState, lifecycleControl } from './experiment-lifecycle.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -232,7 +232,7 @@ export function renderExperiments() {
   }
   const root = el("div", { class: "ex-view" }, nodes);
   root.dataset.key = `experiments-${lastPayload.kind}`;
-  root.dataset.hash = JSON.stringify([lastPayload, lastPayload.kind === "detail" ? readoutView() : null, draft, draftStartRenderState(), lifecycleRenderState()]);
+  root.dataset.hash = JSON.stringify([lastPayload, lastPayload.kind === "detail" ? readoutView() : null, draft, confirmationRenderState()]);
   syncNodes(body, [root]);
   applyDetailTab();
 }

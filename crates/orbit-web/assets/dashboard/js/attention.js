@@ -512,7 +512,6 @@ function queueRowNode(entry) {
   const scopeLabel = [wsName, hostName].filter(Boolean).join(" · ");
   const cue = actionCue(item) || entry.others.map(actionCue).find(Boolean) || "";
   const ageNode = age ? el("span", { class: "attention-age mono", text: age }) : null;
-  if (ageNode && item.since) ageNode.title = formatDateTime(item.since, { seconds: true });
   // A phone's row names a task only; other ids are on the opened item.
   const refNode = ref && (!phoneRows.matches || ref.key === "task_id") ? el("span", { class: "attention-ref mono", text: ref.value }) : null;
   const scopeNode = scopeLabel ? el("span", { class: "attention-scope", text: scopeLabel }) : null;
@@ -564,6 +563,9 @@ function queueRowNode(entry) {
   const button = el("button", { class: `attention-row severity-${item.severity || "low"}`, type: "button" }, parts);
   button.dataset.item = item.id;
   button.dataset.group = entry.key;
+  // The row shows an age; its exact time is the description, never a tooltip
+  // (STD-07 §R41).
+  if (ageNode && item.since) button.setAttribute("aria-description", `Since ${formatDateTime(item.since, { seconds: true })}`);
   button.setAttribute("aria-controls", "attention-detail");
   button.addEventListener("click", (event) => selectItem(entry.key, event.detail === 0));
   return button;

@@ -359,6 +359,8 @@ a.back-action { display: inline-flex; align-items: center; box-sizing: border-bo
   stroke: var(--bg-elev);
   stroke-width: 0.5px;
 }
+.gantt-svg .gantt-retry-marker:focus { outline: none; }
+.gantt-svg .gantt-retry-marker:focus-visible { stroke: var(--accent); stroke-width: 2px; }
 #gantt-tooltip {
   position: fixed;
   pointer-events: none;

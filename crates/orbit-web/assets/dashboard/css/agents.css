@@ -217,7 +217,8 @@ a.agents-strip-entry:focus-visible { outline: 2px solid var(--accent); outline-o
 /* Numbered axes keep full term labels readable even in the 280px column.
    Dashed spokes and explicit labels distinguish context from scored terms. */
 .agents-radar { position: relative; margin-top: var(--space-14); border-top: 1px solid var(--hair); }
-.agents-radar svg { display: block; width: 100%; max-width: 360px; margin: var(--space-4) 0 0; overflow: visible; }
+.agents-radar-plot { max-width: 360px; aspect-ratio: 300 / 260; margin: var(--space-4) 0 0; }
+.agents-radar svg { display: block; overflow: visible; }
 .agents-radar-grid { fill: none; stroke: var(--border); stroke-width: 1; }
 .agents-radar-spoke { stroke: var(--border); stroke-width: 1; }
 .agents-radar .is-unscored { stroke-dasharray: 3 3; color: var(--fg-mute); font-style: italic; }

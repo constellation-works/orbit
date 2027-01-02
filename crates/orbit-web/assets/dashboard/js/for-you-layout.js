@@ -75,16 +75,18 @@ function rowWords(entry, asOf = null) {
   };
 }
 
-function rowContent({ label, task, title, place, age, ageTitle, idle, closes }) {
+// A plain row names a clipped value in a tooltip. A row that is a button shows
+// none (STD-07 §R41): its description carries `ageTitle` instead.
+function rowContent({ label, task, title, place, age, ageTitle, idle, closes }, { tooltips = false } = {}) {
   return [
     el("span", { class: "attention-row-head" }, [
       el("span", { class: "for-you-kind", text: label }),
       task ? el("span", { class: "attention-ref mono", text: task }) : null,
-      age ? el("span", { class: "attention-age mono", text: age, title: ageTitle }) : null,
+      age ? el("span", { class: "attention-age mono", text: age, title: tooltips ? ageTitle : null }) : null,
     ]),
-    el("bdi", { class: "attention-preview for-you-title", text: title, title }),
+    el("bdi", { class: "attention-preview for-you-title", text: title, title: tooltips ? title : null }),
     place || idle || closes ? el("span", { class: "attention-row-meta" }, [
-      place ? el("span", { class: "attention-scope", text: place, title: place }) : null,
+      place ? el("span", { class: "attention-scope", text: place, title: tooltips ? place : null }) : null,
       idle ? el("span", { text: idle }) : null,
       closes ? el("span", { text: closes }) : null,
     ]) : null,
@@ -93,15 +95,16 @@ function rowContent({ label, task, title, place, age, ageTitle, idle, closes }) 
 
 export function oldQueueRow(entry, asOf) {
   const words = rowWords(entry, asOf);
-  const row = el("div", { class: `for-you-old for-you-kind-${words.kind}` }, rowContent(words));
+  const row = el("div", { class: `for-you-old for-you-kind-${words.kind}` }, rowContent(words, { tooltips: true }));
   row.dataset.key = `old:${entry.key}`;
   row.dataset.hash = JSON.stringify(words);
   return row;
 }
 
-function queueButton(key, expanded, className, parts, choose, hash, controls = null) {
+function queueButton(key, expanded, className, parts, choose, hash, controls = null, description = null) {
   const row = el("button", {
     class: className, type: "button", "aria-expanded": String(expanded), "aria-controls": controls,
+    "aria-description": description,
   }, parts);
   row.dataset.key = key;
   row.dataset.hash = JSON.stringify(hash);
@@ -181,7 +184,7 @@ export function drawQueue(frame, steps, { selection, folded, groupTitle, choose,
         const words = rowWords(entry);
         const selected = selection?.stepKey === step.key && selection.entryKey === entry.key;
         add(queueButton(`entry:${entry.key}`, selected, `attention-row for-you-kind-${words.kind}`,
-          rowContent(words), () => choose(step, entry.key), [words, selected], detail.id), selected);
+          rowContent(words), () => choose(step, entry.key), [words, selected], detail.id, words.ageTitle), selected);
       }
     }
     syncNodes(section, children);

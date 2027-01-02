@@ -283,11 +283,15 @@ textarea.ex-conclude-control { resize: vertical; min-height: 72px; }
 .ex-conclude-status { margin: 0; color: var(--fg-mute); font-size: var(--text-sm); overflow-wrap: anywhere; min-height: 1em; }
 .ex-task-link { color: var(--accent); overflow-wrap: anywhere; }
 
-/* Operator authoring: the New experiment / edit-draft form above the list,
-   and a draft card's Edit and Start actions with Start's confirmation. */
+/* Operator authoring: the New experiment / edit-draft dialog, and a draft
+   card's Edit and Start actions with Start's confirmation. The form's actions
+   stay in view at the dialog's foot. */
 .ex-head-end { display: inline-flex; align-items: center; gap: var(--space-10); }
-.ex-form-host { padding: var(--space-16); border-bottom: 1px solid var(--hair); background: var(--bg); }
-.exf { display: flex; flex-direction: column; gap: var(--space-14); }
+.ex-form-dialog {
+  width: min(880px, calc(100vw - var(--space-32))); margin: auto; padding: 0;
+  overscroll-behavior: contain; scroll-padding-block: 72px;
+}
+.exf-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-14); }
 .exf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-10) var(--space-14); align-items: start; }
 .exf-field { display: grid; gap: var(--space-4); min-width: 0; }
 .exf-label { color: var(--fg-dim); font: var(--text-sm) var(--font-sans); }
@@ -323,8 +327,8 @@ textarea.exf-control { resize: vertical; min-height: 56px; }
   margin: 0; padding: var(--space-6) var(--space-10); border-left: 3px solid var(--danger-fg); border-radius: var(--radius-xs);
   background: var(--danger-wash); color: var(--danger-fg); font: var(--text-sm) var(--font-sans); overflow-wrap: anywhere;
 }
-.exf-footer { display: flex; flex-direction: column; gap: var(--space-8); }
-.exf-status { margin: 0; min-height: 1em; color: var(--fg-mute); font: var(--text-sm) var(--font-sans); }
+.exf-footer > :is(.exf-error, .exf-confirm) { flex: 1 1 100%; min-width: 0; }
+.exf-status { margin: 0; color: var(--fg-mute); font: var(--text-sm) var(--font-sans); }
 .exf-confirm {
   display: flex; flex-direction: column; gap: var(--space-8); padding: var(--space-12);
   border: 1px solid var(--accent-line); border-radius: var(--radius); background: var(--accent-wash);
@@ -341,7 +345,6 @@ textarea.exf-control { resize: vertical; min-height: 56px; }
 
 @media (max-width: 760px) {
   .panel > .body.experiments-body { padding: var(--space-10); }
-  .ex-form-host { padding: var(--space-10); }
   .exf-row, .exf-instruction { grid-template-columns: 1fr; }
   .exf-confirm-facts > div { grid-template-columns: 1fr; }
   .exf-buttons .action { min-height: 40px; }
