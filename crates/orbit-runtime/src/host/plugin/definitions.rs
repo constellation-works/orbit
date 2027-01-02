@@ -302,19 +302,12 @@ fn collect_step_activity_references<'a>(
                 references.push(name.as_str());
             }
         }
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_step_activity_references(branch, references)?;
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            collect_step_activity_references(&fan_out.worker, references)?;
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_step_activity_references(nested, references)?;
-            }
-        }
+        JobV2StepBody::Parallel { .. }
+        | JobV2StepBody::FanOut { .. }
+        | JobV2StepBody::Loop { .. } => {}
+    }
+    for child in step.children() {
+        collect_step_activity_references(child, references)?;
     }
     Ok(())
 }

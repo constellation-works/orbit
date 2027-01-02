@@ -366,20 +366,11 @@ fn collect_agent_activity_ids(
                     ids.insert(step.id.clone());
                 }
             }
-            JobV2StepBody::Parallel { parallel } => {
-                collect_agent_activity_ids(&parallel.branches, agent_activity_names, ids);
-            }
-            JobV2StepBody::FanOut { fan_out, .. } => {
-                collect_agent_activity_ids(
-                    std::slice::from_ref(fan_out.worker.as_ref()),
-                    agent_activity_names,
-                    ids,
-                );
-            }
-            JobV2StepBody::Loop { loop_ } => {
-                collect_agent_activity_ids(&loop_.steps, agent_activity_names, ids);
-            }
+            JobV2StepBody::Parallel { .. }
+            | JobV2StepBody::FanOut { .. }
+            | JobV2StepBody::Loop { .. } => {}
         }
+        collect_agent_activity_ids(step.children(), agent_activity_names, ids);
     }
 }
 

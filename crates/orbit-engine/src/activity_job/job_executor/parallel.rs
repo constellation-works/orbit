@@ -389,25 +389,17 @@ fn fan_out_worker_local_keys(step: &JobV2Step) -> HashSet<&str> {
 }
 
 fn collect_fan_out_worker_local_keys<'a>(step: &'a JobV2Step, keys: &mut HashSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_fan_out_worker_local_keys(branch, keys);
-            }
+    if matches!(step.body, JobV2StepBody::FanOut { .. }) {
+        let mut worker_keys = Vec::new();
+        // Nested fan-out workers write into their private map.
+        for child in step.children() {
+            super::execute::collect_step_keys(child, &mut worker_keys);
         }
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_fan_out_worker_local_keys(nested, keys);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => {
-            let mut worker_keys = Vec::new();
-            // The worker's own fan-outs, including their aliases, record into
-            // this private map. Do not walk them as parent-visible writers.
-            super::execute::collect_step_keys(&fan_out.worker, &mut worker_keys);
-            keys.extend(worker_keys);
-        }
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+        keys.extend(worker_keys);
+        return;
+    }
+    for child in step.children() {
+        collect_fan_out_worker_local_keys(child, keys);
     }
 }
 
@@ -421,26 +413,17 @@ fn parent_fan_in_alias_keys(step: &JobV2Step) -> HashSet<&str> {
 }
 
 fn collect_parent_fan_in_alias_keys<'a>(step: &'a JobV2Step, aliases: &mut HashSet<&'a str>) {
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_parent_fan_in_alias_keys(branch, aliases);
-            }
+    if let JobV2StepBody::FanOut { fan_in, .. } = &step.body {
+        if let Some(alias) = fan_in.collect.as_deref() {
+            aliases.insert(alias);
         }
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_parent_fan_in_alias_keys(nested, aliases);
-            }
+        if let Some(alias) = fan_in.errors.as_deref() {
+            aliases.insert(alias);
         }
-        JobV2StepBody::FanOut { fan_in, .. } => {
-            if let Some(alias) = fan_in.collect.as_deref() {
-                aliases.insert(alias);
-            }
-            if let Some(alias) = fan_in.errors.as_deref() {
-                aliases.insert(alias);
-            }
-        }
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+        return;
+    }
+    for child in step.children() {
+        collect_parent_fan_in_alias_keys(child, aliases);
     }
 }
 

@@ -93,17 +93,12 @@ fn collect_step_roles(step: &JobV2Step, roles: &mut JobActivityRoles) {
         JobV2StepBody::TargetRef(reference) => {
             insert_activity(&mut roles.step, Some(reference.target.as_str()));
         }
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_step_roles(branch, roles);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_roles(&fan_out.worker, roles),
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_step_roles(nested, roles);
-            }
-        }
+        JobV2StepBody::Parallel { .. }
+        | JobV2StepBody::FanOut { .. }
+        | JobV2StepBody::Loop { .. } => {}
+    }
+    for child in step.children() {
+        collect_step_roles(child, roles);
     }
 }
 

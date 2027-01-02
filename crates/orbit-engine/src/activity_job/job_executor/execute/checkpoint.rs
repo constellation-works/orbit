@@ -80,23 +80,12 @@ pub(in crate::activity_job::job_executor) fn collect_step_keys<'a>(
     keys: &mut Vec<&'a str>,
 ) {
     keys.push(&step.id);
-    match &step.body {
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_step_keys(branch, keys);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, fan_in } => {
-            keys.extend(fan_in.collect.as_deref());
-            keys.extend(fan_in.errors.as_deref());
-            collect_step_keys(&fan_out.worker, keys);
-        }
-        JobV2StepBody::Loop { loop_ } => {
-            for nested in &loop_.steps {
-                collect_step_keys(nested, keys);
-            }
-        }
-        JobV2StepBody::Target(_) | JobV2StepBody::TargetRef(_) => {}
+    if let JobV2StepBody::FanOut { fan_in, .. } = &step.body {
+        keys.extend(fan_in.collect.as_deref());
+        keys.extend(fan_in.errors.as_deref());
+    }
+    for child in step.children() {
+        collect_step_keys(child, keys);
     }
 }
 

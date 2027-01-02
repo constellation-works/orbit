@@ -225,16 +225,11 @@ fn collect_step_references(step: &JobV2Step, names: &mut Vec<String>) {
                 names.push(name.clone());
             }
         }
-        JobV2StepBody::Parallel { parallel } => {
-            for branch in &parallel.branches {
-                collect_step_references(branch, names);
-            }
-        }
-        JobV2StepBody::FanOut { fan_out, .. } => collect_step_references(&fan_out.worker, names),
-        JobV2StepBody::Loop { loop_ } => {
-            for inner in &loop_.steps {
-                collect_step_references(inner, names);
-            }
-        }
+        JobV2StepBody::Parallel { .. }
+        | JobV2StepBody::FanOut { .. }
+        | JobV2StepBody::Loop { .. } => {}
+    }
+    for child in step.children() {
+        collect_step_references(child, names);
     }
 }
