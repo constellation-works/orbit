@@ -358,6 +358,29 @@ fn run_deterministic(
                 OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
                     DispatchError::TaskCompletionLiveRun { task_id, run_id }
                 }
+                OrbitError::PreAdmissionSetupFailed(failure) => {
+                    DispatchError::WorktreeSetupFailed {
+                        action: spec.action.clone(),
+                        message: failure.error.to_string(),
+                        before_admission: true,
+                        payload_fault: failure.error.artifact_payload_fault(),
+                        unreadable_task_id: failure.unreadable_task_id,
+                    }
+                }
+                // The same damage met after admission: ordinary handling, with
+                // the fault still typed for final recovery.
+                OrbitError::TaskBundleCorrupt { .. }
+                    if action
+                        == orbit_types::workflow::EngineDeterministicAction::WorktreeSetup =>
+                {
+                    DispatchError::WorktreeSetupFailed {
+                        action: spec.action.clone(),
+                        message: error.to_string(),
+                        before_admission: false,
+                        payload_fault: error.artifact_payload_fault(),
+                        unreadable_task_id: None,
+                    }
+                }
                 OrbitError::ForgeUnavailable(failure) => {
                     DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
                 }

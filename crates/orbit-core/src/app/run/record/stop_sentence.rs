@@ -80,6 +80,9 @@ pub(super) fn stop_sentence(error_code: Option<&str>, message: Option<&str>) -> 
         StepFailureCode::SourceInspectionFetchTimeout => {
             "Fetching the source took too long, so the agent did not start"
         }
+        StepFailureCode::PreAdmissionSetupFailed => {
+            "The run's worktree could not be prepared from the task as it is recorded"
+        }
         StepFailureCode::ImageNotSeen => "The agent did not see the picture it was given",
         StepFailureCode::Other(code) => return other_sentence(&code, message),
     };
