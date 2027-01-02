@@ -17,20 +17,18 @@
 //! read (an I/O error or malformed JSON) is preserved untouched and admits the
 //! read, uncounted.
 
+#[cfg(any(test, feature = "test-support"))]
 mod clock;
 mod quota_store;
 mod record;
 mod types;
 
 #[cfg(any(test, feature = "test-support"))]
-pub(super) use clock::reach_deadline;
-#[cfg(any(test, feature = "test-support"))]
-pub use clock::with_fixed_clock;
+pub use crate::gh_budget::with_fixed_clock;
 #[cfg(any(test, feature = "test-support"))]
 pub use clock::{
     advance_deadline_clock_after_next_refusal_decision, advance_deadline_clock_at_next_refusal,
 };
-pub(crate) use clock::{budget_spent, monotonic_now};
 pub use quota_store::GithubQuotaStore;
 pub(super) use record::rfc3339;
 pub use types::{

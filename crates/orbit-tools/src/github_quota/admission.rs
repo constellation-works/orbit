@@ -42,10 +42,17 @@ use orbit_exec::{ExecRequest, NoSandbox, run_process};
 use orbit_types::tool::ExecutionResult;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use super::api_call::parse_gh_api_args;
 use super::guard::active_guard;
-use super::{consumer, request, store, *};
+use super::store::{
+    GithubCaller, GithubQuotaStore, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
+    RESOURCE_GRAPHQL, rfc3339,
+};
+use super::{consumer, request};
+use crate::gh_budget::{budget_spent, gh_request_deadline, monotonic_now};
 
-pub use crate::gh_budget::gh_request_deadline;
+/// The stderr of a request whose budget ran out before its child could start.
+const TIMED_OUT_BEFORE_START: &str = "process timed out before starting";
 
 /// A local refusal decided under the record lock and not yet counted: counting
 /// waits until the caller knows its budget survived to deliver the typed
@@ -90,18 +97,13 @@ pub(super) fn now_epoch_seconds() -> u64 {
 
 /// [`gh_request_deadline`] anchored on the guard's monotonic clock right now.
 pub fn gh_request_deadline_now(request: &ExecRequest) -> Option<Instant> {
-    gh_request_deadline(request, store::monotonic_now())
-}
-
-/// Whole milliseconds left before `deadline`; 0 once it has passed.
-pub fn remaining_deadline_ms(deadline: Instant) -> u64 {
-    remaining_millis(deadline)
+    gh_request_deadline(request, monotonic_now())
 }
 
 /// Shorten `deadline` to at most `remaining_ms` from now, keeping the earlier
 /// instant when `deadline` is already tighter.
-pub fn tighten_deadline(deadline: Option<Instant>, remaining_ms: u64) -> Option<Instant> {
-    let clamped = store::monotonic_now().checked_add(Duration::from_millis(remaining_ms));
+pub(super) fn tighten_deadline(deadline: Option<Instant>, remaining_ms: u64) -> Option<Instant> {
+    let clamped = monotonic_now().checked_add(Duration::from_millis(remaining_ms));
     match (deadline, clamped) {
         (Some(existing), Some(clamped)) => Some(existing.min(clamped)),
         (existing, clamped) => existing.or(clamped),
@@ -109,18 +111,18 @@ pub fn tighten_deadline(deadline: Option<Instant>, remaining_ms: u64) -> Option<
 }
 
 /// Whole milliseconds left before `deadline`; 0 once it has passed.
-pub(super) fn remaining_millis(deadline: Instant) -> u64 {
+pub(crate) fn remaining_deadline_ms(deadline: Instant) -> u64 {
     u64::try_from(
         deadline
-            .saturating_duration_since(store::monotonic_now())
+            .saturating_duration_since(monotonic_now())
             .as_millis(),
     )
     .unwrap_or(u64::MAX)
 }
 
-fn elapsed_millis(started: Instant) -> u64 {
+pub(super) fn elapsed_millis(started: Instant) -> u64 {
     u64::try_from(
-        store::monotonic_now()
+        monotonic_now()
             .saturating_duration_since(started)
             .as_millis(),
     )
@@ -134,31 +136,11 @@ fn budget_exhausted_error(request: &ExecRequest) -> OrbitError {
     }
 }
 
-/// Admit `request` for `caller`, or refuse it locally with a typed throttle.
-/// A request that spends no API quota, and every request while the guard is
-/// off, is admitted. Waits for the shared record no longer than `request`'s
-/// own timeout budget. A request admitted once that budget is spent is not
-/// charged: the caller returns its typed budget error without spawning `gh`.
-///
-/// The outcome agrees with the host record: a refusal decided with budget left
-/// is counted and returned as the typed throttle, and a caller returns it as
-/// is, whatever its own clock reads afterwards. A refusal decided once the
-/// budget is spent is not counted and comes back as the typed
-/// [`OrbitError::ProcessTimeout`], the same budget error a caller returns for
-/// a request admitted too late; a caller maps it to its own timeout outcome.
-pub fn admit_gh_request(
-    env: &orbit_common::Env,
-    caller: GithubCaller,
-    request: &ExecRequest,
-) -> Result<(), OrbitError> {
-    admit_gh_request_for_deadline(env, caller, request).map(|_| ())
-}
-
 /// Bind `request` to the `gh` environment and admit it for `caller` under one
 /// monotonic deadline taken from `request.timeout_ms`, returning the bound
 /// request and that deadline so the caller can bound post-child accounting and
 /// any 401 refresh to the exact same instant.
-pub fn admit_gh_request_for_deadline(
+pub(super) fn admit_gh_request_for_deadline(
     env: &orbit_common::Env,
     caller: GithubCaller,
     request: &ExecRequest,
@@ -166,35 +148,45 @@ pub fn admit_gh_request_for_deadline(
     if request.timeout_ms == Some(0) {
         return Err(budget_exhausted_error(request));
     }
-    let deadline = gh_request_deadline(request, store::monotonic_now());
+    let deadline = gh_request_deadline_now(request);
     let bound = crate::github_auth::bind_gh_environment_by_deadline(env, request, deadline)?;
     admit_gh_request_by_deadline(env, caller, &bound, deadline)?;
     Ok((bound, deadline))
 }
 
-/// Admit an already-bound `request` against an explicit `deadline` without
-/// re-binding its environment.
+/// Admit an already-bound `request` for `caller`, or refuse it locally with a
+/// typed throttle. A request that spends no API quota, and every request while
+/// the guard is off, is admitted. Waits for the shared record no longer than
+/// `deadline`. A request admitted once that deadline has passed is not charged:
+/// the caller returns its typed budget error without spawning `gh`.
+///
+/// The outcome agrees with the host record: a refusal decided with budget left
+/// is counted and returned as the typed throttle, and a caller returns it as
+/// is, whatever its own clock reads afterwards. A refusal decided once the
+/// budget is spent is not counted and comes back as the typed
+/// [`OrbitError::ProcessTimeout`], the same budget error a caller returns for
+/// a request admitted too late; a caller maps it to its own timeout outcome.
 pub fn admit_gh_request_by_deadline(
     env: &orbit_common::Env,
     caller: GithubCaller,
     request: &ExecRequest,
     deadline: Option<Instant>,
 ) -> Result<(), OrbitError> {
-    if deadline.is_some_and(store::budget_spent) {
+    if deadline.is_some_and(budget_spent) {
         return Err(budget_exhausted_error(request));
     }
     admit_by_deadline(env, caller, request, deadline).map_err(|decided| {
-        if deadline.is_some_and(store::budget_spent) {
+        if deadline.is_some_and(budget_spent) {
             return budget_exhausted_error(request);
         }
         decided.deliver(request)
     })
 }
 
-/// [`admit_gh_request`] for a caller that spawns the child itself: returns
-/// `request`, bound to the `gh` environment, with only the timeout budget left
-/// after admission (lock waits and the rate-limit probe included), so the
-/// child cannot outlive the original budget. A finite budget exhausted before
+/// [`admit_gh_request_by_deadline`] for a caller that spawns the child itself:
+/// returns `request`, bound to the `gh` environment, with only the timeout
+/// budget left after admission (lock waits and the rate-limit probe included),
+/// so the child cannot outlive the original budget. A finite budget exhausted before
 /// the child could start is the typed [`OrbitError::ProcessTimeout`], and the
 /// caller must not spawn. A request without a finite budget keeps its timeout.
 pub fn admit_gh_request_within_budget(
@@ -206,17 +198,32 @@ pub fn admit_gh_request_within_budget(
     if request.timeout_ms == Some(0) {
         return Err(exhausted());
     }
-    let deadline = gh_request_deadline(request, store::monotonic_now());
-    let request = &crate::github_auth::bind_gh_environment_by_deadline(env, request, deadline)?;
-    if deadline.is_some_and(store::budget_spent) {
-        return Err(exhausted());
+    let deadline = gh_request_deadline_now(request);
+    let bound = crate::github_auth::bind_gh_environment_by_deadline(env, request, deadline)?;
+    admit_bounded(env, caller, &bound, deadline)?.ok_or_else(exhausted)
+}
+
+/// Admit the already-bound `request` and return it with only the budget left
+/// before `deadline`, or `None` when that budget is spent: the child must not
+/// start.
+fn admit_bounded(
+    env: &orbit_common::Env,
+    caller: GithubCaller,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> Result<Option<ExecRequest>, OrbitError> {
+    if deadline.is_some_and(budget_spent) {
+        return Ok(None);
     }
     let admitted = admit_by_deadline(env, caller, request, deadline);
-    // As in `run_gh_request`, a spent budget wins over the refusal it caused,
-    // and a refusal is counted only once it is certain to be delivered.
-    let bounded = remaining_request_budget(request, deadline).ok_or_else(exhausted)?;
+    // The budget is checked before a refusal propagates: a refusal decided
+    // once the budget is spent is the timeout, not a throttle to wait out, and
+    // only a refusal that survives this check is counted.
+    let Some(bounded) = remaining_request_budget(request, deadline) else {
+        return Ok(None);
+    };
     admitted.map_err(|decided| decided.deliver(request))?;
-    Ok(bounded)
+    Ok(Some(bounded))
 }
 
 /// Admit `request` against `deadline`. A read admitted once the deadline has
@@ -242,7 +249,7 @@ fn admit_by_deadline(
     let probe = || request::read_rate_limit(env, request, deadline);
     let now = now_epoch_seconds();
     store
-        .admit_unless_expired(&policy, &account, caller, resource, now, &probe)
+        .admit(&policy, &account, caller, resource, now, &probe)
         .map_err(|refusal| {
             Box::new(DecidedRefusal {
                 refusal,
@@ -315,7 +322,7 @@ fn remaining_request_budget(
     let Some(deadline) = deadline else {
         return Some(request.clone());
     };
-    let remaining_ms = remaining_millis(deadline);
+    let remaining_ms = remaining_deadline_ms(deadline);
     if remaining_ms == 0 {
         return None;
     }
@@ -324,95 +331,101 @@ fn remaining_request_budget(
     Some(bounded)
 }
 
-fn timed_out_before_start(duration_ms: u64) -> ExecutionResult {
+/// The result of a request whose budget, counted from `started`, ran out with
+/// no child running; `diagnostic` is its stderr.
+fn timed_out_without_child(started: Instant, diagnostic: &str) -> ExecutionResult {
     ExecutionResult {
         success: false,
         timed_out: true,
         stdout: String::new(),
-        stderr: "process timed out before starting".to_string(),
+        stderr: diagnostic.to_string(),
         exit_code: None,
-        duration_ms,
+        duration_ms: elapsed_millis(started),
         output: None,
     }
 }
 
-/// [`admit_gh_request`], run `request` without a sandbox with the remaining
-/// timeout budget, then [`observe_gh_failure_by_deadline`]. One deadline,
-/// taken when this starts, bounds GitHub App token acquisition, the
-/// admission's lock waits and probe, the child, any 401 refresh and retry, and
-/// the post-call accounting.
+/// Admit `request`, run it without a sandbox with the remaining timeout budget,
+/// then [`observe_gh_failure_by_deadline`]. One deadline, taken when this
+/// starts, bounds GitHub App token acquisition, the admission's lock waits and
+/// probe, the child, any 401 refresh and retry, and the post-call accounting.
 pub fn run_gh_request(
     env: &orbit_common::Env,
     caller: GithubCaller,
     request: &ExecRequest,
 ) -> Result<ExecutionResult, OrbitError> {
+    let started = monotonic_now();
     if request.timeout_ms == Some(0) {
-        return Ok(timed_out_before_start(0));
+        return Ok(timed_out_without_child(started, TIMED_OUT_BEFORE_START));
     }
-    let started = store::monotonic_now();
     let deadline = gh_request_deadline(request, started);
     let bound = match crate::github_auth::bind_gh_environment_by_deadline(env, request, deadline) {
         Ok(bound) => bound,
         Err(OrbitError::ProcessTimeout { .. }) => {
-            return Ok(timed_out_before_start(elapsed_millis(started)));
+            return Ok(timed_out_without_child(started, TIMED_OUT_BEFORE_START));
         }
         Err(error) => return Err(error),
     };
-    let result = run_bound(env, caller, &bound, started, deadline)?;
-    let retry = match crate::github_auth::retry_rejected_by_deadline(env, &bound, &result, deadline)
-    {
-        Ok(retry) => retry,
-        Err(OrbitError::ProcessTimeout { .. }) => {
-            return Ok(timed_out_before_start(elapsed_millis(started)));
-        }
-        Err(error) => return Err(error),
-    };
-    if let Some(retry) = retry {
-        let result = run_bound(env, caller, &retry, started, deadline)?;
-        crate::github_auth::invalidate_rejected_by_deadline(env, &retry, &result, deadline)?;
-        return Ok(result);
+    match admit_bounded(env, caller, &bound, deadline)? {
+        Some(admitted) => run_admitted(
+            env,
+            caller,
+            &admitted,
+            started,
+            deadline,
+            TIMED_OUT_BEFORE_START,
+        ),
+        None => Ok(timed_out_without_child(started, TIMED_OUT_BEFORE_START)),
     }
-    Ok(result)
 }
 
-/// Run the single replacement attempt under a fresh admission with the remaining budget.
-pub fn run_bound_retry(
-    env: &orbit_common::Env,
-    caller: GithubCaller,
-    request: &ExecRequest,
-) -> Result<ExecutionResult, OrbitError> {
-    if request.timeout_ms == Some(0) {
-        return Ok(timed_out_before_start(0));
-    }
-    let start = store::monotonic_now();
-    let deadline = gh_request_deadline(request, start);
-    let request = match crate::github_auth::bind_gh_environment_by_deadline(env, request, deadline)
-    {
-        Ok(bound) => bound,
-        Err(OrbitError::ProcessTimeout { .. }) => {
-            return Ok(timed_out_before_start(elapsed_millis(start)));
-        }
-        Err(error) => return Err(error),
-    };
-    run_bound_retry_by_deadline(env, caller, &request, start, deadline)
-}
-
-/// Run an already-bound replacement attempt under an explicit `deadline`
-/// without re-binding its environment.
-pub fn run_bound_retry_by_deadline(
+/// Run the admitted and bound `request`. After a confirmed HTTP 401, run one
+/// replacement with a refreshed credential under a fresh admission, inside the
+/// same `deadline`. `refresh_diagnostic` is the stderr of the timeout returned
+/// when the credential refresh spends that deadline; `started` is when the
+/// caller's budget began, for the timeout's duration.
+pub(super) fn run_admitted(
     env: &orbit_common::Env,
     caller: GithubCaller,
     request: &ExecRequest,
     started: Instant,
     deadline: Option<Instant>,
+    refresh_diagnostic: &str,
 ) -> Result<ExecutionResult, OrbitError> {
-    let result = run_bound(env, caller, request, started, deadline)?;
-    crate::github_auth::invalidate_rejected_by_deadline(env, request, &result, deadline)?;
+    let result = run_and_observe(env, request, deadline)?;
+    let retry =
+        match crate::github_auth::retry_rejected_by_deadline(env, request, &result, deadline) {
+            Ok(Some(retry)) => retry,
+            Ok(None) => return Ok(result),
+            Err(OrbitError::ProcessTimeout { .. }) => {
+                return Ok(timed_out_without_child(started, refresh_diagnostic));
+            }
+            Err(error) => return Err(error),
+        };
+    if deadline.is_some_and(budget_spent) {
+        return Ok(timed_out_without_child(started, refresh_diagnostic));
+    }
+    let Some(retry) = admit_bounded(env, caller, &retry, deadline)? else {
+        return Ok(timed_out_without_child(started, TIMED_OUT_BEFORE_START));
+    };
+    let result = run_and_observe(env, &retry, deadline)?;
+    crate::github_auth::invalidate_rejected_by_deadline(env, &retry, &result, deadline)?;
+    Ok(result)
+}
+
+/// Run `request`'s child and record what its result says about the quota.
+fn run_and_observe(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> Result<ExecutionResult, OrbitError> {
+    let result = run_bound_process(env, request)?;
+    observe_gh_result_by_deadline(env, request, &result, deadline);
     Ok(result)
 }
 
 /// Record the `timeout_ms` passed to each `run_process` call made by
-/// `run_bound` on this thread during `body`, in call order. Test fixtures only.
+/// `run_bound_process` on this thread during `body`, in call order. Test fixtures only.
 ///
 /// Scopes do not aggregate: a nested scope replaces the active recording,
 /// so a call made while an inner scope is active is recorded only by
@@ -433,59 +446,20 @@ fn run_bound_process(
     run_process(env, request, &NoSandbox)
 }
 
-fn run_bound(
-    env: &orbit_common::Env,
-    caller: GithubCaller,
-    request: &ExecRequest,
-    started: Instant,
-    deadline: Option<Instant>,
-) -> Result<ExecutionResult, OrbitError> {
-    if deadline.is_some_and(store::budget_spent) {
-        return Ok(timed_out_before_start(elapsed_millis(started)));
-    }
-    let admitted = admit_by_deadline(env, caller, request, deadline);
-    // The budget is checked before a refusal propagates: a refusal decided
-    // once the budget is spent is the timeout, not a throttle to wait out, and
-    // only a refusal that survives this check is counted.
-    let Some(bounded_request) = remaining_request_budget(request, deadline) else {
-        return Ok(timed_out_before_start(elapsed_millis(started)));
-    };
-    admitted.map_err(|decided| decided.deliver(request))?;
-    let result = run_bound_process(env, &bounded_request)?;
-    if !result.success {
-        observe_gh_failure_by_deadline(env, &bounded_request, &result.stderr, deadline);
-    }
-    Ok(result)
-}
-
 /// Only a GET can yield completion read-recovery evidence.
 fn is_core_read(request: &ExecRequest) -> bool {
-    let args = request.args.iter().map(String::as_str).collect::<Vec<_>>();
-    if args.first() != Some(&"api") {
-        return false;
-    }
-    let mut methods = args
-        .windows(2)
-        .filter(|pair| matches!(pair[0], "--method" | "-X"));
-    if methods.clone().next().is_some() {
-        return methods.all(|pair| pair[1] == "GET");
-    }
-    args.iter().skip(1).all(|arg| !arg.starts_with('-'))
+    parse_gh_api_args(&request.args).is_some_and(|call| call.method == "GET")
 }
 
 /// The two mutation commands the delivery adapter uses to request a merge.
 fn is_merge_request(request: &ExecRequest) -> bool {
-    let mut args = request.args.iter().map(String::as_str);
-    match (args.next(), args.next()) {
-        (Some("pr"), Some("merge")) => true,
-        (Some("api"), Some(endpoint)) => {
-            endpoint.starts_with("repos/{owner}/{repo}/pulls/")
-                && endpoint.ends_with("/merge")
-                && args.next() == Some("--method")
-                && args.next() == Some("PUT")
-        }
-        _ => false,
+    if let Some(call) = parse_gh_api_args(&request.args) {
+        return call.method == "PUT"
+            && call.endpoint.is_some_and(|endpoint| {
+                endpoint.starts_with("repos/{owner}/{repo}/pulls/") && endpoint.ends_with("/merge")
+            });
     }
+    matches!(request.args.as_slice(), [command, action, ..] if command == "pr" && action == "merge")
 }
 
 /// The typed throttle a local refusal carries: the shape of GitHub's own
@@ -496,7 +470,7 @@ fn refusal_error(
     local_core_hold: Option<GithubCoreQuotaHold>,
     merge_unsent: bool,
 ) -> OrbitError {
-    let resume = store::rfc3339(refusal.resume_epoch_seconds)
+    let resume = rfc3339(refusal.resume_epoch_seconds)
         .unwrap_or_else(|| refusal.resume_epoch_seconds.to_string());
     let why = match refusal.reason {
         QuotaRefusalReason::Exhausted => format!(

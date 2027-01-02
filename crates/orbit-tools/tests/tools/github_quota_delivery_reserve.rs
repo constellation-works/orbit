@@ -332,3 +332,95 @@ fn delivery_pr_view_graphql_quota_classification() {
         gh.calls()
     );
 }
+
+/// An exhausted Core hold refuses every `gh api` call, and the refusal names
+/// what the command line asked for: a plain read carries the hold that lets
+/// completion recover, a merge carries its own class and the hold, and any
+/// other mutation carries neither. Each flag spelling `gh` accepts reads alike.
+#[test]
+fn core_refusals_classify_reads_and_merges_in_every_flag_spelling() {
+    const MERGE: &str = "repos/{owner}/{repo}/pulls/42/merge";
+    const JOBS: &str = "repos/{owner}/{repo}/actions/runs/123/jobs";
+    let (bin, records) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let gh = FixtureGh::create(bin.path(), false).unwrap();
+    let policy = GithubQuotaPolicy::default();
+    let env = orbit_common::Env::capture();
+    let account = github_quota::request_account_key(&env, &request(&gh, &["api"]));
+    let store = GithubQuotaStore::new(records.path().to_path_buf());
+    store.record_throttle(
+        &policy,
+        &account,
+        RESOURCE_CORE,
+        &ProviderReadThrottle {
+            reset_epoch_seconds: Some(now() + 1800),
+            ..Default::default()
+        },
+        now(),
+    );
+
+    let other = PrivateVcsFailureClass::Other;
+    let merge = PrivateVcsFailureClass::LocalMergeQuotaRefused;
+    let cases: &[(&[&str], _, bool)] = &[
+        (&["api", JOBS], other, true),
+        (
+            &["api", "--method", "GET", JOBS, "-F", "per_page=100"],
+            other,
+            true,
+        ),
+        (&["api", "--method=GET", JOBS], other, true),
+        (&["api", "-XGET", JOBS], other, true),
+        (&["api", JOBS, "--jq", ".jobs", "--paginate"], other, true),
+        (
+            &["api", "-H", "Accept: a", "--cache", "60s", JOBS],
+            other,
+            true,
+        ),
+        // A flag's value is never the endpoint.
+        (&["api", JOBS, "--jq", "graphql"], other, true),
+        (&["api", "-q", "rate_limit", JOBS], other, true),
+        (
+            &["api", MERGE, "--method", "PUT", "-f", "sha=a"],
+            merge,
+            true,
+        ),
+        (&["api", "-X", "PUT", MERGE], merge, true),
+        (
+            &["api", "--silent", MERGE, "-f", "sha=a", "--method=PUT"],
+            merge,
+            true,
+        ),
+        (&["api", MERGE], other, true),
+        // Any field or body posts unless a method is given; the last one wins.
+        (&["api", JOBS, "-f", "a=b"], other, false),
+        (&["api", JOBS, "-fa=b"], other, false),
+        (&["api", JOBS, "--input=body.json"], other, false),
+        (&["api", JOBS, "-iXPOST"], other, false),
+        (
+            &["api", "--method", "GET", "--method", "DELETE", JOBS],
+            other,
+            false,
+        ),
+    ];
+    github_quota::with_scoped_guard(store, policy, || {
+        for (args, class, holds) in cases {
+            let error = github_quota::run_gh_request(&env, Delivery, &request(&gh, args))
+                .expect_err("a held call is refused");
+            let failure = error
+                .private_vcs_failure()
+                .unwrap_or_else(|| panic!("{args:?}: expected PrivateVcs, got {error:?}"));
+            assert_eq!(failure.class, *class, "{args:?}");
+            let throttle = failure.read_throttle.as_ref().expect("throttle");
+            assert_eq!(
+                throttle.resource.as_deref(),
+                Some(RESOURCE_CORE),
+                "{args:?}"
+            );
+            assert_eq!(throttle.local_core_hold.is_some(), *holds, "{args:?}");
+        }
+    });
+    assert!(
+        gh.calls().iter().all(|call| call == "api rate_limit"),
+        "{:?}",
+        gh.calls()
+    );
+}

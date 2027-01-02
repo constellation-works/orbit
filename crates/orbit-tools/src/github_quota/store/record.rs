@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::clock::refusal_clock;
-use super::types::*;
+use super::types::{
+    CallCounts, GithubCaller, GithubQuotaPolicy, QuotaRefusal, QuotaRefusalReason, RateLimitAnswer,
+    TRACKED_RESOURCES,
+};
 
 /// The counting window used while GitHub's reset time is unknown.
 const FALLBACK_WINDOW_SECONDS: u64 = 3600;

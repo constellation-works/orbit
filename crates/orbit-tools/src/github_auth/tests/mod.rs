@@ -185,9 +185,10 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
     first.environment_mode =
         EnvironmentMode::ClearAndSet(vec![("GH_TOKEN".into(), "token-a".into())]);
     write_token("token-b"); // Another refresh installed B after A was bound.
-    let second = super::retry_diagnostic(&env, &first, "gh: Bad credentials (HTTP 401)")
-        .unwrap()
-        .unwrap();
+    let second =
+        super::retry_diagnostic_by_deadline(&env, &first, "gh: Bad credentials (HTTP 401)", None)
+            .unwrap()
+            .unwrap();
     let EnvironmentMode::ClearAndSet(pairs) = &second.environment_mode else {
         panic!("replacement must have a bound environment");
     };
@@ -200,14 +201,16 @@ fn rejected_replacement_is_evicted_without_removing_another_credential() {
         "gh: Resource not accessible by integration (HTTP 403)",
         "HTTP 502: Bad Gateway",
     ] {
-        super::invalidate_diagnostic(&env, &second, diagnostic).unwrap();
+        super::invalidate_diagnostic_by_deadline(&env, &second, diagnostic, None).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("token-b"));
     }
     write_token("token-c");
-    super::invalidate_diagnostic(&env, &second, "gh: Bad credentials (HTTP 401)").unwrap();
+    super::invalidate_diagnostic_by_deadline(&env, &second, "gh: Bad credentials (HTTP 401)", None)
+        .unwrap();
     assert!(std::fs::read_to_string(&path).unwrap().contains("token-c"));
     write_token("token-b");
-    super::invalidate_diagnostic(&env, &second, "gh: Bad credentials (HTTP 401)").unwrap();
+    super::invalidate_diagnostic_by_deadline(&env, &second, "gh: Bad credentials (HTTP 401)", None)
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}");
 
     // An offline gh child installs B while A is in flight and rejects both.

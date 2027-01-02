@@ -1944,7 +1944,7 @@ fn job_log_retry_after_401_refresh_keeps_per_read_timeout_while_budget_remains()
 }
 
 /// Delivery's bounded retry (`pr.status` -> `Deadline::execute` ->
-/// `run_vcs_process_within` -> `run_bound_retry_by_deadline`) evicts a
+/// `run_vcs_process_within` -> `run_gh_request_within`) evicts a
 /// replacement App token after a second HTTP 401 without a third spawn, while
 /// preserving a concurrent newer credential or a non-401 failure's cache entry.
 #[cfg(unix)]
