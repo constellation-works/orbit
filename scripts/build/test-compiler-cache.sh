@@ -1195,6 +1195,7 @@ sys.path.insert(0, str(Path(sys.argv[1]) / "scripts/build"))
 from compiler_cache_process_regression import (
     allocator_identity_regression,
     group_lifetime_regression,
+    hold_payload_regression,
     participant_identity_regression,
 )
 root = Path(sys.argv[1])
@@ -1202,6 +1203,7 @@ group_lifetime_regression(root)
 participant_identity_regression(root, Path(sys.argv[2]), Path(sys.argv[3]),
                                 Path(sys.argv[4]), Path(sys.argv[5]))
 allocator_identity_regression(root)
+hold_payload_regression(root, Path(sys.argv[2]), Path(sys.argv[3]))
 PYIDENTITY
 
 # Exercise the benchmark's actual namespace caller with checkout-local WORKDIR.

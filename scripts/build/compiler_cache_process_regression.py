@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import errno
 import io
+import json
 import os
 import shlex
 import signal
@@ -485,3 +486,279 @@ printf 'cleanup-reaped pid=%s port=%s\n' "$saved" "$port"
     assert not any(line.startswith("SIGNAL ") and _line_mentions_pid(line, owned) for line in trace.splitlines()), trace
     _assert_no_delivered_signal(trace, "live allocator cleanup must not signal participant numbers")
     print(f"allocator-identity: shared-tcp release and cleanup passed elapsed={elapsed:.3f}s")
+
+
+def _extract_hold_wait_python(source):
+    """Extract the embedded Python waiter script from run_ns_hold."""
+    fn = _extract_shell_function(source, "run_ns_hold")
+    marker = 'python3 -c "'
+    start = fn.index(marker) + len(marker)
+    end = fn.index('\n" "$DONE_FILE"', start)
+    return fn[start:end]
+
+
+def hold_payload_regression(root, scratch, home):
+    """Execute the real run_ns_hold payload through the public namespace entrypoint.
+
+    Verifies:
+    - Marker polling starts no child sleep process on each poll (STD-03 §R17).
+    - A raised WAIT_TIMEOUT (> 300s) is forwarded to bwrap and bounds the
+      waiter without releasing early at 300s.
+    - Both client-side shared-TCP participants still signal completion, hold
+      until their peer's build finishes, and retain their build status on error.
+    - A server-side owner failure with a nonzero compile-request count reports
+      the owner failure without launching D, while a successful owner still
+      launches D and checks its expected missing-artifact failure.
+    """
+    source_path = root / "scripts/build/test-compiler-cache-namespaces.sh"
+    source = source_path.read_text()
+    wait_py = _extract_hold_wait_python(source)
+
+    # 1. Verify the extracted Python waiter respects a raised deadline (> 300s)
+    #    rather than expiring early at the default 300s limit.
+    for release_at in (350.0, None):
+        clock = {"now": 0.0}
+        seen = {"exists": False}
+
+        def fake_monotonic():
+            return clock["now"]
+
+        def fake_sleep(dt):
+            clock["now"] += dt
+            if release_at is not None and clock["now"] >= release_at:
+                seen["exists"] = True
+
+        def fake_isfile(_path):
+            return seen["exists"]
+
+        timed_out = False
+        with patch("time.monotonic", fake_monotonic), \
+                patch("time.sleep", fake_sleep), \
+                patch("os.path.isfile", fake_isfile), \
+                patch.object(sys, "argv", ["wait", "/fixture/done", "600"]):
+            try:
+                exec(compile(wait_py, "run_ns_hold_wait", "exec"), {})
+            except SystemExit as err:
+                assert err.code == 124, f"unexpected waiter exit {err.code}"
+                timed_out = True
+
+        if release_at is not None:
+            assert not timed_out, f"waiter timed out early at {clock['now']:.2f}s (before 350s)"
+            assert 350.0 <= clock["now"] < 351.0, clock["now"]
+        else:
+            assert timed_out, "waiter did not exit 124 when marker never arrived"
+            assert clock["now"] >= 600.0, f"waiter expired early at {clock['now']:.2f}s"
+    print("hold-payload: raised WAIT_TIMEOUT (600s) waiter bounds passed")
+
+    # 2. Drive the public namespace entrypoint with a stub bwrap that executes
+    #    the real /bin/bash -c payload with stub cargo, sccache, and sleep.
+    def write_exec(path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    def append_line_helper():
+        return (
+            "def log_line(path, line):\n"
+            "    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)\n"
+            "    try:\n"
+            "        os.write(fd, (line + '\\n').encode())\n"
+            "    finally:\n"
+            "        os.close(fd)\n"
+        )
+
+    def run_entrypoint(label, wait_seconds, fail_stage="", fail_participant="",
+                       fail_exit="0", peer_delay="0"):
+        case_dir = scratch / f"hold-payload-{label}"
+        outer_bin = case_dir / "outer-bin"
+        payload_bin = case_dir / "payload-bin"
+        case_scratch = case_dir / "scratch"
+        outer_bin.mkdir(parents=True)
+        payload_bin.mkdir(parents=True)
+        case_scratch.mkdir(parents=True)
+        events_path = case_dir / "events.jsonl"
+        trace_path = case_dir / "trace.log"
+        sleep_path = case_dir / "sleep.log"
+        sccache_stub = case_dir / "sccache-stub"
+
+        # Outer python3 symlink ensures the entrypoint finds the real interpreter.
+        (outer_bin / "python3").symlink_to(sys.executable)
+
+        write_exec(sccache_stub, "#!/usr/bin/env python3\n"
+                   "import os, sys\n"
+                   + append_line_helper() +
+                   "target = os.environ.get('CARGO_TARGET_DIR', '')\n"
+                   "participant = target[-1].upper() if target else '?'\n"
+                   "cs = os.environ.get('SCCACHE_CLIENT_SIDE', '')\n"
+                   "stage = ('server-side-shared-tcp' if cs == '0'\n"
+                   "         else 'client-side-shared-tcp' if cs == '1'\n"
+                   "         else 'warm-identical-source' if participant == 'E'\n"
+                   "         else 'isolated-daemon')\n"
+                   "if len(sys.argv) > 1 and sys.argv[1] == '--show-stats':\n"
+                   "    print('Cache hits (Rust) 1')\n"
+                   "    print('Compile requests 1', flush=True)\n"
+                   "elif len(sys.argv) > 1 and sys.argv[1] == '--stop-server':\n"
+                   "    log_line(os.environ['NS_HOLD_TRACE'], f'stop-server {stage} {participant}')\n"
+                   )
+
+        cargo_stub = (
+            "#!/usr/bin/env python3\n"
+            "import os, pathlib, sys, time\n"
+            + append_line_helper() +
+            "if len(sys.argv) > 1 and sys.argv[1] == 'generate-lockfile':\n"
+            "    env = dict(os.environ, HOME=os.environ['NS_REAL_HOME'])\n"
+            "    os.execve(os.environ['NS_REAL_CARGO'],\n"
+            "              [os.environ['NS_REAL_CARGO'], 'generate-lockfile', '--offline'], env)\n"
+            "target = pathlib.Path(os.environ['CARGO_TARGET_DIR'])\n"
+            "participant = target.name[-1].upper()\n"
+            "cs = os.environ.get('SCCACHE_CLIENT_SIDE', '')\n"
+            "stage = ('server-side-shared-tcp' if cs == '0'\n"
+            "         else 'client-side-shared-tcp' if cs == '1'\n"
+            "         else 'warm-identical-source' if participant == 'E'\n"
+            "         else 'isolated-daemon')\n"
+            "fail_stage = os.environ.get('NS_HOLD_FAIL_STAGE', '')\n"
+            "fail_participant = os.environ.get('NS_HOLD_FAIL_PARTICIPANT', '')\n"
+            "fail_exit = int(os.environ.get('NS_HOLD_FAIL_EXIT', '0'))\n"
+            "peer_delay = float(os.environ.get('NS_HOLD_PEER_DELAY', '0'))\n"
+            "if stage == fail_stage and participant != fail_participant and peer_delay > 0:\n"
+            "    time.sleep(peer_delay)\n"
+            "if stage == fail_stage and participant == fail_participant:\n"
+            "    log_line(os.environ['NS_HOLD_TRACE'], f'cargo-done {stage} {participant} exit={fail_exit}')\n"
+            "    sys.exit(fail_exit)\n"
+            "if stage == 'server-side-shared-tcp' and participant == 'D':\n"
+            "    log_line(os.environ['NS_HOLD_TRACE'], f'cargo-done {stage} {participant} exit=42')\n"
+            "    print('extern location does not exist', file=sys.stderr, flush=True)\n"
+            "    sys.exit(42)\n"
+            "(target / 'debug/deps').mkdir(parents=True, exist_ok=True)\n"
+            "binary = target / 'debug/orbit_cache_probe'\n"
+            "binary.touch()\n"
+            "binary.chmod(0o700)\n"
+            "(target / 'debug/deps/liborbit_cache_probe-fixture.rlib').touch()\n"
+            "print('6' if participant == 'D' else '3', end='', flush=True)\n"
+            "log_line(os.environ['NS_HOLD_TRACE'], f'cargo-done {stage} {participant} exit=0')\n"
+        )
+        write_exec(outer_bin / "cargo", cargo_stub)
+        write_exec(payload_bin / "cargo", cargo_stub)
+
+        # Any sleep invocation inside the hold payload logs its PID.
+        write_exec(payload_bin / "sleep", "#!/usr/bin/env python3\n"
+                   "import os, sys\n"
+                   + append_line_helper() +
+                   "log_line(os.environ['NS_HOLD_SLEEP_LOG'], f'{os.getpid()} ' + ' '.join(sys.argv[1:]))\n"
+                   )
+
+        write_exec(outer_bin / "bwrap", "#!/usr/bin/env python3\n"
+                   "import json, os, sys\n"
+                   + append_line_helper() +
+                   "args = sys.argv[1:]\n"
+                   "if args[-1] == '/bin/true':\n"
+                   "    sys.exit(0)\n"
+                   "env = {}\n"
+                   "i = 0\n"
+                   "sep = args.index('--')\n"
+                   "while i < sep:\n"
+                   "    if args[i] == '--setenv':\n"
+                   "        env[args[i + 1]] = args[i + 2]\n"
+                   "        i += 3\n"
+                   "    else:\n"
+                   "        i += 1\n"
+                   "cmd = args[sep + 1:]\n"
+                   "target = env.get('CARGO_TARGET_DIR', '')\n"
+                   "participant = target[-1].upper() if target else '?'\n"
+                   "cs = env.get('SCCACHE_CLIENT_SIDE', '')\n"
+                   "stage = ('server-side-shared-tcp' if cs == '0'\n"
+                   "         else 'client-side-shared-tcp' if cs == '1'\n"
+                   "         else 'warm-identical-source' if participant == 'E'\n"
+                   "         else 'isolated-daemon')\n"
+                   "log_line(os.environ['NS_HOLD_EVENTS'], json.dumps({\n"
+                   "    'stage': stage,\n"
+                   "    'participant': participant,\n"
+                   "    'wait_timeout': env.get('WAIT_TIMEOUT'),\n"
+                   "    'hold_on_failure': env.get('HOLD_ON_FAILURE'),\n"
+                   "}))\n"
+                   "payload_env = dict(os.environ)\n"
+                   "payload_env.update(env)\n"
+                   "payload_env['ORBIT_COMPILER_CACHE_BIN'] = os.environ['NS_HOLD_SCCACHE']\n"
+                   "payload_env['PATH'] = os.environ['NS_HOLD_PAYLOAD_PATH']\n"
+                   "os.execvpe(cmd[0], cmd, payload_env)\n"
+                   )
+
+        env = {
+            "HOME": str(home),
+            "PATH": f"{outer_bin}:/usr/bin:/bin",
+            "TMPDIR": str(case_scratch),
+            "ORBIT_COMPILER_CACHE_BIN": str(sccache_stub),
+            "ORBIT_COMPILER_CACHE_REQUIRE_NS": "1",
+            "ORBIT_COMPILER_CACHE_NS_WAIT_SECONDS": str(wait_seconds),
+            "NS_REAL_CARGO": os.environ["NS_REAL_CARGO"],
+            "NS_REAL_HOME": os.environ["NS_REAL_HOME"],
+            "NS_HOLD_SCCACHE": str(sccache_stub),
+            "NS_HOLD_PAYLOAD_PATH": f"{payload_bin}:/usr/bin:/bin",
+            "NS_HOLD_EVENTS": str(events_path),
+            "NS_HOLD_TRACE": str(trace_path),
+            "NS_HOLD_SLEEP_LOG": str(sleep_path),
+            "NS_HOLD_FAIL_STAGE": fail_stage,
+            "NS_HOLD_FAIL_PARTICIPANT": fail_participant,
+            "NS_HOLD_FAIL_EXIT": str(fail_exit),
+            "NS_HOLD_PEER_DELAY": str(peer_delay),
+        }
+        completed = subprocess.run(
+            [str(source_path)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        events = [json.loads(line) for line in events_path.read_text().splitlines()] if events_path.exists() else []
+        trace = trace_path.read_text().splitlines() if trace_path.exists() else []
+        sleeps = sleep_path.read_text().splitlines() if sleep_path.exists() else []
+        assert not sleeps, f"{label}: hold loop forked sleep child process(es): {sleeps}"
+        assert not list(case_scratch.iterdir()), f"{label}: namespace scratch leaked"
+        return completed, events, trace
+
+    # Case A: successful owner with raised timeout (600s) launches D and checks
+    #         its expected missing-artifact failure; zero sleep forks.
+    ok, events, trace = run_entrypoint("server-owner-ok", wait_seconds=600)
+    assert ok.returncode == 0, (ok.returncode, ok.stdout, ok.stderr)
+    assert "test-compiler-cache-namespaces: ok" in ok.stdout, ok.stdout
+    pairs = [(e["stage"], e["participant"]) for e in events]
+    assert ("server-side-shared-tcp", "C") in pairs, pairs
+    assert ("server-side-shared-tcp", "D") in pairs, pairs
+    cs_events = [e for e in events if e["stage"] == "client-side-shared-tcp"]
+    assert len(cs_events) == 2, cs_events
+    assert all(e["wait_timeout"] == "600" and e["hold_on_failure"] == "1" for e in cs_events), cs_events
+    owner_events = [e for e in events if (e["stage"], e["participant"]) == ("server-side-shared-tcp", "C")]
+    assert len(owner_events) == 1 and owner_events[0]["wait_timeout"] == "600", owner_events
+    assert owner_events[0]["hold_on_failure"] == "0", owner_events
+    assert "cargo-done server-side-shared-tcp D exit=42" in trace, trace
+    print("hold-payload: server-owner-ok (WAIT_TIMEOUT=600) passed")
+
+    # Case B: server-side owner fails with status 37 after Compile requests 1.
+    #         Must report owner failure without launching D.
+    bad_owner, events, trace = run_entrypoint(
+        "server-owner-fail", wait_seconds=10,
+        fail_stage="server-side-shared-tcp", fail_participant="C", fail_exit=37)
+    assert bad_owner.returncode == 1, (bad_owner.returncode, bad_owner.stdout, bad_owner.stderr)
+    pairs = [(e["stage"], e["participant"]) for e in events]
+    assert ("server-side-shared-tcp", "C") in pairs, pairs
+    assert ("server-side-shared-tcp", "D") not in pairs, f"D launched after failed owner: {pairs}"
+    assert "owner namespace exited before readiness" in bad_owner.stderr, bad_owner.stderr
+    assert "stage=server-side-shared-tcp participant=C exit_status=37" in bad_owner.stderr, bad_owner.stderr
+    assert "Compile requests 1" in bad_owner.stderr, bad_owner.stderr
+    print("hold-payload: server-owner-fail (no D launch) passed")
+
+    # Case C & D: each client-side participant failing while its peer is still
+    #             building must signal completion, hold until the peer finishes,
+    #             retain its exact build status, and fork no sleep children.
+    for failing, peer, status in [("C", "D", 37), ("D", "C", 41)]:
+        res, events, trace = run_entrypoint(
+            f"client-side-fail-{failing}", wait_seconds=10,
+            fail_stage="client-side-shared-tcp", fail_participant=failing,
+            fail_exit=status, peer_delay=0.15)
+        assert res.returncode == 1, (failing, res.returncode, res.stdout, res.stderr)
+        assert f"stage=client-side-shared-tcp participant={failing} exit_status={status}" in res.stderr, res.stderr
+        assert f"stage=client-side-shared-tcp participant={peer} exit_status=0" in res.stderr, res.stderr
+        assert f"namespace build ended with status {status}; holding its daemon" in res.stderr, res.stderr
+        peer_done = trace.index(f"cargo-done client-side-shared-tcp {peer} exit=0")
+        fail_stop = trace.index(f"stop-server client-side-shared-tcp {failing}")
+        assert fail_stop > peer_done, f"{failing} released its daemon before {peer} finished: {trace}"
+        print(f"hold-payload: client-side-fail-{failing} (exit={status}, held for {peer}) passed")
