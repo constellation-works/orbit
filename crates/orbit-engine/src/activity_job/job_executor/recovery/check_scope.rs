@@ -15,7 +15,7 @@ use std::path::Path;
 use super::*;
 use crate::context::{TaskAutomationUpdate, VcsEnvironment};
 use crate::executor::automation::vcs::RecoveryCommitRefusal;
-use crate::executor::automation::vcs::git::{git_output, git_output_paths};
+use crate::executor::automation::vcs::git::{git_output, git_output_raw, parse_status_porcelain_z};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,41 +90,23 @@ fn refused(detail: impl std::fmt::Display) -> RecoveryCommitRefusal {
 
 /// Whether the worktree holds a delivery edit outside `.orbit/` scratch.
 ///
-/// Uses the NUL-delimited porcelain form through [`git_output_paths`]:
-/// trimmed line output would eat the first status column of a single-line
-/// result (` M x` becomes `M x`), misaligning the path offset and hiding
-/// a one-character path. A rename or copy record carries its source as
-/// the following NUL field; both sides count as delivery paths.
+/// A rename or copy changes both its names, so its source counts as well as its
+/// destination.
 fn worktree_has_delivery_edit(
     process_env: &dyn VcsEnvironment,
     root: &Path,
 ) -> Result<bool, RecoveryCommitRefusal> {
-    let fields = git_output_paths(
+    let status = git_output_raw(
         process_env,
         root,
         &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
     )
     .map_err(refused)?;
     let is_delivery =
-        |path: &str| !path.is_empty() && path != ".orbit" && !path.starts_with(".orbit/");
-    let mut fields = fields.iter();
-    while let Some(entry) = fields.next() {
-        let mut codes = entry.chars();
-        let (Some(index_state), Some(_worktree_state)) = (codes.next(), codes.next()) else {
-            continue;
-        };
-        // `XY ` is always three ASCII bytes, so byte 3 is a char boundary.
-        if is_delivery(entry.get(3..).unwrap_or_default()) {
-            return Ok(true);
-        }
-        if matches!(index_state, 'R' | 'C')
-            && let Some(source) = fields.next()
-            && is_delivery(source)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+        |path: &[u8]| !path.is_empty() && path != b".orbit" && !path.starts_with(b".orbit/");
+    Ok(parse_status_porcelain_z(status.as_bytes())
+        .iter()
+        .any(|record| is_delivery(record.path) || record.source.is_some_and(is_delivery)))
 }
 
 fn bind_preflight<'a>(
