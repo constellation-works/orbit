@@ -355,9 +355,10 @@ Before rebinding, ensure the checkout and host meet these requirements:
   must retain its checkout-local `.orbit/` identity directory (not a symlink
   or an external data root) matching the registered workspace.
 - **Existing host store.** The rebind operation requires an existing host store
-  (`~/.orbit/orbit.db`) outside the moved directory. If moving a newly
-  initialized checkout before running any tasks, run a runtime command such as
-  `orbit tool run orbit.task.list --input '{}'` first to initialize the store.
+  (`~/.orbit/orbit.db`) outside the moved directory. `orbit init` and
+  `orbit workspace init` both create it; if the store was removed or the
+  checkout was initialized by an older Orbit version, run a runtime command
+  such as `orbit tool run orbit.task.list --input '{}'` first to initialize it.
 - **Old directory removed.** The old checkout path must no longer exist.
 
 ### Rebind walkthrough

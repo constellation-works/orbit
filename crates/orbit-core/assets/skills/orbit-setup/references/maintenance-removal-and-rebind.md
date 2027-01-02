@@ -101,10 +101,12 @@ Preconditions, all before moving the directory:
 - Move the entire repository, including `.git` and the checkout-local `.orbit`
   directory. External Orbit data roots are refused.
 - Keep the host store outside the moved directory. The store, `orbit.db` under
-  `~/.orbit` (or the selected `--root`), must already exist; on a newly
-  initialized checkout, run `orbit tool run orbit.task.list --input '{}'` from
-  the registered checkout before moving. Without it, apply and `--dry-run` both
-  refuse with `workspace_rebind_host_store_required` and write nothing.
+  `~/.orbit` (or the selected `--root`), must already exist (`orbit init` and
+  `orbit workspace init` both create it; if it was removed or the checkout was
+  initialized by an older Orbit version, run
+  `orbit tool run orbit.task.list --input '{}'` from the registered checkout
+  before moving). Without it, apply and `--dry-run` both refuse with
+  `workspace_rebind_host_store_required` and write nothing.
 - The new path must be the checkout's primary Git root, with the registered Git
   origin and the existing `.orbit` task-store identity. A target claimed by
   another workspace is refused.

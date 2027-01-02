@@ -382,7 +382,7 @@ Before moving a registered checkout, do all of these:
 
 Then move the entire repository, including `.git` and `.orbit`, and rebind this host from any directory. The host store `~/.orbit/orbit.db` (or `orbit.db` under the selected `--root`) must already exist.
 
-On a newly initialized host, run a runtime command such as `orbit tool run orbit.task.list --input '{}'` from a registered checkout before moving it. If the store is absent, both apply and `--dry-run` refuse with `workspace_rebind_host_store_required`, name the missing store, and write nothing.
+`orbit init` and `orbit workspace init` both create the host store. If it was removed or initialized by an older Orbit version, run a runtime command such as `orbit tool run orbit.task.list --input '{}'` from a registered checkout before moving it. If the store is absent, both apply and `--dry-run` refuse with `workspace_rebind_host_store_required`, name the missing store, and write nothing.
 
 If the checkout is already moved, temporarily move it back to its registered path, run the runtime command, then move and rebind again:
 

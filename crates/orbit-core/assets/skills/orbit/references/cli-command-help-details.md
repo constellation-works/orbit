@@ -22,8 +22,8 @@
 Stop workspace runs and release claims before moving the directory. Remove retained
 Orbit-managed worktrees first. This command never moves files, changes the source remote, or
 changes another host. It requires the registered Git origin and .orbit identity, and an existing
-host store (orbit.db). Before moving a newly initialized checkout, run a runtime command such as
-`orbit tool run orbit.task.list --input '{}'` to initialize the host store.
+host store (orbit.db). `orbit init` and `orbit workspace init` both create it; if removed or
+created by an older Orbit, run `orbit tool run orbit.task.list --input '{}'` before moving.
 
 A missing store is refused before generation admission, with or without --dry-run, and writes
 nothing. `--dry-run` leaves the checkout's binding in the workspace registry and task store, the

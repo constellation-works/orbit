@@ -14,6 +14,7 @@ use orbit_common::OrbitError;
 use orbit_store::Store;
 use std::path::Path;
 
+use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
 use crate::unit::store_opener::StoreOpener;
 
 /// Who this machine is, as reported by routine status and sweep output.
@@ -39,8 +40,17 @@ pub struct RoutineStore<'a> {
 }
 
 impl RoutineStore<'_> {
-    /// Create and migrate the host scheduler store during `orbit init`.
+    /// Refuse before writing if this process is not the installed `orbit` and
+    /// would apply a breaking migration to an existing host store.
+    pub fn verify_installed_binary_keeps_store(self) -> Result<(), OrbitError> {
+        verify_installed_binary_keeps_state(self.env, self.global_root, None, self.opener)
+    }
+
+    /// Create and migrate the host scheduler store during `orbit init` and
+    /// `orbit workspace init`, refusing a breaking migration that the
+    /// installed `orbit` cannot keep using.
     pub fn ensure(self) -> Result<(), OrbitError> {
+        self.verify_installed_binary_keeps_store()?;
         self.open().map(|_| ())
     }
 

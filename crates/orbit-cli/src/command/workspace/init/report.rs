@@ -27,7 +27,9 @@ machine identity and seed routines)";
 const LEGACY_IDS_WITHOUT_IDENTITY_WARNING: &str = "\
 no [machine] identity is configured; default routine seeding under .orbit/routines/ was \
 skipped. This machine's task IDs already use the historical 'ORB' prefix, so `orbit init` \
-cannot give it an identity; adding tasks keeps working";
+cannot give it an identity; adding tasks via CLI, tool or dashboard keeps working, but \
+MCP refuses `orbit_task_add` with `capability_refused` because this checkout has no \
+owner machine identity";
 
 pub(super) struct WorkspaceInitReport {
     id: String,
