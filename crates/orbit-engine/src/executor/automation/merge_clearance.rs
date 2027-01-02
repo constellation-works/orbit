@@ -13,6 +13,52 @@ use crate::context::RunLifecycle;
 #[must_use]
 pub struct MergeClearance(());
 
+/// Read the immutable membership recorded on the delivery run.
+pub fn delivery_task_ids<H: RunLifecycle + ?Sized>(
+    host: &H,
+    run_id: &str,
+) -> Result<Vec<String>, OrbitError> {
+    let unread = |detail: String| unread_task_refusal(run_id, &OrbitError::Execution(detail));
+    let run = host
+        .get_job_run(run_id)
+        .map_err(|error| unread(error.to_string()))?
+        .ok_or_else(|| unread("delivery run is unavailable".into()))?;
+    let input = run
+        .input
+        .as_ref()
+        .ok_or_else(|| unread("delivery input is unavailable".into()))?;
+    let mut ids = Vec::new();
+    if let Some(value) = input.get("task_ids") {
+        let entries = value
+            .as_array()
+            .ok_or_else(|| unread("delivery task_ids is malformed".into()))?;
+        for entry in entries {
+            let id = entry
+                .as_str()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| unread("delivery task_ids contains an invalid task".into()))?;
+            if !ids.iter().any(|existing| existing == id) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    if let Some(value) = input.get("task_id") {
+        let id = value
+            .as_str()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| unread("delivery task_id is malformed".into()))?;
+        if !ids.iter().any(|existing| existing == id) {
+            ids.push(id.to_string());
+        }
+    }
+    if ids.is_empty() {
+        return Err(unread("delivery has no recorded task membership".into()));
+    }
+    Ok(ids)
+}
+
 /// Read each task again and clear the merge that delivers them, or refuse it
 /// with the first hold found. Ask directly before the send, after every other
 /// preparation. A task that cannot be read counts as held: nothing shows that

@@ -22,7 +22,7 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
 use std::path::Path;
 
-use crate::app::task::{self, EngineHostPort};
+use crate::app::task::EngineHostPort;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -58,28 +58,18 @@ enum PrivateMergeAuditMode {
     Auto,
 }
 
-/// Clear the merge of the delivery that `id` belongs to: neither `id` nor
-/// another task bound to the same run may carry a hold.
+/// Clear all members recorded by the authenticated delivery run.
 pub(crate) fn clear_delivery_merge(
     rt: &Run,
     id: &str,
+    run_id: Option<&str>,
 ) -> Result<orbit_engine::MergeClearance, OrbitError> {
-    let mut delivered = vec![id.to_string()];
-    let unread = |error: OrbitError| orbit_engine::unread_task_refusal(id, &error);
-    let named = task::get_task(rt.stored(), id).map_err(unread)?;
-    if let Some(run_id) = named.job_run_id.as_deref() {
-        // A run ID is unique on one machine only.
-        let bound =
-            task::list_tasks_filtered(rt.stored(), None, None, None, Some(run_id), None, None)
-                .map_err(unread)?;
-        delivered.extend(
-            bound
-                .into_iter()
-                .filter(|other| {
-                    other.id != named.id && other.job_run_machine == named.job_run_machine
-                })
-                .map(|other| other.id),
-        );
+    let mut delivered = match run_id {
+        Some(run_id) => orbit_engine::delivery_task_ids(&rt.engine_host(), run_id)?,
+        None => Vec::new(),
+    };
+    if !delivered.iter().any(|member| member == id) {
+        delivered.push(id.to_string());
     }
     orbit_engine::clear_merge(&rt.engine_host(), &delivered)
 }

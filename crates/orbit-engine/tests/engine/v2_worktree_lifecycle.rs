@@ -81,6 +81,7 @@ use self::checkout::{
     local_landing_precheck_uses_the_normalized_base_checkout,
     local_landing_preserves_unrelated_untracked_files, local_landing_reports_the_actual_landing,
     local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge, merge,
+    recorded_batch_members_must_be_readable_and_released,
     worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render,
     worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits,
     worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched,
@@ -3674,6 +3675,7 @@ worktree_families! {
     ],
     worktree_contracts_3: [
         a_batch_held_after_its_landing_intent_moves_no_base_and_lands_later,
+        recorded_batch_members_must_be_readable_and_released,
         local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge,
         a_validated_candidate_is_resumed_on_the_new_base_without_implementation,
         // An upgrade refusal or a parent wait timeout leaves a carried candidate.

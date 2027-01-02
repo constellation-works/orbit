@@ -962,6 +962,45 @@ pub(super) fn a_batch_held_after_its_landing_intent_moves_no_base_and_lands_late
     assert_eq!(head(&fixture.repo), head(&checkout.path));
 }
 
+pub(super) fn recorded_batch_members_must_be_readable_and_released() {
+    let (fixture, host) = Fixture::hosted();
+    let run_id = "jrun-recorded-members";
+    let checkout = landing_checkout(&host, BASE, run_id);
+    host.runs
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .find(|run| run.run_id == run_id)
+        .unwrap()
+        .input
+        .as_mut()
+        .unwrap()["task_ids"] = json!(["T-LAND", "T-PEER"]);
+    commit_file(&checkout.path, "candidate.txt", "candidate\n");
+    let before = head(&fixture.repo);
+    let assert_held = |error: OrbitError| {
+        assert!(
+            matches!(
+                error,
+                OrbitError::DeliveryRefused {
+                    refusal: orbit_types::workflow::DeliveryRefusal::TaskHeld,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(head(&fixture.repo), before);
+        assert!(host.landing_intents.lock().unwrap().is_empty());
+    };
+    assert_held(merge(&host, run_id, BASE, &checkout.path).expect_err("unavailable member"));
+    host.add_task("T-PEER", TaskStatus::Backlog);
+    host.link_run("T-PEER", "another-run");
+    host.tasks.lock().unwrap().get_mut("T-PEER").unwrap().hold = Some(crate::held_fixture::hold());
+    assert_held(merge(&host, run_id, BASE, &checkout.path).expect_err("held member"));
+    host.tasks.lock().unwrap().get_mut("T-PEER").unwrap().hold = None;
+    merge(&host, run_id, BASE, &checkout.path).expect("released members land");
+    assert_eq!(head(&fixture.repo), head(&checkout.path));
+}
+
 pub(super) fn local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge() {
     for dirty_kind in ["unstaged", "staged", "unmerged"] {
         let (fixture, host) = Fixture::hosted();
@@ -1103,6 +1142,7 @@ pub(super) fn merge(
 fn landing_checkout(host: &LifecycleHost, base: &str, run_id: &str) -> Checkout {
     host.add_task("T-LAND", TaskStatus::Backlog);
     let input = landing_input("base", base, run_id);
+    host.add_run(job_run(run_id, JobRunState::Running, input.clone()));
     let setup = action(host, "worktree_setup", &input)
         .unwrap_or_else(|error| panic!("local setup for {run_id}: {error}"));
     Checkout::from_setup(&setup)

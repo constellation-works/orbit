@@ -173,7 +173,7 @@ impl AdmittedHandoffLanding<'_> {
         let fresh = confirm_forge_merge_base(forge, repo, number, &pull.blockers)
             .map_err(handoff_answer_refused)?;
         check_handoff_landing_blockers(&fresh, &head_sha, &branch)?;
-        let clearance = clear_delivery_merge(rt, &task.id).map_err(handoff_answer_refused)?;
+        let clearance = clear_delivery_merge(rt, &task.id, Some(&run_id))?;
         let merge_commit = match audited_forge_merge(
             rt.stored(),
             forge,
