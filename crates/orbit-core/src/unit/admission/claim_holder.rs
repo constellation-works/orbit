@@ -6,8 +6,8 @@
 //! lock wait. Every claim still fences admission of its own task.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
-use orbit_common::fs::selector::canonical_selector_in_workspace;
+use orbit_common::fs::selector::{canonical_selector_in_workspace, overlaps};
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_store::contract::{ExecutionClaim, claim_refusing_work_start};
 use orbit_types::task::{Task, is_no_diff_expected};
 use serde_json::{Value, json};
@@ -69,12 +69,14 @@ impl ClaimHolders {
             .collect()
     }
 
-    /// Include frozen surfaces even when no active task envelope holds them.
+    /// Include what each frozen footprint locks, even when no active task
+    /// envelope holds it.
     /// Known no-diff tasks hold no context lock; an unknown owner still does.
     pub(crate) fn extend_lock_holders(
         &self,
         holders: &mut BTreeMap<String, Vec<String>>,
         task_lookup: &BTreeMap<String, Task>,
+        unlocked: &UnlockedContextPaths,
     ) {
         for claim in self.by_task.values() {
             if task_lookup
@@ -83,8 +85,8 @@ impl ClaimHolders {
             {
                 continue;
             }
-            for selector in &claim.footprint {
-                let tasks = holders.entry(selector.clone()).or_default();
+            for selector in unlocked.lock_surface(&claim.footprint) {
+                let tasks = holders.entry(selector).or_default();
                 if let Err(index) = tasks.binary_search(&claim.task_id) {
                     tasks.insert(index, claim.task_id.clone());
                 }
@@ -98,8 +100,8 @@ impl ClaimHolders {
     }
 
     /// The protecting claim that would refuse `task` starting work, judged
-    /// over its whole canonical context exactly as the work-start guard
-    /// judges it, unlocked paths included [ORB-23894]. Admission defers the
+    /// over its canonical context exactly as the work-start guard judges it
+    /// [ORB-23894]. Admission defers the
     /// task on this answer rather than create a run that guard fails.
     /// A claim `no_diff_holder` names holds no context lock for other tasks,
     /// as in [`Self::extend_lock_holders`]; it still fences its own task.
@@ -110,7 +112,7 @@ impl ClaimHolders {
         &self,
         task: &Task,
         workspace_root: &Path,
-        lock_modes: &FootprintLockModes,
+        unlocked: &UnlockedContextPaths,
         no_diff_holder: impl Fn(&str) -> bool,
     ) -> Option<(&ExecutionClaim, Vec<String>)> {
         let mut claims = self
@@ -129,15 +131,12 @@ impl ClaimHolders {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let claim = claim_refusing_work_start(claims, &footprint, lock_modes)?;
-        let overlapping = footprint
+        let claim = claim_refusing_work_start(claims, &footprint, unlocked)?;
+        let held = unlocked.lock_surface(&claim.footprint);
+        let overlapping = unlocked
+            .lock_surface(&footprint)
             .into_iter()
-            .filter(|selector| {
-                claim
-                    .footprint
-                    .iter()
-                    .any(|held| lock_modes.selectors_block(selector, held))
-            })
+            .filter(|selector| held.iter().any(|held| overlaps(selector, held)))
             .collect();
         Some((claim, overlapping))
     }

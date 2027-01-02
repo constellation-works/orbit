@@ -55,7 +55,8 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::selector::overlaps;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{
     AgentDecisionOptionInput, CiFailureIdentity, ContextFilesWidening, ContextWideningStep, Task,
     TaskComment, TaskHistoryEntry, TaskStatus, is_valid_orb_task_id,
@@ -441,7 +442,7 @@ pub(super) fn annotate_shared_base_repair_waits(
     runtime: &Run,
     task_lookup: &BTreeMap<String, Task>,
     excluded: &mut [BacklogTaskExclusion],
-    lock_modes: &FootprintLockModes,
+    unlocked: &UnlockedContextPaths,
     record: bool,
 ) -> BTreeMap<String, SharedBaseRepairWait> {
     let mut waits = BTreeMap::new();
@@ -500,7 +501,7 @@ pub(super) fn annotate_shared_base_repair_waits(
                 .filter(|conflict| conflict.locking_task_id == holder_id)
                 .map(|conflict| conflict.requested_file.as_str())
                 .collect::<Vec<_>>();
-            shared_base_wait(repair, &identity, &requested, holder, history, lock_modes)
+            shared_base_wait(repair, &identity, &requested, holder, history, unlocked)
         });
         let Some(mut wait) = wait else {
             continue;
@@ -549,13 +550,13 @@ fn shared_base_wait(
     requested: &[&str],
     holder: &Task,
     holder_history: &[TaskHistoryEntry],
-    lock_modes: &FootprintLockModes,
+    unlocked: &UnlockedContextPaths,
 ) -> Option<SharedBaseRepairWait> {
     if holder.status != TaskStatus::Review {
         return None;
     }
     let signature = identity.signature.as_deref().filter(|s| !s.is_empty())?;
-    let selectors = recovery_widened_overlaps(requested, holder, holder_history, lock_modes);
+    let selectors = recovery_widened_overlaps(requested, holder, holder_history, unlocked);
     if selectors.is_empty() {
         return None;
     }
@@ -581,13 +582,14 @@ fn shared_base_wait(
 }
 
 /// The repair's requested selectors that overlap a selector the holder's
-/// recovery step appended and the holder still declares.
+/// recovery step appended and the holder still locks.
 fn recovery_widened_overlaps(
     requested: &[&str],
     holder: &Task,
     holder_history: &[TaskHistoryEntry],
-    lock_modes: &FootprintLockModes,
+    unlocked: &UnlockedContextPaths,
 ) -> Vec<SharedBaseSelector> {
+    let held = unlocked.lock_surface(&holder.context_files);
     let mut selectors = Vec::new();
     for widening in holder_history
         .iter()
@@ -597,10 +599,10 @@ fn recovery_widened_overlaps(
         for widened in widening
             .selectors
             .iter()
-            .filter(|widened| holder.context_files.contains(widened))
+            .filter(|widened| held.contains(widened))
         {
             for requested in requested {
-                if lock_modes.selectors_block(requested, widened) {
+                if overlaps(requested, widened) {
                     selectors.push(SharedBaseSelector {
                         requested_selector: (*requested).to_string(),
                         widened_selector: widened.clone(),

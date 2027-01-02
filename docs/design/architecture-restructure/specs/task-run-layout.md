@@ -549,8 +549,8 @@ These were assumed, not verified.
 - **Co-change follows renames imperfectly.** The two folders exist since 2026-11-25;
   earlier history was reached by rename following, and 281 of 599 files trace back to an
   add inside the folders. Pairs built from recently split files are undercounted.
-- **The footprint rule orders the slices as described.** A workspace can mark a path
-  `shared` in `workflow.lock_modes`; then overlapping footprints do not wait. The
+- **The footprint rule orders the slices as described.** A workspace can list a path
+  in `workflow.unlocked_context_paths`; then mixed footprints do not wait there. The
   workspace's setting was not read.
 - **The security path list is the one in the script.** The completion hold rule of the
   workspace is configuration outside this repository and was not read.

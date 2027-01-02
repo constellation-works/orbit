@@ -1,3 +1,4 @@
+use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use orbit_core::app::doctor::{
     AttemptPinCleanup, OrphanTaskStoreRemoval, Repaired, RetiredConfigKeyRepair,
     WorkspaceDoctorResult, WorkspaceDoctorStatus,
@@ -139,6 +140,15 @@ fn retired_config_key_repair_message(repair: &RetiredConfigKeyRepair) -> String 
         (_, true) => format!("{removed}."),
         (0, false) => format!("Rewrote deprecated config values: {written}."),
         (_, false) => format!("{removed}; wrote their replacements first: {written}."),
+    };
+    let moved_paths = repair
+        .written
+        .iter()
+        .any(|entry| entry.key == UNLOCKED_CONTEXT_PATHS_KEY);
+    let message = if moved_paths {
+        format!("{message} An entry there frees a whole folder only when written as `folder/**`.")
+    } else {
+        message
     };
     match repair.task_id_floor {
         Some(floor) if floor.changed => format!(

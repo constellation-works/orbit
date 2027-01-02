@@ -152,45 +152,36 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   creation intent task-pilot honours; it never affects admission. Admission, reservation,
   status locks and task reads share `orbit-runtime` `base/path/declared_context.rs::declared_context_files` [ORB-12490].
 - An entry matching `workflow.unlocked_context_paths` (default `["**/*.md"]`, matched against
-  the selector's anchor path) stays in the task's context, so the agent envelope still lists
-  it, but takes no context lock. `orbit-runtime` `stored/locks/index.rs::lock_context_files_for_task`
-  and the indexed reservation surface leave it out, so local drain waves, readiness,
-  `list_backlog_tasks`, `orbit task eligible`, surface reservations, lock contention and
-  `reserve_locks` never conflict on it. Two tasks sharing only such a file beside their own
-  code run together, and landing reconciles the text by merge and conflict recovery. A task
-  whose every declared entry matches (a docs-only rewrite) keeps them all locked: two rewrites
-  of one document are where a text merge can silently produce contradictory prose. Its lock does not hold back a mixed task that only
-  touches the same file, because that task does not request it. Build and CI definitions and
-  code never match the default. `[]` locks every entry. Owner pull admission still checks a
-  claim's full declared footprint against in-flight tasks, so a remote claim may wait on a
-  shared Markdown file that a local wave admits. The reverse holds too: the work-start guard
-  (`guard_ordinary_footprint`) compares a task's whole canonical context with every protecting
-  claim's frozen footprint, unlocked entries included, so the backlog snapshot and explicit
-  `list_backlog_tasks` defer a task that guard would refuse (`ClaimHolders::refusing_work_start`,
-  sharing `claim_refusing_work_start`) as `context_lock_conflict` naming the claim, rather
-  than admit it and fail it at worktree setup on every pass [ORB-23894]. A known no-diff
-  holder's claim still fences only its own task.
-- `workflow.lock_modes` decides which overlaps block. It is an ordered list of
-  `{pattern, mode}` entries, where `pattern` is a Rust regex searched for in the selector's
-  normalized anchor path (the path `OverlapScope::Anchored` holds) and `mode` is `exclusive`
-  (the default) or `shared`. The first matching entry wins. Two overlapping selectors meet at
-  an **overlap point**: the narrower anchor, or the common anchor when the two are equal
-  (`OverlapScope::overlap_point`). An overlap whose point is shared is waived, so `dir:a`
-  against `file:a/mod.rs` is waived when `mod.rs` is shared, while `dir:a` against
-  `file:a/lib.rs` still blocks. `module:` and `command:` selectors have no point and always
-  block. The only overlap rule is `orbit-common`'s `FootprintLockModes::blocks`, and the
-  checks below all call it rather than keeping their own copy of the all-exclusive rule.
-  Local waves (`auto_admission`), readiness, backlog exclusion, surface reservations,
-  `orbit task eligible`, `reserve_locks` (through `OverlapIndex` and the runtime lock index)
-  apply it, and so do the owner's pull `Screen`, owner-wave admission, execution-claim
-  checks, the in-progress footprint guard and the reservation store. The store-side checks read
-  the modes from the `Store` handle the runtime opens with them. Diagnostics such as
-  `deferred_conflicts`/`blocked_by` and lock-wait blockers name only overlaps that still
-  block. A shared path is a choice to resolve a conflict at landing (`base_conflict`, rebase
-  or landing repair) rather than prevent it. The setting is owner-side admission
-  configuration. It is not in the follower request or its fingerprint, and receipts do not
-  record it, so an owner or follower that predates it behaves as all-exclusive. Core ships no
-  shared patterns.
+  the selector's anchor path) or a key of `workflow.generated_paths` stays in the task's
+  context, so the agent envelope still lists it, but takes no context lock. A leading `!` keeps
+  what it matches locked, generated paths included; a `dir:` selector is free only
+  when one pattern's shape covers everything below the folder (`docs/**`, not `docs`), and stays
+  locked when a `!` pattern could match below it. `module:` and `command:` selectors have no path and always lock.
+  `[]` locks every entry but the generated ones. Two tasks sharing only an unlocked file beside
+  their own code run together, and landing reconciles the text by merge and conflict recovery.
+- A task whose every declared entry is unlocked (a docs-only rewrite) keeps them all locked: two
+  rewrites of one document are where a text merge can silently produce contradictory prose. Its
+  lock does not hold back a mixed task that only touches the same file, because that task does
+  not request it. Build and CI definitions and code never match the default.
+- `orbit-common`'s `UnlockedContextPaths` is the only such rule. It reduces one task's footprint
+  to its lock surface (`lock_surface`), never the merged footprint of several tasks, where a
+  docs-only task would lose its lock. Local waves (`auto_admission`), readiness, backlog
+  exclusion, surface reservations, `orbit task eligible` and `reserve_locks` apply it through
+  `stored/locks/index.rs::lock_context_files_for_task`; the owner's pull `Screen`, owner-wave
+  admission, execution-claim checks and the work-start guard read it from the `Store` handle the
+  runtime opens with it. Reservation rows hold reduced selectors and are compared as written.
+- A claim's frozen footprint keeps every declared entry on record, and both sides are reduced
+  before they are compared. The backlog snapshot and explicit `list_backlog_tasks` defer a task
+  the work-start guard (`guard_ordinary_footprint`) would refuse
+  (`ClaimHolders::refusing_work_start`, sharing `claim_refusing_work_start`) as
+  `context_lock_conflict` naming the claim, rather than admit it and fail it at worktree setup
+  on every pass [ORB-23894]. A known no-diff holder's claim still fences only its own task.
+- The setting is owner-side admission configuration. It is not in the follower request or its
+  fingerprint, and receipts do not record it. An owner that predates this rule compares full
+  claimed footprints, so mixed tasks wait there, but its shared-mode table still lets two tasks
+  of only shared paths overlap. It reads a leading `!` as part of a file name, and refuses
+  `!**/…` as an invalid glob. The regex list
+  `workflow.lock_modes`, which waived single overlaps, is removed [ORB-44890].
 - A task filed by a review (tagged `code-review`, `delivery-code-review`, `qa-full-sweep`,
   `qa-sweep` or `security-review`) keeps selectors the finding names as substantive change
   targets. Read-only evidence belongs in the description, not the lock footprint; incidental
@@ -1968,7 +1959,7 @@ this table retains its requirements without claiming the entire matrix was execu
 | Merge succeeds, owner crashes before completion | Reconcile pinned PR and merge evidence before done or retry |
 | Recovery with an uncertain external merge | Reassignment waits for merge-intent reconciliation |
 | No-diff/already-landed delivery | Typed evidence and completion authority still required |
-| Two backlog tasks share only a Markdown file beside distinct code | Both join one local wave and are ready; an in-progress holder of the file excludes neither; each reservation holds only its code; the envelope still lists the file. Two docs-only tasks on one file still conflict, and `workflow.unlocked_context_paths = []` restores the conflict for the mixed pair |
+| Two backlog tasks share only a Markdown file beside distinct code | Both join one local wave and are ready; an in-progress holder of the file excludes neither; each reservation holds only its code; the envelope still lists the file. Two docs-only tasks on one file still conflict, and `workflow.unlocked_context_paths = []` restores the conflict for the mixed pair, generated paths excepted. A follower's claim is judged the same way |
 | In-progress `no-diff-expected` task overlaps a backlog task | Backlog task stays eligible; no `context_lock_conflict` names the tagged task; ordinary overlaps still conflict ([ORB-14247]) |
 | Critical or high-priority task waits on several locks that free one at a time | It reserves its surface: lower-ranked backlog work overlapping it waits as `surface_reserved` naming it, non-overlapping work admits, and it takes the wave once its locks free. At most two reserve per pass; nothing persists between passes ([ORB-14310]) |
 | Backlog task with no `context_files` in a multi-slot local drain or discovery ship, with an enabled pilot and no waiver | Waits for this host's task pilot (`awaiting_footprint`), else runs only with no other leaf in flight (`awaiting_exclusive_slot`) and holds the tree while it runs; single-slot runs, explicit ship and owner pull admission keep admitting it on the next pass ([ORB-15191]) |

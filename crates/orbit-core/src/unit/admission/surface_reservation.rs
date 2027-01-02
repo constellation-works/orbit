@@ -21,7 +21,7 @@
 //! Work that does not overlap a reserved surface admits as before.
 
 use chrono::{DateTime, Utc};
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{Task, TaskPriority, automatic_dispatch_cmp_with_expiry};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,7 +31,7 @@ use super::backlog_exclusion::{
 };
 use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::{
-    UnlockedContextPaths, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
+    lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
 };
 
 /// How many lock-blocked tasks may reserve their surface in one pass. The
@@ -39,12 +39,10 @@ use crate::runtime::stored::locks::{
 pub(super) const MAX_SURFACE_RESERVATIONS: usize = 2;
 
 /// The borrowed lock-resolution inputs a surface-reservation pass reads:
-/// where the workspace lives, which paths count as unlocked, and how
-/// overlaps block.
+/// where the workspace lives and which paths count as unlocked.
 pub(super) struct SurfaceLockContext<'a> {
     pub(super) workspace_root: &'a Path,
     pub(super) unlocked: &'a UnlockedContextPaths,
-    pub(super) lock_modes: &'a FootprintLockModes,
 }
 
 /// Whether a task blocked only by held locks may reserve its surface: critical
@@ -97,19 +95,13 @@ pub(super) fn withhold_reserved_surfaces<'a>(
         |task| published_resumes.contains_key(&task.id),
         expiring_batches,
         |task| {
-            task_lock_overlaps(
-                task,
-                &reserved_index,
-                locks.workspace_root,
-                locks.unlocked,
-                locks.lock_modes,
-            )
-            .into_iter()
-            .filter_map(|overlap| {
-                let reserver = *reserving_by_id.get(overlap.locking_task_id.as_str())?;
-                Some((overlap, reserver))
-            })
-            .collect()
+            task_lock_overlaps(task, &reserved_index, locks.workspace_root, locks.unlocked)
+                .into_iter()
+                .filter_map(|overlap| {
+                    let reserver = *reserving_by_id.get(overlap.locking_task_id.as_str())?;
+                    Some((overlap, reserver))
+                })
+                .collect()
         },
         |task, conflicts: Vec<BacklogTaskConflict>| {
             let mut reserved_for = conflicts

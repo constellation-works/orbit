@@ -1,4 +1,4 @@
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_common::storage::sqlite::{
     ObservationCurrency, apply_default_pragmas, open_private, pragma, sqlite_error,
     sqlite_store_error,
@@ -57,10 +57,10 @@ pub struct Store {
     /// before it reaches SQLite, so an older binary reads a newer store but
     /// never rewrites it.
     forward_compatible: Option<Arc<ForwardCompatibleOpen>>,
-    /// The owner's `workflow.lock_modes`, which every footprint-overlap check
-    /// this handle makes (reservations, claims, admission) applies. A handle
-    /// opened without them treats every overlap as blocking.
-    footprint_lock_modes: FootprintLockModes,
+    /// The owner's unlocked paths, which every check of one task's footprint
+    /// against another's (claims, admission) leaves out. A handle opened
+    /// without them locks every declared path.
+    unlocked_context_paths: UnlockedContextPaths,
     /// `(workspace_id, files_root)` pairs whose one-time legacy friction import
     /// has already been verified complete on this store handle. Shared across
     /// clones so repeated reads skip the `friction_import_state` check.
@@ -150,22 +150,21 @@ impl Store {
             holder: Arc::default(),
             readers: (!read_only).then(|| ReadPool::shared(path)),
             forward_compatible: forward_compatible.map(Arc::new),
-            footprint_lock_modes: FootprintLockModes::default(),
+            unlocked_context_paths: UnlockedContextPaths::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
-    /// This handle with the owner's `workflow.lock_modes`, applied by every
-    /// footprint-overlap check it makes.
+    /// This handle with the owner's unlocked paths.
     #[must_use]
-    pub fn with_footprint_lock_modes(mut self, modes: FootprintLockModes) -> Self {
-        self.footprint_lock_modes = modes;
+    pub fn with_unlocked_context_paths(mut self, unlocked: UnlockedContextPaths) -> Self {
+        self.unlocked_context_paths = unlocked;
         self
     }
 
-    /// The lock modes this handle's footprint-overlap checks apply.
-    pub fn footprint_lock_modes(&self) -> &FootprintLockModes {
-        &self.footprint_lock_modes
+    /// The paths this handle's footprint checks leave unlocked.
+    pub fn unlocked_context_paths(&self) -> &UnlockedContextPaths {
+        &self.unlocked_context_paths
     }
 
     /// Set when this handle opened a database newer than the binary
@@ -285,7 +284,7 @@ impl Store {
             holder: Arc::default(),
             readers,
             forward_compatible: None,
-            footprint_lock_modes: FootprintLockModes::default(),
+            unlocked_context_paths: UnlockedContextPaths::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
@@ -300,7 +299,7 @@ impl Store {
             holder: Arc::default(),
             readers: None,
             forward_compatible: None,
-            footprint_lock_modes: FootprintLockModes::default(),
+            unlocked_context_paths: UnlockedContextPaths::default(),
             prepared_frictions: Arc::new(Mutex::new(HashSet::new())),
         })
     }
@@ -337,10 +336,7 @@ impl Store {
             .map_err(sqlite_store_error)?;
         let changes_before = tx.total_changes();
 
-        let mut store_tx = StoreTx {
-            tx,
-            lock_modes: self.footprint_lock_modes.clone(),
-        };
+        let mut store_tx = StoreTx { tx };
         let result = op(&mut store_tx)?;
         if store_tx.tx.total_changes() != changes_before
             && let Some(execution_id) = commit_step::current()
@@ -551,8 +547,6 @@ impl Drop for WriterGuard<'_> {
 
 pub struct StoreTx<'a> {
     pub(crate) tx: Transaction<'a>,
-    /// The opening handle's [`Store::footprint_lock_modes`].
-    pub(crate) lock_modes: FootprintLockModes,
 }
 
 impl StoreTx<'_> {

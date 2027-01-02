@@ -3,14 +3,13 @@
 //! Both build an [`AdmissionWave`] from the same snapshot and call
 //! [`AdmissionWave::select`]. A rule added here cannot land in only one of them.
 
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::Task;
 use orbit_types::workflow::ResourceThrottle;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::app::run::PublishedResume;
-use crate::runtime::stored::locks::UnlockedContextPaths;
 use crate::unit::admission::{
     AdmissionHolders, AdmissionSelection, BacklogSnapshot, CPU_LIGHT_LEAVES, FootprintGuard,
     FootprintWait, GapFit, LightBudget, ResourceGate, SelectionContext, select_admissions,
@@ -45,7 +44,6 @@ pub(super) struct AdmissionWaveInput<'a> {
     pub(super) occupied: usize,
     pub(super) workspace_root: &'a Path,
     pub(super) unlocked: &'a UnlockedContextPaths,
-    pub(super) lock_modes: &'a FootprintLockModes,
 }
 
 /// One drain wave: the budget, the ordered candidates and the selection.
@@ -123,7 +121,6 @@ impl<'a> AdmissionWave<'a> {
             &input.snapshot.remote_claims,
             input.workspace_root,
             input.unlocked,
-            input.lock_modes,
         );
         // [ORB-15191] Work with no footprint waits for its pilot or goes
         // alone, unless this drain runs one leaf at a time.

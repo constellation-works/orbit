@@ -134,7 +134,6 @@ pub(super) fn admit_through_section(
                 &claim,
                 workspace_root,
                 runtime.base().unlocked_context_paths(),
-                runtime.base().footprint_lock_modes(),
             );
             continue;
         }

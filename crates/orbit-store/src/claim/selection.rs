@@ -10,8 +10,8 @@
 //! selection and the section's re-read alike.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
-use orbit_common::fs::selector::canonical_selector_in_workspace;
+use orbit_common::fs::selector::{canonical_selector_in_workspace, overlaps};
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_types::task::{
     Task, TaskStatus, is_no_diff_expected, satisfy_completed_archived_dependencies,
 };
@@ -75,9 +75,9 @@ pub(super) struct Screen<'a> {
     /// Perf tasks that already hold the lane on the requester's machine.
     /// The candidate itself may be listed; it does not wait for itself.
     pub(super) perf_lane_holders: &'a BTreeSet<String>,
-    /// The owner's `workflow.lock_modes`: an overlap only at a shared path
-    /// neither blocks the candidate nor names a blocker.
-    pub(super) lock_modes: &'a FootprintLockModes,
+    /// The owner's unlocked paths: an overlap only there neither blocks the
+    /// candidate nor names a blocker.
+    pub(super) unlocked: &'a UnlockedContextPaths,
     /// Crew name to its executor `host_os`, when the executor declares one.
     pub(super) executor_host_os:
         &'a std::collections::BTreeMap<String, orbit_types::task::ExecutorOsLimit>,
@@ -198,8 +198,17 @@ impl Screen<'_> {
                 return None;
             }
         };
-        let overlaps = |held: &[String]| self.lock_modes.footprints_block(&footprint, held);
-        let task_overlap = |held: &[String]| !is_no_diff_expected(&task.tags) && overlaps(held);
+        let task_overlap = |held: &[String]| {
+            !is_no_diff_expected(&task.tags) && self.unlocked.footprints_block(&footprint, held)
+        };
+        // A reservation may hold several tasks' files, each already reduced to
+        // what it locks, so only the candidate's side is reduced here.
+        let lock_surface = self.unlocked.lock_surface(&footprint);
+        let reserved = |held: &[String]| {
+            lock_surface
+                .iter()
+                .any(|requested| held.iter().any(|held| overlaps(requested, held)))
+        };
         let blocker = self
             .claims
             .iter()
@@ -217,7 +226,7 @@ impl Screen<'_> {
             .or_else(|| {
                 self.reservations
                     .iter()
-                    .find(|reservation| overlaps(&reservation.files))
+                    .find(|reservation| reserved(&reservation.files))
                     .map(|reservation| reservation.reservation_id.as_str())
             })
             .or_else(|| {

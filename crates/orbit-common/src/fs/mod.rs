@@ -11,7 +11,6 @@ pub mod generation;
 /// Bounded Git invocation, branch and ref discovery, and locks shared across worktrees.
 pub mod git;
 pub mod io;
-pub mod lock_mode;
 pub mod lock_wait;
 pub mod overlap_index;
 /// Paths rooted at the invoking user's home or at a selected workspace checkout.
@@ -21,6 +20,7 @@ pub mod path_glob;
 pub mod physical;
 pub mod reverse_lines;
 pub mod selector;
+pub mod unlocked_path;
 
 pub use io::open_read_only_no_follow;
 pub use path::{find_in_colon_path, is_executable_file};

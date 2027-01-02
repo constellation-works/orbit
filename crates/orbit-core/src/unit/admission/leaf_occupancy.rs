@@ -19,7 +19,7 @@
 //! wrapper with several descendants still consumes exactly one slot.
 
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::selector::overlaps;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -198,12 +198,7 @@ pub(crate) fn read_leaf_occupancy(
     Ok(leaf_runs
         .iter()
         .map(|(run_id, task_ids)| {
-            let resolved = resolve_phase(
-                run_id,
-                &lineage,
-                lock_holders,
-                runtime.base().footprint_lock_modes(),
-            );
+            let resolved = resolve_phase(run_id, &lineage, lock_holders);
             LeafRunOccupancy {
                 run_id: run_id.clone(),
                 task_ids: task_ids.clone(),
@@ -251,7 +246,6 @@ fn resolve_phase(
     wrapper_run_id: &str,
     lineage: &BTreeMap<String, PipelineState>,
     lock_holders: &BTreeMap<String, Vec<String>>,
-    lock_modes: &FootprintLockModes,
 ) -> ResolvedPhase {
     let Some(wrapper) = lineage.get(wrapper_run_id) else {
         return unknown("no readable pipeline state for this leaf run");
@@ -270,7 +264,7 @@ fn resolve_phase(
     // slot is doing.
     gates
         .into_iter()
-        .map(|gate| resolve_gate_phase(gate, lineage, lock_holders, lock_modes))
+        .map(|gate| resolve_gate_phase(gate, lineage, lock_holders))
         .max_by_key(|resolved| resolved.phase.rank())
         .unwrap_or_else(|| unknown("leaf run has not recorded a gate dispatch yet"))
 }
@@ -279,7 +273,6 @@ fn resolve_gate_phase(
     gate: &ChildDispatch,
     lineage: &BTreeMap<String, PipelineState>,
     lock_holders: &BTreeMap<String, Vec<String>>,
-    lock_modes: &FootprintLockModes,
 ) -> ResolvedPhase {
     let Some(state) = lineage.get(&gate.child_run_id) else {
         return unknown("no readable pipeline state for this gate run");
@@ -310,7 +303,6 @@ fn resolve_gate_phase(
             gate.child_run_id.clone(),
             selectors,
             lock_holders,
-            lock_modes,
         )),
     )
 }
@@ -327,7 +319,6 @@ fn resolve_lock_wait(
     gate_run_id: String,
     selectors: Vec<String>,
     lock_holders: &BTreeMap<String, Vec<String>>,
-    lock_modes: &FootprintLockModes,
 ) -> LockWait {
     let mut blockers = Vec::new();
     let mut unresolved_selectors = Vec::new();
@@ -335,7 +326,7 @@ fn resolve_lock_wait(
     for selector in &selectors {
         let holder_task_ids = lock_holders
             .iter()
-            .filter(|(held_selector, _)| lock_modes.selectors_block(selector, held_selector))
+            .filter(|(held_selector, _)| overlaps(selector, held_selector))
             .flat_map(|(_, holder_task_ids)| holder_task_ids.iter().cloned())
             .collect::<BTreeSet<_>>()
             .into_iter()

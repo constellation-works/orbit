@@ -249,7 +249,7 @@ fn capability_refusal(
         })
 }
 
-/// Use the same normalized selectors and lock modes as local admission, with
+/// Use the same normalized selectors and unlocked paths as local admission, with
 /// no wave selection, capacity guess or mutation of the admission snapshot.
 pub(super) fn follower_footprint_conflicts(
     runtime: &Base,

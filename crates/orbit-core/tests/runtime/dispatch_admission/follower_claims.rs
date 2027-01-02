@@ -207,30 +207,32 @@ fn assert_follower_claim_holds_admission_until_released() {
     assert_eq!(readiness_task(&readiness, &queued.id)["reason"], "ready");
 }
 
-/// [ORB-23894] The work-start guard compares a task's whole context with a
-/// claim's frozen footprint, unlocked Markdown included. A drain that judged
-/// only the lock surface admitted the task every pass and worktree setup
-/// failed it every time; it must wait instead, naming the claim, and be
-/// admitted once the claim settles.
+/// [ORB-23894] The drain and the work-start guard judge a claim's frozen
+/// footprint alike. Two tasks that declare only the same Markdown file both
+/// lock it, so the second must wait, naming the claim, rather than be admitted
+/// every pass and failed at worktree setup, and be admitted once the claim
+/// settles.
 #[test]
-fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
+fn follower_claim_over_the_only_document_defers_admission_until_settled() {
     if !isolated(
-        "dispatch_admission::follower_claims::follower_claim_over_unlocked_context_defers_admission_until_settled",
+        "dispatch_admission::follower_claims::follower_claim_over_the_only_document_defers_admission_until_settled",
     ) {
         return;
     }
     let (_root, runtime, repo) = runtime();
-    write_files(&repo, &["queued.rs", "other.rs", "design.md"]);
+    write_files(&repo, &["design.md"]);
     let holder = seed(
         &runtime,
-        Seed::named("follower holder").files(&["other.rs", "design.md"]),
+        Seed::named("follower holder").files(&["design.md"]),
     );
+    // Higher priority, so it leads the wave once the claim is settled.
     let queued = seed(
         &runtime,
-        Seed::named("queued").files(&["queued.rs", "design.md"]),
+        Seed::named("queued")
+            .priority(TaskPriority::High)
+            .files(&["design.md"]),
     );
-    let mut claim =
-        seed_follower_claim_over(&runtime, &holder.id, &["file:other.rs", "file:design.md"]);
+    let mut claim = seed_follower_claim_over(&runtime, &holder.id, &["file:design.md"]);
     let workspace_id = runtime.base().workspace_id().unwrap();
     let connection =
         rusqlite::Connection::open(runtime.base().global_root().join("orbit.db")).unwrap();
@@ -425,7 +427,11 @@ fn seed_follower_claim(runtime: &Run, task_id: &str) -> ExecutionClaim {
     seed_follower_claim_over(runtime, task_id, &["file:shared.rs"])
 }
 
-fn seed_follower_claim_over(runtime: &Run, task_id: &str, footprint: &[&str]) -> ExecutionClaim {
+pub(super) fn seed_follower_claim_over(
+    runtime: &Run,
+    task_id: &str,
+    footprint: &[&str],
+) -> ExecutionClaim {
     let claim = ExecutionClaim {
         claim_id: "fixture-follower-claim".into(),
         task_id: task_id.to_string(),

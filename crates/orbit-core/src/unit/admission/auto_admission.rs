@@ -14,9 +14,8 @@
 //! blocked candidate does not skip the ones behind it, so the wave reaches
 //! independent work instead of stopping at the cluster.
 //!
-//! Footprints come from `lock_context_files_for_task` and are compared under
-//! `FootprintLockModes::blocks` (selector overlap, less the overlaps
-//! `workflow.lock_modes` shares) through an `OverlapIndex`, so canonical
+//! Footprints come from `lock_context_files_for_task`, which leaves unlocked
+//! paths out, and are compared through an `OverlapIndex`, so canonical
 //! file/directory/symbol normalization is the same semantics the gate will
 //! enforce later — answered as a prefix lookup per requested
 //! selector rather than a pass over every held one. Nothing here reserves
@@ -26,8 +25,9 @@
 //! and makes every admitted footprint visible to pull grants until its gate
 //! reserves it; `reserve_locks` stays authoritative among local gates.
 
-use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::overlap_index::OverlapIndex;
+use orbit_common::fs::selector::overlaps;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_store::contract::ExecutionClaim;
 use orbit_types::task::{Task, TaskStatus, is_no_diff_expected};
 use serde_json::{Value, json};
@@ -39,7 +39,7 @@ use super::gap_fit::GapFit;
 use super::perf_lane::{needs_perf_lane, perf_lane_detail, perf_lane_holder};
 use super::unknown_footprint::{FootprintGuard, FootprintWave};
 use crate::app::run::PublishedResume;
-use crate::runtime::stored::locks::{UnlockedContextPaths, lock_context_files_for_task};
+use crate::runtime::stored::locks::lock_context_files_for_task;
 
 /// The stand-in selector a perf-lane deferral names on both sides: the lane
 /// is one host-wide resource, not a path.
@@ -209,16 +209,15 @@ impl AdmissionSelection {
         claim: &ExecutionClaim,
         workspace_root: &Path,
         unlocked: &UnlockedContextPaths,
-        lock_modes: &FootprintLockModes,
     ) {
         self.selected.retain(|selected| *selected != task.id);
+        let held_by_claim = unlocked.lock_surface(&claim.footprint);
         let mut conflicts = lock_context_files_for_task(task, workspace_root, unlocked)
             .into_iter()
             .flat_map(|requested_selector| {
-                claim
-                    .footprint
+                held_by_claim
                     .iter()
-                    .filter(|held| lock_modes.selectors_block(&requested_selector, held))
+                    .filter(|held| overlaps(&requested_selector, held))
                     .map(|held| AdmissionConflict {
                         requested_selector: requested_selector.clone(),
                         blocking_selector: held.clone(),
@@ -267,9 +266,6 @@ impl AdmissionSelection {
 pub(crate) struct AdmissionHolders {
     held: OverlapIndex<Vec<String>>,
     claimed: OverlapIndex<Vec<String>>,
-    /// `workflow.lock_modes`: an overlap only at a shared path is no
-    /// conflict, with holders or within the wave.
-    lock_modes: FootprintLockModes,
     /// The perf task running now, which holds the host-wide perf lane.
     perf_lane_holder: Option<String>,
 }
@@ -288,7 +284,6 @@ impl AdmissionHolders {
         remote_claims: &BTreeSet<String>,
         workspace_root: &Path,
         unlocked: &UnlockedContextPaths,
-        lock_modes: &FootprintLockModes,
     ) -> Self {
         let mut claimed: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for task_id in live_claims {
@@ -312,7 +307,6 @@ impl AdmissionHolders {
         Self {
             held: index_holders(lock_holders),
             claimed: index_holders(&claimed),
-            lock_modes: lock_modes.clone(),
             perf_lane_holder: perf_lane_holder(live_claims, task_lookup, remote_claims),
         }
     }
@@ -323,12 +317,12 @@ impl AdmissionHolders {
     ) -> Vec<AdmissionConflict> {
         let held = self
             .held
-            .overlapping(requested_selector, &self.lock_modes)
+            .overlapping(requested_selector)
             .into_iter()
             .map(|entry| (entry, ConflictProvenance::HeldLock));
         let claimed = self
             .claimed
-            .overlapping(requested_selector, &self.lock_modes)
+            .overlapping(requested_selector)
             .into_iter()
             .map(|entry| (entry, ConflictProvenance::LiveClaim));
 
@@ -454,11 +448,7 @@ pub(crate) fn select_admissions(
                     ctx.holders
                         .footprint_conflicts_for_selector(requested_selector),
                 );
-                conflicts.extend(wave_conflicts(
-                    requested_selector,
-                    &wave,
-                    &ctx.holders.lock_modes,
-                ));
+                conflicts.extend(wave_conflicts(requested_selector, &wave));
             }
         }
         conflicts.sort();
@@ -506,12 +496,8 @@ fn perf_lane_deferral(task_id: &str, holder: &str) -> DeferredAdmission {
     }
 }
 
-fn wave_conflicts(
-    requested_selector: &str,
-    wave: &OverlapIndex<String>,
-    lock_modes: &FootprintLockModes,
-) -> Vec<AdmissionConflict> {
-    wave.overlapping(requested_selector, lock_modes)
+fn wave_conflicts(requested_selector: &str, wave: &OverlapIndex<String>) -> Vec<AdmissionConflict> {
+    wave.overlapping(requested_selector)
         .into_iter()
         .map(|(blocking_selector, blocking_task_id)| AdmissionConflict {
             requested_selector: requested_selector.to_string(),

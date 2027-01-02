@@ -469,7 +469,6 @@ pub(crate) fn task_eligibility(
     let tasks = list_task_metadata_in(rt.stores().tasks())?;
     let workspace_root = rt.base().paths().repo_root.as_path();
     let unlocked = rt.base().unlocked_context_paths();
-    let lock_modes = rt.base().footprint_lock_modes();
     let lock_holders = active_task_lock_holders(&tasks, workspace_root, unlocked);
     let holder_index = lock_holder_index(&lock_holders);
     let mut candidates: Vec<&Task> = tasks
@@ -486,8 +485,7 @@ pub(crate) fn task_eligibility(
 
     let mut eligibility = TaskEligibility::default();
     for task in candidates {
-        let overlaps =
-            task_lock_overlaps(task, &holder_index, workspace_root, unlocked, lock_modes);
+        let overlaps = task_lock_overlaps(task, &holder_index, workspace_root, unlocked);
         if !overlaps.is_empty() {
             eligibility.conflicting.push(TaskEligibilityConflict {
                 task: task.clone(),

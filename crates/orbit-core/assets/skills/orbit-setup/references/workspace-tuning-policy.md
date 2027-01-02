@@ -156,16 +156,13 @@ where an overlap cannot produce a silently wrong merge.
   lock in a mixed task; a task whose entries all match still locks them. This
   list also decides when narrowed prose validation applies, so keep code,
   build files and CI definitions (`Makefile`, `.github/workflows/*`) out.
-- **`workflow.lock_modes`**: regexes marking `shared` the files that merge
-  cleanly or are regenerated, such as append-only registration lists
-  (`(^|/)mod\.rs$`, a route index) or a generated catalog. An overlap at a
-  shared path is waived; the second task to land resolves any conflict. The
-  first matching entry wins, so put `exclusive` carve-outs before broad
-  `shared` patterns. Anchor with `^` and `$`.
+- **Files that merge cleanly**, such as append-only registration lists
+  (`**/mod.rs`, a route index), belong in that list too; the second task to
+  land resolves any conflict. Carve out an exception with a leading `!`.
 
-Use the survey's hot-file list. A file in most recent deliveries that
-conflicts trivially belongs in `lock_modes`. A file whose merges need judgment
-(a schema, a shared config, the CI workflow) stays exclusive however hot.
+Use the survey's hot-file list. Unlock a file in most recent deliveries that
+conflicts trivially. A file whose merges need judgment (a schema, a shared
+config, the CI workflow) stays locked however hot.
 Verify with `orbit run readiness` and `orbit task eligible` that the expected
 waits disappeared.
 
@@ -195,8 +192,8 @@ Do **not** map test oracles: goldens, snapshots and expected-output fixtures.
 Regenerating them on conflict blesses whatever the code prints and hides the
 regression the test exists to catch. Leave those to the recovery agent.
 
-Pair each mapped file with a `shared` `lock_modes` entry, so tasks touching it
-run in parallel and regeneration settles the overlap. Verify a recovery that
+A mapped file takes no lock beside other work, so tasks touching it run in
+parallel and regeneration settles the overlap. Verify a recovery that
 used the mapping through its certified continuation's `regenerated_paths` and
 the command result.
 

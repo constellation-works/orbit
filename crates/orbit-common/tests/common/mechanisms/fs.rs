@@ -746,3 +746,40 @@ fn a_descriptor_shortage_is_recognised_through_any_error_chain() {
         assert_eq!(exhausted_in(&chain), shortage, "{chain}");
     }
 }
+
+/// Which selectors an unlocked list frees, decided by the shape of its patterns.
+#[test]
+fn an_unlocked_pattern_frees_a_folder_only_when_it_covers_it() {
+    use orbit_common::fs::unlocked_path::UnlockedContextPaths;
+    for (pattern, selector, frees) in [
+        ("docs", "file:docs", true),
+        ("docs", "docs", true),
+        ("docs", "symbol:docs#a:function", true),
+        ("docs", "dir:docs", false),
+        ("docs", "docs/", false),
+        ("docs/**", "dir:docs", true),
+        ("docs/**", "docs/", true),
+        ("docs/**/*", "dir:docs", true),
+        ("docs/**", "dir:docs/design", true),
+        ("docs/**", "dir:docsets", false),
+        ("docs/design/**", "dir:docs", false),
+        ("docs/*", "dir:docs", false),
+        ("docs/*", "dir:docs/design", false),
+        ("docs/**/*.md", "dir:docs", false),
+        ("**/docs/**", "dir:web/docs/design", true),
+        ("*/**", "dir:docs", true),
+        ("*/**", "dir:.", false),
+        ("**/*", "dir:.", true),
+        ("**/*", "dir:/outside", false),
+        ("**/*.md", "dir:notes.md", false),
+    ] {
+        let pattern = pattern.to_string();
+        let listed = UnlockedContextPaths::new(std::slice::from_ref(&pattern), []).unwrap();
+        let generated = UnlockedContextPaths::new(&[], [&pattern]).unwrap();
+        for unlocked in [listed, generated] {
+            assert_eq!(unlocked.unlocks(selector), frees, "{pattern} on {selector}");
+        }
+    }
+    let every = UnlockedContextPaths::new(&["**".to_string()], []).unwrap();
+    assert!(every.unlocks("dir:.") && every.unlocks("dir:docs"));
+}

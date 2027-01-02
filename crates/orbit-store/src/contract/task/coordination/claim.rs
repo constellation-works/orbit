@@ -614,22 +614,20 @@ pub struct KeptClaimCandidate {
 }
 
 /// The first of `claims` that refuses a task starting work on `footprint`:
-/// a protecting claim whose frozen footprint `footprint` blocks under
-/// `lock_modes`. `footprint` is the task's whole canonical context, unlocked
-/// paths included, because that is what the work-start guard compares
-/// [ORB-23894]. Callers exclude known no-diff holders before checking other
-/// tasks; unknown holders remain protecting. Admission and the guard use the
-/// same rule.
+/// a protecting claim whose frozen footprint and `footprint`, the task's
+/// canonical context, lock a common path under `unlocked`. Callers exclude
+/// known no-diff holders before checking other tasks; unknown holders remain
+/// protecting. Admission and the guard use the same rule [ORB-23894].
 pub fn claim_refusing_work_start<'a>(
     claims: impl IntoIterator<Item = &'a ExecutionClaim>,
     footprint: &[String],
-    lock_modes: &orbit_common::fs::lock_mode::FootprintLockModes,
+    unlocked: &orbit_common::fs::unlocked_path::UnlockedContextPaths,
 ) -> Option<&'a ExecutionClaim> {
     if footprint.is_empty() {
         return None;
     }
     claims.into_iter().find(|claim| {
-        claim.phase.protects_footprint() && lock_modes.footprints_block(footprint, &claim.footprint)
+        claim.phase.protects_footprint() && unlocked.footprints_block(footprint, &claim.footprint)
     })
 }
 

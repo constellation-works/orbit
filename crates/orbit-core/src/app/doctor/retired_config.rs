@@ -10,6 +10,7 @@
 //! before its key goes, so a machine that cannot hold one yet keeps the key.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::unlocked_path::UNLOCKED_CONTEXT_PATHS_KEY;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CompatibilityConfigKeyDisposition, ConfigScope, ConfigStore, compatibility_config_keys_at,
@@ -21,6 +22,7 @@ use orbit_store::maintenance::task_registry::AllocatorSeedOutcome;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::retired_lock_mode::unlocked_paths_replacing_lock_modes;
 use super::{WorkspaceDoctorResult, WorkspaceDoctorStatus, actionable_check, check};
 use crate::bootstrap::task_migration::persist_retired_id_start_floor;
 use crate::runtime::Base;
@@ -365,13 +367,13 @@ fn save_retired_id_start(
 }
 
 /// Plan one file's repair. `lower` is the global file as written when
-/// `layer` is the workspace file, so a deprecated switch the workspace states
-/// alone is rewritten with the half it inherits there.
+/// `layer` is the workspace file, so a replacement keeps what the workspace
+/// inherits there. Saving writes the replacement and drops the key at once.
 fn prepare_layer<'a>(
     runtime: &Base,
     layer: &'a ConfigLayer,
     document: Option<toml::Value>,
-    _lower: Option<&toml::Value>,
+    lower: Option<&toml::Value>,
 ) -> Result<Option<PlannedRepair<'a>>, OrbitError> {
     if compatibility_config_keys_at(&layer.path)?.is_empty()
         && unknown_config_keys_at(&layer.path)?.is_empty()
@@ -405,7 +407,16 @@ fn prepare_layer<'a>(
         )));
     }
     let mut store = ConfigStore::open(runtime.env(), layer.scope, &layer.path)?;
-    let written_keys = Vec::new();
+    let mut written_keys = Vec::new();
+    if let Some(patterns) =
+        unlocked_paths_replacing_lock_modes(&document, lower, layer.scope, &layer.path)?
+    {
+        store.set_value(
+            UNLOCKED_CONTEXT_PATHS_KEY,
+            &toml::Value::from(patterns).to_string(),
+        )?;
+        written_keys.push(UNLOCKED_CONTEXT_PATHS_KEY.to_string());
+    }
     let mut removed_keys = Vec::new();
     for key in keys {
         // A deprecated value form was rewritten in place; its key stays.

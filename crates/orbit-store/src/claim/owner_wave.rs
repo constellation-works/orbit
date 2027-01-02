@@ -92,7 +92,7 @@ impl TaskCoordination {
                 no_diff_task_ids.insert(claim.task_id.as_str());
             }
         }
-        let lock_modes = self.boundary.footprint_lock_modes();
+        let unlocked = self.boundary.unlocked_context_paths();
         let expires_at = Utc::now() + Duration::seconds(OWNER_WAVE_VISIBILITY_SECONDS);
         let mut lane_holders = match owner_machine_id {
             Some(machine) => self.perf_lane_holders_locked(
@@ -112,7 +112,7 @@ impl TaskCoordination {
                 claim.phase.protects_footprint()
                     && (claim.task_id == candidate.task_id
                         || (!no_diff_task_ids.contains(claim.task_id.as_str())
-                            && lock_modes.footprints_block(&candidate.footprint, &claim.footprint)))
+                            && unlocked.footprints_block(&candidate.footprint, &claim.footprint)))
             }) {
                 admissions.push(OwnerWaveAdmission {
                     task_id: candidate.task_id.clone(),

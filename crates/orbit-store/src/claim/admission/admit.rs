@@ -115,6 +115,8 @@ impl TaskCoordination {
         ))
     }
 
+    /// Reserves what `footprint`, one task's whole context, locks. Reservations
+    /// are compared as written, so an unlocked path must not reach the row.
     pub(in crate::claim) fn admission_reservation_params(
         &self,
         orbit_dir: &Path,
@@ -123,12 +125,16 @@ impl TaskCoordination {
         actor: &str,
         claim_id: &str,
     ) -> TaskReservationReserveParams {
+        let files = self
+            .boundary
+            .unlocked_context_paths()
+            .lock_surface(footprint);
         TaskReservationReserveParams {
             workspace_orbit_dir: orbit_dir.to_string_lossy().into_owned(),
             workspace_id: Some(self.boundary.workspace_id().to_owned()),
             task_ids: vec![task_id.to_string()],
-            requested_files: footprint.to_vec(),
-            stored_files: footprint.to_vec(),
+            requested_files: files.clone(),
+            stored_files: files,
             actor: actor.to_string(),
             ttl_seconds: ADMISSION_RESERVATION_TTL_SECONDS,
             owner_run_id: None,
@@ -206,7 +212,7 @@ impl TaskCoordination {
             reservations: &reservations,
             owner_wave: &owner_wave,
             perf_lane_holders: &perf_lane_holders,
-            lock_modes: self.boundary.footprint_lock_modes(),
+            unlocked: self.boundary.unlocked_context_paths(),
             executor_host_os,
             census,
             tag_label_requirements: &ordering.tag_label_requirements,

@@ -45,7 +45,7 @@ impl Stored {
         let persistence = base.persistence();
         let global_root = &paths.global_dir;
         let binding = base.workspace_runtime_binding();
-        let store = store.with_footprint_lock_modes(base.footprint_lock_modes().clone());
+        let store = store.with_unlocked_context_paths(base.unlocked_context_paths().clone());
         let coordinated = build_v2_task_backends(
             global_root,
             paths,

@@ -5,7 +5,7 @@
 //! lock projection. Nothing persisted changes: a holder that has since
 //! released simply stops appearing.
 
-use orbit_common::fs::lock_mode::FootprintLockModes;
+use orbit_common::fs::selector::overlaps;
 use orbit_tools::ToolContext;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
@@ -39,12 +39,7 @@ pub(super) fn waiting_lock_holders(
     ) else {
         return LockHolders::new();
     };
-    resolve_lock_holders(
-        &selectors,
-        &locks,
-        &run_task_ids(run),
-        runtime.base().footprint_lock_modes(),
-    )
+    resolve_lock_holders(&selectors, &locks, &run_task_ids(run))
 }
 
 /// The tasks this run itself carries: they never count as their own holder.
@@ -68,7 +63,6 @@ fn resolve_lock_holders(
     selectors: &[String],
     locks: &Value,
     own: &BTreeSet<String>,
-    lock_modes: &FootprintLockModes,
 ) -> LockHolders {
     let strings = |value: &Value| -> Vec<String> {
         value
@@ -100,7 +94,7 @@ fn resolve_lock_holders(
     for selector in selectors {
         let holders = held
             .iter()
-            .filter(|(held_selector, _)| lock_modes.selectors_block(selector, held_selector))
+            .filter(|(held_selector, _)| overlaps(selector, held_selector))
             .flat_map(|(_, tasks)| tasks.iter())
             .filter(|task| !own.contains(*task))
             .cloned()

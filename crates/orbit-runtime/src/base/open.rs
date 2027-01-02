@@ -1,6 +1,7 @@
 //! Admit the file-backed configuration and process identity before opening state.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::unlocked_path::UnlockedContextPaths;
 use orbit_config::ResolvedConfig;
 use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
@@ -12,7 +13,6 @@ use std::sync::Arc;
 use super::{Base, RuntimeConfigLoader};
 use crate::base::actor::ActorIdentity;
 use crate::base::binding::WorkspaceRuntimeBinding;
-use crate::base::config::unlocked::UnlockedContextPaths;
 use crate::base::config::{
     CrewRuntimeSettings, DeliveryRuntimeSettings, HostRuntimeSettings, OrbitRuntimeSettings,
     PathPolicySettings, WorkflowRuntimeSettings,
@@ -71,9 +71,6 @@ impl Base {
             bound.use_personal_github()
         };
         let persistence = &runtime_config.persistence;
-        // Every footprint-overlap check this handle makes (reservations, claims,
-        // owner admission) applies the owner's `workflow.lock_modes`.
-        let footprint_lock_modes = runtime_config.snapshot.footprint_lock_modes()?;
         let global_policy_store =
             orbit_store::FileStore::global_policy_def_store(persistence.policy_dir.clone());
         let workspace_policy_store =
@@ -202,8 +199,8 @@ impl Base {
             PathPolicySettings {
                 unlocked_context_paths: UnlockedContextPaths::new(
                     &runtime_config.snapshot.workflow_unlocked_context_paths,
+                    runtime_config.snapshot.workflow_generated_paths.keys(),
                 )?,
-                footprint_lock_modes,
                 unlocked_path_validation_commands: runtime_config
                     .snapshot
                     .workflow_unlocked_path_validation_commands

@@ -41,7 +41,6 @@ pub(crate) mod before_write_hook {
 }
 
 use orbit_common::OrbitError;
-use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
@@ -290,12 +289,6 @@ pub struct Tx<'a> {
 impl Tx<'_> {
     pub(crate) fn connection(&self) -> &Connection {
         self.transaction.connection()
-    }
-
-    /// The opening handle's footprint lock modes, which every overlap check
-    /// inside this transaction applies.
-    pub(crate) fn lock_modes(&self) -> &FootprintLockModes {
-        &self.transaction.lock_modes
     }
 
     /// Read-write access to command audit-event records inside this transaction.

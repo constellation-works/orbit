@@ -40,7 +40,6 @@ pub(crate) fn forecast_admission(
     }
     let workspace_root = rt.base().paths().repo_root.as_path();
     let unlocked = rt.base().unlocked_context_paths();
-    let lock_modes = rt.base().footprint_lock_modes();
     let len = tasks.len();
     let index_of: HashMap<&str, usize> = tasks
         .iter()
@@ -90,9 +89,7 @@ pub(crate) fn forecast_admission(
             .enumerate()
             .map(|(own, task)| {
                 let mut row = ForecastTaskSet::with_len(len);
-                for overlap in
-                    task_lock_overlaps(task, &index, workspace_root, unlocked, lock_modes)
-                {
+                for overlap in task_lock_overlaps(task, &index, workspace_root, unlocked) {
                     if let Some(other) = index_of.get(overlap.locking_task_id.as_str())
                         && *other != own
                     {
@@ -108,10 +105,7 @@ pub(crate) fn forecast_admission(
     let review_index = lock_holder_index(&review_holders);
     let review_lock_overlaps = tasks
         .iter()
-        .map(|task| {
-            !task_lock_overlaps(task, &review_index, workspace_root, unlocked, lock_modes)
-                .is_empty()
-        })
+        .map(|task| !task_lock_overlaps(task, &review_index, workspace_root, unlocked).is_empty())
         .collect();
 
     let mut root_ids: HashMap<String, usize> = HashMap::new();

@@ -15,8 +15,8 @@ read-only files, tests and fixtures only consulted, and shared reference docs
 that at most need an incidental line update.
 
 An entry matching
-`workflow.unlocked_context_paths` (default every Markdown file) stays in the
-task's context but takes no lock, unless every entry matches; the implementer
+`workflow.unlocked_context_paths` (default every Markdown file) or a generated
+path stays in the task's context but takes no lock, unless every entry matches; the implementer
 must still update affected docs in the same PR, and auto-fix resolves textual
 merges of incidental edits.
 

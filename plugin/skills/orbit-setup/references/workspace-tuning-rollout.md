@@ -11,7 +11,7 @@
 
 1. **Write the workspace file on the owner** from the operator's shell.
    `orbit config set <key> <value>` writes scalars and arrays. Write tables
-   (`generated_paths`, `type_complexity_crews`, `lock_modes`, `task_types`)
+   (`generated_paths`, `type_complexity_crews`, `task_types`)
    in the file, where they stay readable; `review_skip_tags` and
    `tag_instructions` can only be written there. Keep a dated backup of the
    previous file and record previous values where the user tracks
@@ -25,7 +25,7 @@
    pull request settings, so a follower's own copies apply only to a claim from
    an older owner. The follower's `orbit doctor` `pull-gates` row names each
    that differs; `orbit config get <key>` on the owner prints its value.
-4. **Restart readers.** Paths, lock modes and classification lists are read
+4. **Restart readers.** Paths and classification lists are read
    when a process opens the workspace: start a new drain and restart `orbit
    web serve`. An already-admitted claim keeps the validation lists it
    captured.
@@ -58,10 +58,6 @@ light_delivery_paths = ["docs/**", "**/*.md", "!app/**", "!gateway/**", ".github
 [workflow.generated_paths]
 "gateway/api/openapi.json" = "make -C gateway openapi"
 
-[[workflow.lock_modes]]
-pattern = '^gateway/api/openapi\.json$'
-mode = "shared"
-
 [[workflow.task_types]]
 name = "review"
 tags = ["no-diff-expected"]
@@ -84,5 +80,5 @@ baseline_commands = ["make baseline"]   # umbrella target for reviewer claims
 
 Each value traces to the survey: the required list mirrors the CI jobs that
 went red, cheapest first, installing dependencies before the commands that
-need them; the API schema is regenerated and shared; the types follow the two
+need them; the API schema is regenerated, so it takes no lock; the types follow the two
 source trees and the backlog's tags. Crew names are left to the user's pools.

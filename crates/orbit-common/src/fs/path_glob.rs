@@ -52,6 +52,37 @@ impl RelativePathGlob {
         states[parts.len()]
     }
 
+    /// Whether the pattern's shape matches everything below the folder `path`:
+    /// it ends in `**` or `**/*`, and what comes before matches the folder or
+    /// one above it. `.` is the root. An absolute path is never covered.
+    #[must_use]
+    pub fn covers_everything_below(&self, path: &str) -> bool {
+        let mut folder = self.components.as_slice();
+        if let [rest @ .., last] = folder
+            && last == "*"
+            && rest.last().is_some_and(|part| part == "**")
+        {
+            folder = rest;
+        }
+        let Some((_, above)) = folder.split_last().filter(|(last, _)| *last == "**") else {
+            return false;
+        };
+        if path.starts_with('/') {
+            return false;
+        }
+        if above.iter().all(|part| part == "**") {
+            return true;
+        }
+        let above = Self {
+            components: above.to_vec(),
+        };
+        let ends = path.match_indices('/').map(|(end, _)| end);
+        path != "."
+            && ends
+                .chain([path.len()])
+                .any(|end| above.matches(&path[..end]))
+    }
+
     /// Whether a strict descendant of this path could match, for bounded traversal.
     pub fn may_match_descendant(&self, path: &str) -> bool {
         let parts = if path.is_empty() {

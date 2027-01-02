@@ -1275,6 +1275,29 @@ fn doctor_lists_and_repairs_retired_and_unknown_config_keys() {
     let _ = cfg3.assert_settled(&fx3);
 }
 
+/// The repair moves shared lock modes, then says how to free a whole folder.
+#[test]
+fn doctor_moves_shared_lock_modes_and_explains_folder_entries() {
+    let fx = Fx::new();
+    let modes = "[[workflow.lock_modes]]\npattern = '^src/lib\\.rs$'\nmode = \"shared\"\n";
+    let cfg = fx.cfg("", modes);
+    let warned = String::from_utf8_lossy(&fx.doctor("").stderr).into_owned();
+    has(&warned, "fewer tasks run in parallel");
+    let fixed = fx.fix();
+    let repair = expect_status(&fixed, "fix-retired-config-keys", "ok");
+    has(
+        repair["message"].as_str().unwrap(),
+        "only when written as `folder/**`",
+    );
+    let workflow = &read_toml(&cfg.ws)["workflow"];
+    assert!(workflow.get("lock_modes").is_none(), "{workflow}");
+    let listed = workflow["unlocked_context_paths"].as_array().unwrap();
+    assert_eq!(
+        listed.last().and_then(|path| path.as_str()),
+        Some("src/lib.rs")
+    );
+}
+
 /// The repair saves a `tasks.id_start` floor in the task registry before it
 /// deletes the key, and changes no config file when it cannot.
 #[test]
