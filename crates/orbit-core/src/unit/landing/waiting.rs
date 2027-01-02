@@ -8,6 +8,7 @@ use orbit_types::workflow::handoff::{
 use orbit_types::workflow::latest_pr_base_update_reservation;
 
 use super::LandingDispatch;
+use super::attempt::LANDING_ACTOR;
 use super::context;
 use super::dispatch;
 use super::retry;
@@ -112,6 +113,5 @@ pub(super) fn retry_waiting_landing(
         },
         request_key: format!("owner-waiting-gate:{}", attempt.attempt),
     };
-    retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, "owner-landing")
-        .map(Some)
+    retry::reserve_landing_retry(rt, &rt.base().workspace_id()?, &request, LANDING_ACTOR).map(Some)
 }

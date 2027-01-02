@@ -93,7 +93,7 @@ pub(crate) fn record_handoff_landing(
 ) -> Result<(), OrbitError> {
     rt.stored().ensure_coordination_task_write_permitted()?;
     let (claim, accepted) = task::landing_claim(rt.stored(), &update.handoff_id)?;
-    let mut context = attempt::landing_invocation(rt.base(), &claim);
+    let mut context = attempt::landing_invocation(&claim);
     let attempt = attempt::landing_attempt(rt.stored(), &update.handoff_id)?
         .ok_or_else(|| missing_attempt(&update.handoff_id))?
         .attempt;
@@ -232,23 +232,17 @@ pub(crate) fn record_handoff_landing_wait(
     handoff_id: &str,
     reason: &str,
 ) -> Result<(), OrbitError> {
-    rt.stored().ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
-    let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
-        .ok_or_else(|| missing_attempt(handoff_id))?
-        .attempt;
-    let digest = orbit_common::security::release::sha256_hex(reason.as_bytes());
-    task::mutate_execution_claim(
+    record_on_live_attempt(
         rt,
-        Some(&context),
-        &format!("landing-wait:{handoff_id}:{attempt}:{digest}"),
+        handoff_id,
+        "landing-wait",
+        None,
+        reason,
         &ClaimMutation::RecordLandingWait {
             handoff_id: handoff_id.to_string(),
             reason: reason.to_string(),
         },
-    )?;
-    Ok(())
+    )
 }
 
 /// Append a narrowly permitted CI observation through the current landing
@@ -259,25 +253,19 @@ pub(crate) fn record_handoff_landing_history(
     event: &str,
     note: &str,
 ) -> Result<(), OrbitError> {
-    rt.stored().ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
-    let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
-        .ok_or_else(|| missing_attempt(handoff_id))?
-        .attempt;
-    let digest = orbit_common::security::release::sha256_hex(note.as_bytes());
-    task::mutate_execution_claim(
+    record_on_live_attempt(
         rt,
-        Some(&context),
-        &format!("landing-history:{handoff_id}:{attempt}:{event}:{digest}"),
+        handoff_id,
+        "landing-history",
+        Some(event),
+        note,
         &ClaimMutation::RecordLandingHistory {
             handoff_id: handoff_id.to_string(),
             event: event.to_string(),
             note: note.to_string(),
             decision: None,
         },
-    )?;
-    Ok(())
+    )
 }
 
 /// [ORB-24233] Record the completion hold of a live landing attempt through
@@ -290,22 +278,44 @@ pub(crate) fn record_handoff_landing_completion_hold(
     history: &orbit_types::task::TaskHistoryEntry,
     comment: &str,
 ) -> Result<(), OrbitError> {
-    rt.stored().ensure_coordination_task_write_permitted()?;
-    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
-    let context = attempt::landing_invocation(rt.base(), &claim);
-    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
-        .ok_or_else(|| missing_attempt(handoff_id))?
-        .attempt;
-    let digest = orbit_common::security::release::sha256_hex(comment.as_bytes());
-    task::mutate_execution_claim(
+    record_on_live_attempt(
         rt,
-        Some(&context),
-        &format!("landing-completion-hold:{handoff_id}:{attempt}:{digest}"),
+        handoff_id,
+        "landing-completion-hold",
+        None,
+        comment,
         &ClaimMutation::RecordLandingCompletionHold {
             handoff_id: handoff_id.to_string(),
             history: history.clone(),
             comment: comment.to_string(),
         },
+    )
+}
+
+/// Apply `mutation` through the landing claim. Its stored id is
+/// `<kind>:<handoff>:<attempt>[:<event>]:<digest of text>`, so the same
+/// record replays its receipt within one attempt.
+fn record_on_live_attempt(
+    rt: &Host,
+    handoff_id: &str,
+    kind: &str,
+    event: Option<&str>,
+    text: &str,
+    mutation: &ClaimMutation,
+) -> Result<(), OrbitError> {
+    rt.stored().ensure_coordination_task_write_permitted()?;
+    let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
+    let context = attempt::landing_invocation(&claim);
+    let attempt = attempt::landing_attempt(rt.stored(), handoff_id)?
+        .ok_or_else(|| missing_attempt(handoff_id))?
+        .attempt;
+    let digest = orbit_common::security::release::sha256_hex(text.as_bytes());
+    let event = event.map(|event| format!(":{event}")).unwrap_or_default();
+    task::mutate_execution_claim(
+        rt,
+        Some(&context),
+        &format!("{kind}:{handoff_id}:{attempt}{event}:{digest}"),
+        mutation,
     )?;
     Ok(())
 }

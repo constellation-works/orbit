@@ -5,14 +5,13 @@ use orbit_store::contract::{ClaimInspection, ClaimInvocation, ClaimMutation};
 use orbit_types::workflow::handoff::LandingAttempt;
 
 use crate::app::task;
-use crate::runtime::Base;
 use crate::runtime::Host;
 use crate::runtime::Stored;
 
 /// The owner identity recorded for landing decisions in task history. Landing
 /// is an owner-operator action; the approval that authorized it carries the
 /// approver separately and immutably.
-const LANDING_ACTOR: &str = "owner-landing";
+pub(super) const LANDING_ACTOR: &str = "owner-landing";
 
 /// The latest landing attempt for each handoff, for inspection.
 #[cfg(feature = "test-support")]
@@ -76,7 +75,7 @@ fn mutate_landing_claim(
     let (claim, _) = task::landing_claim(rt.stored(), handoff_id)?;
     task::mutate_execution_claim(
         rt,
-        Some(&landing_invocation(rt.base(), &claim)),
+        Some(&landing_invocation(&claim)),
         mutation_id,
         &ClaimMutation::DispatchLanding {
             handoff_id: handoff_id.to_string(),
@@ -89,7 +88,7 @@ fn mutate_landing_claim(
 /// Landing runs as the owner operator. The capability that permits it is the
 /// durable authorization recorded at approval, which the store rechecks —
 /// including its revocation state — inside every landing transaction.
-pub(super) fn landing_invocation(_rt: &Base, claim: &ClaimInspection) -> ClaimInvocation {
+pub(super) fn landing_invocation(claim: &ClaimInspection) -> ClaimInvocation {
     ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
         claim.claim.claim_id.clone(),
