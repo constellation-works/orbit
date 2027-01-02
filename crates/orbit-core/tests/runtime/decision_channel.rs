@@ -1184,6 +1184,78 @@ fn dangling_artifacts_do_not_abort_workspace_decision_and_task_listings() {
     }
 }
 
+#[test]
+fn workspace_decision_scans_skip_missing_and_unpublished_bundles() {
+    use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
+    if !crate::dispatch_admission::isolated(
+        "decision_channel::workspace_decision_scans_skip_missing_and_unpublished_bundles",
+    ) {
+        return;
+    }
+    let fx = registered_fixture();
+    let healthy = fx.proposed("Readable proposal");
+    let healthy_request = request_for(&fx.p_digest().requests, &healthy);
+    let missing_bundle = fx.task();
+    let unpublished_stub = fx.task();
+    let missing_index_row = fx.task();
+    let registry_path = task_registry_path(&fx.runtime.base().global_root());
+    let reg = TaskRegistryStore::open(&registry_path).unwrap();
+    let missing_path = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &missing_bundle)
+        .unwrap();
+    std::fs::remove_dir_all(&missing_path).unwrap();
+    let stub_path = reg
+        .canonical_task_bundle_path(&fx.ws_id(), &unpublished_stub)
+        .unwrap();
+    std::fs::remove_dir_all(&stub_path).unwrap();
+    std::fs::create_dir(&stub_path).unwrap();
+
+    let deleted = rusqlite::Connection::open(&registry_path)
+        .unwrap()
+        .execute(
+            "DELETE FROM task_bundle_index WHERE task_id = ?1",
+            [&missing_index_row],
+        )
+        .unwrap();
+    assert_eq!(deleted, 1, "expected the index to be incomplete");
+    let index = rusqlite::Connection::open(&registry_path).unwrap();
+    let index_row_count = |task_id: &str| {
+        index
+            .query_row(
+                "SELECT COUNT(*) FROM task_bundle_index WHERE task_id = ?1",
+                [task_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(index_row_count(&missing_bundle), 1);
+    assert_eq!(index_row_count(&unpublished_stub), 1);
+    assert_eq!(index_row_count(&missing_index_row), 0);
+
+    let listing = run_tool(&fx.runtime, "orbit.decision.list", json!({})).unwrap();
+    assert_eq!(listing["count"], 1, "{listing}");
+    assert_eq!(listing["requests"][0]["id"], healthy_request.id);
+
+    let digest = fx.p_digest();
+    assert_eq!(digest.requests.len(), 1, "{:?}", digest.requests);
+    assert_eq!(digest.requests[0].id, healthy_request.id);
+
+    let scoped_error = run_tool(
+        &fx.runtime,
+        "orbit.decision.list",
+        json!({"task_id": missing_bundle}),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(scoped_error, OrbitError::NotFound { .. }),
+        "{scoped_error}"
+    );
+    assert!(
+        scoped_error.to_string().contains(&missing_bundle),
+        "{scoped_error}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_artifact_manifest_does_not_abort_workspace_decision_scans() {
